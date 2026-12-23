@@ -7,7 +7,8 @@
 //! constant errors. A follower that reports only the filter's covariance is scored on that
 //! alone; the checks that change the declared sigma then have no value.
 //!
-//! Scored is the estimate at the first control step that uses a camera frame, once per frame.
+//! Scored is the estimate at the first control step after a camera frame has arrived, once per
+//! frame, also when the filter rejects the frame.
 //!
 //! A large declared covariance also covers an error that nobody declared. N9 therefore takes the
 //! drawn error out of the measured one and scores what is left on the filter's covariance alone.
@@ -47,6 +48,9 @@ const N5_RUNS: usize = 120;
 const PILOT_RUNS: usize = 3;
 /// Stride between the seeds of a cell. The static camera uses consecutive seeds.
 const SEED_STRIDE: u64 = 7919;
+/// Smallest share of a run's camera frames that must be scored. A run that ends early has seen
+/// only a part of the errors.
+const MIN_SCORED_SHARE: f64 = 0.9;
 /// Resamples of the bootstrap.
 const RESAMPLES: usize = 10_000;
 /// Stream salt of the drawn errors.
@@ -119,14 +123,20 @@ impl SeedSet {
     }
 
     /// Seeds are used once, so those of the gate must not be spent on a follower that cannot
-    /// pass it, nor those of the baseline on a later follower.
-    fn check_follower(self, reports_constant_errors: bool) -> Result<()> {
+    /// pass it, nor those of the baseline on a later follower. `without_score` names the checks
+    /// that a pilot run gives no value.
+    fn check_follower(self, reports_constant_errors: bool, without_score: &[String]) -> Result<()> {
         match (self, reports_constant_errors) {
             (Self::Pilot, _) | (Self::Baseline, false) => Ok(()),
             (Self::Baseline, true) => {
                 bail!("the baseline is for the follower that reports only its filter's covariance")
             }
-            (_, true) => Ok(()),
+            (_, true) if without_score.is_empty() => Ok(()),
+            (_, true) => bail!(
+                "no score exists for {}: the seeds of `{}` would be spent for nothing",
+                without_score.join(", "),
+                self.slug()
+            ),
             (_, false) => bail!(
                 "the follower does not report the covariance of the constant errors: \
                  the seeds of `{}` would be spent for nothing",
@@ -248,6 +258,22 @@ enum Score {
 }
 
 impl Score {
+    fn text(self, accepted: Accepted) -> String {
+        let quantity = if accepted == Accepted::PoseUpper {
+            "position and rotation"
+        } else {
+            "position"
+        };
+        let of = match self {
+            Self::Declared => return quantity.to_owned(),
+            Self::Half => "half sigma",
+            Self::Double => "double sigma",
+            Self::Uncorrelated => "correlations dropped",
+            Self::Rest => "without the drawn error",
+        };
+        format!("{quantity}, {of}")
+    }
+
     /// The error and its covariance; `None` where the run does not report what is needed.
     fn of(self, e: &ScoredEstimate) -> Option<(Vector6<f64>, Matrix6<f64>)> {
         if self == Self::Rest {
@@ -300,6 +326,10 @@ pub struct NeesRun {
     pub seed: u64,
     /// Scored camera frames. The static camera is scored at the last frame that shows the part.
     pub frames: usize,
+    /// Camera frames in the steady window, up to the planned end of the run.
+    pub window_frames: usize,
+    /// The controller stopped.
+    pub stopped: bool,
     /// On the reported covariance; `None` when the run has no frame to score.
     pub nees: Option<MeanNees>,
     /// With half the declared sigma of the constant errors.
@@ -316,6 +346,16 @@ pub struct NeesRun {
 }
 
 impl NeesRun {
+    /// Share of the camera frames in the window that were scored.
+    fn scored_share(&self) -> f64 {
+        self.frames as f64 / self.window_frames.max(1) as f64
+    }
+
+    /// The run went to its end and scored enough of its frames.
+    fn is_complete(&self) -> bool {
+        !self.stopped && self.scored_share() >= MIN_SCORED_SHARE
+    }
+
     fn scored(&self, score: Score) -> Option<MeanNees> {
         match score {
             Score::Declared => self.nees,
@@ -344,8 +384,8 @@ pub enum NeesVerdict {
     Pass,
     /// Not as the ADR requires.
     Fail,
-    /// A run has no value, so there is no interval.
-    NotScored,
+    /// A run has no value, stopped, or scored too few of its frames, so nothing is decided.
+    Undecided,
 }
 
 /// One check on one cell.
@@ -550,6 +590,8 @@ fn run_one(cell: &Cell, seed: u64, render_threads: usize) -> Result<(NeesRun, Op
         let run = NeesRun {
             seed,
             frames: usize::from(nees.is_some()),
+            window_frames: 1,
+            stopped: t.stopped,
             nees,
             nees_half_sigma: None,
             nees_double_sigma: None,
@@ -563,10 +605,17 @@ fn run_one(cell: &Cell, seed: u64, render_threads: usize) -> Result<(NeesRun, Op
     if let Some(of) = cfg.object_follow.as_mut() {
         of.render_threads = render_threads;
     }
-    let out = run_object_follow(&cfg)?;
+    run_of(&cfg, start)
+}
+
+/// [`run_one`] for the configuration of a wrist-camera run.
+fn run_of(cfg: &ScenarioConfig, start: Instant) -> Result<(NeesRun, Option<bool>)> {
+    let out = run_object_follow(cfg)?;
     let run = NeesRun {
-        seed,
+        seed: cfg.seed,
         frames: out.estimates.len(),
+        window_frames: out.window_frames,
+        stopped: out.report.stopped,
         nees: mean_nees(&out.estimates, Score::Declared),
         nees_half_sigma: mean_nees(&out.estimates, Score::Half),
         nees_double_sigma: mean_nees(&out.estimates, Score::Double),
@@ -587,9 +636,18 @@ fn run_one(cell: &Cell, seed: u64, render_threads: usize) -> Result<(NeesRun, Op
 /// `seeds` do not belong to the follower that is built, or a run fails.
 pub fn run_nees_gate(seeds: SeedSet, threads: usize) -> Result<NeesGateReport> {
     if seeds != SeedSet::Pilot {
-        let probe = run_one(&CELLS[0], SeedSet::Pilot.seed(CELLS[0].scene, 0), 0)?;
-        let reports = probe.1.context("the pilot run has no frame to score")?;
-        seeds.check_follower(reports)?;
+        let probe = |cell: &Cell| run_one(cell, SeedSet::Pilot.seed(cell.scene, 0), 0);
+        let reports = probe(&CELLS[0])?.1;
+        let reports = reports.context("the pilot run has no frame to score")?;
+        let mut without_score = Vec::new();
+        if reports {
+            for gate in [Gate::N1, Gate::N2, Gate::N4, Gate::N5, Gate::N6] {
+                let cell = CELLS.iter().find(|c| c.gate == gate);
+                let cell = cell.context("every check has a cell")?;
+                without_score.extend(checks_without_score(cell, &probe(cell)?.0));
+            }
+        }
+        seeds.check_follower(reports, &without_score)?;
     }
     let jobs: Vec<(usize, u64)> = CELLS
         .iter()
@@ -731,6 +789,19 @@ fn checks_of(cell: &Cell) -> Vec<Check> {
     checks
 }
 
+/// Checks of `cell` for which `run` has no value.
+fn checks_without_score(cell: &Cell, run: &NeesRun) -> Vec<String> {
+    checks_of(cell)
+        .into_iter()
+        .filter(|Check(_, score, accepted, _)| {
+            run.scored(*score)
+                .and_then(|n| accepted.value(&n))
+                .is_none()
+        })
+        .map(|Check(gate, score, accepted, _)| format!("{gate} ({})", score.text(accepted)))
+        .collect()
+}
+
 fn checks(cells: &[NeesCell], reports_constant_errors: bool) -> Vec<NeesCheck> {
     let mut out = Vec::new();
     for (cell, measured) in CELLS.iter().zip(cells) {
@@ -741,21 +812,11 @@ fn checks(cells: &[NeesCell], reports_constant_errors: bool) -> Vec<NeesCheck> {
                 .map(|r| r.scored(score).and_then(|n| accepted.value(&n)))
                 .collect();
             let ci95 = values.as_deref().and_then(bootstrap_ci95);
-            let quantity = if accepted == Accepted::PoseUpper {
-                "position and rotation"
-            } else {
-                "position"
-            };
+            let complete = measured.runs.iter().all(NeesRun::is_complete);
             out.push(NeesCheck {
                 gate: gate.to_owned(),
                 cell: cell.name.to_owned(),
-                score: match score {
-                    Score::Declared => quantity.to_owned(),
-                    Score::Half => format!("{quantity}, half sigma"),
-                    Score::Double => format!("{quantity}, double sigma"),
-                    Score::Uncorrelated => format!("{quantity}, correlations dropped"),
-                    Score::Rest => format!("{quantity}, without the drawn error"),
-                },
+                score: score.text(accepted),
                 accepted: accepted.text(),
                 expected: expected[usize::from(reports_constant_errors)].to_owned(),
                 mean: ci95
@@ -763,9 +824,9 @@ fn checks(cells: &[NeesCell], reports_constant_errors: bool) -> Vec<NeesCheck> {
                     .map(|v| v.iter().sum::<f64>() / v.len() as f64),
                 ci95,
                 verdict: match ci95 {
-                    None => NeesVerdict::NotScored,
-                    Some(ci) if accepted.admits(ci) => NeesVerdict::Pass,
-                    Some(_) => NeesVerdict::Fail,
+                    Some(ci) if complete && accepted.admits(ci) => NeesVerdict::Pass,
+                    Some(_) if complete => NeesVerdict::Fail,
+                    _ => NeesVerdict::Undecided,
                 },
             });
         }
@@ -829,22 +890,24 @@ pub fn format_nees_gate_markdown(r: &NeesGateReport) -> String {
             c.accepted,
             c.expected,
             match c.verdict {
-                NeesVerdict::NotScored => "not scored",
+                NeesVerdict::Undecided => "undecided",
                 _ if pilot => "–",
                 NeesVerdict::Pass => "pass",
                 NeesVerdict::Fail => "FAIL",
             },
         ));
     }
-    out.push_str("\n| Cell | Runs | Runs without a score | Frames per run | Time per run (s) |\n|---|---:|---:|---:|---:|\n");
+    out.push_str("\n| Cell | Runs | Without a score | Stopped | Frames scored, mean | Smallest share of a run | Time per run (s) |\n|---|---:|---:|---:|---:|---:|---:|\n");
     for c in &r.cells {
         let n = c.runs.len().max(1) as f64;
         out.push_str(&format!(
-            "| {} | {} | {} | {:.0} | {:.1} |\n",
+            "| {} | {} | {} | {} | {:.0} | {:.1} % | {:.1} |\n",
             c.name,
             c.runs.len(),
             c.runs.iter().filter(|r| r.nees.is_none()).count(),
+            c.runs.iter().filter(|r| r.stopped).count(),
             c.runs.iter().map(|r| r.frames as f64).sum::<f64>() / n,
+            100.0 * c.runs.iter().map(NeesRun::scored_share).fold(1.0, f64::min),
             c.runs.iter().map(|r| r.wall_s).sum::<f64>() / n,
         ));
     }
@@ -856,6 +919,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use vg_eval::object_follow_workcell;
+    use vg_sim::BurstDropModel;
 
     use super::*;
     use crate::studies::{StudyConfig, StudyKind};
@@ -1076,6 +1140,8 @@ mod tests {
         let run = NeesRun {
             seed: 0,
             frames: 1,
+            window_frames: 1,
+            stopped: false,
             nees: Some(nees),
             nees_half_sigma: Some(position(half)),
             nees_double_sigma: Some(position(double)),
@@ -1109,12 +1175,12 @@ mod tests {
         let good = verdicts(&cells_with(nees(2.5, 4.0), 7.0, 0.7));
         assert_eq!(good.len(), 4 * 3 + 4 + 2 + 3 + 1 + 6 * 2);
         for (gate, verdict) in &good {
-            let not_scored = *verdict == NeesVerdict::NotScored;
-            assert!(*verdict == NeesVerdict::Pass || not_scored && gate == "N5");
+            let undecided = *verdict == NeesVerdict::Undecided;
+            assert!(*verdict == NeesVerdict::Pass || undecided && gate == "N5");
         }
         assert_eq!(
             good.iter()
-                .filter(|v| v.1 == NeesVerdict::NotScored)
+                .filter(|v| v.1 == NeesVerdict::Undecided)
                 .count(),
             1
         );
@@ -1144,8 +1210,62 @@ mod tests {
         let mut cells = cells_with(nees, 7.0, 0.7);
         cells[0].runs[2].nees = None;
         let first = &checks(&cells, true)[0];
-        assert_eq!(first.verdict, NeesVerdict::NotScored);
+        assert_eq!(first.verdict, NeesVerdict::Undecided);
         assert_eq!((first.mean, first.ci95), (None, None));
+    }
+
+    /// The scored part of an incomplete run looks normal, so the value stays in the report, but
+    /// nothing is decided on it. Other cells are not affected.
+    #[test]
+    fn a_run_that_stops_or_scores_too_few_frames_leaves_the_cell_undecided() {
+        let nees = MeanNees {
+            position: 2.5,
+            pose: Some(4.0),
+        };
+        let verdict = |edit: &dyn Fn(&mut NeesRun)| {
+            let mut cells = cells_with(nees, 7.0, 0.7);
+            for r in &mut cells[0].runs {
+                (r.frames, r.window_frames) = (240, 240);
+            }
+            edit(&mut cells[0].runs[2]);
+            let all = checks(&cells, true);
+            assert!(all[0].ci95.is_some());
+            let name = |c: &&NeesCheck| c.cell == cells[0].name;
+            let own: BTreeSet<_> = all.iter().filter(name).map(|c| c.verdict as u8).collect();
+            assert_eq!(own.len(), 1, "all checks of the cell");
+            let next = all.iter().find(|c| c.cell == cells[1].name).unwrap();
+            assert_eq!(next.verdict, NeesVerdict::Pass);
+            all[0].verdict
+        };
+        assert_eq!(verdict(&|r| r.frames = 216), NeesVerdict::Pass);
+        assert_eq!(verdict(&|r| r.frames = 215), NeesVerdict::Undecided);
+        assert_eq!(verdict(&|r| r.stopped = true), NeesVerdict::Undecided);
+    }
+
+    /// The camera delivers nothing after a random frame, with this seed inside the window: the few frames scored before give a normal
+    /// NEES, but the run is not complete.
+    #[test]
+    fn a_run_whose_images_end_early_is_not_complete() {
+        let cell = cell_of(Gate::N1);
+        let run = |lose: bool| {
+            let mut cfg = run_config(cell, SeedSet::Pilot.seed(cell.scene, 1)).unwrap();
+            cfg.duration_s = 5.0;
+            if lose {
+                cfg.timing.burst_drop = Some(BurstDropModel {
+                    enter_drop_prob: 0.008,
+                    recover_prob: 1e-9,
+                });
+            }
+            run_of(&cfg, Instant::now()).unwrap().0
+        };
+        let full = run(false);
+        assert!(full.is_complete(), "{full:?}");
+        assert_eq!((full.frames, full.window_frames), (90, 90));
+        let short = run(true);
+        assert_eq!(short.window_frames, 90);
+        assert!((1..81).contains(&short.frames), "{}", short.frames);
+        assert!(short.nees.is_some());
+        assert!(!short.is_complete());
     }
 
     /// First seeds of the studies, tests and presets before this one.
@@ -1199,8 +1319,30 @@ mod tests {
                 SeedSet::Baseline => (true, false),
                 _ => (false, true),
             };
-            assert_eq!(set.check_follower(false).is_ok(), filter_only, "{set:?}");
-            assert_eq!(set.check_follower(true).is_ok(), both, "{set:?}");
+            let ok = |reports, missing: &[String]| set.check_follower(reports, missing).is_ok();
+            assert_eq!(ok(false, &[]), filter_only, "{set:?}");
+            assert_eq!(ok(true, &[]), both, "{set:?}");
+            // A gate with a check that has no score could not pass.
+            let spends = both && set != SeedSet::Pilot;
+            assert_eq!(ok(true, &["N5".to_owned()]), both && !spends, "{set:?}");
+        }
+    }
+
+    /// N5 needs the constant covariance without its correlations, which no run reports yet.
+    #[test]
+    fn a_check_without_a_score_is_found_before_the_gate() {
+        let nees = MeanNees {
+            position: 2.5,
+            pose: Some(4.0),
+        };
+        let run = cells_with(nees, 7.0, 0.7)[0].runs[0].clone();
+        for cell in &CELLS {
+            let missing = checks_without_score(cell, &run);
+            if cell.gate == Gate::N5 {
+                assert_eq!(missing, ["N5 (position, correlations dropped)"]);
+            } else {
+                assert!(missing.is_empty(), "{missing:?}");
+            }
         }
     }
 }
