@@ -226,3 +226,4 @@ Ground truth enters this study only inside `vg-studies` / `vg-eval`: scene gener
 - [ADR 0019](adr/0019-real-robot-image-evaluation.md): real-robot image evaluation (tier R): importing a calibration with its joint covariance, the dataset format `vg-real-views/1`, the committed subset and the pre-registered gates.
 - [ADR 0020](adr/0020-cell-file-and-task-type.md): a cell file for robot, cameras and table, and an explicit task type in the scenario.
 - [ADR 0021](adr/0021-constant-calibration-error.md): a constant calibration error is reported beside the pose filter, with one covariance convention and a gate for it.
+- [ADR 0022](adr/0022-tool-point.md): the cell file states the tool, and contour and seam runs steer and score its tip.
