@@ -260,7 +260,7 @@ impl HandEyeCalibration {
     }
 
     /// Error of the reported robot pose: the second moment of the corrections with at least
-    /// [`MIN_ROBOT_VIEWS`] views, else the stated sigmas. `None` when the export has neither.
+    /// 20 views, else the stated sigmas. `None` when the export has neither.
     ///
     /// # Errors
     /// A correction or sigma that is not a valid number.
@@ -280,15 +280,16 @@ impl HandEyeCalibration {
     ///
     /// The export states the hand-eye pose and each camera's rig pose. A cell has one pose per
     /// camera, [`Self::gripper_se3_cam`], so the two are combined here. Parameters that the
-    /// calibration held fixed are listed in [`CalibrationCovariance::conditional_on`]. Camera 0
+    /// calibration held fixed are listed in [`CalibrationCovariance::held_fixed`]. Camera 0
     /// defines the rig frame, so its rig pose has no error.
     ///
     /// # Errors
     /// No covariance, an unknown camera, a role twice, or a role off the robot.
     pub fn cell_covariance(&self, roles: &[(usize, Observer)]) -> Result<CalibrationCovariance> {
-        let cov = self.covariance.as_ref().ok_or_else(|| {
-            CoreError::MissingUncertainty("the export has no covariance".to_owned())
-        })?;
+        let cov = self
+            .covariance
+            .as_ref()
+            .ok_or_else(|| CoreError::Calibration("the export has no covariance".to_owned()))?;
         let single = self.cameras.len() == 1;
         let hand_eye = if single {
             "gripper_se3_cam"
@@ -663,7 +664,7 @@ mod tests {
             ])
             .unwrap();
         assert_eq!(
-            c.conditional_on(),
+            c.held_fixed(),
             ["wrist_stereo.left.k3", "wrist_stereo.right.k3"]
         );
         assert!(c.assumed_exact().is_empty());
@@ -698,7 +699,7 @@ mod tests {
             let c = fixed
                 .cell_covariance(&[(cam, Observer::WristCamera)])
                 .unwrap();
-            c.conditional_on()
+            c.held_fixed()
                 .iter()
                 .filter(|l| l.contains(".pose."))
                 .count()

@@ -37,7 +37,7 @@ fn the_ds8_subset_reproduces_its_documented_result() {
         0.02,
     );
     // Everything is stated under the assumption that k3 is exact.
-    assert_eq!(r.conditional_on, ["wrist_camera.k3"]);
+    assert_eq!(r.taken_as_exact, ["wrist_camera.k3"]);
     let verdicts: Vec<(&str, bool)> = r.gates.iter().map(|g| (g.id.as_str(), g.pass)).collect();
     assert_eq!(
         verdicts,

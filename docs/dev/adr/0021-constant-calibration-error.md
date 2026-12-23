@@ -12,7 +12,7 @@ With DS8 errors the part is 3.7 mm off in the robot frame, and the mean NEES of 
 |---|---|---|
 | Hand-eye, rig, external camera, intrinsics, laser plane | nothing during a run | calibration covariance |
 | Robot pose (joint zeros, kinematics) | robot pose, nearly constant while following | 6×6 flange covariance or `J Σq Jᵀ` |
-| Image noise, joint repeatability | frame | measurement covariance |
+| Image noise, joint noise | frame | measurement covariance |
 
 `Se3CvFilter` declares 0.3 mm and 0.2° for the first two, as noise that is new in every frame. A linear model of the filter puts all eight measured NEES values of the study inside its 95 % range (KUKA 1.6 to 6.0, DS8 17 to 58; [table](0021-appendix.md#why-nees-is-17-to-19)). The declared size, too small for DS8, is the main cause: one unfiltered measurement would already give about 55. Latency hides part of it. The two arms share their random draws, so they are not independent evidence.
 
@@ -22,7 +22,7 @@ With DS8 errors the part is 3.7 mm off in the robot frame, and the mean NEES of 
 2. **The calibration part is added once, at the output:** `Σ_abs = Σ_filter + H Σ_cal Hᵀ + G Σ_robot Gᵀ`, with `H` and `G` at the last fused capture.
 3. **Both parts are reported, never only the sum.**
 4. **`Σ_cal` is joint and labelled.** Single sigmas become a diagonal matrix. If any source has no uncertainty, `Σ_abs` is missing (`H72`). `assumed_exact` is the only exception ([below](#parameters-taken-as-exact)).
-5. **0.3 mm and 0.2° stand for these same errors.** They stay through step 3 and go in step 4. The one real frame noise they cover is joint repeatability. It gets its own declared value: 0.15 mrad in the study's latency arms, or 0.10 mm and 0.012° at the part.
+5. **0.3 mm and 0.2° stand for these same errors.** They stay through step 3 and go in step 4. The one real frame noise they cover is joint noise. It gets its own declared value, one standard deviation, new in every image: 0.15 mrad in the study's latency arms, or 0.10 mm and 0.012° at the part.
 
 **Which part to use.** `Σ_filter` is enough only if all of these hold:
 
@@ -41,7 +41,7 @@ A calibration often holds a parameter fixed, such as `k3`. Its uncertainty is th
 - **Single names only** (`wrist_camera.k3`), no patterns and no whole blocks. A name that does not exist, or that has a stated uncertainty, is an error.
 - **Every result repeats the list**: log, study table and report. It says "conditional on `k3`", not "calibrated". A stated sigma of exactly zero is repeated in the same way.
 - **Never by default.** The import only reports what the calibration held fixed. Whoever evaluates accepts it by name. The gate presets list the distortion terms, because their simulated truth has the assumed distortion.
-- **Checked against the simulated truth.** A listed parameter with a simulated error is an error.
+- **Checked against the simulated truth.** A parameter that counts as exact, from the list or by a stated zero, must not have a simulated error. The same holds for the robot.
 - The cell file carries the list as an optional field.
 
 The frame of a camera rig is defined by its first camera. That camera's rig pose is exact by definition and needs no entry.
@@ -89,7 +89,7 @@ A is chosen: B gives the same result at a higher cost. C needs deliberate camera
 **Deterministic**, in CI:
 
 - **T1.** Perturb the real workcell chain by each parameter and compare the reported `C = Σ_abs − Σ_filter` with `J Σ Jᵀ`. All 36 entries must agree within 0.1 % of `√(Cᵢᵢ Cⱼⱼ)`. `Σ` is **one** joint matrix over hand-eye, rig, external camera and intrinsics, read from a labelled file, with unequal sigmas and correlations inside and between the sources; the robot term is added to it. Each source gives at least a tenth of the variance. The camera is rotated and has turned 30° since the capture, and the part is off the axis. Step 5 adds the laser plane.
-- **T2.** The noise given to the filter equals the tracker covariance about the object origin plus declared repeatability, for all three sources of a pose: wrist tracking, survey and static camera.
+- **T2.** The noise given to the filter equals the tracker covariance about the object origin plus the declared joint noise, for all three sources of a pose: wrist tracking, survey and static camera.
 - **T3.** Any missing source makes `Σ_abs` missing.
 
 **Statistical** (tier B, 60 new scenes per cell): mean NEES of a run, with a 95 % bootstrap interval over **seeds**. Inside [1.2, 5.0] the declared variance is at most about 1.7 times too small and 2.5 times too large.
@@ -146,7 +146,7 @@ Results are published after step 4 only.
 ## Consequences
 
 - The exit of M8 can claim agreement at ideal timing, and only "not overconfident" with latency.
-- The cell file ([ADR 0020](0020-cell-file-and-task-type.md)) needs room for a labelled matrix, including external camera and laser plane, and for joint repeatability.
+- The cell file ([ADR 0020](0020-cell-file-and-task-type.md)) needs room for a labelled matrix, including external camera and laser plane, and for joint noise.
 - A wrong edge (`F50`) or a lost corner (`F52`) is an outlier; no sigma may be raised to cover it.
 - **Known overconfident case:** `g7_snowflake_turntable_tilt` has no calibration error, yet its pose is 0.53 mm and 0.42° off. Its NEES is 5.2 today and an estimated 9 to 14 after step 4, because 0.3 mm and 0.2° hide a tracker error. No noise is added to hide it again.
 - **Open:** the normalised innovation averaged 0.01 to 0.1 in eight of ten dome trials, where 6 is expected. For the dome the declared frame noise is too large; other parts were not tried.

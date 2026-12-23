@@ -21,9 +21,9 @@ pub enum CoreError {
     #[error("calibration export: {0}")]
     Calibration(String),
 
-    /// A parameter whose uncertainty is not known. Its absence never counts as zero.
-    #[error("missing uncertainty: {0}")]
-    MissingUncertainty(String),
+    /// Names of the parameters whose uncertainty is not known. Its absence never counts as zero.
+    #[error("the uncertainty is not known of {}", .0.join(", "))]
+    MissingUncertainty(Vec<String>),
 
     /// Unknown, invalid or unreadable workpiece (`WorkpieceRef` / `WorkpieceLibrary`). The
     /// message names the slug, never a filesystem path.

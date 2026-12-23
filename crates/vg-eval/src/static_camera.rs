@@ -986,7 +986,7 @@ mod tests {
                 assert!((got - want[(i, j)]).abs() < 1e-9 * scale, "({i},{j})");
             }
         }
-        assert_eq!(seen.conditional_on.len(), 9);
+        assert_eq!(seen.taken_as_exact.len(), 9);
     }
 
     /// Truth-scored occlusion: a box half-way to a grid of samples hides those behind it; a
