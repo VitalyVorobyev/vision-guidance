@@ -13,6 +13,8 @@ vi.mock("../api/client", () => ({
     run: (req: RunRequest, signal: AbortSignal) =>
       new Promise<RunResponse>((resolve) => pending.push({ req, signal, resolve })),
     runConfig: () => Promise.reject(new ApiRequestError(400, ["a", "b"])),
+    live: async () => ({ live_id: "1", events_url: "/x" }),
+    cancelLive: async () => {},
     sweep: () => Promise.reject(new ApiRequestError(429, ["busy"])),
     comparePreset: (preset: string) =>
       new Promise((resolve, reject) => compares.push({ preset, resolve, reject })),
@@ -81,6 +83,30 @@ describe("run requests are latest-wins", () => {
     expect(s.runData?.log.scenario_id).toBe("e1_external_line_open_loop");
     expect(s.running).toBe(false);
   });
+});
+
+it("a live run that is stopped before its first event leaves nothing running", async () => {
+  const heard: Record<string, (e: unknown) => void> = {};
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  vi.stubGlobal(
+    "EventSource",
+    class {
+      close() {}
+      addEventListener(name: string, on: (e: unknown) => void) {
+        heard[name] = on;
+      }
+    },
+  );
+  const s = useGuidanceStore.getState;
+  await s().runLive();
+  expect(s()).toMatchObject({ running: true, live: { status: "connecting" } });
+  s().stopLive();
+  expect(s()).toMatchObject({ running: false, live: null });
+  const before = s().runData;
+  heard.start!({ data: JSON.stringify({ response: fakeRun("e4_eye_in_hand_contour_follow") }) });
+  expect(s()).toMatchObject({ running: false, live: null });
+  expect(s().runData).toBe(before);
+  vi.unstubAllGlobals();
 });
 
 describe("failures are kept for the place that caused them", () => {

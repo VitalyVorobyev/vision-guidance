@@ -831,7 +831,13 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     };
   },
 
-  stopLive: () => abortLive("stopped"),
+  stopLive: () => {
+    if (!liveHandle) return;
+    // Before its first event the run still counts as being computed, and an older one is on screen.
+    const unseen = get().live?.status === "connecting";
+    abortLive("stopped");
+    set(unseen ? { running: false, live: null } : { running: false });
+  },
 
   loadExternalRun: (data) => {
     abortLive();
