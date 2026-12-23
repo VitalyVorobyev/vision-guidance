@@ -1,5 +1,8 @@
 use vg_core::FidelityTier;
-use vg_eval::{ScenarioConfig, ScenarioId, run_replay_dataset, write_synthetic_replay_dataset};
+use vg_eval::scenarios::AcceptanceGate;
+use vg_eval::{
+    ScenarioConfig, ScenarioId, run_replay_dataset, summarize_run, write_synthetic_replay_dataset,
+};
 
 /// Write a short tier B (synthetic image) run as a PNG replay dataset and replay it.
 ///
@@ -39,5 +42,29 @@ fn replay_manifest_ingestion_path_works_on_synthetic_frames() {
         log.summary.cross_track_rms_mm <= 0.80,
         "synthetic replay RMS too high: {:.3} mm",
         log.summary.cross_track_rms_mm
+    );
+}
+
+/// A replay has no truth for the stand-off and the orientation. The log leaves them out, and a
+/// gate on one of them fails instead of passing on an error of zero.
+#[test]
+fn a_replay_leaves_out_the_errors_it_does_not_measure() {
+    let log = replay_synthetic_dataset("unmeasured");
+    let json = serde_json::to_value(&log).unwrap();
+    for step in json["steps"].as_array().unwrap() {
+        for key in ["standoff_mm", "pose_rot_deg", "yaw_deg", "progress_frac"] {
+            assert!(step["error"].get(key).is_none(), "{key}: {}", step["error"]);
+        }
+    }
+    assert!(json["summary"].get("standoff_rms_mm").is_none());
+
+    let gate = AcceptanceGate {
+        max_standoff_rms_mm: Some(1.0),
+        ..AcceptanceGate::NONE
+    };
+    let summary = summarize_run(&log.steps, 0.0, &gate);
+    assert_eq!(
+        summary.failure_reasons,
+        ["standoff_rms_mm not measured, gate 1.000"]
     );
 }

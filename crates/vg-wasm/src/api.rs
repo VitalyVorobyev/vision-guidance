@@ -192,7 +192,11 @@ fn reduce_run(outcome: PoseReachOutcome) -> PoseReachRun {
         draw: report.draw,
         metrics: report.metrics,
         min_manipulability: log.summary.min_manipulability,
-        standoff_err_mm: log.steps.iter().map(|s| s.error.standoff_mm).collect(),
+        standoff_err_mm: log
+            .steps
+            .iter()
+            .filter_map(|s| s.error.standoff_mm)
+            .collect(),
         lateral_err_mm: log
             .steps
             .iter()

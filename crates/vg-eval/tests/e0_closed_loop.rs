@@ -36,9 +36,9 @@ fn e0_pbvs_and_ibvs_converge_below_half_mm_and_half_deg() {
         pbvs_last.error.pose_pos_mm
     );
     assert!(
-        pbvs_last.error.pose_rot_deg < 0.5,
+        pbvs_last.error.pose_rot_deg.unwrap() < 0.5,
         "PBVS final rot err {} deg",
-        pbvs_last.error.pose_rot_deg
+        pbvs_last.error.pose_rot_deg.unwrap()
     );
 
     let ibvs_log = run_scenario(&ScenarioConfig::preset(ScenarioId::E0IbvsConverge)).unwrap();
@@ -54,9 +54,9 @@ fn e0_pbvs_and_ibvs_converge_below_half_mm_and_half_deg() {
         ibvs_last.error.pose_pos_mm
     );
     assert!(
-        ibvs_last.error.pose_rot_deg < 0.5,
+        ibvs_last.error.pose_rot_deg.unwrap() < 0.5,
         "IBVS final rot err {} deg",
-        ibvs_last.error.pose_rot_deg
+        ibvs_last.error.pose_rot_deg.unwrap()
     );
 }
 

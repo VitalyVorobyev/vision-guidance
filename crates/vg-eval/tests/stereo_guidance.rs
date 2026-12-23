@@ -65,11 +65,11 @@ fn g2_dual_stereo_tracks_elevated_contour_without_table_assumption() {
     assert!(
         log.summary.success
             && log.summary.cross_track_rms_mm < 2.0
-            && log.summary.standoff_rms_mm < 4.0,
+            && log.summary.standoff_rms_mm.unwrap() < 4.0,
         "dual stereo should track +50 mm elevated contour without table assumption: success={} ct={:.2}mm standoff={:.2}mm failures={:?}",
         log.summary.success,
         log.summary.cross_track_rms_mm,
-        log.summary.standoff_rms_mm,
+        log.summary.standoff_rms_mm.unwrap(),
         log.summary.failure_reasons
     );
 }

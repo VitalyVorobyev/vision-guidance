@@ -707,16 +707,20 @@ pub struct TaskError {
     pub cross_track_mm: f64,
     /// Signed longitudinal along-track progress error (mm).
     pub along_track_mm: f64,
-    /// Signed stand-off distance error relative to desired working distance (mm).
-    pub standoff_mm: f64,
+    /// Signed stand-off distance error relative to desired working distance (mm). Absent in the
+    /// replay of a dataset, which does not measure it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standoff_mm: Option<f64>,
     /// Signed yaw error about the path normal (deg). Absent where the task has no path tangent:
     /// a full orientation error is in [`Self::pose_rot_deg`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaw_deg: Option<f64>,
     /// Euclidean 3D position error to desired pose (mm).
     pub pose_pos_mm: f64,
-    /// Geodesic SO(3) orientation error (deg).
-    pub pose_rot_deg: f64,
+    /// Geodesic SO(3) orientation error (deg). Absent in the replay of a dataset, which does not
+    /// measure it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose_rot_deg: Option<f64>,
     /// Share of the task completed in `[0.0, 1.0]`. Absent for tasks without an end, such as
     /// following an object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1176,8 +1180,9 @@ pub struct RunSummary {
     /// Maximum absolute yaw error (deg).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaw_max_deg: Option<f64>,
-    /// Stand-off RMS error (mm).
-    pub standoff_rms_mm: f64,
+    /// Stand-off RMS error (mm). Absent when no step measured it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standoff_rms_mm: Option<f64>,
     /// First time errors entered and stayed within convergence band (`None` if never settled).
     pub settling_time_s: Option<f64>,
     /// Peak overshoot after crossing the target (mm).
@@ -1419,7 +1424,7 @@ mod tests {
                 yaw_rms_deg: Some(0.0),
                 yaw_p95_deg: Some(0.0),
                 yaw_max_deg: Some(0.0),
-                standoff_rms_mm: 0.0,
+                standoff_rms_mm: Some(0.0),
                 settling_time_s: Some(0.01),
                 overshoot_mm: 0.0,
                 saturation_fraction: 0.0,

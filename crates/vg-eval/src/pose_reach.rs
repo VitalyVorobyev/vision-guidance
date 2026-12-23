@@ -1251,10 +1251,10 @@ impl LoopMode for PoseReachMode<'_> {
         let error = TaskError {
             cross_track_mm: m_to_mm(cam_err.translation.vector.y),
             along_track_mm: m_to_mm(cam_err.translation.vector.x),
-            standoff_mm: -m_to_mm(cam_err.translation.vector.z),
+            standoff_mm: Some(-m_to_mm(cam_err.translation.vector.z)),
             yaw_deg: Some(x_axis.y.atan2(x_axis.x).to_degrees()),
             pose_pos_mm: pos_mm,
-            pose_rot_deg: rot_deg,
+            pose_rot_deg: Some(rot_deg),
             progress_frac: Some(if pos_mm <= tol.pos_mm && rot_deg <= tol.rot_deg {
                 1.0
             } else {
@@ -1308,7 +1308,7 @@ impl LoopMode for PoseReachMode<'_> {
             metrics,
             time_s: steps.iter().map(|s| s.sim_time_s).collect(),
             pos_err_mm: steps.iter().map(|s| s.error.pose_pos_mm).collect(),
-            rot_err_deg: steps.iter().map(|s| s.error.pose_rot_deg).collect(),
+            rot_err_deg: steps.iter().filter_map(|s| s.error.pose_rot_deg).collect(),
         };
         let log = k.experiment_log(steps, summary, Vec::new())?;
         Ok(PoseReachOutcome { log, report })
@@ -1347,11 +1347,16 @@ fn score_run(
     total_frames: usize,
     fov_exit_steps: usize,
 ) -> PoseReachMetrics {
-    let within =
-        |s: &StepRecord| s.error.pose_pos_mm <= tol.pos_mm && s.error.pose_rot_deg <= tol.rot_deg;
-    let (final_pos, final_rot) = steps.last().map_or((f64::INFINITY, f64::INFINITY), |s| {
-        (s.error.pose_pos_mm, s.error.pose_rot_deg)
-    });
+    // An error that was not measured is not within any tolerance.
+    let errors = |s: &StepRecord| {
+        let rot_deg = s.error.pose_rot_deg.unwrap_or(f64::INFINITY);
+        (s.error.pose_pos_mm, rot_deg)
+    };
+    let within = |s: &StepRecord| {
+        let (pos_mm, rot_deg) = errors(s);
+        pos_mm <= tol.pos_mm && rot_deg <= tol.rot_deg
+    };
+    let (final_pos, final_rot) = steps.last().map_or((f64::INFINITY, f64::INFINITY), errors);
     let mut settled = None;
     for s in steps.iter().rev() {
         if within(s) {
