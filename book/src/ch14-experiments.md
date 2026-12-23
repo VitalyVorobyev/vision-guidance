@@ -323,7 +323,7 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Command** | `vg-cli run g8_static_guide_calib_error` |
 | **Gate** | final tool ≤ 1.5 mm with the part hidden |
 | **Result** | final tool 1.310 mm / 0.145°; measured 1.153 mm / 0.070°: the calibration error, not perception, sets the result. **Tier B, seed 884, one run** |
-| **Known defects** | One error vector (about 2σ of the declared uncertainty) |
+| **Known defects** | One error vector (1 to 2σ of the declared uncertainty per axis). The covariance is not judged: the NEES of 155 and the coverage of 0 % in the summary are the filter's alone. With the declared calibration uncertainty the position NEES is 9.1 (3 values) and the pose NEES 13.4 (6 values), and one run cannot tell whether that is right |
 | **Used in** | chapter 13 |
 
 ### `g8_static_guide_joint_error`

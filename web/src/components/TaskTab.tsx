@@ -469,9 +469,14 @@ function StaticGuideResult({ run }: { run: RunResponse }) {
           <InfoRow label="Tilt · yaw" value={m ? `${fmtN(m.tilt_deg, 3)}° · ${fmtN(m.yaw_deg, 3)}°` : "—"} hint="Angle between the true and the estimated object +Z, then the rotation about +Z (signed)." />
           <InfoRow label="Claimed 1σ (x / y / z)" value={m ? `± ${sigma} mm` : "—"} hint="Reported 1σ of the position per world axis: the filter's plus the declared eye-to-hand calibration uncertainty, which repeated frames cannot average out." />
           <InfoRow
-            label="NEES"
-            value={m ? `${fmtN(m.nees_pos)} (3 DoF) · ${fmtN(m.nees_6)} (6 DoF)` : "—"}
-            hint="Normalised estimation error squared at the last visible frame with the reported covariance: about 3 (or 6) for a consistent claim, far above for an overconfident one."
+            label="NEES with declared calibration"
+            value={m ? `${fmtN(m.nees_pos_with_calibration)} (3 DoF) · ${fmtN(m.nees_6_with_calibration)} (6 DoF)` : "—"}
+            hint="Normalised estimation error squared at the last visible frame. The covariance is the filter's plus the declared calibration uncertainty. Over many scenes the mean is about 3 (or 6) when it is right; one run does not show that."
+          />
+          <InfoRow
+            label="NEES of the filter alone"
+            value={`${fmtN(rep.nees_mean)} (6 DoF) · 95 % coverage ${fmtN(rep.coverage_95_pct, 0)} %`}
+            hint="Mean over the steady camera frames, without the declared calibration uncertainty: large when the camera is off its calibration."
           />
           {sg.guide && (
             <>

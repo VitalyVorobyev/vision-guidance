@@ -308,7 +308,9 @@ pub struct ObjectFollowReport {
     /// Mean 6-DoF NEES of the estimate the controller used, over the camera frames of the steady
     /// window: the prediction for the first control step that has the frame, not the state at the
     /// capture time (6 when the covariance is right). The errors of neighbouring frames are
-    /// strongly correlated, so one run does not show whether the covariance is right.
+    /// strongly correlated, so one run does not show whether the covariance is right. The
+    /// covariance is the filter's alone: with a static camera it leaves out the declared
+    /// calibration uncertainty.
     pub nees_mean: Option<f64>,
     /// Share of these frames with NEES under the χ²₆ 95 % quantile (%).
     pub coverage_95_pct: Option<f64>,

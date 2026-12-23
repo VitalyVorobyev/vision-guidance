@@ -194,7 +194,7 @@ pub(crate) fn static_guide_joint_error() -> ScenarioConfig {
 }
 
 /// The occluded guide with the static camera 0.9 mm and 0.05° off its calibration (true vs
-/// assumed), about 2σ of the declared calibration uncertainty. The error passes straight into
+/// assumed), 1 to 2σ per axis of the declared calibration uncertainty. The error passes straight into
 /// the tool pose: 0.05° at 0.85 m is 0.7 mm.
 pub(crate) fn static_guide_calib_error() -> ScenarioConfig {
     let mut cfg = base_g8(

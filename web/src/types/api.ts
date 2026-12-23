@@ -830,12 +830,12 @@ export interface ObjectFrameError {
   yaw_deg: number;
   /** Reported 1σ of the position, filter plus declared systematic, per world axis (mm). */
   sigma_pos_mm: [number, number, number];
-  /** Position-block NEES (3 DoF). */
-  nees_pos: number | null;
+  /** Position-block NEES (3 DoF), filter plus declared calibration covariance. */
+  nees_pos_with_calibration: number | null;
   /** Position-block NEES with the filter's covariance alone (no declared systematic term). */
-  nees_pos_filter?: number;
-  /** Full 6-DoF NEES. */
-  nees_6: number | null;
+  nees_pos_filter_alone?: number;
+  /** Full 6-DoF NEES, filter plus declared calibration covariance. */
+  nees_6_with_calibration: number | null;
 }
 
 /** First cold-start detection of a static-camera run, scored against the truth (`vg_eval::StaticColdStart`). */

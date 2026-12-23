@@ -635,8 +635,8 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         family: ScenarioFamily::G8,
         category: Showcase,
         title: "G8: Guide a Plate Over the Part With a Miscalibrated Camera",
-        description: "The occluded plate approach with the static camera 0.9 mm and 0.05° away from where its calibration says it is. Perception and control use the assumed extrinsics; the error goes straight into the tool pose (0.05° at 0.85 m is about 0.7 mm).",
-        goal: "Show what an eye-to-hand calibration error costs: unlike a wrist camera that re-observes the part from the goal, a static camera's extrinsic error is not observable in its own image and lands in the final tool pose.",
+        description: "The occluded plate approach with the static camera 0.9 mm and 0.05° away from where its calibration says it is. Perception and control use the assumed extrinsics; the error, 1 to 2 declared sigma per axis, goes straight into the tool pose (0.05° at 0.85 m is about 0.7 mm).",
+        goal: "Show what an eye-to-hand calibration error costs: unlike a wrist camera that re-observes the part from the goal, a static camera's extrinsic error is not observable in its own image and lands in the final tool pose. The tool still ends within 1.5 mm with the part hidden. The covariance is not judged here: one run cannot show that it is right, and the NEES and coverage of the run summary are the filter's alone, without the declared calibration uncertainty. ADR 0021 judges it over 60 scenes (gate N6).",
         extra_criteria: &[
             "Final tool error ≤ 1.5 mm with the part hidden; the error budget is dominated by the calibration error",
         ],

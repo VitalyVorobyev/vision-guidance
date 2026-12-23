@@ -79,5 +79,5 @@ The filter's mean 6-DoF NEES (6 is consistent) counts each camera frame of the s
 
 - One run does not show whether the covariance is right, because the errors of neighbouring frames are strongly correlated; the evidence is the study of 50 runs above.
 - In the occluded presets the control steps after the part is hidden no longer count.
-- `g8_static_guide_calib_error` passes although its covariance does not contain the error: its limits do not include the covariance. The position NEES of the study above is a different number (3 DoF, one value per run, with the declared calibration term).
+- `g8_static_guide_calib_error` passes although its covariance does not contain the error: its limits do not include the covariance. It claims only that the tool ends within 1.5 mm with the part hidden, at a camera error of 1 to 2 declared sigma per axis. With the declared calibration term the NEES at the last visible frame is 9.1 for the position (3 values) and 13.4 for the pose (6 values); with the filter alone the position gives 199.6. One draw cannot judge a covariance: the study above does (3 DoF, one value per run), and gate N6 of [ADR 0021](../adr/0021-constant-calibration-error.md) will over 60 scenes.
 - The images of the robot now show it at its true joint angles, also in the Studio. The presets' values do not change.
