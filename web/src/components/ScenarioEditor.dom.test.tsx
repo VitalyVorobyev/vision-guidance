@@ -26,6 +26,12 @@ const laser: ScenarioConfig = {
   },
 };
 
+/** What the Editor reads of a preview, in the built-in cell. */
+const accepted = {
+  cell: { id: { name: "built-in", content_hash: "0" } },
+  cell_notes: [],
+} as unknown as PreviewSceneResponse;
+
 /** Requests the tests answer by hand. */
 interface Pending<T> {
   sent: unknown;
@@ -46,6 +52,7 @@ vi.mock("../api/client", () => ({
     runConfig: ask(runs),
     scenarioConfig: ask(presets),
     workpieces: () => new Promise(() => {}),
+    robot: () => new Promise(() => {}),
   },
 }));
 vi.mock("./EditorPreview3D", () => ({ EditorPreview3D: () => null }));
@@ -255,7 +262,7 @@ describe("the badge and the actions follow the text on screen", () => {
     await openEditor(planar, "json");
     await edit(JSON.stringify({ ...planar, part_elevation: 60 }));
     await act(async () => reads[0]!.resolve(planar));
-    await act(async () => previews[0]!.resolve({} as PreviewSceneResponse));
+    await act(async () => previews[0]!.resolve(accepted));
     expect(badge()).toBe("Valid, see note");
     expect(page.textContent).toContain("part_elevation was ignored");
     await act(async () => button("Replace the text with what runs").click());
@@ -268,7 +275,7 @@ describe("a configuration the server refused", () => {
   it("cannot be run, and the scene shown is marked as the last accepted one", async () => {
     await openEditor(planar);
     await act(async () =>
-      useEditorStore.setState({ preview: {} as PreviewSceneResponse, check: { state: "invalid", messages: ["no"] } }),
+      useEditorStore.setState({ preview: accepted, check: { state: "invalid", messages: ["no"] } }),
     );
     expect(button("Run in Studio").disabled).toBe(true);
     expect(page.textContent).toContain("Shows the last accepted configuration");

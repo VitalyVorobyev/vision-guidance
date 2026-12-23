@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Dialog, Input, Tooltip } from "@vitavision/ui";
 import { ArrowRight, Search } from "lucide-react";
+import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import {
@@ -40,7 +41,7 @@ function Tags({ sc, inverted = false }: { sc: ScenarioDescriptor; inverted?: boo
 }
 
 function Preview({ sc }: { sc: ScenarioDescriptor }) {
-  const robot = useGuidanceStore((s) => s.robotInfo);
+  const robot = useRobotInfo(useCellStore((s) => s.selected));
   return (
     <div className="flex flex-col gap-3 text-[12px] leading-snug">
       <div>

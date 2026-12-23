@@ -6,6 +6,7 @@ import { errorMessages } from "../../lib/apiError";
 import { PLATFORM_FIELDS, motionChoices, sceneKind } from "../../lib/editorScene";
 import type { Motion6Dof, ObjectMotion } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
+import { useCellStore } from "../../store/useCellStore";
 import { ErrorCallout } from "../ErrorCallout";
 
 type MotionType = ObjectMotion["type"];
@@ -55,7 +56,7 @@ function RestoreMotion({ draft, update }: SectionProps) {
   const restore = async () => {
     setProblem(null);
     try {
-      const { object_motion } = await api.scenarioConfig(draft.id);
+      const { object_motion } = await api.scenarioConfig(draft.id, useCellStore.getState().selected);
       if (object_motion.type !== "rigid6_dof") {
         throw new Error(`The preset ${draft.id} has no platform motion. Set object_motion in the JSON section.`);
       }

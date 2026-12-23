@@ -1,4 +1,6 @@
 import type {
+  CellId,
+  CellList,
   CompareResponse,
   FrameCameraId,
   FrameResponse,
@@ -41,13 +43,27 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+/** `id` as the server takes it in a body; `null` is the built-in cell and is not sent. */
+const inCell = (id: CellId | null) => (id ? { cell: id } : {});
+
+/** Every request that runs or draws something takes the cell it is for; `null` is the built-in one. */
 export const api = {
   scenarios: () => requestJson<ScenarioDescriptor[]>("/api/scenarios"),
 
-  scenarioConfig: (slug: string) =>
-    requestJson<ScenarioConfig>(`/api/scenarios/${encodeURIComponent(slug)}/config`),
+  /** The built-in cell and those of the server's cell folder, which it reads again for this. */
+  cells: () => requestJson<CellList>("/api/cells"),
 
-  robot: () => requestJson<RobotInfo>("/api/robot"),
+  scenarioConfig: (slug: string, cell: CellId | null) => {
+    const query = cell ? `?${new URLSearchParams({ cell: cell.name, content_hash: cell.content_hash })}` : "";
+    return requestJson<ScenarioConfig>(`/api/scenarios/${encodeURIComponent(slug)}/config${query}`);
+  },
+
+  robot: (cell: CellId | null) =>
+    requestJson<RobotInfo>(
+      cell
+        ? `/api/cells/${encodeURIComponent(cell.name)}/${encodeURIComponent(cell.content_hash)}/robot`
+        : "/api/robot",
+    ),
 
   workpieces: () => requestJson<WorkpieceEntry[]>("/api/workpieces"),
 
@@ -58,7 +74,7 @@ export const api = {
     }),
 
   /** Register a live run; its steps then stream from `events_url` (Server-Sent Events). */
-  live: (body: RunRequest | { config: ScenarioConfig }) =>
+  live: (body: RunRequest | { config: ScenarioConfig; cell?: CellId }) =>
     requestJson<LiveStarted>("/api/live", { method: "POST", body: JSON.stringify(body) }),
 
   /** Stop a live run; the server frees it. Best effort: a run that already ended answers 404. */
@@ -69,26 +85,26 @@ export const api = {
   /** A cached run as `POST /api/run` returned it (a finished live run). */
   runById: (runId: string) => requestJson<RunResponse>(`/api/runs/${encodeURIComponent(runId)}`),
 
-  runConfig: (config: ScenarioConfig) =>
+  runConfig: (config: ScenarioConfig, cell: CellId | null) =>
     requestJson<RunResponse>("/api/run-config", {
       method: "POST",
-      body: JSON.stringify({ config }),
+      body: JSON.stringify({ config, ...inCell(cell) }),
     }),
 
   /**
    * The configuration in `text` as the server reads it: complete, but not validated. `text` is
    * JSON and goes out as written: parsing it here could already change a number.
    */
-  readConfig: (text: string) =>
+  readConfig: (text: string, cell: CellId | null) =>
     requestJson<ScenarioConfig>("/api/read-config", {
       method: "POST",
-      body: `{"config":${text}}`,
+      body: `{"config":${text}${cell ? `,"cell":${JSON.stringify(cell)}` : ""}}`,
     }),
 
-  previewScene: (config: ScenarioConfig) =>
+  previewScene: (config: ScenarioConfig, cell: CellId | null) =>
     requestJson<PreviewSceneResponse>("/api/preview-scene", {
       method: "POST",
-      body: JSON.stringify({ config }),
+      body: JSON.stringify({ config, ...inCell(cell) }),
     }),
 
   comparePreset: (
@@ -102,10 +118,11 @@ export const api = {
       | "stereo_vs_mono_glare"
       | "e0_pbvs_vs_ibvs"
       | "e0_calib_mismatch",
+    cell: CellId | null,
   ) =>
     requestJson<CompareResponse>("/api/compare", {
       method: "POST",
-      body: JSON.stringify({ preset }),
+      body: JSON.stringify({ preset, ...inCell(cell) }),
     }),
 
   poseCompare: (body: RunRequest & { laws: string[] }) =>

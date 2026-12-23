@@ -23,6 +23,7 @@ import { Viewport3D } from "./components/Viewport3D";
 import { PresentView } from "./components/PresentView";
 import { parsePresent } from "./lib/present";
 import { usePlaybackClock } from "./lib/usePlaybackClock";
+import { checkSelectedCell } from "./store/useCellStore";
 import { useGuidanceStore, type WorkspaceTab } from "./store/useGuidanceStore";
 
 const DOCK_KEY = "vision-guidance-dock-h";
@@ -97,6 +98,12 @@ export function App() {
     );
   }, [init]);
 
+  // Cell files are edited in another window: look again when the user comes back.
+  useEffect(() => {
+    window.addEventListener("focus", checkSelectedCell);
+    return () => window.removeEventListener("focus", checkSelectedCell);
+  }, []);
+
   const live = useGuidanceStore((s) => s.live);
   // A streaming run has no verdict yet: its summary is an empty placeholder.
   const streaming = live != null && live.status !== "done";
@@ -122,6 +129,7 @@ export function App() {
 
   const statusStart = [
     { label: "Scenario", value: runData?.log.scenario_id },
+    { label: "Cell", value: runData?.log.cell?.name },
     { label: "Fidelity", value: runData?.log.fidelity },
     { label: "Seed", value: runData ? String(runData.log.seed) : undefined },
     {

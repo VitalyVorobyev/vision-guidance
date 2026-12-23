@@ -240,8 +240,8 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> Vec<String> {
         if away > 1e-6 {
             notes.push(format!(
                 "surface_3d puts the panel {away:.1} mm from its place on this cell's table \
-                 ({:.1} mm in height). It is stated in the world frame; `export-config --cell` \
-                 writes it for this cell",
+                 ({:.1} mm in height). It is stated in the world frame; loading the scenario \
+                 again in the Editor, or `export-config --cell`, writes it for this cell",
                 by(2)
             ));
         }

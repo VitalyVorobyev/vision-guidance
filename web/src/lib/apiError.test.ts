@@ -27,7 +27,7 @@ describe("requests", () => {
   it("throw the server's messages with the status", async () => {
     const body = JSON.stringify({ error: "a; b", validation_errors: ["a", "b"] });
     vi.stubGlobal("fetch", async () => new Response(body, { status: 400 }));
-    const err = await api.robot().catch((e: unknown) => e);
+    const err = await api.robot(null).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiRequestError);
     expect(err).toMatchObject({ status: 400, messages: ["a", "b"], refusesContent: true });
     expect(errorMessages(err)).toEqual(["a", "b"]);
@@ -37,7 +37,7 @@ describe("requests", () => {
     vi.stubGlobal("fetch", async () => {
       throw new TypeError("Failed to fetch");
     });
-    const err = await api.robot().catch((e: unknown) => e);
+    const err = await api.robot(null).catch((e: unknown) => e);
     expect(err).toMatchObject({ status: null, refusesContent: false });
     expect(errorMessages(err)[0]).toContain("Cannot reach the Studio server");
   });

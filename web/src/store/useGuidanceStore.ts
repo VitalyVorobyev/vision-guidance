@@ -3,7 +3,6 @@ import { api } from "../api/client";
 import { errorMessages } from "../lib/apiError";
 import { FrameScheduler } from "../lib/frameScheduler";
 import { frameStepFor } from "../lib/g7Story";
-import { HEALTHY, type MeshHealth } from "../lib/robotScene";
 import { otherCamera, primaryCamera, hasStereoPairForCamera, withRunOverlay } from "../lib/frameOverlay";
 import { type FollowRecord, recordFollow } from "../lib/objectFollow";
 import {
@@ -14,6 +13,7 @@ import {
   reduceStep,
 } from "../lib/liveRun";
 import { familyFlags, scenarioFamily, staticCameraScenario } from "../lib/runFamily";
+import { checkSelectedCell, useCellStore } from "./useCellStore";
 import { useViewStore } from "./useViewStore";
 import type {
   CompareResponse,
@@ -23,7 +23,6 @@ import type {
   LiveFrameEvent,
   LiveStartEvent,
   LiveStepEvent,
-  RobotInfo,
   RunRequest,
   RunResponse,
   ScenarioConfig,
@@ -125,7 +124,7 @@ interface GuidanceState {
   runCustomConfig: (config: ScenarioConfig, source?: RunSource) => Promise<void>;
   /** Load a pre-computed RunResponse (e.g. from Vision Lab closed-loop handoff) and open Studio. */
   loadExternalRun: (data: RunResponse) => void;
-  /** True when a run parameter changed since the run on screen was computed. */
+  /** True when a run parameter or the cell changed since the run on screen was computed. */
   paramsDirty: boolean;
   /** G7: follow statistics of this session's runs by scenario, seed and switches (`followKey`). */
   followHistory: Record<string, FollowRecord>;
@@ -169,13 +168,7 @@ interface GuidanceState {
   sweepError: string[] | null;
   runLatencySweep: () => Promise<void>;
 
-  /** The robot's mesh manifest and availability; null until loaded or on an older server. */
-  robotInfo: RobotInfo | null;
-  /** What the 3D view has learned about the link meshes; anything wrong draws primitives. */
-  robotMeshHealth: MeshHealth;
-  setRobotMeshHealth: (patch: Partial<MeshHealth>) => void;
-
-  /** Load robot info and scenarios, then run: the default scenario, or the one in `opts`. */
+  /** Load the cells and scenarios, then run: the default scenario, or the one in `opts`. */
   init: (opts?: InitOptions) => Promise<void>;
 }
 
@@ -438,6 +431,16 @@ useViewStore.subscribe((s, prev) => {
 
 /** The `POST /api/run` (or `/api/live`) body for the scenario and settings on screen. */
 function buildRunRequest(s: GuidanceState): RunRequest {
+  return { ...scenarioRequest(s), ...chosenCell() };
+}
+
+/** The chosen cell as a request field; the built-in one is not named. */
+function chosenCell(): Pick<RunRequest, "cell"> {
+  const { selected } = useCellStore.getState();
+  return selected ? { cell: selected } : {};
+}
+
+function scenarioRequest(s: GuidanceState): RunRequest {
   const meta = s.scenarios.find((d) => d.slug === s.activeScenario);
   const {
     poseReach: isPoseReach,
@@ -655,10 +658,11 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 
   runCustomConfig: async (config, source = "editor") => {
     abortLive();
+    const rev = paramsRev;
     const seq = ++runSeq;
     set({ running: true, error: null, playing: false, live: null });
     try {
-      const data = await api.runConfig(config);
+      const data = await api.runConfig(config, useCellStore.getState().selected);
       if (seq !== runSeq) return;
       const meta = get().scenarios.find((d) => d.slug === config.id);
       frameScheduler.reset();
@@ -679,7 +683,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         stereoFrameData: null,
         insetFrame: null,
         loadingFrame: false,
-        paramsDirty: false,
+        paramsDirty: paramsRev !== rev,
         workspaceTab: "studio",
         activeCamera: primaryCamera(config.id, meta?.tags),
       });
@@ -687,6 +691,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     } catch (err) {
       if (seq !== runSeq) return;
       set({ running: false, error: { source, messages: errorMessages(err) } });
+      checkSelectedCell();
     }
   },
 
@@ -722,6 +727,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     } catch (err) {
       if (seq !== runSeq) return;
       set({ running: false, error: { source: "studio", messages: errorMessages(err) } });
+      checkSelectedCell();
     }
   },
 
@@ -732,10 +738,13 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     set({ running: true, error: null, playing: false, live: null });
     let started;
     try {
-      started = await api.live(s.activeCustomConfig ? { config: s.activeCustomConfig } : buildRunRequest(s));
+      started = await api.live(
+        s.activeCustomConfig ? { config: s.activeCustomConfig, ...chosenCell() } : buildRunRequest(s),
+      );
     } catch (err) {
       if (seq !== runSeq) return;
       set({ running: false, error: { source: "studio", messages: errorMessages(err) } });
+      checkSelectedCell();
       return;
     }
     if (seq !== runSeq) {
@@ -751,6 +760,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       if (h !== liveHandle) return;
       abortLive("failed", message);
       set({ running: false, error: { source: "studio", messages: [message] } });
+      checkSelectedCell();
     };
     const json = <T,>(e: Event): T => JSON.parse((e as MessageEvent<string>).data) as T;
 
@@ -924,13 +934,14 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     const seq = ++compareSeq;
     set({ comparePreset: p, loadingCompare: true, compareError: null });
     try {
-      const data = await api.comparePreset(p);
+      const data = await api.comparePreset(p, useCellStore.getState().selected);
       if (seq !== compareSeq) return;
       set({ compareData: data, loadingCompare: false });
     } catch (err) {
       if (seq !== compareSeq) return;
       // The older result belongs to another preset: it must not stand under this one's name.
       set({ compareData: null, loadingCompare: false, compareError: errorMessages(err) });
+      checkSelectedCell();
     }
   },
 
@@ -948,16 +959,9 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     }
   },
 
-  robotInfo: null,
-  robotMeshHealth: HEALTHY,
-  setRobotMeshHealth: (patch) => set((s) => ({ robotMeshHealth: { ...s.robotMeshHealth, ...patch } })),
-
   init: async (opts) => {
-    // Independent of the first run: the 3D view draws primitives until this answers.
-    void api
-      .robot()
-      .then((robotInfo) => set({ robotInfo }))
-      .catch(() => set({ robotInfo: null }));
+    // Independent of the first run, which is in the built-in cell.
+    void useCellStore.getState().loadList();
     try {
       const scenarios = await api.scenarios();
       set({ scenarios });
@@ -971,3 +975,23 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     if (!opts?.skipCompare) void get().runCompare("e4_feedback_vs_open");
   },
 }));
+
+/**
+ * Another cell was chosen: what is on screen belongs to the previous one. In the Studio the
+ * scenario runs again at once, as after choosing a scenario; elsewhere its run is marked as out
+ * of date. A comparison of the previous cell goes away.
+ */
+useCellStore.subscribe((s, prev) => {
+  if (s.selected === prev.selected) return;
+  const { workspaceTab, runSimulation } = useGuidanceStore.getState();
+  paramsRev++;
+  compareSeq++;
+  useGuidanceStore.setState((g) => ({
+    paramsDirty: g.runData != null,
+    error: null,
+    compareData: null,
+    compareError: null,
+    loadingCompare: false,
+  }));
+  if (workspaceTab === "studio") void runSimulation();
+});

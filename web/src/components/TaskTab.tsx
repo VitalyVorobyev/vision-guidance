@@ -1,5 +1,6 @@
 import { Badge, Section, Tooltip } from "@vitavision/ui";
 import { ArrowDown, Check, Info, X } from "lucide-react";
+import { useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { gatesOf, scenarioMeta } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
@@ -18,6 +19,7 @@ import { cameraGoalText } from "../lib/poseReach";
 import { stageLabel } from "../lib/robotScene";
 import { shownStaticView } from "../lib/g7Story";
 import { PITCH_CHECK_TEXT, pitchCheckText } from "../lib/stereoPitch";
+import { CellNotes } from "./CellMenu";
 import type {
   ControllerStatus,
   ObservationStatus,
@@ -236,7 +238,7 @@ function PipelineStrip({
   laser: boolean;
   follow?: [number, number] | undefined;
 }) {
-  const robot = useGuidanceStore((s) => s.robotInfo);
+  const robot = useRobotInfo(useGuidanceStore((s) => s.runData?.cell?.id));
   const stages = pipeline && pipeline.length > 0 ? pipeline : fallbackPipeline(step);
   return (
     <ol className="flex flex-col" aria-label="Guidance pipeline">
@@ -939,6 +941,11 @@ export function TaskTab() {
   return (
     <div className="flex flex-col gap-3">
       <GoalCard run={runData} />
+      {runData.cell_notes.length > 0 && (
+        <Section title="Cell" hint={runData.log.cell?.name}>
+          <CellNotes notes={runData.cell_notes} />
+        </Section>
+      )}
       {step && (
         <Section
           title="Pipeline"

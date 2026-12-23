@@ -12,6 +12,10 @@
  * stream in, the camera image and the status strip are up, the step count advances, and the run ends
  * as a normal replayable run.
  *
+ * Then it chooses a cell from a cell folder that it writes itself: a bench with a larger table must
+ * run, a file with an error must be listed with its message, an edited file must be reported, and the
+ * way back to the built-in cell must work.
+ *
  * Needs: `bun run build` (web/dist), `cargo build --release -p vg-server`, and Playwright's
  * Chromium (`bunx playwright install chromium`). The UR5e meshes are optional: without them the
  * 3D view shows its simplified-arm fallback, which still counts as rendered.
@@ -24,7 +28,8 @@
  */
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -62,14 +67,27 @@ const SHOWCASES = [
   },
 ];
 
-async function startServer() {
+/** A cell folder: the robots and the cell of the repository, and two edited copies of that cell. */
+function writeCells() {
+  const dir = mkdtempSync(join(tmpdir(), "vg-e2e-cells-"));
+  cpSync(join(ROOT, "assets", "robots"), join(dir, "robots"), { recursive: true });
+  mkdirSync(join(dir, "cells"));
+  const bench = JSON.parse(readFileSync(join(ROOT, "assets", "cells", "ur5e-bench.json"), "utf8"));
+  const write = (name, table) =>
+    writeFileSync(join(dir, "cells", `${name}.json`), JSON.stringify({ ...bench, table_size_m: table }));
+  write("wide-table", [0.9, 0.7]);
+  write("no-table", [0.9, -0.7]);
+  return { dir, write };
+}
+
+async function startServer(cellDir) {
   const bin = join(ROOT, "target", "release", "vg-server");
   if (!existsSync(bin)) throw new Error("build the server first: cargo build --release -p vg-server");
   if (!existsSync(join(WEB, "dist", "index.html"))) throw new Error("build the web app first: bun run build");
   const robots = process.env.VG_ROBOT_ASSETS_DIR;
   const proc = spawn(
     bin,
-    ["--port", String(PORT), "--static-dir", join(WEB, "dist"), ...(robots ? ["--robot-assets-dir", robots] : [])],
+    ["--port", String(PORT), "--static-dir", join(WEB, "dist"), "--cell-dir", cellDir, ...(robots ? ["--robot-assets-dir", robots] : [])],
     { stdio: "ignore", cwd: ROOT },
   );
   for (let i = 0; i < 100; i++) {
@@ -259,6 +277,38 @@ async function checkHidden(page, slug, hidden) {
   return failures;
 }
 
+/** Choose a cell of the folder, edit its file, and go back to the built-in cell. */
+async function checkCells(page, cells) {
+  const failures = [];
+  const button = page.getByTitle("Choose the robot cell");
+  const onScreen = (name) =>
+    page
+      // The status bar names the cell of the run on screen, the toolbar the chosen one.
+      .waitForFunction((n) => document.body.innerText.match(/Scenario\n\S+\n\W*Cell\n(\S+)\n/)?.[1] === n, name, {
+        timeout: 120_000,
+      })
+      .catch(() => failures.push(`no run in the cell ${name}`));
+  await button.click();
+  const message = page.getByText("table_size_m[1]: must be between");
+  await message.waitFor({ timeout: 10_000 }).catch(() => failures.push("the error of no-table is not listed"));
+  if ((await page.getByRole("option", { name: "no-table" }).count()) > 0) failures.push("a cell with an error can be chosen");
+  await page.getByRole("option", { name: "wide-table" }).click();
+  await onScreen("wide-table");
+  if ((await page.getByText("this run does not use:").count()) === 0) failures.push("the notes about the cell are missing");
+
+  cells.write("wide-table", [1.1, 0.7]);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const renew = page.getByRole("button", { name: "Use the new version" });
+  await renew.click({ timeout: 10_000 }).catch(() => failures.push("the edited cell file is not reported"));
+  await renew.waitFor({ state: "detached", timeout: 10_000 }).catch(() => failures.push("the notice stays"));
+  await onScreen("wide-table");
+
+  await button.click();
+  await page.getByRole("option", { name: "ur5e-bench" }).click();
+  await onScreen("ur5e-bench");
+  return failures;
+}
+
 /** Collect what failed; an empty list means the showcase rendered. */
 async function check(page, slug, plot, strip, verdict, hidden) {
   const failures = [];
@@ -297,7 +347,8 @@ async function check(page, slug, plot, strip, verdict, hidden) {
 }
 
 async function main() {
-  const server = await startServer();
+  const cells = writeCells();
+  const server = await startServer(cells.dir);
   // Metal on macOS; elsewhere software GL, which is slow but needs no GPU.
   const args =
     process.platform === "darwin"
@@ -335,6 +386,12 @@ async function main() {
       failed = true;
       console.error(`FAIL ${live.slug} (live)\n  ${liveFailures.join("\n  ")}`);
     }
+    const cellFailures = await checkCells(page, cells);
+    if (cellFailures.length === 0) console.log("ok   cells of a folder");
+    else {
+      failed = true;
+      console.error(`FAIL cells of a folder\n  ${cellFailures.join("\n  ")}`);
+    }
     if (errors.length > 0) {
       failed = true;
       console.error(`FAIL console errors:\n  ${errors.join("\n  ")}`);
@@ -342,6 +399,7 @@ async function main() {
   } finally {
     await browser.close();
     server.kill();
+    rmSync(cells.dir, { recursive: true, force: true });
   }
   process.exit(failed ? 1 : 0);
 }

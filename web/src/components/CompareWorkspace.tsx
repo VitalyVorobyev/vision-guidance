@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { CellNotice } from "./CellMenu";
 import { ChoiceGroup } from "./ChoiceGroup";
 import { ComparePanel } from "./ComparePanel";
 import { LawComparePanel } from "./LawComparePanel";
@@ -29,6 +30,7 @@ export function CompareWorkspace() {
           />
         </div>
       )}
+      <CellNotice className="m-3 mb-0 shrink-0" />
       <div className="min-h-0 flex-1">{effective === "laws" ? <LawComparePanel /> : <ComparePanel />}</div>
     </div>
   );

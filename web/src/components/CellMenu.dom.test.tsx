@@ -1,0 +1,93 @@
+// @vitest-environment happy-dom
+import { type ReactElement, act } from "react";
+import { type Root, createRoot } from "react-dom/client";
+import { TooltipProvider } from "@vitavision/ui";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import cellList from "../types/__fixtures__/cellList";
+import type { CellList } from "../types/api";
+
+let list = cellList as CellList;
+vi.mock("../api/client", () => ({
+  api: new Proxy({}, { get: (_, name: string) => (name === "cells" ? async () => list : () => new Promise(() => {})) }),
+}));
+
+const { useCellStore } = await import("../store/useCellStore");
+const { useGuidanceStore } = await import("../store/useGuidanceStore");
+const { CellButton, CellNotice } = await import("./CellMenu");
+const { MonteCarloPanel } = await import("./MonteCarloPanel");
+const { SweepPanel } = await import("./SweepPanel");
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const file = list.cells.find((c) => !c.built_in && c.id)!;
+const broken = list.cells.filter((c) => !c.id);
+let root: Root;
+let page: HTMLElement;
+
+const show = (el: ReactElement) => act(async () => root.render(<TooltipProvider>{el}</TooltipProvider>));
+const button = (name: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)!;
+const option = (name: string) =>
+  [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes(name)) as HTMLElement | undefined;
+const click = (el: HTMLElement) => act(async () => el.click());
+
+beforeEach(() => {
+  list = cellList as CellList;
+  useGuidanceStore.setState({ workspaceTab: "sweep" });
+  useCellStore.setState({ list, listError: null, selected: null });
+  page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  page.remove();
+});
+
+it("offers the usable cells and says everything that is wrong with the others", async () => {
+  await show(<CellButton />);
+  const trigger = page.querySelector("button")!;
+  expect(trigger.textContent).toContain(list.cells[0]!.name);
+  await click(trigger);
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(list.cells.length - broken.length);
+  for (const cell of broken) {
+    expect(option(cell.name)).toBeUndefined();
+    expect(document.body.textContent).toContain(cell.name);
+    for (const problem of cell.problems) expect(document.body.textContent).toContain(problem);
+  }
+  await click(option(file.name)!);
+  expect(useCellStore.getState().selected).toEqual(file.id);
+  expect(document.querySelector('[role="listbox"]')).toBeNull();
+  expect(trigger.textContent).toContain(file.name);
+});
+
+it("says that the file of the chosen cell has changed, and takes the new version on request", async () => {
+  const older = { name: file.name, content_hash: "0123456789abcdef" };
+  useCellStore.setState({ selected: older });
+  await show(<CellNotice />);
+  expect(page.textContent).toContain(`${file.name} has changed`);
+  await click(button("Use the new version"));
+  expect(useCellStore.getState().selected).toEqual(file.id);
+  expect(page.textContent).toBe("");
+});
+
+it("names the errors when the chosen file has some now, and leads back to the built-in cell", async () => {
+  useCellStore.setState({ selected: { name: broken[0]!.name, content_hash: "0" } });
+  await show(<CellNotice />);
+  expect(page.textContent).toContain(broken[0]!.problems[0]!);
+  await click(button("Use the built-in cell"));
+  expect(useCellStore.getState().selected).toBeNull();
+});
+
+for (const [name, Panel, run] of [
+  ["a sweep", SweepPanel, "Run 0–120 ms Sweep"],
+  ["a Monte Carlo study", MonteCarloPanel, "Run Monte Carlo"],
+] as const) {
+  it(`blocks ${name} in another cell, before the click and with the way out`, async () => {
+    useCellStore.setState({ selected: file.id });
+    await show(<Panel />);
+    expect(button(run).disabled).toBe(true);
+    expect(page.textContent).toContain("can only use the built-in cell");
+    await click(button("Use the built-in cell"));
+    expect(button(run).disabled).toBe(false);
+    expect(page.textContent).not.toContain("can only use the built-in cell");
+  });
+}

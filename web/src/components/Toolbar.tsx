@@ -2,7 +2,9 @@ import { Badge, Button, ThemeToggle, Tooltip } from "@vitavision/ui";
 import { Play, Radio, RefreshCw, RotateCw, Square } from "lucide-react";
 import { familyFlags, scenarioFamily } from "../lib/runFamily";
 import { scenarioMeta } from "../lib/runModel";
+import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { CellButton } from "./CellMenu";
 import { ScenarioBrowser, ScenarioButton } from "./ScenarioBrowser";
 
 /** Evidence tier labels (ADR 0008). Runs are tier A or B; tier C appears in replayed Cycles datasets. */
@@ -86,7 +88,7 @@ function LiveButton() {
 }
 
 export function Toolbar() {
-  const robot = useGuidanceStore((s) => s.robotInfo);
+  const robot = useRobotInfo(useCellStore((s) => s.selected));
   const runData = useGuidanceStore((s) => s.runData);
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
@@ -105,12 +107,13 @@ export function Toolbar() {
     : "Runs are deterministic on the server; controller sees assumed calibration only.";
 
   return (
-    <div className="flex h-11 items-center justify-between border-b border-line bg-surface px-3">
+    <div className="flex min-h-11 items-center justify-between gap-x-2.5 gap-y-1 border-b border-line bg-surface px-3 py-1 max-md:flex-wrap">
       <div className="flex min-w-0 items-center gap-2.5">
-        <span className="font-mono text-sm font-semibold tracking-tight text-fg">
+        <span className="font-mono text-sm font-semibold tracking-tight whitespace-nowrap text-fg max-md:hidden">
           vision-guidance
         </span>
         <span className="hidden text-xs text-fg-muted 2xl:inline">{robot ? `${robot.name} · ` : ""}Visual Guidance Studio</span>
+        <CellButton />
         {inStudio && <ScenarioButton />}
         {inStudio && activeCustomConfig && (
           <Tooltip content="Running a custom configuration authored in the Scenario Editor">
@@ -123,22 +126,24 @@ export function Toolbar() {
         )}
         {inStudio && (
           <Tooltip content={fidelityTip}>
-            <span className="inline-flex cursor-help">
+            <span className="inline-flex shrink-0 cursor-help whitespace-nowrap max-xl:hidden">
               <Badge tone="info">{fidelityLabel}</Badge>
             </span>
           </Tooltip>
         )}
         {inStudio && summary && (
-          <Badge tone={summary.success ? "normal" : "defect"}>
-            {summary.success ? "Gate passed" : "Gate failed"}
-          </Badge>
+          <span className="inline-flex shrink-0 whitespace-nowrap max-lg:hidden">
+            <Badge tone={summary.success ? "normal" : "defect"}>{summary.success ? "Gate passed" : "Gate failed"}</Badge>
+          </span>
         )}
         {inStudio && summary && (summary.recovery_count ?? 0) > 0 && (
-          <Badge tone="info">recoveries: {summary.recovery_count}</Badge>
+          <span className="inline-flex shrink-0 whitespace-nowrap max-lg:hidden">
+            <Badge tone="info">recoveries: {summary.recovery_count}</Badge>
+          </span>
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         {inStudio && summary && (
           <span className="hidden font-mono text-[11px] text-fg-muted xl:inline">
             sim {summary.total_sim_time_s.toFixed(2)} s · computed in{" "}

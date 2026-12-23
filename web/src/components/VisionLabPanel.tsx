@@ -14,6 +14,7 @@ import {
   type SplitFilter,
 } from "../lib/visionLab";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { BuiltInOnly, useOtherCell } from "./CellMenu";
 import type {
   L1MethodInspection,
   L1SceneInspection,
@@ -52,6 +53,7 @@ export function VisionLabPanel() {
   const [customClickPx, setCustomClickPx] = useState<[number, number] | null>(null);
   const [liveResult, setLiveResult] = useState<LiveProposeResponse | null>(null);
   const [runningLive, setRunningLive] = useState(false);
+  const otherCell = useOtherCell();
   const [runningGuidance, setRunningGuidance] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
 
@@ -600,7 +602,7 @@ export function VisionLabPanel() {
               <Button
                 size="sm"
                 variant="primary"
-                disabled={runningGuidance || !activeMethod.proposal}
+                disabled={runningGuidance || otherCell || !activeMethod.proposal}
                 onClick={() => void handleFollowInStudio(activeMethod)}
                 title={
                   activeMethod.proposal
@@ -612,6 +614,7 @@ export function VisionLabPanel() {
                 {runningGuidance ? "Running…" : "Follow in Studio"}
               </Button>
             </div>
+            <BuiltInOnly what="A run from this proposal" className="mt-2" />
           </div>
         )}
 

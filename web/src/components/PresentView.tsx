@@ -6,6 +6,7 @@
  */
 
 import { useEffect } from "react";
+import { useCellStore } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import { FIDELITY_NAME, experimentOf, shortTitle } from "../lib/scenarioBrowser";
@@ -41,11 +42,11 @@ export function PresentView() {
   const frame = useGuidanceStore((s) => s.frameData);
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const error = useGuidanceStore((s) => s.error);
-  const setMeshHealth = useGuidanceStore((s) => s.setRobotMeshHealth);
+  const forceMeshes = useCellStore((s) => s.forceMeshes);
 
   useEffect(() => {
     // Media capture needs the real meshes whatever the frame rate, and the photo look.
-    setMeshHealth({ forced: true });
+    forceMeshes();
     // Not the remembered Studio preferences: the bare 3D view hides guides by itself.
     useViewStore.setState({ presenting: true, viewpoint: "orbit" });
     window.__vgStore = useGuidanceStore;
@@ -59,7 +60,7 @@ export function PresentView() {
       delete window.__vgView;
       delete window.__vgFrameStep;
     };
-  }, [setMeshHealth]);
+  }, [forceMeshes]);
 
   const sc = scenarios.find((d) => d.slug === runData?.log.scenario_id);
   const tierB = runData?.log.fidelity === "synthetic_image";

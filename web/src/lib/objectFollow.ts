@@ -5,7 +5,9 @@
  */
 
 import type { Band } from "@vitavision/charts";
+import { cellKey } from "./cells";
 import type {
+  CellId,
   Isometry3Json,
   ObjectFollowGates,
   ObjectFollowReport,
@@ -240,9 +242,15 @@ export function followSwitches(run: RunResponse): { feedforward: boolean; fovGov
   };
 }
 
-/** History key: scenario, seed and both switches. */
-export function followKey(scenario: string, seed: number, feedforward: boolean, fovGovernor: boolean): string {
-  return `${scenario}#${seed}#ff=${feedforward ? 1 : 0}#fov=${fovGovernor ? 1 : 0}`;
+/** History key: cell, scenario, seed and both switches. */
+export function followKey(
+  cell: CellId | undefined,
+  scenario: string,
+  seed: number,
+  feedforward: boolean,
+  fovGovernor: boolean,
+): string {
+  return `${cellKey(cell)}#${scenario}#${seed}#ff=${feedforward ? 1 : 0}#fov=${fovGovernor ? 1 : 0}`;
 }
 
 /** `history` with `run` recorded (unchanged when `run` is not an object-follow run). */
@@ -252,7 +260,7 @@ export function recordFollow(history: Readonly<Record<string, FollowRecord>>, ru
   const sw = followSwitches(run);
   return {
     ...history,
-    [followKey(run.log.scenario_id, run.log.seed, sw.feedforward, sw.fovGovernor)]: {
+    [followKey(run.log.cell, run.log.scenario_id, run.log.seed, sw.feedforward, sw.fovGovernor)]: {
       ...sw,
       follow: rep.follow,
       camPath: run.log.steps
@@ -276,7 +284,7 @@ export function sceneCounterpart(
   const slug = SCENE_TWIN[run.log.scenario_id];
   if (!slug) return null;
   const sw = followSwitches(run);
-  return { slug, record: history[followKey(slug, run.log.seed, sw.feedforward, sw.fovGovernor)] ?? null };
+  return { slug, record: history[followKey(run.log.cell, slug, run.log.seed, sw.feedforward, sw.fovGovernor)] ?? null };
 }
 
 /** The recorded run of the same scenario and seed with feedforward the other way, if any. */
@@ -285,7 +293,7 @@ export function feedforwardCounterpart(
   run: RunResponse,
 ): FollowRecord | null {
   const sw = followSwitches(run);
-  return history[followKey(run.log.scenario_id, run.log.seed, !sw.feedforward, sw.fovGovernor)] ?? null;
+  return history[followKey(run.log.cell, run.log.scenario_id, run.log.seed, !sw.feedforward, sw.fovGovernor)] ?? null;
 }
 
 /**

@@ -7,6 +7,7 @@ import { Robot } from "@vitavision/three-react";
 import { SlowFrameDetector } from "../lib/frameRateGuard";
 import { cachedMeshLoader } from "../lib/meshCache";
 import { meshUrl } from "../lib/robotScene";
+import { useCellStore } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import type { RobotInfo, RunResponse } from "../types/api";
 
@@ -45,7 +46,7 @@ function SegmentCylinder({
  * does not load, and (unless `guardFrameRate` is off) a view that stays too slow with them.
  */
 export function RobotMeshes({ info, guardFrameRate, lit }: { info: RobotInfo; guardFrameRate: boolean; lit: boolean }) {
-  const setHealth = useGuidanceStore((s) => s.setRobotMeshHealth);
+  const report = useCellStore((s) => s.reportMeshes);
   const visuals = useMemo(() => info.visuals.map(({ link, mesh }) => ({ link, mesh })), [info]);
   const resolve = useCallback((meshPath: string) => meshUrl(info, meshPath), [info]);
   const loaded = useRef(false);
@@ -53,17 +54,18 @@ export function RobotMeshes({ info, guardFrameRate, lit }: { info: RobotInfo; gu
   const onLoaded = useCallback(
     (failed: { link: string; error: string }[]) => {
       if (failed.length > 0) {
-        setHealth({ loadError: failed.map((f) => `${f.link}: ${f.error}`).join("; ") });
+        console.warn("Robot meshes that did not load", failed);
+        report(info, { loadError: failed.map((f) => f.link).join(", ") });
       } else {
         loaded.current = true;
       }
     },
-    [setHealth],
+    [report, info],
   );
   useFrame((_, deltaS) => {
     if (!guardFrameRate || !loaded.current) return;
     const slowMs = detector.current.push(deltaS * 1000);
-    if (slowMs !== null) setHealth({ slowFrameMs: slowMs });
+    if (slowMs !== null) report(info, { slowFrameMs: slowMs });
   });
   // Lit: the robot in its own colours, casting no shadow: the tier B camera images contain no
   // robot (ADR 0012), so an arm shadow on the table would be in the 3D view and not in the

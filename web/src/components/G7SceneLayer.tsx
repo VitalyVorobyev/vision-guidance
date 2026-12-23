@@ -48,6 +48,7 @@ import {
   sigmaRadii,
 } from "../lib/g7Story";
 import { CANDIDATE_COLOUR } from "../lib/frameOverlay";
+import { useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import type { ObjectAssetWire, RunResponse } from "../types/api";
 import { EstimateGhost, GOAL_COLOUR, GoalCameraMarker, InstanceMesh, ObjectAssetMesh, TARGET_MARK_COLOUR } from "./ObjectAssetMesh";
@@ -326,7 +327,7 @@ export function G7SceneLayer({
   const track = baked.objectTrack;
   const clutter = run.object_follow?.scene != null;
   const staticCam = isStaticCamera(run);
-  const flange = toolFrame(useGuidanceStore((s) => s.robotInfo), baked);
+  const flange = toolFrame(useRobotInfo(run.cell?.id), baked);
   return (
     <>
       {/* Truth: the real workpiece (full mesh) on its platform */}

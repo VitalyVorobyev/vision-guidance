@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import cellList from "../types/__fixtures__/cellList";
+import type { CellList } from "../types/api";
+import { cellKey, notesOfRuns, standingOf } from "./cells";
+
+const list = cellList as CellList;
+const file = list.cells.find((c) => !c.built_in && c.id)!.id!;
+const without = (name: string): CellList => ({ ...list, cells: list.cells.filter((c) => c.name !== name) });
+
+describe("the chosen cell in the server's list", () => {
+  it("is listed while its file has the same content", () => {
+    expect(standingOf(list, file).state).toBe("listed");
+    expect(standingOf(list, null).state).toBe("listed");
+    expect(standingOf(null, file).state).toBe("listed");
+  });
+
+  it("is changed when the name has other content, and says which", () => {
+    const older = { ...file, content_hash: "0123456789abcdef" };
+    expect(standingOf(list, older)).toEqual({ state: "changed", now: file });
+  });
+
+  it("is unusable when the file has errors now", () => {
+    const broken = list.cells.find((c) => c.state === "invalid")!;
+    expect(standingOf(list, { name: broken.name, content_hash: "0" })).toEqual({ state: "unusable", now: broken });
+  });
+
+  it("is gone without a file, also when the built-in cell has the same name", () => {
+    expect(standingOf(without(file.name), file).state).toBe("gone");
+    const builtIn = list.cells.find((c) => c.built_in)!;
+    expect(standingOf(list, { name: builtIn.name, content_hash: "0" }).state).toBe("gone");
+  });
+});
+
+it("one text per name and content", () => {
+  expect(cellKey(null)).toBe("");
+  expect(cellKey(file)).not.toBe(cellKey({ ...file, content_hash: "0" }));
+});
+
+it("a note says which runs it is about, unless it is about all", () => {
+  const runs = [
+    { name: "PBVS", notes: ["all", "two"] },
+    { name: "IBVS", notes: ["all", "one"] },
+    { name: "Hybrid", notes: ["all", "two"] },
+  ];
+  expect(notesOfRuns(runs)).toEqual(["all", "PBVS, Hybrid: two", "IBVS: one"]);
+  expect(notesOfRuns([{ name: "PBVS", notes: undefined }])).toEqual([]);
+});
