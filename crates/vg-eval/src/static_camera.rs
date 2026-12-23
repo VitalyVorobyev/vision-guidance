@@ -975,7 +975,7 @@ mod tests {
                     h
                 }
                 Source::Lens => Jacobian::zeros_generic(Const, Dyn(9)),
-                Source::LaserPlane | Source::Robot => unreachable!("a static camera has none"),
+                _ => unreachable!("a static camera has no {source:?}"),
             })
             .unwrap();
         let want = spec.systematic_covariance(&camera, &object.coords);

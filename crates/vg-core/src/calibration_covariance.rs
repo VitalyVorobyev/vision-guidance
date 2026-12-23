@@ -68,17 +68,21 @@ pub enum Observer {
     WristLaser,
 }
 
-/// A source of constant error.
+/// A source of constant error, and the columns its [`Jacobian`] needs. A pose has the columns
+/// `rx, ry, rz, tx, ty, tz` of [`crate::perturb_right`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// Pose of the camera in its parent, columns as [`POSE_AXES`].
+    /// Pose of the camera in its parent.
     CameraPose,
-    /// Lens and sensor, columns as [`lens_parameters`].
+    /// Lens and sensor: `fx, fy, cx, cy` and, for a camera with distortion, `k1, k2, k3, p1,
+    /// p2`.
     Lens,
     /// The laser plane in the camera frame.
     LaserPlane,
-    /// The robot, columns as [`RobotError`] says.
-    Robot,
+    /// The robot, as the pose of its flange.
+    Flange,
+    /// The robot, as the angles (rad) of so many joints, from the base up.
+    Joints(usize),
 }
 
 impl Observer {
@@ -93,21 +97,9 @@ impl Observer {
         }
     }
 
-    /// Everything a measurement of this observer depends on.
-    #[must_use]
-    pub const fn sources(self) -> &'static [Source] {
-        match self {
-            Self::ExternalCamera => &[Source::CameraPose, Source::Lens],
-            Self::WristCamera | Self::WristStereoLeft | Self::WristStereoRight => {
-                &[Source::CameraPose, Source::Lens, Source::Robot]
-            }
-            Self::WristLaser => &[
-                Source::CameraPose,
-                Source::Lens,
-                Source::LaserPlane,
-                Source::Robot,
-            ],
-        }
+    /// The robot carries the sensor, so its error is in the measurement.
+    const fn is_on_robot(self) -> bool {
+        !matches!(self, Self::ExternalCamera)
     }
 }
 
@@ -426,6 +418,9 @@ impl TryFrom<RobotFields> for RobotUncertainty {
                 }
                 covariance_matrix(matrix, |i| format!("robot.flange.{}", POSE_AXES[i]))?;
             }
+            Some(RobotError::Joints { sigma_rad }) if sigma_rad.is_empty() => {
+                return Err(bad("the robot error names no joint"));
+            }
             Some(RobotError::Joints { sigma_rad }) if !sigma_rad.iter().all(|s| valid(*s)) => {
                 return Err(bad("a joint sigma is invalid"));
             }
@@ -510,6 +505,14 @@ fn rows(m: &Matrix6<f64>) -> Vec<Vec<f64>> {
 }
 
 impl RobotError {
+    /// The source whose columns the covariance is over.
+    const fn source(&self) -> Source {
+        match self {
+            Self::Flange { .. } => Source::Flange,
+            Self::Joints { sigma_rad } => Source::Joints(sigma_rad.len()),
+        }
+    }
+
     /// The covariance and the names of its axes.
     fn covariance(&self) -> (DMatrix<f64>, Vec<String>) {
         match self {
@@ -639,11 +642,16 @@ impl CalibrationSet {
     }
 
     /// Covariance the constant errors give a quantity measured by `observer`. `effect` is the
-    /// Jacobian of that quantity for each of [`Observer::sources`].
+    /// Jacobian of that quantity for a source. It is asked for every source the observer depends
+    /// on, and for the robot in the form in which its error is stated.
+    ///
+    /// A Jacobian of zeros says that the source does not matter, and is not an error, even for
+    /// a source with a large sigma.
     ///
     /// # Errors
     /// [`CoreError::MissingUncertainty`] names the parameters without an uncertainty. Another
-    /// error: the cell has no such camera, or a Jacobian has the wrong number of columns.
+    /// error: the cell has no such camera, or a Jacobian has the wrong number of columns or a
+    /// value that is not a number.
     pub fn covariance_seen_by<const N: usize>(
         &self,
         observer: Observer,
@@ -670,6 +678,10 @@ impl CalibrationSet {
         let mut exact = Vec::new();
         let mut columns: Vec<(usize, SVector<f64, N>)> = Vec::new();
         let mut robot: Option<Jacobian<N>> = None;
+        let robot_error = self
+            .robot_uncertainty
+            .as_ref()
+            .and_then(RobotUncertainty::systematic);
         let calibration = self.calibration_covariance.as_ref();
         if let Some(c) = calibration {
             for name in c.assumed_exact() {
@@ -681,33 +693,29 @@ impl CalibrationSet {
         for &(sign, observer, effect) in parts {
             let params = &self.camera_of(observer)?.params;
             let camera = observer.camera_label();
-            for &source in observer.sources() {
-                let labels: Vec<String> = match source {
-                    Source::CameraPose => POSE_AXES.map(|a| format!("{camera}.pose.{a}")).to_vec(),
-                    Source::Lens => lens_parameters(params)?
-                        .iter()
-                        .map(|p| format!("{camera}.{p}"))
-                        .collect(),
-                    Source::LaserPlane => {
-                        missing.push("the laser plane has no uncertainty model".to_owned());
-                        continue;
-                    }
-                    Source::Robot => {
-                        let g = effect(source) * sign;
-                        robot = Some(match robot {
-                            None => g,
-                            Some(sum) if sum.ncols() == g.ncols() => sum + g,
-                            Some(_) => return Err(bad("two robot Jacobians differ in size")),
-                        });
-                        continue;
-                    }
-                };
-                let Some(calibration) = calibration else {
-                    missing.push("no calibration covariance".to_owned());
-                    continue;
-                };
-                let j = effect(source);
-                expect_columns(&j, labels.len(), &format!("{camera} {source:?}"))?;
+            if observer == Observer::WristLaser {
+                missing.push("the laser plane has no uncertainty model".to_owned());
+            }
+            if observer.is_on_robot() {
+                if let Some(r) = robot_error {
+                    let n = r.covariance().1.len();
+                    let g = checked_effect(effect, r.source(), n)? * sign;
+                    robot = Some(robot.map_or(g.clone(), |sum| sum + g));
+                } else {
+                    missing.push("the robot's systematic error is not stated".to_owned());
+                }
+            }
+            let Some(calibration) = calibration else {
+                missing.push("no calibration covariance".to_owned());
+                continue;
+            };
+            let pose = POSE_AXES.map(|a| format!("{camera}.pose.{a}")).to_vec();
+            let lens = lens_parameters(params)?
+                .iter()
+                .map(|p| format!("{camera}.{p}"))
+                .collect();
+            for (source, labels) in [(Source::CameraPose, pose), (Source::Lens, lens)] {
+                let j = checked_effect(effect, source, labels.len())?;
                 for (label, column) in labels.into_iter().zip(j.column_iter()) {
                     match calibration.row(&label) {
                         Ok(Some(row)) => columns.push((row, column * sign)),
@@ -726,26 +734,19 @@ impl CalibrationSet {
                 }
             }
         }
-        if let Some(g) = robot {
-            match self
-                .robot_uncertainty
-                .as_ref()
-                .and_then(RobotUncertainty::systematic)
-            {
-                None => missing.push("the robot's systematic error is not stated".to_owned()),
-                Some(r) => {
-                    let (m, names) = r.covariance();
-                    expect_columns(&g, names.len(), "robot")?;
-                    covariance += &g * &m * g.transpose();
-                    let zero = names.into_iter().enumerate();
-                    exact.extend(zero.filter(|(i, _)| m[(*i, *i)] == 0.0).map(|(_, n)| n));
-                }
-            }
+        if let Some((g, r)) = robot.zip(robot_error) {
+            let (m, names) = r.covariance();
+            covariance += &g * &m * g.transpose();
+            let zero = names.into_iter().enumerate();
+            exact.extend(zero.filter(|(i, _)| m[(*i, *i)] == 0.0).map(|(_, n)| n));
         }
         if !missing.is_empty() {
             missing.sort_unstable();
             missing.dedup();
             return Err(CoreError::MissingUncertainty(missing.join(", ")));
+        }
+        if covariance.iter().any(|v: &f64| !v.is_finite()) {
+            return Err(bad("the covariance is not finite"));
         }
         exact.sort_unstable();
         exact.dedup();
@@ -756,14 +757,25 @@ impl CalibrationSet {
     }
 }
 
-fn expect_columns<const N: usize>(j: &Jacobian<N>, want: usize, what: &str) -> Result<()> {
-    if j.ncols() == want {
-        return Ok(());
+/// `effect(source)`, if it has `columns` columns of finite numbers.
+fn checked_effect<const N: usize>(
+    effect: &dyn Fn(Source) -> Jacobian<N>,
+    source: Source,
+    columns: usize,
+) -> Result<Jacobian<N>> {
+    let j = effect(source);
+    if j.ncols() != columns {
+        return Err(bad(format!(
+            "{source:?}: the Jacobian has {} columns instead of {columns}",
+            j.ncols()
+        )));
     }
-    Err(bad(format!(
-        "{what}: the Jacobian has {} columns instead of {want}",
-        j.ncols()
-    )))
+    if j.iter().any(|v| !v.is_finite()) {
+        return Err(bad(format!(
+            "{source:?}: the Jacobian holds a value that is not a number"
+        )));
+    }
+    Ok(j)
 }
 
 #[cfg(test)]
@@ -839,10 +851,10 @@ mod tests {
             Source::Lens => {
                 Jacobian::from_fn_generic(Const, Dyn(4), |i, k| 1e-4 * (1 + i + 2 * k) as f64)
             }
-            Source::Robot => {
+            Source::Flange => {
                 Jacobian::from_fn_generic(Const, Dyn(6), |i, k| f64::from(u8::from(i + 3 == k)))
             }
-            Source::LaserPlane => Jacobian::zeros_generic(Const, Dyn(3)),
+            Source::Joints(_) | Source::LaserPlane => panic!("not stated in these tests"),
         }
     }
 
@@ -1056,13 +1068,14 @@ mod tests {
             sigma_rad: vec![1e-3; 7],
         };
         set.robot_uncertainty = Some(RobotUncertainty::new(Some(joints), None).unwrap());
+        // `robot` is what a caller knows its robot to have; the file says 7.
         let effect = |lens: usize, robot: usize| {
             move |s: Source| {
                 let n = match s {
-                    Source::CameraPose => 6,
                     Source::Lens => lens,
-                    Source::LaserPlane => 3,
-                    Source::Robot => robot,
+                    Source::Joints(7) => robot,
+                    Source::CameraPose | Source::Flange => 6,
+                    Source::Joints(_) | Source::LaserPlane => panic!("{s:?}"),
                 };
                 Jacobian::<1>::from_element_generic(Const, Dyn(n), 1.0)
             }
@@ -1073,6 +1086,161 @@ mod tests {
         let camera: f64 = sigmas("wrist_camera").iter().map(|s| s.1 * s.1).sum();
         let got = seen(4, 7).unwrap().covariance[0];
         assert!((got - camera - 7e-6).abs() < 1e-12);
+
+        let none = RobotError::Joints {
+            sigma_rad: Vec::new(),
+        };
+        assert!(error(RobotUncertainty::new(Some(none), None)).contains("no joint"));
+    }
+
+    /// Six joints and the six axes of the flange have equally many columns. The caller is told
+    /// which of them the robot's error is stated in.
+    #[test]
+    fn the_caller_learns_in_which_form_the_robot_error_is_stated() {
+        let mut set = cell(Some(
+            CalibrationCovariance::independent(sigmas("wrist_camera")).unwrap(),
+        ));
+        let asked = |set: &CalibrationSet| {
+            let seen = std::cell::RefCell::new(Vec::new());
+            set.covariance_seen_by(Observer::WristCamera, |s| {
+                seen.borrow_mut().push(s);
+                Jacobian::<1>::zeros_generic(Const, Dyn(if s == Source::Lens { 4 } else { 6 }))
+            })
+            .unwrap();
+            let seen = seen.into_inner();
+            assert_eq!(seen.len(), 3);
+            (
+                seen.contains(&Source::Flange),
+                seen.contains(&Source::Joints(6)),
+            )
+        };
+        set.robot_uncertainty = Some(RobotUncertainty::from_sigmas(2.0, 0.1, 0.01).unwrap());
+        assert_eq!(asked(&set), (true, false));
+        let joints = RobotError::Joints {
+            sigma_rad: vec![1e-3; 6],
+        };
+        set.robot_uncertainty = Some(RobotUncertainty::new(Some(joints), None).unwrap());
+        assert_eq!(asked(&set), (false, true));
+    }
+
+    #[test]
+    fn a_jacobian_that_is_not_finite_is_refused() {
+        let mut set = cell(Some(
+            CalibrationCovariance::independent(sigmas("wrist_camera")).unwrap(),
+        ));
+        set.robot_uncertainty = Some(RobotUncertainty::from_sigmas(2.0, 0.1, 0.01).unwrap());
+        for source in [Source::CameraPose, Source::Lens, Source::Flange] {
+            for (value, why) in [
+                (f64::NAN, "not a number"),
+                (f64::INFINITY, "not a number"),
+                (1e200, "not finite"),
+            ] {
+                let e = error(set.covariance_seen_by(Observer::WristCamera, |s| {
+                    let mut j =
+                        position_effect(Isometry3::identity(), Point3::new(0.0, 0.0, 0.5))(s);
+                    if s == source {
+                        j[(1, 2)] = value;
+                    }
+                    j
+                }));
+                assert!(e.contains(why), "{source:?} {value}: {e}");
+            }
+        }
+    }
+
+    /// Two cameras on a robot, a full random covariance over all their parameters in random
+    /// order, a full robot covariance and a different random Jacobian for every source: the
+    /// result is `J Σ Jᵀ` with one row of blocks, built here column by column.
+    #[test]
+    fn a_full_covariance_propagates_as_the_product_of_the_matrices() {
+        let mut rng = crate::DeterministicRng::new(11);
+        let mut random = |rows: usize, cols: usize| {
+            DMatrix::from_fn(rows, cols, |_, _| rng.uniform_range(-1.0, 1.0))
+        };
+        let spread = |a: &DMatrix<f64>| a * a.transpose();
+        let lens = |side: &str| parameters(side, &LENS);
+        let (left, right) = (lens("wrist_stereo.left"), lens("wrist_stereo.right"));
+        let labels: Vec<String> = left.iter().chain(&right).cloned().collect();
+        let n = labels.len();
+        assert_eq!(n, 30);
+        let sigma = spread(&random(n, n));
+        let robot = spread(&random(6, 6));
+        // The file lists the parameters in another order.
+        let order: Vec<usize> = (0..n).map(|i| (7 * i + 3) % n).collect();
+        let covariance = CalibrationCovariance::new(
+            order.iter().map(|&i| labels[i].clone()).collect(),
+            order
+                .iter()
+                .map(|&i| order.iter().map(|&j| sigma[(i, j)]).collect())
+                .collect(),
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+        let mut set = cell(Some(covariance));
+        let distorted = camera(
+            r#"{"type":"brown_conrady5","k1":-0.2,"k2":0.1,"k3":0.0,"p1":0.0,"p2":0.0,"iters":8}"#,
+        );
+        let rig = set.stereo_eih.as_mut().unwrap();
+        (rig.left, rig.right) = (distorted.clone(), distorted);
+        let flange = RobotError::Flange {
+            matrix: robot
+                .row_iter()
+                .map(|r| r.iter().copied().collect())
+                .collect(),
+            basis: FlangeBasis::Corrections { views: 30 },
+        };
+        set.robot_uncertainty = Some(RobotUncertainty::new(Some(flange), None).unwrap());
+
+        // Pose, lens and flange of each camera.
+        let blocks = [6, 9, 6, 6, 9, 6].map(|columns| random(2, columns));
+        let effect = |first: usize| {
+            let blocks = &blocks;
+            move |s: Source| {
+                let b = &blocks[first
+                    + match s {
+                        Source::CameraPose => 0,
+                        Source::Lens => 1,
+                        Source::Flange => 2,
+                        Source::Joints(_) | Source::LaserPlane => panic!("{s:?}"),
+                    }];
+                Jacobian::<2>::from_fn_generic(Const, Dyn(b.ncols()), |i, k| b[(i, k)])
+            }
+        };
+        let want = |sign_left: f64, sign_right: f64| {
+            let mut j = DMatrix::zeros(2, 36);
+            for (block, at, sign) in [
+                (0, 0, sign_left),
+                (1, 6, sign_left),
+                (3, 15, sign_right),
+                (4, 21, sign_right),
+                (2, 30, sign_left),
+                (5, 30, sign_right),
+            ] {
+                let b = &blocks[block];
+                let mut part = j.view_mut((0, at), (2, b.ncols()));
+                part += b * sign;
+            }
+            let mut all = DMatrix::zeros(36, 36);
+            all.view_mut((0, 0), (30, 30)).copy_from(&sigma);
+            all.view_mut((30, 30), (6, 6)).copy_from(&robot);
+            &j * all * j.transpose()
+        };
+        let (l, r) = (Observer::WristStereoLeft, Observer::WristStereoRight);
+        let cases = [
+            (set.covariance_seen_by(l, effect(0)), want(1.0, 0.0)),
+            (set.covariance_seen_by(r, effect(3)), want(0.0, 1.0)),
+            (
+                set.covariance_of_difference((l, effect(0)), (r, effect(3))),
+                want(1.0, -1.0),
+            ),
+        ];
+        for (got, want) in cases {
+            let got = got.unwrap().covariance;
+            for (g, w) in got.iter().zip(want.iter()) {
+                assert!((g - w).abs() < 1e-12 * want.norm(), "{got} {want}");
+            }
+        }
     }
 
     #[test]
