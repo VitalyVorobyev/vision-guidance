@@ -357,7 +357,10 @@ This rule was written after the values above were known. It comes from the task 
 - No rig with an error passes because of the rule. The dual rig gives the same verdicts for every error in the table.
 - All 51 combinations of preset and rig keep their verdict: every one starts at height.
 - **The ceiling pair alone does not keep the height during the motion.** It measures the part before the start. While the tool moves, the law holds the height above the assumed table, so the tool sinks by the height of the part. The run fails rightly.
-- **Limitation:** a correct wrist rig needs 9.2 % of the contour to reach a part raised by 50 mm, close to the limit of 10 %. Higher parts are not tested and may fail. The tool moves along the contour while it rises; an approach segment of its own would remove this.
+- **Limitation, the height of the part:** a correct wrist rig reaches a part raised by 50 mm, after 9.2 % of the contour. At 55 and 60 mm the tool never moves in height and ends 55 and 60 mm too low, and the run fails. The cause is probably that the tracker ignores a height change of 50 mm or more; that was read in the code and not tested.
+- **Limitation, the length of the approach:** a run follows only a part of the contour (about 30 % in E4), so 10 % of the contour can be a third of the way that is followed. The limit also depends on the speed: at 80 mm/s a correct rig needs 10.9 % and fails. The rule stays; an approach segment of its own would replace it.
+- **An RMS can also hide an error in the middle of the run.** One run was outside the limit on 21 % of the way, by up to 2.31 mm, and passes with an RMS of 0.79 mm.
+- **A run that has to stop** (`e4_occlusion_hold_stop` with the part raised by 10 mm) may stop before the tool can be at height: the view is blocked at 0.8 s and the approach takes 0.9 s. If it stops as asked within the 10 %, the height is not judged. If the tool was at height, the limits hold as elsewhere.
 
 ### Known defects that the limit shows
 
