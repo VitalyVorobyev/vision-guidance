@@ -68,6 +68,9 @@ describe("the list", () => {
   });
 });
 
+/** A request that a newer one can end. */
+const signal = expect.any(AbortSignal);
+
 describe("choosing a cell", () => {
   it("names the built-in cell by absence", () => {
     select(cell);
@@ -78,7 +81,7 @@ describe("choosing a cell", () => {
 
   it("runs the scenario again in the Studio, with the cell in the request", () => {
     select(cell);
-    expect(requests("run")).toEqual([[expect.objectContaining({ cell })]]);
+    expect(requests("run")).toEqual([[expect.objectContaining({ cell }), signal]]);
     // The same cell again is no change.
     select({ ...cell });
     expect(requests("run")).toHaveLength(1);
@@ -90,7 +93,7 @@ describe("choosing a cell", () => {
     const config = { id: "x" } as unknown as ScenarioConfig;
     useGuidanceStore.setState({ activeCustomConfig: config });
     select(cell);
-    expect(requests("runConfig")).toEqual([[config, cell]]);
+    expect(requests("runConfig")).toEqual([[config, cell, signal]]);
     void useGuidanceStore.getState().runLive();
     expect(requests("live")).toEqual([[{ config, cell }]]);
   });
@@ -218,14 +221,15 @@ describe("choosing a cell", () => {
     void useGuidanceStore.getState().runCompare("e0_pbvs_vs_ibvs");
     void usePoseReachStore.getState().runCmp();
     select(cell);
+    for (const kind of ["comparePreset", "poseCompare"]) expect(latest(kind)!.slice(-1)[0]).toMatchObject({ aborted: true });
     for (const a of arrive) a({ older: true });
     await tick();
     expect(useGuidanceStore.getState()).toMatchObject({ compareData: null, loadingCompare: false });
     expect(usePoseReachStore.getState()).toMatchObject({ cmpData: null, cmpLoading: false });
     void useGuidanceStore.getState().runCompare();
     void usePoseReachStore.getState().runCmp();
-    expect(latest("comparePreset")).toEqual(["e0_pbvs_vs_ibvs", cell]);
-    expect(latest("poseCompare")).toEqual([expect.objectContaining({ cell })]);
+    expect(latest("comparePreset")).toEqual(["e0_pbvs_vs_ibvs", cell, signal]);
+    expect(latest("poseCompare")).toEqual([expect.objectContaining({ cell }), signal]);
   });
 });
 

@@ -4,7 +4,9 @@ use axum::Json;
 use axum::extract::State;
 use vg_control::GuidanceLawKind;
 use vg_core::StereoRigMode;
-use vg_eval::{ExternalPriorMode, ScenarioConfig, ScenarioId, SweepPoint, compare_logs, run_sweep};
+use vg_eval::{
+    ExternalPriorMode, ScenarioConfig, ScenarioId, SweepPoint, compare_logs, run_sweep_with,
+};
 use vg_sim::{CalibrationMismatch, ObjectMotion};
 
 use crate::error::{ApiError, ApiJson};
@@ -105,9 +107,9 @@ pub(crate) async fn compare_handler(
     let cand_cell = state.cell(cand_cell).await?;
     let jobs = state.jobs.clone();
     let resp = jobs
-        .run(move || -> Result<CompareResponse, ApiError> {
-            let baseline = execute_and_cache(&state, &base_cell.cell, base_cfg)?;
-            let candidate = execute_and_cache(&state, &cand_cell.cell, cand_cfg)?;
+        .run(move |cancel| -> Result<CompareResponse, ApiError> {
+            let baseline = execute_and_cache(&state, &base_cell.cell, base_cfg, cancel)?;
+            let candidate = execute_and_cache(&state, &cand_cell.cell, cand_cfg, cancel)?;
             let comparison = compare_logs(&baseline.log, &candidate.log);
             Ok(CompareResponse {
                 baseline,
@@ -148,7 +150,7 @@ pub(crate) async fn sweep_handler(
     }
     let points = state
         .jobs
-        .run(move || run_sweep(&cfg, &delays).map_err(ApiError::internal))
+        .run(move |cancel| run_sweep_with(&cfg, &delays, cancel).map_err(ApiError::internal))
         .await?;
     Ok(Json(points))
 }

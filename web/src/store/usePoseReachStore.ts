@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "../api/client";
 import { errorMessages } from "../lib/apiError";
+import { Latest } from "../lib/latest";
 import { checkSelectedCell, useCellStore } from "./useCellStore";
 import type { McResponse, PoseCompareResponse } from "../types/api";
 
@@ -36,8 +37,8 @@ interface PoseReachState {
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Bumped by every comparison and by a change of the cell: an older answer is dropped. */
-let cmpSeq = 0;
+/** The last comparison, until the cell changes. */
+const latestCmp = new Latest();
 
 export const usePoseReachStore = create<PoseReachState>((set, get) => ({
   cmpScenario: "g1_pose_reach_calib_mismatch",
@@ -50,7 +51,7 @@ export const usePoseReachStore = create<PoseReachState>((set, get) => ({
   setCmp: (patch) => set(patch),
   runCmp: async () => {
     const s = get();
-    const seq = ++cmpSeq;
+    const signal = latestCmp.start();
     const cell = useCellStore.getState().selected;
     set({ cmpLoading: true, cmpError: null });
     try {
@@ -60,10 +61,10 @@ export const usePoseReachStore = create<PoseReachState>((set, get) => ({
         use_estimator: s.cmpEstimator,
         ...(s.cmpSeedOverride != null ? { seed: s.cmpSeedOverride } : {}),
         ...(cell ? { cell } : {}),
-      });
-      if (seq === cmpSeq) set({ cmpData: data, cmpLoading: false });
+      }, signal);
+      if (!signal.aborted) set({ cmpData: data, cmpLoading: false });
     } catch (e) {
-      if (seq !== cmpSeq) return;
+      if (signal.aborted) return;
       set({ cmpLoading: false, cmpError: errorMessages(e) });
       checkSelectedCell();
     }
@@ -100,6 +101,6 @@ export const usePoseReachStore = create<PoseReachState>((set, get) => ({
 // A comparison in the previous cell says nothing about the one chosen now.
 useCellStore.subscribe((s, prev) => {
   if (s.selected === prev.selected) return;
-  cmpSeq++;
+  latestCmp.stop();
   usePoseReachStore.setState({ cmpData: null, cmpError: null, cmpLoading: false });
 });

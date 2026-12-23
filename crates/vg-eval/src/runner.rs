@@ -18,7 +18,7 @@ use vg_sim::{
     project_target_points_with_calib,
 };
 
-use crate::frame_sink::{EihFrameSink, RunOptions, StepSink};
+use crate::frame_sink::{CancelFlag, EihFrameSink, RunOptions, StepSink};
 use crate::laser_runner::{initial_wrist_camera_pose, panel_base_delta_iso, surface_for_scenario};
 use crate::metrics::{SweepPoint, compute_2d_nees, summarize_run};
 use crate::pose_reach::sample_draw;
@@ -674,11 +674,23 @@ impl LoopMode for AnalyticalMode {
 
 /// Run a parameter sweep over observation delay (ms) on `base_cfg` in the built-in cell.
 pub fn run_sweep(base_cfg: &ScenarioConfig, delays_ms: &[f64]) -> Result<Vec<SweepPoint>> {
+    run_sweep_with(base_cfg, delays_ms, &CancelFlag::default())
+}
+
+/// [`run_sweep`] that ends early, with the error [`RunCancelled`](crate::RunCancelled), when
+/// `cancel` is set.
+pub fn run_sweep_with(
+    base_cfg: &ScenarioConfig,
+    delays_ms: &[f64],
+    cancel: &CancelFlag,
+) -> Result<Vec<SweepPoint>> {
     let mut points = Vec::with_capacity(delays_ms.len());
     for &delay_ms in delays_ms {
         let mut cfg = base_cfg.clone();
         cfg.timing.delay_s = delay_ms * 1e-3;
-        let log = run_scenario(&cfg)?;
+        let mut cancel = cancel.clone();
+        let opts = RunOptions::with_step_sink(&mut cancel);
+        let log = run_scenario_with(Cell::built_in(), &cfg, opts)?;
         points.push(SweepPoint {
             param_name: "delay_ms".to_owned(),
             param_value: delay_ms,
