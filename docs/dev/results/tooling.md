@@ -85,7 +85,7 @@ Six components of the true pose, against the pose that the task asks for. **Limi
 | G8 joint error | reported | reported | reported | reported | reported | tool |
 | Replay with object truth | reported | limited (RMS) | **absent** | **absent** | **absent** | assumed camera |
 
-Presets outside their family's row: `e4_open_loop_baseline` limits nothing; the stop presets (`e0_lost_observation_stop`, `e4_occlusion_hold_stop`, `e4_photometric_metallic_glare`, `e5_grazing_ray_guard`, `e5_cross_sensor_calib_watchdog`) limit no component except the progress of `e4_occlusion_hold_stop`; `g8_static_measure` does not move the robot.
+Presets outside their family's row: `e4_open_loop_baseline` limits nothing with one camera, and only the height (1.0 mm) with a stereo rig; the stop presets (`e0_lost_observation_stop`, `e4_occlusion_hold_stop`, `e4_photometric_metallic_glare`, `e5_grazing_ray_guard`, `e5_cross_sensor_calib_watchdog`) limit no component except the progress of `e4_occlusion_hold_stop`, and with a stereo rig the height of the two E4 presets; `g8_static_measure` does not move the robot.
 
 What follows from it:
 
@@ -94,7 +94,7 @@ What follows from it:
 - **E5 scores the camera, not the tool.** An error of the hand-eye calibration moves both apart and does not show.
 - **G7 scores where the camera sees the part.** A rotation of the camera and a shift that cancel in the image pass; the error of the camera position itself is reported only.
 - **A set point of E0 may end with any rotation.**
-- **An RMS hides a late error.** Only E0 set points, G1, G8 and the height with a stereo rig are limited at the end.
+- **An RMS hides a late error, and a short one in the middle.** Only E0 set points, G1, G8 and the height with a stereo rig are limited at the end.
 
 ## Per-stage wall time (`F32`)
 
