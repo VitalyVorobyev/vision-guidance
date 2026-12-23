@@ -1,122 +1,135 @@
 # ADR 0021: Report a constant calibration error beside the filter, not inside it
 
-Status: proposed (2026-12-23)
+Status: proposed (2026-12-23). Details: [appendix](0021-appendix.md).
 
 ## Context
 
-With DS8 errors the part's position in the robot frame is 3.7 mm off, and the mean NEES of the pose filter is 17 to 19 instead of 6 (`F46`). The joint calibration covariance is unused (`F51`), and the moving-part tracker states its covariance about the wrong point (`F35`). All three move the same results.
+With DS8 errors the part is 3.7 mm off in the robot frame, and the mean NEES of the pose filter is 17 to 19 instead of 6 (`F46`). The joint calibration covariance is unused (`F51`), and the moving-part tracker states its covariance about the wrong point (`F35`).
 
 ## Error model
 
 | Error | Varies with | Carried by |
 |---|---|---|
-| Hand-eye, external camera, intrinsics, laser plane | nothing during a run | calibration covariance |
-| Robot pose (joint zeros, kinematics) | robot pose, so nearly constant while following | 6×6 robot covariance, or `J Σq Jᵀ` |
-| Image noise, joint noise | frame | tracker covariance |
+| Hand-eye, rig, external camera, intrinsics, laser plane | nothing during a run | calibration covariance |
+| Robot pose (joint zeros, kinematics) | robot pose, nearly constant while following | 6×6 flange covariance or `J Σq Jᵀ` |
+| Image noise, joint repeatability | frame | measurement covariance |
 
-The first two enter where a camera pose becomes a world pose. `Se3CvFilter` declares 0.3 mm and 0.2° for them, as noise that is new in every frame.
-
-**Why NEES is 17 to 19.** Dome, 0.32 m, lateral / depth, one sigma:
-
-- One measurement: floor 0.25 mm, lever 0.1° · 320 mm = 0.56 mm (lateral only), extra 0.3 mm. Together 0.68 / 0.39 mm.
-- The filter gain is 0.62 / 0.71, so averaging leaves 0.53 / 0.33 mm. Prediction over 48 ms (latency and frame age) widens it to 1.04 / 0.79 mm.
-- Actual DS8 error: 2.1 mm hand-eye, 0.35 mm from its rotation, 0.7 and 0.54 mm from the joints. Together 2.30 / 2.21 mm.
-- 2 · (2.30 / 1.04)² + (2.21 / 0.79)² ≈ 18.
-
-The same calculation with full matrices:
-
-| Expected / measured NEES | Dome | Housing |
-|---|---:|---:|
-| DS8, ideal timing | 57 / 56.3 | 47 / 48.9 |
-| DS8, latency and lag | 19.8 / 19.3 | 16.9 / 17.2 |
-| KUKA, latency and lag | 1.9 / 2.3 | 1.8 / 2.0 |
-
-Averaging is not the main cause here: a single unfiltered measurement would already give about 55. The declared size is wrong, and latency hides part of it. For a static part, averaging does become the cause: white noise shrinks with every frame, this error does not.
+`Se3CvFilter` declares 0.3 mm and 0.2° for the first two, as noise that is new in every frame. A linear model of the filter puts all eight measured NEES values of the study inside its 95 % range (KUKA 1.6 to 6.0, DS8 17 to 58; [table](0021-appendix.md#why-nees-is-17-to-19)). The declared size, too small for DS8, is the main cause: one unfiltered measurement would already give about 55. Latency hides part of it. The two arms share their random draws, so they are not independent evidence.
 
 ## Decision
 
-1. **The filter estimates from per-frame noise only.** Its gain and gate do not see the calibration error.
-2. **The calibration part is added once, at the output:** `Σ_abs = Σ_filter + H Σ_cal Hᵀ + G Σ_robot Gᵀ`, with `H` and `G` taken at the last fused capture. The static camera already works this way for its own calibration.
-3. **Both parts are reported, never only the sum.** Following with the wrist camera uses `Σ_filter`, because a constant error cancels. Any other use of the pose in the robot frame needs `Σ_abs`.
-4. **The calibration covariance is joint**, with labels. A task propagates it through its own measurement. Single sigmas become a diagonal matrix. A missing uncertainty leaves `Σ_abs` missing; no default is filled in (`H72`).
+1. **The filter estimates from per-frame noise only.**
+2. **The calibration part is added once, at the output:** `Σ_abs = Σ_filter + H Σ_cal Hᵀ + G Σ_robot Gᵀ`, with `H` and `G` at the last fused capture.
+3. **Both parts are reported, never only the sum.**
+4. **`Σ_cal` is joint and labelled.** Single sigmas become a diagonal matrix. If any source has no uncertainty, `Σ_abs` is missing (`H72`).
+5. **0.3 mm and 0.2° stand for these same errors.** They stay through step 3 and go in step 4. The one real frame noise they cover is joint repeatability. It gets its own declared value: 0.15 mrad in the study's latency arms, or 0.10 mm and 0.012° at the part.
 
-No control law uses a calibration sigma today, so these four points change no command. Only the stereo agreement test decides on one.
+**Which part to use.** `Σ_filter` is enough only if all of these hold:
+
+- the wrist camera measures the part,
+- the goal is a pose of that same camera relative to the part,
+- the error, in robot axes, does not change over the filter's memory.
+
+It is not enough for a tool or gripper on the flange, or for the part's pose in the robot frame. An intrinsics error does not cancel either, unless the goal was taught with the same camera at the same place in the image.
+
+**Limit.** This holds for wrist-camera filters with a memory (1 / gain) of at most 3 frames. Today it is at most 1.8 frames, after step 4 it is 1.3. With 7 frames and a camera turning at 60°/s, a Schmidt-Kalman filter gives the better absolute pose (3.2 against 3.9 mm), output addition the better following (0.3 against 1.8 mm). That case needs a new decision. A static camera has no such limit.
+
+## What each path does
+
+| Path | Calibration sigma today | With the joint covariance |
+|---|---|---|
+| Moving part, wrist camera | 0.3 mm / 0.2° in gain, outlier gate and re-lock: **moves the robot** | leaves the filter in step 4, then only reported |
+| Laser seam | both hand-eye sigmas in `pos_sigma_mm`; tracking **holds, then stops** above 5 mm | limit still tests the total, now `H Σ Hᵀ` at the seam, because the torch sits on the flange |
+| Stereo edge | total variance of both eyes decides valid or ambiguous: **holds, then stops** | variance of the difference between the eyes; the shared hand-eye error cancels, so the test gets stricter |
+| Edge tracker, simulated edge, part pose | own field; the contour estimator uses only the measurement part, the part pose's is read by nobody | filled by propagation; motion unchanged |
+| Static camera | added at the output, scored only | same shared function |
+
+No path turns a sigma into a speed limit.
+
+With the stored DS8 sigmas the laser path declares 64 mm (8.9 mm without the common scale), so the robot would never follow. The joint matrix does not help (57 and 7.8 mm). The limit is not raised: such a cell needs a calibration of camera to torch. The same sigmas switch the stereo test off: edges tens of millimetres apart agree.
+
+## What is reported for DS8
+
+One sigma per axis for a part in the robot base, from the exported hand-eye covariance alone, 0.32 to 0.45 m from the camera:
+
+| | As exported | Without common scale |
+|---|---:|---:|
+| DS8 | 33 mm, 0.64° | 4.5 mm, 0.09° |
+| KUKA | 0.6 mm, 0.03° | 0.3 mm, 0.02° |
+
+The small errors in [real-robot.md](../results/real-robot.md) hold **relative to the calibration board**, where hand-eye and board errors cancel (correlation 0.98). No measurement tells which DS8 value is right for the robot base. We report what the file states, not rescaled.
+
+**Why DS8 looks too cautious** (exploratory). `calibration-rs` multiplies the whole covariance by one factor, 53. Without it and with a correlated robot covariance the held-out NEES is 1.01. With the calibration covariance set to **zero** it is 1.09, so the check says almost nothing about the calibration part. The robot covariance is scored on the corrections it was made from. An excess in the camera parameters is consistent with the numbers, not proven.
 
 ## Designs compared
 
-| | A. Add at the output | B. Schmidt-Kalman | C. Bias states | D. Larger noise in the filter |
+| | A. Add at the output | B. Schmidt-Kalman | C. Bias states | D. More filter noise |
 |---|---|---|---|---|
-| Controller sees | same estimate, honest covariance | almost the same estimate | estimate shifted by a guessed bias | slower estimate |
-| Bias observable | not needed | not needed | **no** while the camera keeps its pose to the part: a hand-eye error and a shifted part give the same images | no |
-| Cost | two 6×6 products | cross-covariance per error parameter | 6 to 12 more states | none |
-| Declared sigma half / double | position NEES 10.5 / 0.74 (ideal 3) | same | same, and motion errors leak into the bias | also changes the gain |
+| Controller sees | same estimate | the same with a short memory | estimate shifted by a guess | slower estimate |
+| Bias observable | not needed | not needed | **no**, while camera and part keep their relative pose | no |
+| Cost | two 6×6 products | cross-covariance | 6 to 12 states | none |
+| Sigma half / double | position NEES 6.5 to 11 / 0.7 (ideal 3) | same | motion leaks into the bias | changes the gain |
 
-A small simulation (4,000 draws, camera turning at up to 60°/s) gave a pose NEES of 6.0 to 6.1 for A and B alike. B would pay only if the error changed quickly with the robot pose. C needs deliberate camera motion: that is calibration (`F64`).
+A is chosen: B gives the same result at a higher cost. C needs deliberate camera motion, which is calibration (`F64`).
 
-## Convention
+## Checks
 
-- Order `[δp; δθ]`, metres and radians.
-- `δp` is the error of the **object origin**, `δθ` a left rotation, both in the axes of the frame the pose is given in.
-- Wrist and static camera share one path: `covariance_about_object_origin`, then rotation into the world.
-- `calibration-rs` uses `[r; t]`, perturbed on the right. It is converted once, at import. For a hand-eye error `(r, τ)` and object position `t` in the camera: `δθ = R r`, `δp = R (τ + r × t)`.
+**Deterministic**, in CI:
 
-At 0.32 m the camera-origin form triples the lateral variance and hides part of the bias. Converting alone raises the expected DS8 NEES from 20 to 27, so `F35` must not be published without decision 2.
+- **T1.** Perturb the real workcell chain by each parameter, for hand-eye, robot, rig and external camera, starting from a labelled calibration file. The reported `Σ_abs − Σ_filter` must equal `J Σ Jᵀ` in all 36 entries within 0.1 %. The camera is rotated and has turned 30° since the capture, the part is off the axis, and `Σ` is full with unequal sigmas.
+- **T2.** The noise given to the filter equals the tracker covariance about the object origin plus declared repeatability, for wrist and static camera.
+- **T3.** Any missing source makes `Σ_abs` missing.
 
-## Why the joint covariance is too cautious on DS8
-
-Answered from the stored exports of both sets (33 and 30 views). For each view, hand-eye, board pose and the 6×6 robot covariance were re-estimated from the others (mean ± standard error over views):
-
-| Held-out NEES (ideal 1) | DS8 | KUKA |
-|---|---:|---:|
-| As now (0.161 and 0.816 on the calibration views) | 0.18 ± 0.03 | 0.82 ± 0.14 |
-| Without the common scale | 0.57 ± 0.08 | 0.89 ± 0.15 |
-| Also with a full 6×6 robot covariance | 1.01 ± 0.15 | 1.02 ± 0.19 |
-
-1. **One scale for all parameters, a factor of 3.** `calibration-rs` multiplies the whole covariance by the average scatter between views, 53 on DS8. Hand-eye and board scatter only 0.8 times as much as their unscaled covariance predicts, so the excess must come from the 36 camera parameters.
-2. **Uncorrelated robot sigma, a factor of almost 2.** The robot's rotation and translation corrections are correlated (up to 0.72) and partly cancel at the board.
-
-The importer builds the robot covariance from the exported corrections. A scale per parameter group belongs in `calibration-rs`; until then the scaled matrix is an upper bound.
-
-## Gate
-
-Tier B, dome and housing presets, a new placement and error per seed. **60 seeds**, base 61000, stride 7919, not used before.
-
-- **Error models:** KUKA and DS8 of `g7-realistic`, each with ideal timing and with latency and lag. The declared covariance is the one the errors are drawn from.
-- **Statistic:** mean position NEES (3 values) over the steady part of a run, then the mean over runs. The 95 % interval is a bootstrap over **seeds**. The frames of a run share one error and count as one sample.
+**Statistical** (tier B, 60 new scenes per cell): mean NEES of a run, with a 95 % bootstrap interval over **seeds**.
 
 | Gate | Accepted | Expected |
 |---|---|---|
-| N1 ideal timing, both arms, both parts | interval inside [1.2, 4.5] | 2.2 (KUKA), 2.9 (DS8) |
-| N2 latency and lag | upper end ≤ 4.5 | 1.4, 2.7 |
-| N3 same runs scored with half and double sigma | N1 **fails** in all cases | 4.7 to 10.5, and 0.7 |
-| N4 static camera, occluded preset, 60 seeds from 61000 | as N1 | 2.9 |
-| N5 follow error, paired with the code before step 3 | upper end of the mean difference ≤ 0.02 mm and 0.02° | 0 |
-| N6 safety | no new stop, lost lock or rejected frame; every preset verdict unchanged | |
+| N1 KUKA and DS8, both parts, ideal timing | position interval inside [1.2, 5.0] | 2.5, 2.9 |
+| N2 same with latency and lag: not overconfident | upper end ≤ 5.0 | 1.6, 2.8 |
+| N3 N1 scored with half and double sigma | must fail | 6.5 to 11, 0.7 |
+| N4 rotation: hand-eye 5 mrad, 0.5 mm, 0.45 m | position as N1; 6 values, upper end ≤ 7 | 2.7; 4.0 |
+| N5 correlated: hand-eye 5 mrad **about the part**, 0.6 mm | as N4 | 2.4; 4.8 |
+| N6 static camera, occluded preset | position as N1 | 2.9 |
+| N7 follow error, step 4 against step 3, paired | upper end ≤ +0.02 mm, +0.02° | not known |
+| N8 safety, step 4 against step 3 | no new stop, lost lock, rejected frame or changed verdict | |
 
-In a simulation of N1 with the filter model above, a correct sigma passes in at least 99 % of the cases and one wrong by a factor of two in at most 2 %. N2 has no lower bound, because the filter's motion allowance dominates there. One failed part or arm fails the gate. Rotation is reported, not gated. The ranges stay as they are after the run.
+N5 tests `F51`: scored with single sigmas it must fail (expected 0.9). The DS8 matrix itself could not show that at this distance (2.8 against 3.0).
 
-Cost: 480 runs of about 6 s, once before and once after the change.
+| Planted fault | Caught by | Passes N1, N4, N5 at most (simulated) |
+|---|---|---:|
+| Hand-eye rotation or lever arm missing | T1, N4, N5 | 0 % |
+| Sign of `r × t`; camera axes not rotated | T1, N4 (6 values) | 0 % |
+| Order of `r` and `t`, units | T1, N4, N5 | 0 % (order) |
+| Correlations dropped | T1, N5 | 0 % |
+| Sigma half or double | N1 | 0.1 % |
+| Robot term missing | **T1 only** | 98 % |
+| Position-rotation blocks dropped | **T1 only** | 92 % |
+| Calibration added twice | **T1** | 16 % |
+| Pose of now instead of the capture | **T1 only** | not simulated |
+| `F35` not fixed | **T2 only** | 68 % |
+| 0.3 mm / 0.2° kept | **T2 only** | 99 % |
+| Missing uncertainty read as zero | **T3 only** | not simulated |
+
+In Python the right formulas pass T1 at 2e-10, and the smallest fault is off by 28 %. A right implementation passed all of 400 simulated gates.
+
+**Seeds.** Baseline on the old filter: base 63000. Gate: 65000, run with steps 3 and 4. After a failed gate and its fix: 66000, then 67000. Stride 7919; consecutive for the static camera. Limits stay fixed. Cost: 600 runs of about 6 s per pass, plus the static camera.
 
 ## Steps
 
 | Pull request | Moves |
 |---|---|
-| 1. Joint covariance type, conversion at import, robot 6×6 | DS8 and KUKA consistency in `real-robot.md` |
+| 1. Joint covariance type, import, robot 6×6 | DS8 and KUKA consistency in `real-robot.md` |
 | 2. Gate study, run once on the old filter | nothing; records the baseline |
-| 3. `Σ_abs` in the follower and the static camera | reported covariance, NEES and coverage of the 3D presets; motion identical |
-| 4. Object-origin covariance for the wrist camera, then the gate | motion, hashes and NEES of all wrist 3D presets |
-| 5. Joint covariance in the planar edge and part-pose measurement | only runs that declare a joint covariance |
+| 3. `Σ_abs` in follower and static camera; T1, T3 | reported covariance, NEES, and the golden hashes, which contain it. Joints and commands are compared directly and must be **bit-exact** |
+| 4. Object-origin covariance, 0.3 mm / 0.2° removed; T2, then the gate | motion, hashes and NEES of all wrist 3D presets |
+| 5. Joint covariance in edge, part-pose, stereo and laser paths, each with T1 | only runs that declare a joint covariance |
 
 Results are published after step 4 only.
 
 ## Consequences
 
-- The cell file ([ADR 0020](0020-cell-file-and-task-type.md)) needs a place for a labelled matrix, including external camera and laser plane.
-- A wrong edge (`F50`) or a lost corner (`F52`) is an outlier, not a calibration error. No sigma may be raised to cover it.
-- **Open:** the normalised innovation averaged 0.01 to 0.1 in eight of ten trial runs, where 6 is expected. The tracker's floors are constant errors too, yet count as frame noise. Correcting that changes the gain and needs its own gate.
-
-## Evidence
-
-- **Measured:** the study's NEES, the held-out values, ten exploratory dome runs.
-- **Derived**, with a linear model of the filter: expected NEES, power of the gate, comparison of A and B.
-- **Assumed:** Gaussian errors, intrinsics fixed in the held-out test, and independent robot errors at two distant poses. The DS8 level puts the robot's 2.1 mm into a constant hand-eye error, although the data show it changing between views. The robot corrections may also contain lens error.
+- The exit of M8 can claim agreement at ideal timing, and only "not overconfident" with latency.
+- The cell file ([ADR 0020](0020-cell-file-and-task-type.md)) needs room for a labelled matrix, including external camera and laser plane, and for joint repeatability.
+- A wrong edge (`F50`) or a lost corner (`F52`) is an outlier; no sigma may be raised to cover it.
+- **Open:** the normalised innovation averaged 0.01 to 0.1 in eight of ten trial runs, where 6 is expected. The declared frame noise is too large.
+- **Assumed:** Gaussian errors, a linear filter model for all expected values, independent robot errors at two distant poses. The study's DS8 level puts the robot's 2.1 mm into a constant hand-eye; in the data it changes between views.
