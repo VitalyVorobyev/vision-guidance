@@ -80,7 +80,9 @@ pub fn print_summary(log: &ExperimentLog) {
         );
     }
     if let Some(check) = s.stereo.stereo_pitch_check {
+        let above = s.stereo.stereo_pitch_pairs_above.unwrap_or(0);
         let text = match check {
+            StereoPitchVerdict::NotChecked if above > 0 => "not checked, limit exceeded",
             StereoPitchVerdict::NotChecked => "not checked throughout",
             StereoPitchVerdict::InOrder => "in order",
             StereoPitchVerdict::Fault => "FAULT",
@@ -90,6 +92,11 @@ pub fn print_summary(log: &ExperimentLog) {
             100.0 * s.stereo.stereo_pitch_checked_frac.unwrap_or(0.0),
             s.stereo.stereo_pitch_unchecked_s.unwrap_or(0.0)
         );
+        if above > 0 && check == StereoPitchVerdict::NotChecked {
+            println!(
+                "    image pairs above the pitch limit: {above}, never enough in a row for a fault"
+            );
+        }
     }
     println!(
         "  coverage={:.1}% lost_steps={} hold={:.3} progress={} mean_lat={:.1}ms min_manip={:.5} sat={:.1}% final_pos={}",

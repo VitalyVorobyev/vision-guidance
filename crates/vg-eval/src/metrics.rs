@@ -617,9 +617,15 @@ fn stereo_summary(steps: &[StepRecord]) -> StereoSummaryExt {
             .as_ref()
             .is_some_and(|e| e.kind == RecoveryEventKind::StereoPitchFault)
     });
+    let above = pairs()
+        .filter(|(_, v)| *v == StereoPitchVerdict::Fault)
+        .count();
     let verdict = if fault {
         StereoPitchVerdict::Fault
-    } else if !checked.is_empty() && unchecked_s <= StereoSummaryExt::MAX_UNCHECKED_S + 1e-9 {
+    } else if above == 0
+        && !checked.is_empty()
+        && unchecked_s <= StereoSummaryExt::MAX_UNCHECKED_S + 1e-9
+    {
         StereoPitchVerdict::InOrder
     } else {
         StereoPitchVerdict::NotChecked
@@ -628,6 +634,7 @@ fn stereo_summary(steps: &[StepRecord]) -> StereoSummaryExt {
         stereo_pitch_check: Some(verdict),
         stereo_pitch_checked_frac: Some(checked.len() as f64 / pairs().count() as f64),
         stereo_pitch_unchecked_s: Some(unchecked_s),
+        stereo_pitch_pairs_above: (above > 0).then_some(above),
     }
 }
 
@@ -1079,7 +1086,7 @@ mod tests {
     /// start and the end too. Steps are 10 ms apart.
     #[test]
     fn a_stereo_run_with_a_long_unchecked_time_is_not_in_order() {
-        use StereoPitchVerdict::{InOrder, NotChecked};
+        use StereoPitchVerdict::{Fault, InOrder, NotChecked};
         let run = |verdicts: Vec<Option<StereoPitchVerdict>>| {
             let steps: Vec<StepRecord> = verdicts
                 .into_iter()
@@ -1115,6 +1122,16 @@ mod tests {
         assert_eq!(never.stereo_pitch_check, Some(NotChecked));
         assert_eq!(never.stereo_pitch_checked_frac, Some(0.0));
         assert_eq!(run(vec![None; 10]), StereoSummaryExt::default());
+        // Pairs above the limit that never latched a fault: neither in order nor a fault.
+        for (verdicts, above) in [
+            (vec![Fault, Fault], 2),
+            (vec![Fault, InOrder, InOrder, Fault, Fault], 3),
+        ] {
+            let ended_early = run(verdicts.into_iter().map(Some).collect());
+            assert_eq!(ended_early.stereo_pitch_check, Some(NotChecked));
+            assert_eq!(ended_early.stereo_pitch_pairs_above, Some(above));
+        }
+        assert_eq!(run(gap(1)).stereo_pitch_pairs_above, None);
     }
 
     #[test]
