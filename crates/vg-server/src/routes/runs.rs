@@ -16,10 +16,10 @@ use crate::error::{ApiError, ApiJson};
 use crate::render::{build_frame_response, build_stereo_frame_response};
 use crate::saved_log::SavedLog;
 use crate::scene::build_preview_scene;
-use crate::state::{AppState, FrameCamera, check_config, execute_and_cache};
+use crate::state::{AppState, FrameCamera, check_config, check_seed, execute_and_cache};
 use crate::wire::{
-    CellQuery, ConfigPayloadRequest, FrameQuery, FrameResponse, LoggedRun, PreviewSceneResponse,
-    RunRequest, RunResponse, SavedRun, StereoFrameQuery, StereoFrameResponse,
+    CellQuery, ConfigPayloadRequest, DrawnRun, FrameQuery, FrameResponse, LoggedRun,
+    PreviewSceneResponse, RunRequest, RunResponse, SavedRun, StereoFrameQuery, StereoFrameResponse,
 };
 
 /// The preset that the request names, with its changes. The caller fits it to the tool of the cell
@@ -130,9 +130,9 @@ pub(crate) async fn saved_run_handler(
     let run = match state.saved_log.clone() {
         None => return Ok(Json(None)),
         Some(SavedLog::LogOnly(run)) => SavedRun::LogOnly(Box::new(LoggedRun::clone(&run))),
-        Some(SavedLog::Drawn(id)) => {
-            let Json(run) = run_response_handler(State(state), Path(id)).await?;
-            SavedRun::Drawn(Box::new(run))
+        Some(SavedLog::Drawn { run_id, no_repeat }) => {
+            let Json(run) = run_response_handler(State(state), Path(run_id)).await?;
+            SavedRun::Drawn(Box::new(DrawnRun { run, no_repeat }))
         }
     };
     Ok(Json(Some(run)))
@@ -141,11 +141,12 @@ pub(crate) async fn saved_run_handler(
 /// `POST /api/read-config`: the configuration as the server reads it, with every omitted
 /// optional field at its default and the geometry the runner would choose written out, as
 /// [`scenario_config_handler`] does for a preset. Not validated: the Editor's form needs a complete
-/// configuration, also one it is about to repair.
+/// configuration, also one it is about to repair. Only a seed that the page would round is refused.
 pub(crate) async fn read_config_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<ConfigPayloadRequest>,
 ) -> Result<Json<ScenarioConfig>, ApiError> {
+    check_seed("seed", req.config.seed)?;
     let cell = state.cell(req.cell).await?;
     let cfg = with_editable_fields(&cell.cell, req.config).map_err(|e| ApiError::from_run(&e))?;
     Ok(Json(cfg))

@@ -1662,12 +1662,159 @@ async fn a_saved_log_without_a_cell_still_opens() {
     let mut state = AppState::new();
     assert_eq!(state.open_log(old), None);
     let run = saved_run(state).await;
+    let why = run["no_repeat"][0].as_str().unwrap();
+    assert!(why.contains("does not name its cell"), "{why}");
     let steps = run["log"]["steps"].as_array().unwrap();
     assert_eq!(steps.len(), log.steps.len());
     assert!(run["log"].get("cell").is_none());
     assert_eq!(run["cell"]["id"]["name"], "ur5e-bench");
     let note = run["cell_notes"]["mismatch"][0].as_str().unwrap();
     assert!(note.contains("does not name the cell"), "{note}");
+}
+
+/// What the page must know before it calls a saved run "up to date".
+#[tokio::test]
+async fn a_saved_log_says_why_its_run_cannot_be_repeated() {
+    let cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E4EyeInHandContourFollow);
+    let log = vg_eval::run_scenario(&cfg).unwrap();
+    let opened = |edit: &dyn Fn(&mut vg_core::ExperimentLog)| {
+        let mut edited = log.clone();
+        edit(&mut edited);
+        let mut state = AppState::new();
+        assert_eq!(state.open_log(edited), None);
+        state
+    };
+    // Also a configuration without a field that has a default.
+    assert_eq!(saved_run(opened(&|_| {})).await["no_repeat"], Value::Null);
+    let no_defaults = opened(&|l| {
+        let gate = l.config["gate"].as_object_mut().unwrap();
+        gate.remove("max_standoff_rms_mm").unwrap();
+    });
+    assert_eq!(saved_run(no_defaults).await["no_repeat"], Value::Null);
+
+    let one = |run: Value| {
+        let reasons = &run["no_repeat"];
+        assert_eq!(reasons.as_array().map(Vec::len), Some(1), "{reasons}");
+        reasons[0].as_str().unwrap().to_owned()
+    };
+    let unknown = opened(&|l| {
+        l.config["warp_drive"] = 9.into();
+        l.config["timing"]["old_delay"] = serde_json::json!({ "ms": 5 });
+    });
+    let unknown = one(saved_run(unknown).await);
+    assert!(
+        unknown.contains("`timing.old_delay`, `warp_drive`"),
+        "{unknown}"
+    );
+    assert!(!unknown.contains("ms"), "{unknown}");
+
+    let large = opened(&|l| {
+        l.seed = 9_007_199_254_740_993;
+        l.config["seed"] = l.seed.into();
+    });
+    let large = one(saved_run(large).await);
+    assert!(large.contains("the seed 9007199254740993"), "{large}");
+
+    let other = one(saved_run(opened(&|l| l.seed = 5)).await);
+    assert!(other.contains("seed 5"), "{other}");
+}
+
+/// A seed that the page would round is refused wherever one can be given, and the largest one
+/// that it keeps is taken.
+#[tokio::test]
+async fn a_seed_that_the_page_would_round_is_refused() {
+    let app = build_router(AppState::new(), None);
+    let mut config = serde_json::to_value(vg_eval::ScenarioConfig::preset(
+        vg_eval::ScenarioId::E0PbvsConverge,
+    ))
+    .unwrap();
+    for (seed, status) in [
+        (vg_server::MAX_SEED, StatusCode::OK),
+        (vg_server::MAX_SEED + 1, StatusCode::BAD_REQUEST),
+        (u64::MAX, StatusCode::BAD_REQUEST),
+    ] {
+        config["seed"] = seed.into();
+        let slug = "e0_pbvs_converge";
+        let g1 = "g1_pose_reach_reference";
+        for (uri, body) in [
+            (
+                "/api/run",
+                serde_json::json!({ "scenario": slug, "seed": seed }),
+            ),
+            ("/api/run-config", serde_json::json!({ "config": config })),
+            ("/api/read-config", serde_json::json!({ "config": config })),
+            (
+                "/api/preview-scene",
+                serde_json::json!({ "config": config }),
+            ),
+            (
+                "/api/sweep",
+                serde_json::json!({ "scenario": slug, "seed": seed, "delays_ms": [0.0] }),
+            ),
+            (
+                "/api/pose-reach/monte-carlo",
+                serde_json::json!({ "scenario": g1, "trials": 1, "base_seed": seed, "laws": ["pbvs"] }),
+            ),
+        ] {
+            let request = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let resp = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(resp.status(), status, "{uri} {seed}");
+            if status != StatusCode::OK {
+                let body = resp.into_body().collect().await.unwrap().to_bytes();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                let error = body["error"].as_str().unwrap();
+                assert!(
+                    error.contains("seed") && error.contains("9007199254740991"),
+                    "{error}"
+                );
+            }
+        }
+    }
+}
+
+/// `--log`: a file that no run can have written is refused, a too large one without reading it.
+#[test]
+fn a_log_that_no_run_can_have_written_is_refused() {
+    let file = std::env::temp_dir().join(format!("vg-log-{}.json", std::process::id()));
+    let error = |write: &dyn Fn(&std::path::Path)| {
+        write(&file);
+        let error = vg_server::read_log(&file).unwrap_err();
+        std::fs::remove_file(&file).unwrap();
+        format!("{error:#}")
+    };
+    let large = error(&|path| {
+        // Only the length is set, so the disk does not hold it.
+        let file = std::fs::File::create(path).unwrap();
+        file.set_len(vg_server::MAX_LOG_BYTES + 1).unwrap();
+    });
+    assert!(large.contains("larger than 1.97 GB"), "{large}");
+
+    let mut cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E0PbvsConverge);
+    cfg.duration_s = 0.2;
+    let mut log = vg_eval::run_scenario(&cfg).unwrap();
+    let mut json = serde_json::to_value(&log).unwrap();
+    json["steps"][3]["q"][1] = Value::Null;
+    let null = error(&|path| std::fs::write(path, json.to_string()).unwrap());
+    assert!(null.contains("steps[3].q[1]: invalid type: null"), "{null}");
+
+    log.steps = vec![log.steps[0].clone(); vg_eval::MAX_RUN_STEPS + 1];
+    let long = serde_json::to_string(&log).unwrap();
+    let long = error(&|path| std::fs::write(path, &long).unwrap());
+    assert!(
+        long.contains("30001 steps") && long.contains("30000"),
+        "{long}"
+    );
+
+    log.steps.pop();
+    std::fs::write(&file, serde_json::to_string(&log).unwrap()).unwrap();
+    let read = vg_server::read_log(&file);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(read.unwrap().steps.len(), vg_eval::MAX_RUN_STEPS);
 }
 
 /// What cannot be drawn is said, and the log is shown all the same.

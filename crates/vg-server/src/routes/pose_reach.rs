@@ -7,7 +7,7 @@ use vg_eval::{LawVariant, MonteCarloReport, run_pose_reach_monte_carlo_with};
 
 use crate::error::{ApiError, ApiJson};
 use crate::routes::runs::build_config_from_request;
-use crate::state::{AppState, execute_and_cache};
+use crate::state::{AppState, check_seed, execute_and_cache};
 use crate::wire::{
     EstimatorMode, PoseReachCompareRequest, PoseReachCompareResponse, PoseReachCompareRow,
     PoseReachMonteCarloRequest,
@@ -130,6 +130,10 @@ pub(crate) async fn pose_reach_monte_carlo_handler(
     }
     let base_seed = req.base_seed.unwrap_or(1000);
     let trials = req.trials;
+    check_seed(
+        "base_seed of the last trial",
+        base_seed.saturating_add(trials as u64 - 1),
+    )?;
     // CPU-bound batch: keep it off the async workers.
     let report = state
         .jobs

@@ -23,7 +23,7 @@ use crate::guard::{JobGate, LOOPBACK_HOSTS, check_config_files};
 use crate::saved_log::SavedLog;
 use crate::scene::to_run_response;
 use crate::wire::{FrameSource, RunResponse};
-use crate::{MAX_CACHED_RUN_BYTES, MAX_CACHED_RUNS, MAX_RUN_BYTES};
+use crate::{MAX_CACHED_RUN_BYTES, MAX_CACHED_RUNS, MAX_RUN_BYTES, MAX_SEED};
 
 /// `dir` in the unpacked release or the source checkout.
 fn installed(dir: &str) -> Arc<PathBuf> {
@@ -514,15 +514,28 @@ pub(crate) fn build_cached_run(
 }
 
 /// Reject a configuration that names a file the server does not open for a client or a
-/// workpiece it cannot resolve, or whose run in `cell` needs too much memory: a configuration
-/// error (400), not a failed run.
+/// workpiece it cannot resolve, whose seed the page cannot keep, or whose run in `cell` needs too
+/// much memory: a configuration error (400), not a failed run.
 pub(crate) fn check_config(
     state: &AppState,
     cell: &Cell,
     cfg: &ScenarioConfig,
 ) -> Result<(), ApiError> {
     check_files_and_workpiece(state, cfg)?;
+    check_seed("seed", cfg.seed)?;
     check_memory(cell, cfg)
+}
+
+/// Refuse a seed above [`MAX_SEED`]; `field` is its name in the request. The value is left out: a
+/// request from the page has it rounded already.
+pub(crate) fn check_seed(field: &str, seed: u64) -> Result<(), ApiError> {
+    if seed <= MAX_SEED {
+        return Ok(());
+    }
+    Err(ApiError::bad_request(format!(
+        "{field} is above {MAX_SEED}, the largest seed that the page keeps exactly. Take a \
+         smaller one, or run the configuration with `vg-cli run --config`, which takes any seed"
+    )))
 }
 
 /// The part of [`check_config`] that does not depend on the cell.

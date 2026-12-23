@@ -326,7 +326,8 @@ export function SetupTab() {
   const laserSurfaceShape: WorkpieceShapeKind = activeScenario.includes("curved")
     ? "cylindrical_fillet"
     : "tilted_plane";
-  const displayedSeed = (isPoseReach || isObjectFollow) && !seedTouched && runSeed != null ? runSeed : seed;
+  const showsRunSeed = (isPoseReach || isObjectFollow) && !seedTouched;
+  const displayedSeed = showsRunSeed && runSeed != null && Number.isSafeInteger(runSeed) ? runSeed : seed;
 
   return (
     <div className="flex flex-col gap-3">

@@ -2,7 +2,7 @@ import { Badge, Section, Tooltip } from "@vitavision/ui";
 import { ArrowDown, Check, Info, X } from "lucide-react";
 import { useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
-import { STALE_TEXT } from "../lib/stale";
+import { STALE_TEXT, savedRunNotes } from "../lib/stale";
 import { gatesOf, scenarioMeta } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
 import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
@@ -742,6 +742,13 @@ function GoalCard({ run }: { run: ShownRun }) {
             {STALE_TEXT[stale].long}
           </p>
         )}
+        {stale === "saved" && (
+          <ul className="flex list-disc flex-col gap-1 pl-4 text-[11px] break-words text-fg-muted">
+            {savedRunNotes(run).map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        )}
 
         {streaming ? (
           <p className="text-[11px] text-fg-muted">The verdict follows when the run ends.</p>
@@ -755,76 +762,96 @@ function GoalCard({ run }: { run: ShownRun }) {
           <div>
             {cameraPath && (
               <p className="mb-1 text-[11px] text-fg-muted">
-                A saved log holds no report of the pose errors. <em>Run simulation</em> computes the run again, with it.
+                A saved log holds no report of the pose errors, only those of each step.{" "}
+                <em>Run simulation</em> computes the run again, with the report.
               </p>
             )}
             <CameraGoal run={run} />
             <table className="w-full text-[11px]">
               <tbody>
-                <GateRow
-                  label="Cross-track RMS"
-                  measured={sum.cross_track_rms_mm}
-                  limit={gates.crossTrackRmsMm}
-                  unit="mm"
-                  pass={within(sum.cross_track_rms_mm, gates.crossTrackRmsMm)}
-                />
-                {(sum.standoff_rms_mm != null || gates.standoffRmsMm != null) && (
-                  <GateRow
-                    label="Standoff RMS"
-                    measured={sum.standoff_rms_mm}
-                    limit={gates.standoffRmsMm}
-                    unit="mm"
-                    pass={heightJudged ? within(sum.standoff_rms_mm, gates.standoffRmsMm) : null}
-                  />
-                )}
-                {gates.finalStandoffMm != null && (
-                  <GateRow
-                    label="Final standoff"
-                    measured={sum.final_standoff_mm}
-                    limit={gates.finalStandoffMm}
-                    unit="mm"
-                    pass={
-                      heightJudged
-                        ? within(
-                            sum.final_standoff_mm != null ? Math.abs(sum.final_standoff_mm) : undefined,
-                            gates.finalStandoffMm,
-                          )
-                        : null
-                    }
-                  />
-                )}
-                {!heightJudged && (
-                  <tr>
-                    <td colSpan={4} className="py-0.5 text-fg-muted">
-                      The run stopped as intended before the tool was at height, so the height is not judged.
-                    </td>
-                  </tr>
-                )}
-                {sum.height_approach_mm != null && sum.height_approach_s != null && (
-                  <tr>
-                    <td colSpan={4} className="py-0.5 text-fg-muted">
-                      At height after {sum.height_approach_mm.toFixed(1)} mm of the path and{" "}
-                      {sum.height_approach_s.toFixed(2)} s; the standoff RMS counts from there.
-                    </td>
-                  </tr>
-                )}
-                {(sum.normal_rms_deg != null || gates.normalRmsDeg != null) && (
-                  <GateRow
-                    label="Normal error RMS"
-                    measured={sum.normal_rms_deg}
-                    limit={gates.normalRmsDeg}
-                    unit="°"
-                    pass={within(sum.normal_rms_deg, gates.normalRmsDeg)}
-                  />
-                )}
-                {(sum.yaw_rms_deg != null || gates.yawRmsDeg != null) && (
-                  <GateRow
-                    label={laser ? "Rotation about normal RMS" : "Yaw RMS"}
-                    measured={sum.yaw_rms_deg}
-                    limit={gates.yawRmsDeg}
-                    unit="°"
-                    pass={within(sum.yaw_rms_deg, gates.yawRmsDeg)}
-                  />
+                {cameraPath ? (
+                  <>
+                    <GateRow
+                      label="Position error at the end"
+                      measured={lastStep?.error.pose_pos_mm}
+                      unit="mm"
+                      pass={null}
+                    />
+                    <GateRow
+                      label="Rotation error at the end"
+                      measured={lastStep?.error.pose_rot_deg}
+                      unit="°"
+                      pass={null}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <GateRow
+                      label="Cross-track RMS"
+                      measured={sum.cross_track_rms_mm}
+                      limit={gates.crossTrackRmsMm}
+                      unit="mm"
+                      pass={within(sum.cross_track_rms_mm, gates.crossTrackRmsMm)}
+                    />
+                    {(sum.standoff_rms_mm != null || gates.standoffRmsMm != null) && (
+                      <GateRow
+                        label="Standoff RMS"
+                        measured={sum.standoff_rms_mm}
+                        limit={gates.standoffRmsMm}
+                        unit="mm"
+                        pass={heightJudged ? within(sum.standoff_rms_mm, gates.standoffRmsMm) : null}
+                      />
+                    )}
+                    {gates.finalStandoffMm != null && (
+                      <GateRow
+                        label="Final standoff"
+                        measured={sum.final_standoff_mm}
+                        limit={gates.finalStandoffMm}
+                        unit="mm"
+                        pass={
+                          heightJudged
+                            ? within(
+                                sum.final_standoff_mm != null ? Math.abs(sum.final_standoff_mm) : undefined,
+                                gates.finalStandoffMm,
+                              )
+                            : null
+                        }
+                      />
+                    )}
+                    {!heightJudged && (
+                      <tr>
+                        <td colSpan={4} className="py-0.5 text-fg-muted">
+                          The run stopped as intended before the tool was at height, so the height is not judged.
+                        </td>
+                      </tr>
+                    )}
+                    {sum.height_approach_mm != null && sum.height_approach_s != null && (
+                      <tr>
+                        <td colSpan={4} className="py-0.5 text-fg-muted">
+                          At height after {sum.height_approach_mm.toFixed(1)} mm of the path and{" "}
+                          {sum.height_approach_s.toFixed(2)} s; the standoff RMS counts from there.
+                        </td>
+                      </tr>
+                    )}
+                    {(sum.normal_rms_deg != null || gates.normalRmsDeg != null) && (
+                      <GateRow
+                        label="Normal error RMS"
+                        measured={sum.normal_rms_deg}
+                        limit={gates.normalRmsDeg}
+                        unit="°"
+                        pass={within(sum.normal_rms_deg, gates.normalRmsDeg)}
+                      />
+                    )}
+                    {(sum.yaw_rms_deg != null || gates.yawRmsDeg != null) && (
+                      <GateRow
+                        label={laser ? "Rotation about normal RMS" : "Yaw RMS"}
+                        measured={sum.yaw_rms_deg}
+                        limit={gates.yawRmsDeg}
+                        unit="°"
+                        pass={within(sum.yaw_rms_deg, gates.yawRmsDeg)}
+                      />
+                    )}
+                  </>
                 )}
                 {gates.finalPosMm != null && (
                   <GateRow
@@ -977,7 +1004,7 @@ export function TaskTab() {
   }
   const step = runData.log.steps[stepIndex];
   const meta = scenarioMeta(scenarios, runData, activeScenario);
-  const { laser } = familyFlags(runFamily(runData));
+  const { laser, cameraPath } = familyFlags(runFamily(runData));
   const of = runData.object_follow;
   const follow: [number, number] | undefined = of
     ? [finiteOrNaN(of.follow_pos_mm[stepIndex]), finiteOrNaN(of.follow_rot_deg[stepIndex])]
@@ -999,7 +1026,7 @@ export function TaskTab() {
           <PipelineStrip
             step={step}
             pipeline={meta?.pipeline}
-            pose={!!runData.pose_reach}
+            pose={cameraPath}
             laser={laser}
             follow={follow}
           />

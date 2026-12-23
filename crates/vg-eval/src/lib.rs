@@ -76,9 +76,10 @@ pub use runner::{
 };
 pub use scenarios::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, GuidanceLawInfo, LaserRunConfig,
-    LaserSensorMode, OverrideError, PipelineStage, PipelineStageKind, SCENARIOS, ScenarioCategory,
-    ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioEventKind, ScenarioFamily,
-    ScenarioId, ScenarioOverrides, ScenarioSpec, ShapePreset, guidance_law_catalog, list_scenarios,
+    LaserSensorMode, MAX_RUN_STEPS, OverrideError, PipelineStage, PipelineStageKind, SCENARIOS,
+    ScenarioCategory, ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioEventKind,
+    ScenarioFamily, ScenarioId, ScenarioOverrides, ScenarioSpec, ShapePreset, guidance_law_catalog,
+    list_scenarios,
 };
 pub use static_camera::{
     HeldToolSpec, MaskAtEstimate, ObjectFrameError, OcclusionMaskSpec, OcclusionScore, PoseMmDeg,

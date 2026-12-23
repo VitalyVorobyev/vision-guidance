@@ -1944,6 +1944,7 @@ dependencies = [
  "rand_distr",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "thiserror 2.0.21",
  "vision-metrology",
 ]

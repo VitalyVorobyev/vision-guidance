@@ -10,6 +10,7 @@ import { useCellStore } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import { FIDELITY_NAME, experimentOf, shortTitle } from "../lib/scenarioBrowser";
+import { seedText } from "../lib/runModel";
 import { FrameView } from "./CameraInset";
 import { frameScene } from "../lib/frameOverlay";
 import { ERROR_SCALE, SIGMA_SCALE, frameStepFor } from "../lib/g7Story";
@@ -87,7 +88,7 @@ export function PresentView() {
           </div>
           <div className="mt-0.5 text-[11px] text-white/80">
             {FIDELITY_NAME[runData.log.fidelity] ?? runData.log.fidelity}
-            {tierB && " (rendered, not a real camera)"} · seed {runData.log.seed}
+            {tierB && " (rendered, not a real camera)"} · seed {seedText(runData.log.seed)}
           </div>
           {runData.object_follow && (
             <>
