@@ -1309,8 +1309,10 @@ pub struct ExperimentLog {
     pub seed: u64,
     /// Pinned upstream revision metadata.
     pub upstream_pins: String,
-    /// The cell of the run. With `config` and `seed` it says everything a run depends on. Absent
-    /// in logs of older versions.
+    /// The cell of the run. Absent in logs of older versions. Cell, `config` and `seed` do not
+    /// say everything that a run depends on: the log does not name the program version, and has
+    /// no hash of the files that `config` refers to (a local workpiece, a frozen prior or
+    /// proposals).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell: Option<CellId>,
     /// Serialized scenario configuration JSON.

@@ -662,11 +662,63 @@ struct Source {
     manifest: RobotManifest,
 }
 
-/// The id of a cell from the text of its three files. The JSON files are hashed as values, so
-/// that white space and the order of fields do not count.
+/// Write every number as a decimal fraction, so that `1`, `1.0` and `1e0` are one text, and `-0.0`
+/// is `0.0`. An integer that `f64` cannot hold stays as it is.
+fn plain_numbers(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::Number(n) => {
+            if n.as_u64().is_none_or(|n| n <= 1 << f64::MANTISSA_DIGITS)
+                && let Some(plain) = n
+                    .as_f64()
+                    .and_then(|n| serde_json::Number::from_f64(n + 0.0))
+            {
+                *n = plain;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(plain_numbers),
+        Value::Object(fields) => fields.values_mut().for_each(plain_numbers),
+        _ => {}
+    }
+}
+
+/// The words of a URDF without its comments and layout, each number in one form.
+fn urdf_words(urdf: &str) -> String {
+    let mut out = String::new();
+    // Every part but the first begins inside a comment.
+    for (i, part) in urdf.split("<!--").enumerate() {
+        let text = match i {
+            0 => part,
+            _ => part.split_once("-->").map_or("", |(_, text)| text),
+        };
+        for piece in text.split_inclusive(['<', '>', '=', '"', '/']) {
+            for word in piece.split_whitespace() {
+                match word.trim_end_matches('"').parse::<f64>() {
+                    Ok(number) => out.push_str(&(number + 0.0).to_string()),
+                    Err(_) => out.push_str(word),
+                }
+                out.push(' ');
+            }
+        }
+    }
+    out
+}
+
+/// The id of a cell from the text of its three files; [`CellId::content_hash`] says what counts.
 fn cell_id(name: &str, cell: &str, manifest: &str, urdf: &str) -> serde_json::Result<CellId> {
-    let value = |text| serde_json::from_str::<serde_json::Value>(text).map(|v| v.to_string());
-    let content = [value(cell)?, value(manifest)?, urdf.to_owned()].join("\0");
+    use serde_json::Value;
+    let mut cell: Value = serde_json::from_str(cell)?;
+    let mut manifest: Value = serde_json::from_str(manifest)?;
+    // Where a file lies does not change a run.
+    if let Some(Value::Object(robot)) = cell.pointer_mut("/scene/robots/0") {
+        robot.remove("manifest");
+    }
+    if let Value::Object(robot) = &mut manifest {
+        robot.remove("urdf");
+    }
+    plain_numbers(&mut cell);
+    plain_numbers(&mut manifest);
+    let content = [cell.to_string(), manifest.to_string(), urdf_words(urdf)].join("\0");
     Ok(CellId {
         name: name.to_owned(),
         content_hash: format!("{:016x}", fnv1a64(content.as_bytes())),

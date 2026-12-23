@@ -327,13 +327,45 @@ fn the_id_of_a_cell_changes_with_its_content_and_not_with_its_layout() {
     );
     let built_in = Cell::built_in();
     let before = built_in.id();
-    assert_eq!(before.name, "ur5e-bench");
-    assert_eq!(before.content_hash.len(), 16);
+    let computed = cell_id("ur5e-bench", cell, robot, urdf).unwrap();
+    assert_eq!(*before, computed, "write this hash into `built_in.rs`");
 
-    // The same document in one line.
+    // The same content: in one line, with other paths, with `1` for `1.0` and `-0.0` for `0`, and
+    // a URDF with a comment, other line ends and other spaces.
     let copy = cell_id("a-copy", &bench().to_string(), robot, urdf).unwrap();
     assert_eq!(copy.name, "a-copy");
-    assert_eq!(copy.content_hash, before.content_hash);
+    let mut moved = bench();
+    moved["scene"]["robots"][0]["manifest"] = json!("arm.json");
+    let mut moved_robot: Value = serde_json::from_str(robot).unwrap();
+    moved_robot["urdf"] = json!("arm.urdf");
+    let digits = cell
+        .replace(" 0.0,", " -0.0,")
+        .replace(" 1.0]", " 1]")
+        .replace("950.0", "9.5e2");
+    assert_ne!(digits, cell);
+    let spaced = format!("{urdf}<!-- a comment -->\n").replace('\n', "\r\n  ");
+    for (name, same) in [
+        ("one line", copy),
+        (
+            "moved cell",
+            cell_id("x", &moved.to_string(), robot, urdf).unwrap(),
+        ),
+        (
+            "moved robot",
+            cell_id("x", cell, &moved_robot.to_string(), urdf).unwrap(),
+        ),
+        ("numbers", cell_id("x", &digits, robot, urdf).unwrap()),
+        (
+            "numbers of the URDF",
+            cell_id("x", cell, robot, &urdf.replace("150.0", "1.5e2")).unwrap(),
+        ),
+        (
+            "layout of the URDF",
+            cell_id("x", cell, robot, &spaced).unwrap(),
+        ),
+    ] {
+        assert_eq!(same.content_hash, before.content_hash, "{name}");
+    }
 
     let mut other_cell = bench();
     other_cell["floor_z_m"] = json!(built_in.spec().floor_z_m - 1e-12);
@@ -342,7 +374,13 @@ fn the_id_of_a_cell_changes_with_its_content_and_not_with_its_layout() {
     for changed in [
         cell_id("x", &other_cell.to_string(), robot, urdf),
         cell_id("x", cell, &other_robot.to_string(), urdf),
-        cell_id("x", cell, robot, &format!("{urdf}<!-- -->")),
+        cell_id("x", cell, robot, &urdf.replacen("0.425", "0.4250001", 1)),
+        cell_id(
+            "x",
+            cell,
+            robot,
+            &urdf.replacen("<link name=", "<link  id=", 1),
+        ),
     ] {
         assert_ne!(changed.unwrap().content_hash, before.content_hash);
     }
