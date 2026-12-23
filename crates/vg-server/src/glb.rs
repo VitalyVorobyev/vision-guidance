@@ -16,9 +16,9 @@ use serde_json::Value;
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// Largest description (the JSON part) of a mesh file.
 const MAX_JSON_BYTES: u32 = 4 * 1024 * 1024;
-/// Most numbers of all accessors of a file, counted in points: a page reserves memory for them
-/// even when the file has no data for them.
-const MAX_POINTS: u64 = 10_000_000;
+/// Most numbers of all accessors of a file: a page reserves memory for them even when the file has
+/// no data for them.
+const MAX_NUMBERS: u64 = 30_000_000;
 /// Most nodes inside each other. Pages walk through them by recursion.
 const MAX_NODE_DEPTH: usize = 64;
 
@@ -108,8 +108,13 @@ fn check(mut file: impl Read + Seek, size: u64) -> Result<(), String> {
         file.read_exact(&mut json).map_err(broken)?;
         let json: Value = serde_json::from_slice(&json)
             .map_err(|e| format!("has a description that cannot be read: {e}"))?;
-        check_references(&json, "")?;
-        check_points(&json)?;
+        if let Some(path) = reference(&json) {
+            return Err(format!(
+                "refers to another file or address (`{}`); a mesh must hold all its data",
+                path.trim_start_matches('.')
+            ));
+        }
+        check_numbers(&json)?;
         check_nodes(&json)?;
     }
     if described {
@@ -119,46 +124,49 @@ fn check(mut file: impl Read + Seek, size: u64) -> Result<(), String> {
     }
 }
 
-/// Buffers and images may name another file (`uri`), and extensions may do the same elsewhere.
-fn check_references(json: &Value, path: &str) -> Result<(), String> {
+/// Path of a field `uri`. Buffers and images name another file or address by it, and extensions
+/// do the same elsewhere. A binary file has room for all data, so it needs none.
+fn reference(json: &Value) -> Option<String> {
     match json {
-        Value::Object(fields) => {
-            for (key, value) in fields {
-                let path = format!("{path}.{key}");
-                let inside = |uri: &str| {
-                    uri.get(..5)
-                        .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
-                };
-                if key == "uri" && !value.as_str().is_some_and(inside) {
-                    return Err(format!(
-                        "refers to another file or address (`{}`); a mesh must hold all its data",
-                        path.trim_start_matches('.')
-                    ));
-                }
-                check_references(value, &path)?;
+        Value::Object(fields) => fields.iter().find_map(|(key, value)| {
+            if key == "uri" {
+                return Some(".uri".to_owned());
             }
-        }
+            reference(value).map(|below| format!(".{key}{below}"))
+        }),
         Value::Array(items) => {
-            for (i, item) in items.iter().enumerate() {
-                check_references(item, &format!("{path}[{i}]"))?;
-            }
+            let mut items = items.iter().enumerate();
+            items.find_map(|(i, item)| reference(item).map(|below| format!("[{i}]{below}")))
         }
-        _ => {}
+        _ => None,
     }
-    Ok(())
 }
 
 fn list<'a>(json: &'a Value, field: &str) -> &'a [Value] {
     json[field].as_array().map_or(&[], Vec::as_slice)
 }
 
-fn check_points(json: &Value) -> Result<(), String> {
-    let counts = list(json, "accessors").iter();
-    // A count that is no whole number is the page's problem, but not one that is only large.
-    let counts = counts.map(|a| a["count"].as_f64().unwrap_or(0.0));
-    let points: f64 = counts.sum();
-    if points > MAX_POINTS as f64 {
-        return Err(format!("has more than {MAX_POINTS} points"));
+fn check_numbers(json: &Value) -> Result<(), String> {
+    let mut numbers = 0_u64;
+    for (i, accessor) in list(json, "accessors").iter().enumerate() {
+        let of_one = match accessor["type"].as_str() {
+            Some("SCALAR") => 1,
+            Some("VEC2") => 2,
+            Some("VEC3") => 3,
+            Some("VEC4" | "MAT2") => 4,
+            Some("MAT3") => 9,
+            Some("MAT4") => 16,
+            _ => return Err(format!("has a wrong `accessors[{i}].type`")),
+        };
+        let Some(count) = accessor["count"].as_u64() else {
+            return Err(format!(
+                "has a wrong `accessors[{i}].count`; it must be a whole number of 0 or more"
+            ));
+        };
+        numbers = numbers.saturating_add(count.saturating_mul(of_one));
+    }
+    if numbers > MAX_NUMBERS {
+        return Err(format!("has more than {MAX_NUMBERS} numbers"));
     }
     Ok(())
 }
@@ -241,8 +249,8 @@ mod tests {
             .collect();
         let mesh = json!({
             "buffers": [{ "byteLength": 8 }],
-            "images": [{ "uri": "data:image/png;base64,AAAA" }, { "bufferView": 0 }],
-            "accessors": [{ "count": MAX_POINTS }],
+            "images": [{ "bufferView": 0 }],
+            "accessors": [{ "type": "VEC3", "count": MAX_NUMBERS / 3 }],
             "nodes": chain,
         });
         assert_eq!(of_json(&mesh), Ok(()));
@@ -256,6 +264,9 @@ mod tests {
             "../a.bin",
             "blob:x",
             "",
+            "data:/../../api/runs",
+            "da\nta:image/png;base64,AAAA",
+            "data:image/png;base64,AAAA",
         ] {
             for (mesh, field) in [
                 (json!({ "buffers": [{}, { "uri": uri }] }), "buffers[1].uri"),
@@ -294,8 +305,26 @@ mod tests {
             ),
             (json!({ "nodes": [{ "children": [7] }] }), "not there"),
             (
-                json!({ "accessors": [{ "count": 1e12 }] }),
-                "more than 10000000 points",
+                json!({ "accessors": [{ "type": "MAT4", "count": MAX_NUMBERS / 16 + 1 }] }),
+                "more than 30000000 numbers",
+            ),
+            // Together more than fits in the sum.
+            (
+                json!({ "accessors": [{ "type": "SCALAR", "count": u64::MAX }, { "type": "SCALAR", "count": 2 }] }),
+                "more than 30000000 numbers",
+            ),
+            (
+                json!({ "accessors": [{ "type": "SCALAR", "count": 1 }, { "type": "SCALAR", "count": -9e9 }] }),
+                "wrong `accessors[1].count`",
+            ),
+            (
+                json!({ "accessors": [{ "type": "VEC3", "count": 1e12 }] }),
+                "whole number",
+            ),
+            (json!({ "accessors": [{ "type": "VEC3" }] }), "whole number"),
+            (
+                json!({ "accessors": [{ "count": 1 }] }),
+                "wrong `accessors[0].type`",
             ),
         ] {
             let error = of_json(&mesh).unwrap_err();

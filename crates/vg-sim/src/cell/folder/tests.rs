@@ -365,7 +365,7 @@ fn no_nesting_overflows_the_stack_of_a_worker() {
 }
 
 #[test]
-fn a_robot_has_at_most_256_links() {
+fn a_robot_has_at_most_256_links_and_10000_elements() {
     let scratch = Scratch::new("links");
     let file = "inside/robots/ur5e/robot.urdf";
     let text = std::fs::read_to_string(scratch.0.join(file)).unwrap();
@@ -383,7 +383,20 @@ fn a_robot_has_at_most_256_links() {
     };
     with(256);
     assert!(scratch.folder().load("bench").is_ok());
+    let elements = |more: usize| {
+        let there = text.matches("</").count() + text.matches("/>").count();
+        let part = format!(
+            "<gazebo>{}</gazebo></robot>",
+            "<a/>".repeat(more - there - 1)
+        );
+        scratch.write(file, &text.replace("</robot>", &part));
+    };
+    elements(10_000);
+    assert!(scratch.folder().load("bench").is_ok());
+    elements(10_001);
+    let error = scratch.error();
+    assert!(error.contains("more than 10000 elements"), "{error}");
     with(257);
     let error = scratch.error();
-    assert!(error.contains("at most 256 links, got 257"), "{error}");
+    assert!(error.contains("more than 256 links"), "{error}");
 }
