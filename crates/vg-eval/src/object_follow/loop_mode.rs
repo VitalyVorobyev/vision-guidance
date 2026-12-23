@@ -267,6 +267,7 @@ impl LoopMode for ObjectFollowMode<'_> {
                 error: Vector6::from(err6),
                 filter_covariance: est.pose_covariance(),
                 constant_covariance: None,
+                camera_error: None,
             });
         }
         self.estimates.push(scored);
@@ -311,7 +312,14 @@ impl LoopMode for ObjectFollowMode<'_> {
             .zip(std::mem::take(&mut self.estimates))
             .filter(|(s, _)| in_window(s.sim_time_s) && s.observation.status.is_usable())
             .filter(|(s, _)| s.observation.seq.is_some_and(|seq| seen.insert(seq)))
-            .filter_map(|(s, e)| s.nees.zip(e))
+            .filter_map(|(s, mut e)| {
+                if let Some(e) = &mut e
+                    && self.stat.is_none()
+                {
+                    e.camera_error = camera_error(&steps, s);
+                }
+                s.nees.zip(e)
+            })
             .unzip();
         let (nees_mean, coverage_95_pct) = if steady_nees.is_empty() {
             (None, None)
@@ -462,6 +470,21 @@ fn sigma_mm_deg(est: &Se3Estimate) -> [f64; 6] {
         let s = c[(i, i)].max(0.0).sqrt();
         if i < 3 { s * 1e3 } else { s.to_degrees() }
     })
+}
+
+/// `[δp; δθ]` in the world between the part and where a perfect measurement of the frame used at
+/// step `s` puts it through the assumed camera pose.
+fn camera_error(steps: &[StepRecord], s: &StepRecord) -> Option<Vector6<f64>> {
+    let captured_s = s.sim_time_s - s.observation.age_ms * 1e-3;
+    let c = steps
+        .iter()
+        .rev()
+        .find(|c| (c.sim_time_s - captured_s).abs() < 1e-6)?;
+    let truth = c.true_world_se3_object;
+    let seen = c.assumed_world_se3_cam? * c.true_world_se3_cam.inverse() * truth;
+    let dp = truth.translation.vector - seen.translation.vector;
+    let dr = (truth.rotation * seen.rotation.inverse()).scaled_axis();
+    Some(Vector6::new(dp.x, dp.y, dp.z, dr.x, dr.y, dr.z))
 }
 
 fn nees_of(s: &ScoredEstimate) -> Option<f64> {

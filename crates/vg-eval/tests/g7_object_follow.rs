@@ -89,6 +89,30 @@ fn covariance_consistency_counts_each_frame_once_on_six_degrees_of_freedom() {
         let logged = frame.object_pose.as_ref().unwrap().est_pos_err_mm.unwrap();
         assert!((e.error.fixed_rows::<3>(0).norm() * 1e3 - logged).abs() < 1e-9);
         assert!(e.constant_covariance.is_none());
+        // The robot of this preset is exact.
+        assert!(e.camera_error.unwrap().norm() < 1e-12);
+    }
+}
+
+/// With an unknown hand-eye error, what is left of the estimate's error after the camera's part
+/// is that of the same run without the error. The robot's motion hardly depends on it.
+#[test]
+fn the_camera_error_is_the_part_of_the_error_that_the_hand_eye_causes() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+    cfg.duration_s = 0.8;
+    cfg.object_follow.as_mut().unwrap().steady_after_lock_s = 0.2;
+    let exact = run_object_follow(&cfg).expect("object-follow run");
+    cfg.calibration_mismatch.eih_dx_mm = 3.0;
+    cfg.calibration_mismatch.eih_dtilt_deg = [0.1, 0.0];
+    let off = run_object_follow(&cfg).expect("object-follow run");
+    assert_eq!(off.estimates.len(), exact.estimates.len());
+    for (a, b) in off.estimates.iter().zip(&exact.estimates) {
+        let camera = a.camera_error.unwrap();
+        assert!(camera.fixed_rows::<3>(0).norm() > 2.5e-3);
+        assert!((camera.fixed_rows::<3>(3).norm().to_degrees() - 0.1).abs() < 1e-6);
+        let rest = a.error - camera - b.error;
+        assert!(rest.fixed_rows::<3>(0).norm() < 0.1e-3, "{rest}");
+        assert!(rest.fixed_rows::<3>(3).norm() < 1e-3, "{rest}");
     }
 }
 
