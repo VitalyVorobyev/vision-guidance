@@ -940,7 +940,7 @@ pub fn format_nees_gate_markdown(r: &NeesGateReport) -> String {
 mod tests {
     use std::collections::BTreeSet;
 
-    use vg_eval::object_follow_workcell;
+    use vg_eval::scenario_workcell;
     use vg_sim::BurstDropModel;
 
     use super::*;
@@ -1046,7 +1046,7 @@ mod tests {
             calibration_mismatch: hand_eye_error(&error),
             ..preset.clone()
         };
-        let cell = object_follow_workcell(&cfg).unwrap();
+        let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
         let assumed = cell.assumed_calibration().inner();
         let want = perturb_right(&assumed.eye_in_hand.parent_se3_camera, &error);
         let truth = &cell
@@ -1057,7 +1057,7 @@ mod tests {
         let off = want.inverse() * truth;
         assert!(off.translation.vector.norm() < 1e-12, "{off}");
         assert!(off.rotation.angle() < 1e-9, "{off}");
-        let told = object_follow_workcell(&preset).unwrap();
+        let told = scenario_workcell(vg_sim::Cell::built_in(), &preset).unwrap();
         let json = |c| serde_json::to_string(c).unwrap();
         assert_eq!(json(assumed), json(told.assumed_calibration().inner()));
     }
