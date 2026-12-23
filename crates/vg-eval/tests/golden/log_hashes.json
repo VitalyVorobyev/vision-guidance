@@ -6,7 +6,7 @@
     },
     "e0_ibvs_converge": {
       "motion": "fc0da651d4e86d0d",
-      "rest": "649e709999d82a32"
+      "rest": "7b7def352fcc53d0"
     },
     "e0_line_follow_disturbance": {
       "motion": "991ba76dae364c05",
@@ -18,7 +18,7 @@
     },
     "e0_pbvs_converge": {
       "motion": "ff179605a902e246",
-      "rest": "e6896516bf4112ae"
+      "rest": "592766e5821c2035"
     },
     "e1_external_line_open_loop": {
       "motion": "7d8b6a10a7e0f632",
@@ -82,47 +82,47 @@
     },
     "e5_blind_search_and_lock": {
       "motion": "c55bcb73d99b5b5a",
-      "rest": "fb3fe6d112208f04"
+      "rest": "ef7ba949d4850f9b"
     },
     "e5_cross_sensor_calib_watchdog": {
       "motion": "649b3d9cbd0089a3",
-      "rest": "66b4f122fc2d39a6"
+      "rest": "25bab78b4ba70b13"
     },
     "e5_curved_surface_seam": {
       "motion": "8116747dc9658545",
-      "rest": "89d5c22d67a66e1d"
+      "rest": "f9f50582ede1ba1b"
     },
     "e5_fillet_corner_laser": {
       "motion": "a4901f22d3490736",
-      "rest": "1676fae94af23e6e"
+      "rest": "3a5ed90e22ce600e"
     },
     "e5_grazing_ray_guard": {
       "motion": "c654e47d292006b6",
-      "rest": "a7e63adc8397b645"
+      "rest": "99fe22e77b5470fc"
     },
     "e5_lap_joint_laser": {
       "motion": "82b34809ef69b173",
-      "rest": "eb472241a910f72c"
+      "rest": "30c9468058ead8cf"
     },
     "e5_laser_calib_mismatch": {
       "motion": "7629b5a61c569102",
-      "rest": "195a2c805ceed4b4"
+      "rest": "a616f53efe279d76"
     },
     "e5_overhead_guided_laser_lock": {
       "motion": "e9b61d7041fc1c1d",
-      "rest": "1209392ca844c5ba"
+      "rest": "19b63d219734eb94"
     },
     "e5_spatter_and_moving_seam": {
       "motion": "47095e7d9df5c42e",
-      "rest": "5325d2082c829b9c"
+      "rest": "68afbc671b97d419"
     },
     "e5_tilted_plane_laser": {
       "motion": "87ebdca01a93b0c7",
-      "rest": "83a037fbf8697fc5"
+      "rest": "357af2253ad78dda"
     },
     "e5_variable_gap_adaptive_speed": {
       "motion": "b9fc65ff5fd5f83f",
-      "rest": "5a670ab573e3560d"
+      "rest": "02e681111257c9a4"
     },
     "e6_prior_guided_acquisition_moved": {
       "motion": "d2a3fae43ba67896",
@@ -134,23 +134,23 @@
     },
     "g1_pose_reach_calib_mismatch": {
       "motion": "731611f1f5f57039",
-      "rest": "63e8efc2a8374c97"
+      "rest": "c3aadab0bfa7dd73"
     },
     "g1_pose_reach_latency": {
       "motion": "6a26a5b41f1f76bd",
-      "rest": "80285ba9ace02d43"
+      "rest": "af1bb6bc64788d59"
     },
     "g1_pose_reach_nominal": {
       "motion": "240b3a2dba214a5c",
-      "rest": "c5e20052af9b994b"
+      "rest": "e0110a4d0a4708ea"
     },
     "g1_pose_reach_reference": {
       "motion": "43db2674869d2547",
-      "rest": "db04cd5f6abdcb99"
+      "rest": "cf7f096e6359824a"
     },
     "g1_pose_reach_wide_start": {
       "motion": "801994821b10b456",
-      "rest": "462b5a5b9d7ded35"
+      "rest": "1d738063dd7bc628"
     },
     "g7_clutter_classical": {
       "motion": "dbbe078481c60563",
