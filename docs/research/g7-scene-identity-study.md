@@ -55,6 +55,8 @@ The learned proposer is **needed** in a condition when at least one of arms 4–
 
 **Deviations from ADR 0017 §6 stated in advance.** The ADR asks for tier C or better; this study is tier B (the tier C plan is in the backlog). The comparator is the strongest classical method with the same input (classical + full check), not the classical search alone; the gate against arm 0 is shown in the per-arm table (`vs classical` column) for reference.
 
+**Detector.** All results on this page were measured with the detector of commit `8c5ea21`. The present one holds where the classical arm here takes the wrong object ([results](../dev/results/object-following.md)).
+
 ### Development results (dev split, N = 200 per condition, final settings)
 
 Wall times on dev were measured with eight study threads and the proposer sharing the CPU; they are inflated.
