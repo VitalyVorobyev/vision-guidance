@@ -14,3 +14,30 @@
 The same measurement on the UR5e gives 55, 48, 48 and 40 mm where the built-in cell has 45, 38, 38 and 34 mm.
 
 The manipulability at home is 0.0761 (UR5e: 0.0820), so [ADR 0020](../adr/0020-cell-file-and-task-type.md) gives the singularity threshold 0.0139 for this robot.
+
+### All 52 presets
+
+Each preset ran once with `--cell`, with no change to a preset, limit or gain (aarch64-macos): 45 pass, 7 fail, none is refused. Five of the seven fail with the UR5e as well: `e5_laser_calib_mismatch`, `e5_spatter_and_moving_seam`, `e5_variable_gap_adaptive_speed`, `g1_pose_reach_calib_mismatch` and `g7_clutter_classical`. The other two:
+
+| Preset | Gate | UR5e | ABB |
+|---|---|---|---|
+| `e0_ibvs_converge` | final position error at most 0.8 mm | 0.483 mm | 0.910 mm |
+| `e2_hybrid_textured_ablation` | RMS yaw error at most 3.0 deg | 2.955 deg | 3.034 deg |
+
+Both differences come from the joint acceleration limit. With ten times the acceleration the two robots agree: 0.772 and 0.771 mm, 1.376 and 1.381 deg. The limit of 5 rad/s² in both robot files is a default of `etendue`, not a value of ABB, and the scenarios use 60 % of it. Both gates also depend on the seed. Over 30 seeds, the UR5e passes the first in 8 runs and the ABB in none; the second passes in 18 and 16 runs.
+
+No run comes near a singularity: the smallest manipulability is 0.027, the threshold of the runs 0.015. The smallest distance to a joint limit is 0.42 rad. If the table stays where the built-in cell has it, joint 3 of the ABB reaches its limit (joint 6 in `e6_prior_guided_acquisition_moved`), and 21 more presets fail.
+
+`crates/vg-eval/tests/other_robot.rs` keeps pose reach, contour following and part following passing in this cell.
+
+## A cell turned as a whole
+
+Robot, cameras and table of the built-in cell are turned together about the vertical by 37, 90 and 180 deg, or moved by 0.5 m. Only the numbers of the world frame change, so every run should stay the same but for rounding. A move and a turn of 1e-9 deg give the size of rounding: at most 2.6 mm in one step, where it changes which points pass a threshold, and no verdict changes.
+
+| Runs | Change with a turn | Cause |
+|---|---|---|
+| E5, all but the grazing guard | From the first steps. **`e5_overhead_guided_laser_lock` fails** at 37 deg (1.447 mm, gate 0.9 mm; yaw 3.72 deg, gate 3.5 deg) and at 90 deg (1.350 mm, 3.71 deg); 0.381 mm at 0 deg, 0.885 mm at 180 deg | The panel lies along the axes of the world and does not turn with the table. At 37 and 90 deg it reaches the lower border of the overhead image, the localisation finds nothing, and the arm searches |
+| `e1_external_line_open_loop` | 0.0520 to 0.0448 mm at 90 and 180 deg | The end of the line is the one with the larger world `x` |
+| G7 and G8 with a part search | `g7_housing_turntable_photometric` 1.465 to 1.863 mm at 37 deg, the other G7 runs less. `g8_static_guide` 159.2 to 166.0 mm at 180 deg, an RMS over the whole approach | The first search uses a grid of yaw angles and positions along the world axes. With a grid that turns with the cell, all runs agree to 1e-3 mm, except two G7 clutter runs, whose search box also lies along the world axes |
+
+No other run changes by more than rounding. `only_the_known_scenarios_depend_on_the_direction_of_the_cell` in `crates/vg-eval/tests/cell_values.rs` holds the list of the 18 scenarios whose first four steps change, and fails when a scenario joins or leaves it.

@@ -141,6 +141,11 @@ jobs:
         with:
           shared-key: release-regress
           save-if: ${{ matrix.part == 'rest' }}
+      # Its files are not committed; `other_robot.rs` runs with it.
+      - name: Robot files of the IRB 1200
+        run: |
+          cargo fetch --locked
+          python3 scripts/fetch_robot.py abb_irb1200_5_90
       # Left out here: the golden log hashes (the `regress` job compares them), the renamed robot
       # and the unused values of a cell in every preset (`renamed_robot.rs` and `cell_values.rs`
       # each have a shorter test that runs), the multi-seed print-only study (`seed_studies`), the

@@ -34,6 +34,7 @@ CI runs the same tests with `cargo nextest run --workspace --locked` (tests of d
 
 ```bash
 cargo run --release --locked -p vg-cli -- regress --check --wall-factor 8
+python3 scripts/fetch_robot.py abb_irb1200_5_90   # its files are not committed
 cargo test --release --locked --workspace -- --ignored \
   --skip every_preset_reproduces_its_golden_log_hash --skip stereo_glare_win_rates \
   --skip every_preset_runs_the_same_with_the_renamed_arm \
