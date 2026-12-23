@@ -208,7 +208,7 @@ let omega_ff_world = Vector3::new(0.0, 0.0, v_tangent * curvature_inv_mm * 1000.
 let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw
     + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
 
-let standoff_err_m = (cam_pos_w.z - surface_z_m) - self.cfg.desired_standoff_m;
+let standoff_err_m = (cam_pos_w.z - surface_z_m) - self.cfg.camera_standoff_m();
 let v_world = t_w * v_tangent + obj_ff_vel_world
     - n_w * (self.cfg.gain_lateral * lat_err_m)
     - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m);
@@ -470,9 +470,9 @@ controller keeps the last 120 seam samples and uses the place on them **nearest 
 point under the camera** as reference. Shortened, for a tool on the camera axis:
 
 ```rust
-let approx_surf_pt = cam_pos_w - cam_down_n * self.cfg.desired_standoff_m;
+let approx_surf_pt = cam_pos_w - cam_down_n * self.cfg.camera_standoff_m();
 let (ref_pt, t_ref, n_ref, area_ref) = self.query_nearest_seam_frame(approx_surf_pt);
-let p_desired = ref_pt + n_ref * self.cfg.desired_standoff_m;
+let p_desired = ref_pt + n_ref * self.cfg.camera_standoff_m();
 let e_pos = p_desired - cam_pos_w;
 let e_perp = e_pos - t_ref * e_pos.dot(&t_ref);
 ```
