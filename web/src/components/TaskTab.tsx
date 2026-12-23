@@ -964,8 +964,8 @@ function GoalCard({ run }: { run: ShownRun }) {
             </table>
             {heightIsDeclared(run) && (
               <p className="mt-1 text-[11px] text-fg-muted">
-                The height of the tool follows the declared height of the table: one camera does not
-                measure it.
+                The height of the tool follows the declared height of the table and is not measured
+                during the run.
               </p>
             )}
             {gates.expectStopped && (

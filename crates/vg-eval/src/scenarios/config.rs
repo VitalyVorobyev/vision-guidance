@@ -513,9 +513,9 @@ impl ScenarioConfig {
         self.render_occlusion_window.is_some() || !self.timing.dropout_windows.is_empty()
     }
 
-    /// What a reader of a planar contour run with one camera has to know about its height.
+    /// What a reader of a planar contour run without the wrist pair has to know about its height.
     pub const HEIGHT_IS_DECLARED: &str = "The height of the tool follows the declared height of \
-         the table: one camera does not measure it";
+         the table and is not measured during the run";
 
     /// Whether [`Self::HEIGHT_IS_DECLARED`] applies.
     #[must_use]
@@ -524,7 +524,8 @@ impl ScenarioConfig {
             && match runner_kind(self) {
                 // Without images a stereo pair is not used.
                 RunnerKind::Analytical => true,
-                RunnerKind::Image => self.stereo_rig == StereoRigMode::Mono,
+                // The ceiling pair measures the height once, before the start.
+                RunnerKind::Image => !self.stereo_rig.has_wrist_stereo(),
                 RunnerKind::Laser | RunnerKind::PoseReach | RunnerKind::ObjectFollow => false,
             }
     }

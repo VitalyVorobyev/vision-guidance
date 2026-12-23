@@ -65,14 +65,14 @@ export function gatesOf(run: ShownRun | null): RunGates {
   };
 }
 
-/** Whether one camera guides a planar contour run; as `ScenarioConfig::height_is_declared`. */
+/** Whether no wrist pair guides a planar contour run; as `ScenarioConfig::height_is_declared`. */
 export function heightIsDeclared(run: ShownRun): boolean {
   const cfg = run.log.config as ScenarioConfig;
   return (
     configFamily(cfg) === "contour" &&
     cfg.controller !== "pbvs" &&
     cfg.controller !== "ibvs" &&
-    (cfg.fidelity === "analytical" || (cfg.stereo_rig ?? "mono") === "mono")
+    (cfg.fidelity === "analytical" || !["wrist_stereo", "dual_stereo"].includes(cfg.stereo_rig ?? "mono"))
   );
 }
 

@@ -493,6 +493,20 @@ fn a_tilted_wrist_camera_fails_a_contour_run_by_the_tilt_of_the_tool() {
     }
 }
 
+/// The lean along the path is that of the tool against its travel, also when the tool is turned by
+/// half a turn: the same mount then leans the other way.
+#[test]
+fn the_lean_along_the_path_does_not_depend_on_how_the_tool_is_turned() {
+    let line = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
+    let lean = |turn_deg: f64| {
+        let log = run(&camera_mounted(0.0, 5.0, turn_deg), &line).expect("runs");
+        log.summary.final_tilt_along_deg.expect("a contour run")
+    };
+    let (straight, turned) = (lean(0.0), lean(180.0));
+    assert!((straight.abs() - 5.0).abs() < 0.1, "{straight}");
+    assert!((straight + turned).abs() < 0.2, "{straight} and {turned}");
+}
+
 /// The texts start at a tenth of the limits of the run, here 0.5 mm and 1.5 deg.
 #[test]
 fn a_small_error_of_the_mount_is_not_named() {
