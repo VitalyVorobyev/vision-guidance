@@ -13,8 +13,10 @@
 mod built_in;
 mod folder;
 mod support;
+mod tool;
 mod validate;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -36,6 +38,7 @@ use crate::workcell::ExternalCameraOverride;
 
 pub use built_in::{BUILT_IN_CELL_JSON, BUILT_IN_ROBOT_JSON};
 pub use folder::CellFolder;
+pub use tool::{TipView, ToolSpec, ToolUncertainties, ToolUncertainty};
 
 /// The format this version reads and writes.
 pub const CELL_FORMAT: &str = "vg-cell/1";
@@ -67,6 +70,10 @@ pub struct CellSpec {
     /// laser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub laser_plane: Option<LaserPlaneSpec>,
+    /// The tool at the robot's tool link, at most one. Without it the tool link stands for the
+    /// tool.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<ToolSpec>,
     /// How well the calibration is known.
     pub uncertainty: CellUncertainty,
     /// The arm as capsules, for shadows and occlusion.
@@ -190,6 +197,9 @@ pub struct CellUncertainty {
         deserialize_with = "stated"
     )]
     pub laser_plane: Stated<LaserPlaneUncertainty>,
+    /// The tip of each tool, in the tool link, by the id of the tool.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tools: ToolUncertainties,
     /// Camera parameters taken as exact although their uncertainty is not known, by the names of
     /// [`camera_parameters`], such as `wrist_camera.k3`. A run with a true error in one of them
     /// is refused.
@@ -440,11 +450,13 @@ impl CellSpec {
         let rigs = scene.rigs.iter_mut().map(|i| &mut i.parent_se3_self);
         let cameras = scene.cameras.iter_mut().map(|i| &mut i.parent_se3_self);
         let lasers = scene.lasers.iter_mut().map(|i| &mut i.parent_se3_self);
+        let tools = self.tools.iter_mut().map(|i| &mut i.parent_se3_self);
         for pose in frames
             .chain(robots)
             .chain(rigs)
             .chain(cameras)
             .chain(lasers)
+            .chain(tools)
         {
             let q = *pose.rotation.quaternion();
             if normalised(q.norm()) {
@@ -855,6 +867,12 @@ impl Cell {
     #[must_use]
     pub const fn spec(&self) -> &CellSpec {
         &self.spec
+    }
+
+    /// The tool, if the cell states one.
+    #[must_use]
+    pub fn tool(&self) -> Option<&ToolSpec> {
+        self.spec.tools.first()
     }
 
     /// The frame every wrist sensor is fixed to, `"<robot>/<tool link>"`.

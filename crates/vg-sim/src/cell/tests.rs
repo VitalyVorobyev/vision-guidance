@@ -1331,6 +1331,7 @@ fn the_built_in_cell_states_its_uncertainties() {
         wrist_stereo: pair,
         external_stereo: pair,
         laser_plane: Some(None),
+        tools: ToolUncertainties::new(),
         assumed_exact: Vec::new(),
     };
     assert_eq!(Cell::built_in().spec().uncertainty, expected);
@@ -2335,6 +2336,7 @@ fn the_book_lists_every_field_of_the_format() {
         "camera": "wrist",
     }]);
     document["roles"]["laser"] = json!("beam");
+    with_tool(&mut document);
     let spec = CellSpec::from_json(&document.to_string()).unwrap();
     let debug = format!("{spec:#?}");
     let absent: BTreeSet<&str> = debug
@@ -2348,6 +2350,11 @@ fn the_book_lists_every_field_of_the_format() {
     );
     let mut expected = BTreeSet::new();
     fields(&serde_json::to_value(&spec).unwrap(), "", &mut expected);
+    // The key is the name of the tool.
+    let expected: BTreeSet<String> = expected
+        .iter()
+        .map(|path| path.replace(".tools.torch.", ".tools.<id>."))
+        .collect();
 
     let page = include_str!("../../../../book/src/cell-file.md");
     let rows = page.lines().filter_map(|l| l.strip_prefix("| `"));
@@ -2389,4 +2396,124 @@ fn the_wrist_camera_can_be_scaled_again() {
     let wrist = &cell.assumed_calibration().inner().eye_in_hand;
     assert_eq!(wrist.resolution, [2560, 1920]);
     assert!(cell.with_eye_in_hand_scale(2.0).is_err());
+}
+
+/// Add a tool of 120 mm.
+fn with_tool(d: &mut Value) {
+    d["tools"] = json!([{
+        "id": "torch",
+        "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [0.0, 0.0, 0.12]},
+    }]);
+    d["uncertainty"]["tools"] =
+        json!({"torch": {"position_sigma_mm": 0.3, "rotation_sigma_deg": 0.2}});
+}
+
+/// The tool is read as it is written, and a cell without one is written as before.
+#[test]
+fn a_cell_may_state_one_tool() {
+    let mut document = bench();
+    with_tool(&mut document);
+    let spec = CellSpec::from_json(&document.to_string()).unwrap();
+    let cell = Cell::built_in().with_spec(spec.clone()).unwrap();
+    let tool = cell.tool().unwrap();
+    assert_eq!(tool.id, "torch");
+    assert_eq!(tool.parent_se3_self, Isometry3::translation(0.0, 0.0, 0.12));
+    let written = serde_json::to_value(&spec).unwrap();
+    assert_eq!(written["tools"], document["tools"]);
+    assert_eq!(
+        written["uncertainty"]["tools"],
+        document["uncertainty"]["tools"]
+    );
+
+    document["uncertainty"]["tools"]["torch"] = Value::Null;
+    let spec = CellSpec::from_json(&document.to_string()).unwrap();
+    let written = serde_json::to_value(&spec).unwrap();
+    assert_eq!(written["uncertainty"]["tools"]["torch"], Value::Null);
+
+    assert!(Cell::built_in().tool().is_none());
+    let bench = serde_json::to_value(Cell::built_in().spec()).unwrap();
+    assert!(bench.get("tools").is_none() && bench["uncertainty"].get("tools").is_none());
+}
+
+#[test]
+fn a_tool_that_is_not_complete_is_rejected() {
+    type Edit = fn(&mut Value);
+    let cases: [(&str, &str, Edit); 11] = [
+        ("tools", "one tool, found 2", |d| {
+            let mut second = d["tools"][0].clone();
+            second["id"] = json!("gripper");
+            d["tools"].as_array_mut().unwrap().push(second);
+            d["uncertainty"]["tools"]["gripper"] = Value::Null;
+        }),
+        ("tools[0].id", "letters, digits", |d| {
+            d["tools"][0]["id"] = json!("a.b");
+            d["uncertainty"]["tools"] =
+                json!({"a.b": {"position_sigma_mm": 0.3, "rotation_sigma_deg": 0.2}});
+        }),
+        ("tools[0]", "missing field `parent_se3_self`", |d| {
+            d["tools"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("parent_se3_self");
+        }),
+        ("tools[0].parent", "unknown field", |d| {
+            d["tools"][0]["parent"] = json!("ur5e/tool0");
+        }),
+        ("tools[0].parent_se3_self.scale", "unknown field", |d| {
+            d["tools"][0]["parent_se3_self"]["scale"] = json!(1.0);
+        }),
+        ("tools[0].parent_se3_self.rotation", "length 1", |d| {
+            d["tools"][0]["parent_se3_self"]["rotation"] = json!([0.0, 0.0, 0.5, 0.5]);
+        }),
+        // Millimetres in place of metres.
+        (
+            "tools[0].parent_se3_self.translation[2]",
+            "between -10 and 10 m",
+            |d| {
+                d["tools"][0]["parent_se3_self"]["translation"] = json!([0.0, 0.0, 120.0]);
+            },
+        ),
+        (
+            "uncertainty.tools.torch",
+            "Write null if it is not known",
+            |d| {
+                d["uncertainty"].as_object_mut().unwrap().remove("tools");
+            },
+        ),
+        ("uncertainty.tools.torch", "has no tool `torch`", |d| {
+            d.as_object_mut().unwrap().remove("tools");
+        }),
+        (
+            "uncertainty.tools.torch.position_sigma_mm",
+            "between 0 and 100 mm",
+            |d| {
+                d["uncertainty"]["tools"]["torch"]["position_sigma_mm"] = json!(-0.3);
+            },
+        ),
+        (
+            "uncertainty.tools.torch",
+            "missing field `rotation_sigma_deg`",
+            |d| {
+                d["uncertainty"]["tools"]["torch"] = json!({"position_sigma_mm": 0.3});
+            },
+        ),
+    ];
+    for (path, message, edit) in cases {
+        rejects(path, message, |d| {
+            with_tool(d);
+            edit(d);
+        });
+    }
+    // A number that is not finite is not the same as `null` for the whole tool.
+    let mut document = bench();
+    with_tool(&mut document);
+    let mut spec = CellSpec::from_json(&document.to_string()).unwrap();
+    let sigma = spec.uncertainty.tools.get_mut("torch").unwrap();
+    sigma.as_mut().unwrap().position_sigma_mm = f64::NAN;
+    let error = spec.validate().unwrap_err();
+    assert_eq!(error.issues.len(), 1, "{error}");
+    assert_eq!(
+        error.issues[0].path,
+        "uncertainty.tools.torch.position_sigma_mm"
+    );
 }
