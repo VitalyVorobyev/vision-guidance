@@ -97,7 +97,9 @@ NEES (`0.5 * e^T P^-1 e` using full 2×2 task covariance `[var_lat_mm2, cov_lat_
 | Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `mono_fixed` | 30/30 (91.7%) | 0.701 [0.694, 0.708] | 2.19 | 0.233 | 0.005 | 479.7 | 0.787 | 93.5 [92.4, 94.4] |
-| `wrist_stereo` | 30/30 (91.7%) | **0.031 [0.030, 0.032]** | **1.15** | 0.248 | 0.005 | 407.2 | 0.037 | 100.0 [99.8, 100.0] |
+| `wrist_stereo` | 0/30 (0.0%) | **0.031 [0.030, 0.032]** | **1.15** | 0.248 | 0.005 | 407.2 | 0.037 | 100.0 [99.8, 100.0] |
+
+Since the height of the tool is limited, no stereo run passes: the tool follows the edge at the wrong height (see *True height of the tool*). The other columns are unchanged.
 
 Stereo wins 30 of 30 pairs (p < 0.0001), mean margin +0.670 mm (95 % interval 0.662 to 0.677). All 30 seeds show the same part and the same glare (`H42`): this is one scene with 30 noise draws.
 
@@ -258,6 +260,8 @@ A run that stops, or covers less than 15 % of the contour, has no error to score
 - **E1 ended before its path did:** 125 of 166 mm in 2.8 s, below its limit of 0.80. The duration now follows from the path length and the nominal speed (167.2 mm at 45 mm/s, 3.8 s). The run reaches the end with progress 0.993; it stops within 2 mm of the last point by design. Cross-track RMS 0.039 before and 0.048 mm now, because the run is longer.
 - **The other tables of this file and of [rendering-and-replay.md](rendering-and-replay.md) hold the old progress.** The exceptions were measured again on 2026-12-23 and say so. Among them are all studies with a new scene per seed, because these use progress to decide which runs are scored.
 
+**E0 (2026-12-23, tier A).** The progress of the straight line was still the position of the tool. It is now the distance from the lowest position reached, divided by the 160 mm of the line. A run that starts inside the line loses the part that it did not travel: `e0_calibration_mismatch` 0.899 → 0.837 (starts at 10 mm, limit 0.8), `e0_lost_observation_stop` 0.350 → 0.225 (starts at 20 mm, no limit), `e0_line_follow_disturbance` unchanged. No verdict changes.
+
 ## E1 with the repaired line detector (2026-12-23, tier B)
 
 `vision-metrology` 0.4.2 repairs `LsdDetector` in two ways that matter here. It no longer drops a whole group of candidates at the first rejected region. It also tells the two sides of a bar apart: level lines have a direction, and the gradient floor scales with the image. Before, both edges and the weak shading between them could merge into one line along the middle. Only `e1_external_line_open_loop` uses the detector. Every other golden log hash is unchanged.
@@ -297,3 +301,26 @@ Every contour preset states a height: the camera is to be 0.35 m above the part 
 | Tool distance: a tool that keeps a distance from the edge needs the same accuracy across the path and in height | 1 × the cross-track limit | 6 of the 9 seam gates of E5 do this; the other 3 have cross-track limits of 1.6 to 6.0 mm and a height limit of 0.95 or 1.0 mm |
 
 **Limit: the stand-off RMS may not exceed the preset's cross-track RMS limit, and never 1.0 mm.** For `e4_eye_in_hand_contour_follow` that is 1.0 mm. The repository describes no tool that would give a number of its own, so this is a rule carried over from the seam presets, not a process tolerance.
+
+Checked afterwards: at 0.35 m the 80 mm pair changes its height by 2.9 mm for each pixel of disparity, so 1.0 mm is a third of a pixel. The rig can hold the limit.
+
+### What the runs give (2026-12-23, tier B)
+
+The height was computed from the truth and limited by nothing. It was also the height of the camera, not of the tool. With the camera mounted 5 mm lower than calibrated, wrist stereo brings the camera to the right height and the tool 4.94 mm too high, and the log said −0.07 mm. The error is now that of the tool. In presets without a hand-eye error the value moves by less than 0.0001 mm.
+
+`e4_eye_in_hand_contour_follow`, seeds 401 to 403 (largest value), or seed 401 where marked:
+
+| Rig | Error that is not declared | Cross-track RMS (mm) | Height RMS (mm) | Height at the end (mm) | Before | Now |
+|---|---|---:|---:|---:|---|---|
+| wrist stereo | none | 0.472 | 0.036 | −0.08 | pass | pass |
+| dual stereo | none | 0.490 | 0.031 | −0.07 | pass | pass |
+| ceiling stereo (401) | none | 0.471 | 0.008 | 0.00 | pass | pass |
+| wrist stereo | vergence 1° | 0.633 | 26.9 | 29.5 | pass | **fail** |
+| wrist stereo | baseline 10 mm | 0.765 | 40.1 | 43.7 | pass | **fail** |
+| wrist stereo | roll 2.5° | 0.465 | 10.1 | −11.4 | pass | **fail** |
+
+Each of the 17 planar presets was also run once with each of the three stereo rigs (51 runs). Five of them fail for other reasons, before and now: four with ceiling stereo and one with dual stereo lose the edge or turn too far. The limit changes the verdict of one, `e4_specular_glare` (limit 0.90 mm): 2.86 mm with wrist stereo and 3.01 mm with dual stereo.
+
+- **Cause, a known defect:** glare moves the measured height by up to 5.5 mm while both eyes agree on the edge. Without the glare spots the same run has 0.12 mm. The test `g2_wrist_stereo_keeps_its_place_across_the_start_of_the_contour` records the defect.
+- **In the glare study** (`vg-cli study stereo-glare --seeds 30`) the passes of wrist stereo fall from 30 to 0 of 30 on the fixed scene (`--base-seed 505 --fixed-scene`) and from 26 to 25 of 30 on new scenes (`--base-seed 45000`). The cross-track errors and the pairs won are the same as before.
+- **The RMS does not see a late jump:** `e6_prior_guided_acquisition_moved` with wrist stereo passes with 0.43 mm (limit 0.55 mm), but the height starts to drift in the last 0.2 s and ends at −3.77 mm. No gate limits the last value.
