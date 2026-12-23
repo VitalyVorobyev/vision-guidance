@@ -47,5 +47,20 @@ pub enum SimError {
     InvalidConfig(String),
 }
 
+impl SimError {
+    /// The refusal of a scenario that needs the items `fields` of a cell file, which this cell
+    /// does not have.
+    #[must_use]
+    pub fn cell_lacks(fields: &[&str]) -> Self {
+        let issues = fields.iter().map(|field| etendue_scene::Issue {
+            path: (*field).to_owned(),
+            message: "the scenario needs it, but the cell does not have it".to_owned(),
+        });
+        Self::UnsupportedCell(etendue_scene::ValidationError {
+            issues: issues.collect(),
+        })
+    }
+}
+
 /// Result alias for `vg-sim`.
 pub type Result<T> = std::result::Result<T, SimError>;

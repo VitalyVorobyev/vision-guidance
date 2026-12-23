@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use vg_control::GuidanceLawKind;
 use vg_core::{FidelityTier, StereoRigMode, m_to_mm};
-use vg_sim::{Cell, CellDeviations, Shading, Workcell};
+use vg_sim::{Cell, CellDeviations, Shading, SimError, Workcell};
 
 use crate::image_runner::external_render_config;
 use crate::laser_runner::surface_for_scenario;
@@ -18,6 +18,10 @@ use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
 /// The simulator cannot run the cell, or the scenario does not fit it: an error of a sensor the
 /// cell does not have, a camera or a scale that is not valid.
 pub fn scenario_workcell(cell: &Cell, cfg: &ScenarioConfig) -> Result<Workcell> {
+    let lacks = lacking_sensors(cell, cfg);
+    if !lacks.is_empty() {
+        return Err(SimError::cell_lacks(&lacks).into());
+    }
     let follow = cfg.object_follow.as_ref();
     let static_camera = follow.and_then(|f| f.static_camera.as_ref());
     let mut deviations = CellDeviations {
@@ -40,6 +44,30 @@ pub fn scenario_workcell(cell: &Cell, cfg: &ScenarioConfig) -> Result<Workcell> 
     };
     let scale = follow.map_or(1.0, |f| f.eih_scale);
     Ok(workcell.with_eye_in_hand_scale(scale)?)
+}
+
+/// Sensors that `cfg` asks for and `cell` does not have, by their field in the cell file. The
+/// simulator itself refuses a cell without a wrist or an external camera.
+fn lacking_sensors(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
+    let spec = cell.spec();
+    let stereo = |mode| [mode, StereoRigMode::DualStereo].contains(&cfg.stereo_rig);
+    [
+        (
+            "roles.wrist_stereo",
+            stereo(StereoRigMode::WristStereo) && spec.roles.wrist_stereo.is_none(),
+        ),
+        (
+            "roles.external_stereo",
+            stereo(StereoRigMode::CeilingStereo) && spec.roles.external_stereo.is_none(),
+        ),
+        (
+            "laser_plane",
+            runner_kind(cfg) == RunnerKind::Laser && spec.laser_plane.is_none(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(field, lacks)| lacks.then_some(field))
+    .collect()
 }
 
 /// Fields that `cell` states and a run of `cfg` in it does not use. A field of a camera or a rig
