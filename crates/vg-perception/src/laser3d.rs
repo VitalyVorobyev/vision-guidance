@@ -250,6 +250,27 @@ struct LaserProfileProjection<'a> {
     h_vals: &'a [f64],
 }
 
+/// Smallest part of the unit normal of the light sheet that points out of the plane of `e1` and
+/// `e2`. Below it the sheet is within 6 degrees of perpendicular to `e2`, and a height error of
+/// 0.1 mm moves the point by 1 mm.
+const MIN_SHEET_ACROSS: f64 = 0.1;
+
+/// Step along the light sheet, out of the plane of `e1` (across the seam) and `e2` (up), for each
+/// metre of height. The sheet is inclined, so a low point of a joint is lit further along the
+/// camera's x axis than a high one. That is along the seam only while the tool is not turned.
+///
+/// `None` when the sheet is too close to perpendicular to `e2` for a height to give a place on it.
+fn sheet_lean(
+    sheet_normal: &Vector3<f64>,
+    e1: &Vector3<f64>,
+    e2: &Vector3<f64>,
+) -> Option<Vector3<f64>> {
+    let out = e1.cross(e2);
+    let normal = sheet_normal.try_normalize(1e-9)?;
+    let across = normal.dot(&out);
+    (across.abs() >= MIN_SHEET_ACROSS).then(|| out * (-normal.dot(e2) / across))
+}
+
 fn fit_v_groove_seam(
     proj: &LaserProfileProjection<'_>,
     min_prominence_m: f64,
@@ -435,6 +456,8 @@ fn fit_lap_step_seam(
         }
     }
 
+    // The step is a wall along the seam: its middle and its root have the same place across the seam,
+    // turned tool or not, so the lean of the sheet does not enter.
     let h_root = best_hl.min(best_hr);
     let seam_pt = proj.p_left + e1_sheet * s_step + e2_sheet * h_root;
     let step_mm = m_to_mm(step_height);
@@ -475,6 +498,7 @@ fn fit_fillet_corner_seam(
     e1: Vector3<f64>,
     e2: Vector3<f64>,
     p_left: Vector3<f64>,
+    lean: Vector3<f64>,
     s_vals: &[f64],
     h_vals: &[f64],
 ) -> Option<SeamProfileFit> {
@@ -562,7 +586,7 @@ fn fit_fillet_corner_seam(
     // Cross direction in laser plane perpendicular to bisector (`cross_2d = (bis.y, -bis.x)`).
     let cross_dir = (e1 * bis.y - e2 * bis.x).normalize();
 
-    let seam_pt = p_left + e1 * s_int + e2 * h_int;
+    let seam_pt = p_left + e1 * s_int + (e2 + lean) * h_int;
     let half_rad = (180.0 - dihedral_deg).clamp(10.0, 120.0).to_radians() * 0.5;
     Some(SeamProfileFit {
         seam_pt,
@@ -744,6 +768,8 @@ impl LaserSeamTracker {
         } else {
             cam_toward
         };
+        let sheet_normal = assumed_world_se3_cam_at_capture.rotation
+            * Vector3::from_row_slice(&laser_plane.normal_cam);
         let s_vals: Vec<f64> = pts_w.iter().map(|p| (p - p_left).dot(&e1)).collect();
         let h_vals: Vec<f64> = pts_w.iter().map(|p| (p - p_left).dot(&e2)).collect();
 
@@ -759,9 +785,9 @@ impl LaserSeamTracker {
         let fit_opt = match self.cfg.joint_kind {
             LaserJointKind::VGroove => fit_v_groove_seam(&proj, self.cfg.min_seam_prominence_m),
             LaserJointKind::LapStep => fit_lap_step_seam(&proj, self.cfg.min_seam_prominence_m),
-            LaserJointKind::FilletCorner => {
-                fit_fillet_corner_seam(&clean_samples, e1, e2, p_left, &s_vals, &h_vals)
-            }
+            LaserJointKind::FilletCorner => sheet_lean(&sheet_normal, &e1, &e2).and_then(|lean| {
+                fit_fillet_corner_seam(&clean_samples, e1, e2, p_left, lean, &s_vals, &h_vals)
+            }),
         };
 
         let Some(fit) = fit_opt else {
@@ -1156,6 +1182,7 @@ mod tests {
     };
 
     use super::*;
+    use vision_metrology::Point3f;
 
     fn test_calibration() -> AssumedCalibration {
         let eih_res = [320, 240];
@@ -1324,6 +1351,141 @@ mod tests {
         let fillet_obs = fillet_out.observation.expect("valid fillet");
         assert!(fillet_obs.seam_point_world_m[1].abs() < 0.002);
         assert!(fillet_obs.normal_world[2] > 0.9);
+    }
+
+    /// Camera 350 mm above the plate, looking down, turned by `turn_deg` about the vertical against
+    /// a seam along the world x axis.
+    fn camera_over_the_seam(turn_deg: f64) -> Isometry3<f64> {
+        let down = UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI);
+        let turn = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), turn_deg.to_radians());
+        Isometry3::from_parts(Translation3::new(0.45, 0.0, 0.35), turn * down)
+    }
+
+    const FILLET: fn(f64) -> f64 = |v| v.abs() * 40.0_f64.to_radians().tan();
+    /// 4 mm high, over a bevel of 0.8 mm as in the simulator.
+    const LAP: fn(f64) -> f64 = |v| 0.004 * (v / 0.0008 + 0.5).clamp(0.0, 1.0);
+
+    /// The seam point (mm) that `fit` finds on exact points of the light sheet, one every 0.05 mm
+    /// across the seam. The seam lies along the world x axis at y = z = 0, under a tool that is
+    /// turned by `turn_deg` against the seam and then pitched by `pitch_deg` along its own x axis.
+    fn seam_from_exact_points(
+        turn_deg: f64,
+        pitch_deg: f64,
+        height_m: fn(f64) -> f64,
+        fit: impl Fn(&LaserProfileProjection<'_>, Vector3<f64>) -> Option<SeamProfileFit>,
+    ) -> [f64; 2] {
+        let sheet = LaserPlaneCalibration::default();
+        let pitch = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), pitch_deg.to_radians());
+        let cam = camera_over_the_seam(turn_deg) * pitch;
+        let normal = cam.rotation * Vector3::from_row_slice(&sheet.normal_cam);
+        let pts_w: Vec<_> = (-600..=600)
+            .map(|i| {
+                let y_m = 0.000_05 * f64::from(i);
+                let p = Vector3::new(0.0, y_m, height_m(y_m));
+                let gap_m = normal.dot(&(p - cam.translation.vector)) + sheet.offset_m;
+                p - Vector3::x() * (gap_m / normal.x)
+            })
+            .collect();
+        let point = LaserProfilePoint {
+            point: Point3f::new(0.0, 0.0, 0.0),
+            pixel: Point2f::new(0.0, 0.0),
+            score: 1.0,
+            width: 3.0,
+            mm_per_px: 0.7,
+        };
+        let samples = vec![&point; pts_w.len()];
+        let flank = pts_w.len() / 5;
+        let mean = |p: &[Vector3<f64>]| p.iter().sum::<Vector3<f64>>() / p.len() as f64;
+        let p_left = mean(&pts_w[..flank]);
+        let e1 = (mean(&pts_w[pts_w.len() - flank..]) - p_left).normalize();
+        let toward = cam.rotation * -Vector3::z();
+        let e2 = (toward - e1 * toward.dot(&e1)).normalize();
+        let along = |axis: Vector3<f64>| -> Vec<f64> {
+            pts_w.iter().map(|p| (p - p_left).dot(&axis)).collect()
+        };
+        let proj = LaserProfileProjection {
+            pts_w: &pts_w,
+            samples: &samples,
+            e1,
+            e2,
+            p_left,
+            s_vals: &along(e1),
+            h_vals: &along(e2),
+        };
+        let lean = sheet_lean(&normal, &e1, &e2).expect("an inclined sheet");
+        let seam = fit(&proj, lean).expect("a seam").seam_pt;
+        [m_to_mm(seam.y), m_to_mm(seam.z)]
+    }
+
+    /// Largest distance (mm) from the seam over turns of the tool up to 15 degrees.
+    fn worst_of_all_turns(
+        pitches_deg: &[f64],
+        height_m: fn(f64) -> f64,
+        fit: impl Fn(&LaserProfileProjection<'_>, Vector3<f64>) -> Option<SeamProfileFit>,
+    ) -> f64 {
+        let mut worst_mm = 0.0_f64;
+        for turn_deg in [-15.0, -6.0, 0.0, 6.0, 15.0] {
+            for &pitch_deg in pitches_deg {
+                let [side, height] = seam_from_exact_points(turn_deg, pitch_deg, height_m, &fit);
+                worst_mm = worst_mm.max(side.hypot(height));
+            }
+        }
+        worst_mm
+    }
+
+    #[test]
+    fn a_turned_tool_measures_the_fillet_on_the_seam() {
+        let off_mm = worst_of_all_turns(&[-4.0, 0.0, 4.0], FILLET, |proj, lean| {
+            let (s, h) = (proj.s_vals, proj.h_vals);
+            fit_fillet_corner_seam(proj.samples, proj.e1, proj.e2, proj.p_left, lean, s, h)
+        });
+        assert!(off_mm < 0.05, "{off_mm:.3} mm from the seam");
+    }
+
+    #[test]
+    fn a_turned_tool_measures_the_lap_joint_on_the_seam_without_the_lean() {
+        // The lean of the sheet must stay out of this fit: with it the point is 0.3 to 0.4 mm off
+        // at 15 degrees.
+        let off_mm = worst_of_all_turns(&[0.0], LAP, |proj, _| fit_lap_step_seam(proj, 0.0005));
+        assert!(off_mm < 0.05, "{off_mm:.3} mm from the seam");
+    }
+
+    #[test]
+    fn a_turned_tool_measures_fillet_and_lap_joint_on_the_seam_in_the_image() {
+        // The first frame, relative to a tool that is not turned, without noise. A lap joint at +15
+        // degrees folds the stripe back by one image row, where one point hides the other.
+        let assumed = test_calibration();
+        let side_mm = |joint_kind, height_m: fn(f64) -> f64, turn_deg: f64| {
+            let mut tracker = LaserSeamTracker::new(LaserSeamTrackerConfig {
+                joint_kind,
+                ..LaserSeamTrackerConfig::default()
+            });
+            let cam = camera_over_the_seam(turn_deg);
+            let img = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
+            let hint = cam.rotation * Vector3::x();
+            let out = tracker
+                .extract(&img, &assumed, &cam, [hint.x, hint.y, hint.z])
+                .expect("a laser plane");
+            m_to_mm(out.observation.expect("a seam").seam_point_world_m[1])
+        };
+        let mut wrong = String::new();
+        for (kind, height_m, turns_deg) in [
+            (LaserJointKind::LapStep, LAP, &[-6.0, 6.0][..]),
+            (
+                LaserJointKind::FilletCorner,
+                FILLET,
+                &[-15.0, -6.0, 6.0, 15.0],
+            ),
+        ] {
+            let straight_mm = side_mm(kind, height_m, 0.0);
+            for &turn_deg in turns_deg {
+                let moved_mm = side_mm(kind, height_m, turn_deg) - straight_mm;
+                if moved_mm.abs() > 0.1 {
+                    wrong += &format!("{kind:?} at {turn_deg} degrees: {moved_mm:.2} mm\n");
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "moves to the side:\n{wrong}");
     }
 
     #[test]
