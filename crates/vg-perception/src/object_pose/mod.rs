@@ -333,6 +333,9 @@ pub struct ObjectDetectOutcome {
     /// log10 of the odds of the best pose against its closest rival, from the edges that tell the
     /// two apart. `None` without a rival.
     pub choice_log10_odds: Option<f64>,
+    /// Highest share of supported edges of a pose far enough from the best one for a part of its
+    /// own, among the edges that the best pose does not have. `None` without such a pose.
+    pub other_place_support: Option<f64>,
     /// Why the best pose is not accepted. `None` if it is, or if there is none.
     pub refusal: Option<ObjectDetectRefusal>,
     /// Chamfer hypotheses evaluated.

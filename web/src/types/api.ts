@@ -468,6 +468,8 @@ export interface ObjectDetectEvidence {
   choice_log10_odds?: number | null;
   /** What the odds must reach to call a winner. Absent in logs that hold a margin instead. */
   min_choice_log10_odds?: number;
+  /** Highest share (0 to 1) of edges found at a place beside the best pose; high for a second part. Absent without such a place. */
+  other_place_support?: number;
   /** No winner; `refusal` says why. */
   ambiguous: boolean;
   /** Absent with a winner, and in logs that do not say it. */

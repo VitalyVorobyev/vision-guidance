@@ -1010,7 +1010,7 @@ export default {
           "lost_in_view_ratio": 0.5,
           "lost_inlier_ratio": 0.35,
           "max_samples": 400,
-          "min_choice_log10_odds": 3.0,
+          "min_choice_log10_odds": 2.0,
           "min_gradient": 6.0,
           "min_samples": 40,
           "min_scale_px": 0.35,
@@ -1191,9 +1191,9 @@ export default {
                 "score": 92.2580947550354
               }
             ],
-            "choice_log10_odds": 103.30799060760384,
+            "choice_log10_odds": 103.30799060760467,
             "hypotheses": 10584,
-            "min_choice_log10_odds": 3.0
+            "min_choice_log10_odds": 2.0
           },
           "detection": true,
           "est_pos_err_mm": 0.20575599489477103,
@@ -1689,9 +1689,10 @@ export default {
                 "score": 57.098007357402146
               }
             ],
-            "choice_log10_odds": 7.63573615560157,
+            "choice_log10_odds": 7.635736155601627,
             "hypotheses": 10584,
-            "min_choice_log10_odds": 3.0
+            "min_choice_log10_odds": 2.0,
+            "refusal": "fit_unclear"
           },
           "detection": true,
           "est_pos_err_mm": 0.18426898956414248,
@@ -1944,9 +1945,9 @@ export default {
                 "score": 62.561355454006495
               }
             ],
-            "choice_log10_odds": 109.63916618618165,
+            "choice_log10_odds": 109.63916618618228,
             "hypotheses": 10584,
-            "min_choice_log10_odds": 3.0
+            "min_choice_log10_odds": 2.0
           },
           "detection": true,
           "est_pos_err_mm": 0.18746279545406677,

@@ -46,6 +46,20 @@ fn a_pose_far_from_every_hypothesis_is_found() {
     }
 }
 
+/// A dome partly outside the image. A pose whose edges lie mostly outside it has few that can be
+/// missing, and must not win by that.
+#[test]
+fn a_pose_mostly_outside_the_image_does_not_win() {
+    let cfg = ColdStartConfig {
+        trials: 1,
+        base_seed: 2_100_013,
+        in_view: Some([0.4, 0.9]),
+        ..ColdStartConfig::new(ScenarioId::G7DomeConveyorWobble)
+    };
+    let r = run_cold_start_study(&cfg, &WorkpieceLibrary::default()).expect("study");
+    assert_eq!(r.right, 1, "{:?}", r.trials[0]);
+}
+
 /// Two equal snowflakes 0 to 8 mm apart. The best hypotheses all lie on the wrong one, so the right
 /// one must be looked for on purpose.
 #[test]
@@ -60,6 +74,7 @@ fn a_second_part_close_by_is_noticed() {
         let r = run_cold_start_study(&cfg, &WorkpieceLibrary::default()).expect("study");
         let t = &r.trials[0];
         assert_eq!(t.refusal, Some(ObjectDetectRefusal::SecondPart), "{t:?}");
+        assert!(t.other_place_support.is_some_and(|s| s > 0.7), "{t:?}");
     }
 }
 
