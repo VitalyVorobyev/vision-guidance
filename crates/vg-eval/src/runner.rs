@@ -300,6 +300,9 @@ fn run_analytical_scenario(
 /// Length of the line that an E0 contour run follows (m).
 const LINE_LENGTH_M: f64 = 0.16;
 
+/// Where that line starts, along x in the object frame (m).
+const LINE_START_X_M: f64 = -0.08;
+
 /// Height of the tool above the part against its height at the goal pose of a planar contour run
 /// (mm). At that pose the camera looks straight down from the desired stand-off, and the tool
 /// follows through the assumed hand-eye calibration, which is all the robot program knows.
@@ -334,7 +337,8 @@ struct AnalyticalMode {
     open_loop_ctrl: OpenLoopPathController,
     pt: ObsChannel<PointSetObservation>,
     edge: ObsChannel<LocalEdgeObservation>,
-    /// Lowest position of the tool along the line so far, from which the progress counts (m).
+    /// Lowest position of the tool on the line so far, from which the progress counts (m). The way
+    /// before the start of the line is no progress.
     lowest_x_m: f64,
 }
 
@@ -386,7 +390,7 @@ impl AnalyticalMode {
             cell.assumed_calibration().inner().world_se3_table * initial_table_se3_obj;
         let (ol_wps, ol_tans): (Vec<[f64; 3]>, Vec<[f64; 2]>) = (0..=80)
             .map(|i| {
-                let x_m = -0.08 + i as f64 * 0.004;
+                let x_m = LINE_START_X_M + i as f64 * 0.004;
                 let p_w = assumed_world_se3_obj_init
                     * Point3::new(x_m, 0.0, cfg.contour.desired_standoff_m);
                 let dir_w = assumed_world_se3_obj_init.rotation * Vector3::x();
@@ -518,7 +522,7 @@ impl AnalyticalMode {
             let yaw_deg = wrap_angle_rad(tcp_x_in_obj.y.atan2(tcp_x_in_obj.x)).to_degrees();
             let standoff_mm = tool_height_error_mm(cell, cfg, tcp_in_obj.translation.vector.z);
             let x_m = tcp_in_obj.translation.vector.x;
-            self.lowest_x_m = self.lowest_x_m.min(x_m);
+            self.lowest_x_m = self.lowest_x_m.min(x_m).max(LINE_START_X_M);
             let progress_frac = ((x_m - self.lowest_x_m) / LINE_LENGTH_M).clamp(0.0, 1.0);
             TaskError {
                 cross_track_mm: Some(ct_mm),
