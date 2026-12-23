@@ -733,13 +733,15 @@ pub fn run_pose_reach_with(
     }
 }
 
-/// [`run_pose_reach`] for a scenario without rendered images. A program that calls only this
-/// function contains neither the renderer nor the image processing (the book's demos).
+/// [`run_pose_reach`] for analytical scenarios (tier A) only; every other tier is refused. A program
+/// that calls only this function contains neither the renderer nor the image processing (the book's
+/// demos).
 pub fn run_pose_reach_analytical(cfg: &ScenarioConfig) -> Result<PoseReachOutcome> {
     ensure!(
-        cfg.fidelity != FidelityTier::SyntheticImage,
-        "scenario `{}` needs rendered images",
-        cfg.id.slug()
+        cfg.fidelity == FidelityTier::Analytical,
+        "scenario `{}` is tier {}; this runner has only analytical observations (tier A)",
+        cfg.id.slug(),
+        cfg.fidelity.code()
     );
     run_with_sensor::<false>(Cell::built_in(), cfg, RunOptions::default())
 }
