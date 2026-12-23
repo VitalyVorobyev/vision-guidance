@@ -61,9 +61,12 @@ fn assets_url() -> String {
     format!("/api/cells/{}/{}/robot/assets/", id.name, id.content_hash)
 }
 
-/// Stand-in mesh bytes: the server serves files as they are and never parses them.
+/// The smallest glTF binary file, with the name of the link in it.
 fn fake_glb(link: &str) -> Vec<u8> {
-    format!("glTF-stand-in:{link}").into_bytes()
+    let json = format!("{{\"asset\":{{\"generator\":\"{link}\"}}}}");
+    let length = json.len() as u32;
+    let words = [2, 20 + length, length].map(u32::to_le_bytes).concat();
+    [b"glTF", &words[..], b"JSON", json.as_bytes()].concat()
 }
 
 async fn get(app: &axum::Router, uri: &str, if_none_match: Option<&str>) -> Response {
@@ -157,6 +160,10 @@ async fn robot_info_and_assets_are_served_when_the_meshes_are_present() {
     assert!(body_bytes(resp).await.is_empty());
     let resp = get(&app, &uri, Some("\"something-else\"")).await;
     assert_eq!(resp.status(), StatusCode::OK);
+    // Another file of the same size, written in the same second.
+    assets.write(&format!("ur5e/{mesh}"), &fake_glb(&link.to_uppercase()));
+    let resp = get(&app, &uri, Some(&etag)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
 
     // The manifest (the one the kinematic model is built from) and the licence text.
     let resp = get(&app, &format!("{base}robot.json"), None).await;
@@ -210,6 +217,40 @@ async fn missing_meshes_are_reported_and_answer_404() {
     assert_eq!(info["meshes_available"], false);
     let resp = get(&app, &format!("{base}{first_mesh}"), None).await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// A page would load what a mesh refers to, so such a file never reaches it. The page says why it
+/// draws the simplified arm.
+#[tokio::test]
+async fn a_mesh_that_refers_to_another_address_is_not_offered() {
+    let assets = ScratchAssets::new("external");
+    for (link, mesh) in manifest_meshes() {
+        assets.write(&format!("ur5e/{mesh}"), &fake_glb(&link));
+    }
+    let app = build_router(AppState::new().with_robot_assets_dir(assets.path()), None);
+    let mesh = manifest_meshes().remove(1).1;
+    let external =
+        "x\"},\"buffers\":[{\"uri\":\"https://example.com/a.bin\"}],\"extras\":{\"a\":\"";
+    let not_a_mesh = b"glTF".to_vec();
+    for (bytes, why) in [
+        (
+            fake_glb(external),
+            "refers to another file or address (`buffers[0].uri`)",
+        ),
+        (not_a_mesh, "is not a complete glTF binary file"),
+    ] {
+        assets.write(&format!("ur5e/{mesh}"), &bytes);
+        let resp = get(&app, "/api/robot", None).await;
+        let info: Value = serde_json::from_slice(&body_bytes(resp).await).unwrap();
+        assert_eq!(info["meshes_available"], false);
+        assert_eq!(info["visuals"][1]["available"], false);
+        let hint = info["meshes_hint"].as_str().unwrap();
+        assert!(hint.contains(&format!("`{mesh}` {why}")), "{hint}");
+        let resp = get(&app, &format!("{}{mesh}", assets_url()), None).await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        let error = String::from_utf8(body_bytes(resp).await).unwrap();
+        assert!(error.contains(why), "{error}");
+    }
 }
 
 #[tokio::test]
