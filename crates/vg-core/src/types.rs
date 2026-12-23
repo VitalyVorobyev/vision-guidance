@@ -941,12 +941,15 @@ pub struct ObjectDetectCandidate {
 pub struct ObjectDetectEvidence {
     /// Up to four mutually distinct hypotheses (modulo the model symmetry), best first.
     pub candidates: Vec<ObjectDetectCandidate>,
-    /// Runner-up misses minus best misses (`None` without a distinct runner-up).
+    /// log10 of the odds of the best hypothesis against its closest rival, from the edges that
+    /// tell the two apart (`None` without a rival, and in logs that hold a margin instead).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub margin_misses: Option<usize>,
-    /// Margin the detector needs to call a winner.
-    pub min_margin_misses: usize,
-    /// Best and runner-up too close to call (or the best does not track cleanly): no winner.
+    pub choice_log10_odds: Option<f64>,
+    /// What [`Self::choice_log10_odds`] must reach to call a winner.
+    #[serde(default)]
+    pub min_choice_log10_odds: f64,
+    /// No winner: the odds are too low, the edges that set the best apart are missing in the
+    /// image, or it does not track cleanly.
     pub ambiguous: bool,
     /// Chamfer hypotheses searched.
     pub hypotheses: usize,

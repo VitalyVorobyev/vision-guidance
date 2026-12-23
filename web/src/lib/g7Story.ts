@@ -151,12 +151,18 @@ export function storyPhase(
   return "follow";
 }
 
-/** Why a detection has no winner, or its decision margin. */
+/**
+ * Why a detection has no winner, or the odds of its winner against the closest rival as powers of
+ * ten. A log without the odds gives only the verdict.
+ */
 export function detectVerdict(ev: ObjectDetectEvidence): string {
-  const m = ev.margin_misses;
-  const margin = m != null ? `margin ${m}/${ev.min_margin_misses}` : "no runner-up";
-  if (!ev.ambiguous) return `${ev.candidates.length} cand. · ${margin}`;
-  return m != null && m < ev.min_margin_misses ? `ambiguous · ${margin}` : "ambiguous · fit unclear";
+  const min = ev.min_choice_log10_odds;
+  const cand = `${ev.candidates.length} cand.`;
+  if (min == null) return ev.ambiguous ? "ambiguous" : cand;
+  const o = ev.choice_log10_odds;
+  const odds = o != null ? `odds 10^${Math.floor(o)}, needs 10^${min}` : "no rival";
+  if (!ev.ambiguous) return `${cand} · ${odds}`;
+  return o != null && o < min ? `ambiguous · ${odds}` : "ambiguous · fit unclear";
 }
 
 export interface StripCell {

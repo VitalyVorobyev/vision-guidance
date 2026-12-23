@@ -919,7 +919,6 @@ export default {
         "start_offset_mm_deg": [12.0,-8.0,25.0,6.0],
         "steady_after_lock_s": 3.0,
         "tracker": {
-          "ambiguity_min_miss_gap": 6,
           "covariance_scale": 4.0,
           "degraded_inlier_ratio": 0.6,
           "degraded_residual_px": 0.5,
@@ -932,6 +931,7 @@ export default {
           "iterations": 6,
           "lost_inlier_ratio": 0.35,
           "max_samples": 400,
+          "min_choice_log10_odds": 3.0,
           "min_gradient": 6.0,
           "min_samples": 40,
           "min_scale_px": 0.35,
@@ -1098,9 +1098,9 @@ export default {
                 "score": 60.118793911662166
               }
             ],
+            "choice_log10_odds": 60.847058881026214,
             "hypotheses": 11088,
-            "margin_misses": 349,
-            "min_margin_misses": 6
+            "min_choice_log10_odds": 3.0
           },
           "detection": true,
           "object_in_view": true,
@@ -1138,9 +1138,9 @@ export default {
                   "score": 60.118793911662166
                 }
               ],
+              "choice_log10_odds": 60.847058881026214,
               "hypotheses": 11088,
-              "margin_misses": 349,
-              "min_margin_misses": 6
+              "min_choice_log10_odds": 3.0
             },
             "est_world_se3_object": {
               "rotation": [-0.0003354736208193355,-0.0066441831534229875,0.4010299101788447,0.916040803365014],

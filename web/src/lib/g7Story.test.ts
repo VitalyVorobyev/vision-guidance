@@ -35,14 +35,14 @@ const iso = (x: number, y = 0, z = 0, rotation: Isometry3Json["rotation"] = [0, 
 });
 const EST = iso(1, 2, 3);
 
-function evidence(ambiguous: boolean, margin: number | null = 40): ObjectDetectEvidence {
+function evidence(ambiguous: boolean, odds: number | null = 9.6): ObjectDetectEvidence {
   return {
     candidates: [
       { est_world_se3_object: EST, score: 200, inlier_ratio: 0.71, misses: 10 },
       { est_world_se3_object: iso(2), score: 70, inlier_ratio: 0.25, misses: 50 },
     ],
-    margin_misses: margin,
-    min_margin_misses: 6,
+    choice_log10_odds: odds,
+    min_choice_log10_odds: 3,
     ambiguous,
     hypotheses: 1000,
   };
@@ -101,10 +101,12 @@ describe("story phase", () => {
   });
 
   it("states a detection's verdict honestly", () => {
-    expect(detectVerdict(evidence(false))).toBe("2 cand. · margin 40/6");
-    expect(detectVerdict(evidence(true, 3))).toBe("ambiguous · margin 3/6");
+    expect(detectVerdict(evidence(false))).toBe("2 cand. · odds 10^9, needs 10^3");
+    expect(detectVerdict(evidence(true, 1.2))).toBe("ambiguous · odds 10^1, needs 10^3");
     expect(detectVerdict(evidence(true, 40))).toBe("ambiguous · fit unclear");
-    expect(detectVerdict(evidence(false, null))).toBe("2 cand. · no runner-up");
+    expect(detectVerdict(evidence(false, null))).toBe("2 cand. · no rival");
+    const { min_choice_log10_odds: _, ...withMargin } = evidence(true, null);
+    expect(detectVerdict(withMargin)).toBe("ambiguous");
   });
 });
 
@@ -128,7 +130,7 @@ describe("status strip", () => {
   it("gives each phase its key number", () => {
     const r = stripReadout(run, latest, 1);
     expect(r.phase).toBe("detect"); // the detection at t = 0 is still on screen
-    expect(r.detect.value).toBe("2 cand. · margin 40/6");
+    expect(r.detect.value).toBe("2 cand. · odds 10^9, needs 10^3");
     expect(r.track.value).toBe("80 % inl. · σ 0.5 mm");
     expect(r.follow.value).toBe("1.23 mm · 0.10°");
   });
