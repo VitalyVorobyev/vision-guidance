@@ -50,5 +50,5 @@
 
 ## Amendment (2026-12-23, repaired line detector)
 
-- `vision-metrology` is pinned at exactly `0.4.2`. It repairs `LsdDetector`, which skipped most line candidates.
+- `vision-metrology` is pinned at exactly `0.4.2`. It repairs `LsdDetector`, which skipped most line candidates and could merge two parallel edges into one line between them.
 - One of the 52 golden log hashes changed: `e1_external_line_open_loop`, the only user of the detector. Numbers are in [`results/contour.md`](../results/contour.md#e1-with-the-repaired-line-detector-2026-12-23-tier-b).

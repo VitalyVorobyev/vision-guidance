@@ -238,7 +238,7 @@ A run that stops, or covers less than 15 % of the contour, has no error to score
 
 ## E1 with the repaired line detector (2026-12-23, tier B)
 
-`vision-metrology` 0.4.2 repairs `LsdDetector`, which ended a whole group of candidates at the first rejected region. Only `e1_external_line_open_loop` uses the detector. Every other golden log hash is unchanged.
+`vision-metrology` 0.4.2 repairs `LsdDetector` in two ways that matter here. It no longer drops a whole group of candidates at the first rejected region. It also tells the two sides of a bar apart: level lines have a direction, and the gradient floor scales with the image. Before, both edges and the weak shading between them could merge into one line along the middle. Only `e1_external_line_open_loop` uses the detector. Every other golden log hash is unchanged.
 
 The part is a bar of 220 × 48 mm with two equally long edges. The path follows the longest segment, and the error counts to the nearest edge.
 
@@ -256,4 +256,4 @@ The RMS of this one run is 9 % larger, but the two runs follow different edges. 
 | 60 random poses (seeds 6000–6059; x −20 to 30 mm, y −30 to 20 mm, yaw ±40°) | 52 → 60 | 0.076 → 0.049 | 23.90 → 0.092 | 27 of 28 |
 
 - **0.4.1 failed 9 of 90 runs.** In 8 of them the measured line lay along the middle of the bar, 24 mm from either edge. In the ninth it found a short, tilted segment.
-- **Which edge is followed is arbitrary.** 0.4.2 takes the −24 mm side in all 30 noise runs and in 34 of the 60 poses. A task that needs one particular edge has to say which.
+- **Which edge is followed is arbitrary.** It depends on the pose: 0.4.2 takes the −24 mm side in all 30 noise runs at the preset pose, but only in 34 of the 60 poses. A task that needs one particular edge has to say which.

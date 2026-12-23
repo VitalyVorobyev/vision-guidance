@@ -283,8 +283,7 @@ direction in a corner.
 For experiment E1 the overhead image contains a bar with two long parallel edges, 48 mm
 apart. `extract_line_lsd` runs the upstream `LsdDetector`, keeps the **longest** segment
 of at least 30 px, lifts its two end points to the table and orders them along world
-$+x$. Both edges are equally long, so image noise and the pose of the bar decide which
-one is kept. The scoring accepts either: it measures the distance to the nearest point
+$+x$. Both edges are equally long, so the pose of the bar decides which one is kept. The scoring accepts either: it measures the distance to the nearest point
 of the outline.
 
 The upstream detector follows the line segment detector (LSD) of von Gioi and
@@ -292,9 +291,9 @@ co-workers. It grows regions of pixels whose gradient directions agree within 22
 fits a rectangle to each region. A region that fills less than 70 % of its rectangle is
 refined into a straighter one. A statistical test (the *number of false alarms*, NFA)
 then counts the aligned pixels among all pixels of the rectangle and rejects what is
-likely to arise by chance. It differs from the publication in two points: the gradient
-comes from the 3 × 3 Scharr filter, and the weakest usable gradient scales with the
-intensity range of the image. The book therefore calls it "LSD-like". The field
+likely to arise by chance. Among the differences from the publication: the gradient
+comes from the 3 × 3 Scharr filter, the weakest usable gradient scales with the
+intensity range of the image, and lines are also searched in an image of half the size. The book therefore calls it "LSD-like". The field
 `log10_nfa` holds the decimal logarithm of the NFA; negative values are significant.
 
 ### Tracking a known edge from the wrist camera: `track_local_edge`
@@ -458,7 +457,7 @@ vg-cli run e1_external_line_open_loop
 ```
 
 ```text
-scenario=e1_external_line_open_loop fidelity=SyntheticImage seed=201 steps=380 sim=3.79s wall=90.97ms success=true
+scenario=e1_external_line_open_loop fidelity=SyntheticImage seed=201 steps=380 sim=3.79s wall=71.02ms success=true
   cross_track: rms=0.0520mm p95=0.1012mm max=0.1480mm | yaw: rms=0.0036deg max=0.0036deg | standoff_rms=0.0682mm
 ```
 
