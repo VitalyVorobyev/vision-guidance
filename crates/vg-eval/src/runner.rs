@@ -27,6 +27,7 @@ use crate::scenarios::{ControllerMode, ScenarioConfig};
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
 };
+use crate::tip::{LossReport, Tip, guided_point};
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
 use vg_core::Pose2D;
@@ -69,6 +70,29 @@ fn solve_initial_q(cell: &Workcell, desired_world_se3_cam: &Isometry3<f64>) -> R
         cell.home_q(),
         "failed to solve initial IK pose for scenario",
     )
+}
+
+/// Pose of the wrist camera in the part at the goal of a planar run: straight above the target of
+/// a set point, or where it is when the point that a contour run guides is above the edge.
+fn object_se3_cam_goal(cell: &Workcell, cfg: &ScenarioConfig) -> Isometry3<f64> {
+    let straight_down = |height_m: f64| {
+        Isometry3::from_parts(
+            Translation3::new(0.0, 0.0, height_m),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        )
+    };
+    if cfg.controller.guidance_law().is_some() {
+        return straight_down(cfg.set_point_height_m());
+    }
+    let point = guided_point(cell.cell(), cfg);
+    let goal = straight_down(point.height_m());
+    match point {
+        GuidedPoint::Camera { .. } => goal,
+        GuidedPoint::Tip { tool0_se3_tip, .. } => {
+            let assumed = cell.assumed_calibration().inner();
+            goal * tool0_se3_tip.inverse() * assumed.eye_in_hand.parent_se3_camera
+        }
+    }
 }
 
 /// Initial `t = 0` workcell scene geometry and joint configuration for preview or startup.
@@ -191,10 +215,7 @@ pub fn resolve_initial_scene(
         * cfg
             .object_motion
             .table_se3_object(&cfg.initial_object_pose, 0.0);
-    let object_se3_cam_goal = Isometry3::from_parts(
-        Translation3::new(0.0, 0.0, cfg.camera_goal_height_m()),
-        UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
-    );
+    let object_se3_cam_goal = object_se3_cam_goal(cell, cfg);
     let initial_cam_offset = Isometry3::from_parts(
         Translation3::new(
             mm_to_m(cfg.initial_offset_mm_deg[0]),
@@ -301,9 +322,10 @@ const LINE_LENGTH_M: f64 = 0.16;
 /// Where that line starts, along x in the object frame (m).
 const LINE_START_X_M: f64 = -0.08;
 
-/// Height of the tool above the part against its height at the goal pose of a planar contour run
-/// (mm). At that pose the camera looks straight down from the desired stand-off, and the tool
-/// follows through the assumed hand-eye calibration, which is all the robot program knows.
+/// Height of the tool link above the part against its height at the goal pose of a planar contour
+/// run without a tool (mm). At that pose the camera looks straight down from the desired stand-off,
+/// and the tool link follows through the assumed hand-eye calibration, which is all the robot
+/// program knows.
 pub(crate) fn tool_height_error_mm(
     cell: &Workcell,
     cfg: &ScenarioConfig,
@@ -322,8 +344,9 @@ pub(crate) fn tool_height_error_mm(
     m_to_mm(tool_height_m - goal.translation.vector.z)
 }
 
-/// How far the tool leans (deg) along the path and across it: the angle between the axis of the tool
-/// link and the normal of the part. Positive values: the upper end leans forwards, and to the left.
+/// How far the tool leans (deg) along the path and across it: the angle between its axis and the
+/// normal of the part. The axis is that of the true tip in a run with a tool, and of the tool link
+/// in one without. Positive values: the upper end leans forwards, and to the left.
 /// A yaw error does not count as tilt.
 pub(crate) fn tool_tilt_deg(
     object_r_tool: &UnitQuaternion<f64>,
@@ -370,6 +393,11 @@ struct AnalyticalMode {
     goal_pixels: Vec<[f64; 2]>,
     /// The set-point guidance law (E0 PBVS / IBVS); `None` for the planar modes.
     law: Option<Box<dyn GuidanceLaw>>,
+    /// The tool that a contour run brings to the edge.
+    tip: Option<Tip>,
+    /// A point of the edge where the program expects it (world, m), and its direction.
+    expected_edge: (Point3<f64>, Vector3<f64>),
+    loss: LossReport,
     contour_ctrl: ContourFollowerController,
     open_loop_ctrl: OpenLoopPathController,
     pt: ObsChannel<PointSetObservation>,
@@ -387,11 +415,7 @@ impl AnalyticalMode {
         let initial_world_se3_obj =
             cell.true_calibration().inner().world_se3_table * initial_table_se3_obj;
 
-        // Goal camera pose relative to the object (straight down).
-        let object_se3_cam_goal = Isometry3::from_parts(
-            Translation3::new(0.0, 0.0, cfg.camera_goal_height_m()),
-            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
-        );
+        let object_se3_cam_goal = object_se3_cam_goal(cell, cfg);
 
         let initial_cam_offset = Isometry3::from_parts(
             Translation3::new(
@@ -409,18 +433,23 @@ impl AnalyticalMode {
         let q0 = solve_initial_q(cell, &initial_world_se3_cam)?;
 
         let target_pts = setpoint_target_points_m();
-        let true_eih = &cell.true_calibration().inner().eye_in_hand;
-        let true_eih_model = CalibrationBridge::to_calib_camera(&true_eih.params)?;
-        let goal_cam_world = initial_world_se3_obj * object_se3_cam_goal;
-        let goal_pixels = project_target_points_with_calib(
-            &true_eih_model,
-            true_eih.resolution,
-            &goal_cam_world,
-            &initial_world_se3_obj,
-            &target_pts,
-            2.0,
-        )
-        .context("goal pixels must be visible inside eye-in-hand camera")?;
+        let goal_pixels = if cfg.controller.guidance_law().is_some() {
+            let true_eih = &cell.true_calibration().inner().eye_in_hand;
+            let true_eih_model = CalibrationBridge::to_calib_camera(&true_eih.params)?;
+            let goal_cam_world = initial_world_se3_obj * object_se3_cam_goal;
+            project_target_points_with_calib(
+                &true_eih_model,
+                true_eih.resolution,
+                &goal_cam_world,
+                &initial_world_se3_obj,
+                &target_pts,
+                2.0,
+            )
+            .context("goal pixels must be visible inside eye-in-hand camera")?
+        } else {
+            Vec::new()
+        };
+        let point = guided_point(cell.cell(), cfg);
 
         // Open-loop nominal waypoints along the initial t = 0 object X axis (assuming table frame).
         let assumed_world_se3_obj_init =
@@ -428,8 +457,7 @@ impl AnalyticalMode {
         let (ol_wps, ol_tans): (Vec<[f64; 3]>, Vec<[f64; 2]>) = (0..=80)
             .map(|i| {
                 let x_m = LINE_START_X_M + i as f64 * 0.004;
-                let p_w =
-                    assumed_world_se3_obj_init * Point3::new(x_m, 0.0, cfg.contour_standoff_m());
+                let p_w = assumed_world_se3_obj_init * Point3::new(x_m, 0.0, point.height_m());
                 let dir_w = assumed_world_se3_obj_init.rotation * Vector3::x();
                 ([p_w.x, p_w.y, p_w.z], [dir_w.x, dir_w.y])
             })
@@ -452,17 +480,20 @@ impl AnalyticalMode {
             )
         });
 
-        let camera = GuidedPoint::Camera {
-            standoff_m: cfg.contour_standoff_m(),
-        };
         let mode = Self {
             table_z_m,
             object_se3_cam_goal,
             target_pts,
             goal_pixels,
             law,
-            contour_ctrl: ContourFollowerController::new(cfg.contour, camera),
-            open_loop_ctrl: OpenLoopPathController::new(cfg.contour, camera, ol_wps, ol_tans),
+            tip: Tip::of(cell.cell(), cfg),
+            expected_edge: (
+                Point3::from(assumed_world_se3_obj_init.translation.vector),
+                assumed_world_se3_obj_init.rotation * Vector3::x(),
+            ),
+            loss: LossReport::default(),
+            contour_ctrl: ContourFollowerController::new(cfg.contour, point),
+            open_loop_ctrl: OpenLoopPathController::new(cfg.contour, point, ol_wps, ol_tans),
             pt: ObsChannel::new(),
             edge: ObsChannel::new(),
             lowest_x_m: f64::INFINITY,
@@ -505,6 +536,9 @@ impl AnalyticalMode {
         summary.observed_lateral_mm = env.payload.as_ref().map(|p| p.lateral_error_mm);
         summary.sigma_lat_mm = cov.map(|c| c.var_lat_mm2.sqrt());
         summary.sigma_yaw_deg = cov.map(|c| c.var_yaw_deg2.sqrt());
+        if let Some(tip) = &self.tip {
+            tip.state_sigma(&mut summary);
+        }
         (summary, nees)
     }
 
@@ -543,7 +577,7 @@ impl AnalyticalMode {
                 along_track_mm: m_to_mm(cam_err.translation.vector.x),
                 standoff_mm: Some(m_to_mm(
                     (poses.world_se3_cam_eih.translation.vector.z - table_z_m)
-                        - cfg.camera_goal_height_m(),
+                        - cfg.set_point_height_m(),
                 )),
                 yaw_deg: Some(yaw_deg),
                 pose_pos_mm: Some(pos_mm),
@@ -557,12 +591,18 @@ impl AnalyticalMode {
                 }),
             }
         } else {
-            let tcp_in_obj = true_world_se3_obj.inverse() * poses.world_se3_tcp;
+            let link_in_obj = true_world_se3_obj.inverse() * poses.world_se3_tcp;
+            let tcp_in_obj = self
+                .tip
+                .map_or(link_in_obj, |tip| tip.real_at(&link_in_obj));
             let tcp_x_in_obj = tcp_in_obj.rotation * Vector3::x();
             let ct_mm =
                 m_to_mm(tcp_in_obj.translation.vector.y) - cfg.contour.desired_lateral_offset_mm;
             let yaw_deg = wrap_angle_rad(tcp_x_in_obj.y.atan2(tcp_x_in_obj.x)).to_degrees();
-            let standoff_mm = tool_height_error_mm(cell, cfg, tcp_in_obj.translation.vector.z);
+            let standoff_mm = match &self.tip {
+                Some(tip) => tip.height_error_mm(&tcp_in_obj),
+                None => tool_height_error_mm(cell, cfg, tcp_in_obj.translation.vector.z),
+            };
             // The line lies along x of the object.
             let [along_deg, across_deg] = tool_tilt_deg(&tcp_in_obj.rotation, Vector2::x());
             let x_m = tcp_in_obj.translation.vector.x;
@@ -619,16 +659,31 @@ impl LoopMode for AnalyticalMode {
             )?;
             k.push(&mut self.pt, Capture::eih(s, status, quality, payload));
         } else {
+            let (link, assumed) = (&s.poses.world_se3_tcp, cell.assumed_calibration());
+            // The edge that is seen must not depend on where the tip really is.
+            let above_edge = self.tip.map_or(*link, |tip| tip.stated_at(link));
+            let near = self
+                .tip
+                .map(|tip| tip.seen_from(&s.assumed_cam_cap, assumed));
             let (status, quality, payload) = observe_local_edge_mode_a(
                 cell.true_calibration(),
-                cell.assumed_calibration(),
+                assumed,
                 &s.poses.world_se3_cam_eih,
                 &s.assumed_cam_cap,
-                &s.poses.world_se3_tcp,
+                &Point3::from(above_edge.translation.vector),
+                near.as_ref(),
                 &s.true_world_se3_object,
                 noise_px,
                 &mut k.rng,
             )?;
+            if status.is_usable() {
+                self.loss.seen();
+            } else if let Some(near) = near {
+                let (origin, along) = &self.expected_edge;
+                let edge = origin + along * (near - origin).dot(along);
+                let camera = &assumed.inner().eye_in_hand;
+                self.loss.lost(&edge, &[(camera, s.assumed_cam_cap)]);
+            }
             k.push(&mut self.edge, Capture::eih(s, status, quality, payload));
         }
         Ok(())
@@ -648,14 +703,16 @@ impl LoopMode for AnalyticalMode {
         // Controller command strictly from AssumedCalibration & ObservationEnvelope.
         let (robot, assumed) = (k.cell.robot(), k.cell.assumed_calibration());
         let t_sim = s.t_sim;
-        Ok(match (self.law.as_mut(), k.cfg.controller) {
+        let mut command = match (self.law.as_mut(), k.cfg.controller) {
             (Some(law), _) => law.step(t_sim, robot, &k.q, assumed, self.pt.latest())?,
             (None, ControllerMode::ContourClosedLoop) => {
                 self.contour_ctrl
                     .step(t_sim, robot, &k.q, assumed, self.edge.latest())?
             }
             (None, _) => self.open_loop_ctrl.step(robot, &k.q, assumed),
-        })
+        };
+        self.loss.explain(&mut command);
+        Ok(command)
     }
 
     fn score(
@@ -690,6 +747,9 @@ impl LoopMode for AnalyticalMode {
         let mut summary = summarize_scenario(&steps, k.total_wall_ms(), k.cfg);
         if self.law.is_some() {
             add_tool_miss(&mut summary, k.cell, &self.object_se3_cam_goal, &steps);
+        }
+        if let Some(tip) = &self.tip {
+            tip.judge(&steps, &mut summary);
         }
         k.experiment_log(steps, summary, Vec::new())
     }

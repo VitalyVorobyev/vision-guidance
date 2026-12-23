@@ -648,7 +648,8 @@ fn every_preset_fits_into_the_memory_of_a_run() {
 }
 
 /// A preset is made for the tool of the cell by every request that names it, so the user does not
-/// read that a field must be removed which nobody has stated.
+/// read that a field must be removed which nobody has stated. A contour run steers the tip, a seam
+/// run says that it does not.
 #[tokio::test]
 async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
     let scratch = Scratch::new("tool");
@@ -668,19 +669,23 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
     );
     let made = ok(&app, &format!("/api/scenarios/{contour}/{of_cell}"), None).await;
     assert_eq!(made["tool_gap_mm"], 5.0);
-    let of_config = json!({ "config": made, "cell": id });
     // Reading a seam scenario without a panel puts one on the table of the cell, as its run does.
     let mut panel = ok(&app, &format!("/api/scenarios/{seam}/config"), None).await;
+    let of_config = json!({ "config": panel, "cell": id });
     panel.as_object_mut().unwrap().remove("surface_3d").unwrap();
-    let steers = |text: &str| assert!(text.contains("no controller steers the tip"), "{text}");
+    let steers = |text: &str| {
+        assert!(
+            text.contains("does not steer the tip of a tool yet"),
+            "{text}"
+        )
+    };
     for (uri, body) in [
-        ("/api/run", json!({ "scenario": contour, "cell": id })),
         ("/api/run", json!({ "scenario": seam, "cell": id })),
         ("/api/run-config", of_config.clone()),
         ("/api/preview-scene", of_config.clone()),
         (
             "/api/compare",
-            json!({ "preset": "e4_feedback_vs_open", "cell": id }),
+            json!({ "preset": "e5_nominal_vs_calib_mismatch", "cell": id }),
         ),
     ] {
         steers(refused(&app, uri, body).await["error"].as_str().unwrap());
@@ -694,7 +699,7 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
     assert!(why.contains("laser.control.desired_standoff_m"), "{why}");
     steers(why);
     // A live run has started when it is refused, so its stream says it.
-    for body in [json!({ "scenario": contour, "cell": id }), of_config] {
+    for body in [json!({ "scenario": seam, "cell": id }), of_config] {
         let events = ok(&app, "/api/live", Some(body)).await["events_url"].clone();
         let (status, stream) = call(&app, events.as_str().unwrap(), None).await;
         assert_eq!(status, StatusCode::OK);
@@ -705,6 +710,14 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
     let body = json!({ "scenario": "e0_pbvs_converge", "cell": id });
     let run = ok(&app, "/api/run", Some(body)).await;
     assert_eq!(run["log"]["tool"], "torch");
+    // The contour runs steer it.
+    for (uri, body) in [
+        ("/api/run", json!({ "scenario": contour, "cell": id })),
+        ("/api/run-config", json!({ "config": made, "cell": id })),
+    ] {
+        let run = ok(&app, uri, Some(body)).await;
+        assert!(run["log"]["summary"]["tilt_max_deg"].is_f64(), "{uri}");
+    }
 }
 
 /// A saved run is drawn in the cell that made it, by content, and in no other.

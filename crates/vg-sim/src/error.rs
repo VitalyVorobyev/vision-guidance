@@ -52,12 +52,19 @@ impl SimError {
     /// does not have.
     #[must_use]
     pub fn cell_lacks(fields: &[&str]) -> Self {
-        let issues = fields.iter().map(|field| etendue_scene::Issue {
-            path: (*field).to_owned(),
-            message: "the scenario needs it, but the cell does not have it".to_owned(),
-        });
+        let why = "the scenario needs it, but the cell does not have it";
+        Self::unsupported_cell(fields.iter().map(|field| (*field, why.to_owned())))
+    }
+
+    /// The refusal of a cell for `problems`, each with its field in the cell file.
+    #[must_use]
+    pub fn unsupported_cell<'a>(problems: impl IntoIterator<Item = (&'a str, String)>) -> Self {
+        let issue = |(field, message): (&str, String)| etendue_scene::Issue {
+            path: field.to_owned(),
+            message,
+        };
         Self::UnsupportedCell(etendue_scene::ValidationError {
-            issues: issues.collect(),
+            issues: problems.into_iter().map(issue).collect(),
         })
     }
 }

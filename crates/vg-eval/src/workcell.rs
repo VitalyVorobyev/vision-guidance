@@ -11,7 +11,9 @@ use crate::image_runner::external_render_config;
 use crate::laser_runner::surface_for_scenario;
 use crate::runner::{RunnerKind, runner_kind};
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId, list_scenarios};
-use crate::tip::{check_tool, follows_edge, no_controller, tool_notes};
+use crate::tip::{
+    check_tool, follows_contour, follows_edge, no_controller, tool_notes, unknown_tool_note,
+};
 
 /// `cell` as the runners simulate it for `cfg`: with the scenario's calibration errors and, for
 /// object following, its static camera and the resolution of its wrist camera. Whoever draws or
@@ -26,6 +28,7 @@ pub fn scenario_workcell(cell: &Cell, cfg: &ScenarioConfig) -> Result<Workcell> 
         return Err(SimError::cell_lacks(&lacks).into());
     }
     check_tool(cell, cfg)?;
+    check_camera_mount(cell, cfg)?;
     let follow = cfg.object_follow.as_ref();
     let static_camera = follow.and_then(|f| f.static_camera.as_ref());
     let mut deviations = CellDeviations {
@@ -120,7 +123,7 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
     [
         ("pedestal_size_m", false),
         ("tools", cell.tool().is_none() || follows_edge(cfg)),
-        ("uncertainty.tools", cell.tool().is_none()),
+        ("uncertainty.tools", cell.tool().is_none() || edge),
         ("uncertainty", edge || laser || any_pair),
         // Only the covariance of the whole calibration uses it, and no run asks for that.
         (
@@ -219,7 +222,8 @@ pub struct CellNotes {
     /// Where the scenario does not fit the cell.
     pub mismatch: Vec<String>,
     /// Statements of the cell file that a reader of the result would expect to have an effect
-    /// and that have none in this run, or another one.
+    /// and that have none in this run, or another one, and what the run does without because the
+    /// file says that it is not known.
     pub ignored: Vec<String>,
     /// Every field of the cell file that the run does not use, with those of `ignored`. A name
     /// stands for everything below it.
@@ -276,7 +280,7 @@ impl CameraMount {
     /// of the tilt, and in a seam run with that of the normal.
     fn findings(&self, cfg: &ScenarioConfig) -> Vec<MountEffect> {
         let steers = follows_edge(cfg);
-        let contour = steers && runner_kind(cfg) != RunnerKind::Laser;
+        let contour = follows_contour(cfg);
         let from_mm = 0.1 * cfg.gate.max_cross_track_rms_mm.unwrap_or(USUAL_LIMIT_MM);
         let from_deg = |limit: Option<f64>| 0.1 * limit.unwrap_or(USUAL_LIMIT_DEG);
         let lean_limit = if contour {
@@ -317,32 +321,54 @@ impl CameraMount {
         }
     }
 
-    /// What `effect` means for a run of `cfg`.
-    fn consequence(effect: MountEffect, cfg: &ScenarioConfig) -> &'static str {
+    /// What `effect` means for a run, and whether its result is known to be wrong for the tool, so
+    /// that the run is refused. A contour run puts the camera over the edge and turns it along the
+    /// edge, so both are wrong by what the mount is off.
+    fn consequence(
+        effect: MountEffect,
+        cfg: &ScenarioConfig,
+    ) -> Result<&'static str, &'static str> {
         match effect {
-            MountEffect::Beside if runner_kind(cfg) == RunnerKind::Laser => {
+            MountEffect::Beside if follows_contour(cfg) => Err(
+                "A contour run in a cell without a tool brings the camera over the edge, so the \
+                 tool would run beside the edge by up to about that distance",
+            ),
+            MountEffect::Beside => Ok(
                 "This run brings a point on the camera axis to the seam and scores that point, so \
-                 its result does not hold for the tool"
-            }
-            MountEffect::Beside => {
-                "This run brings the camera over the edge, so the tool runs beside it by up to \
-                 about that distance. The scored error can be smaller, because it is measured to \
-                 the nearest edge"
-            }
-            MountEffect::Leaning if runner_kind(cfg) == RunnerKind::Laser => {
-                "This run points the camera straight at the part, so the tool leans by that angle; \
-                 the score does not show it"
-            }
-            MountEffect::Leaning => {
+                 its result does not hold for the tool",
+            ),
+            MountEffect::Leaning if follows_contour(cfg) => Ok(
                 "This run points the camera straight at the part, so the tool leans by that angle, \
-                 which counts as its tilt"
-            }
-            MountEffect::Turned => {
-                "This run turns the camera along the edge, so the tool is turned against the edge \
-                 by that angle"
-            }
+                 which counts as its tilt",
+            ),
+            MountEffect::Leaning => Ok(
+                "This run points the camera straight at the part, so the tool leans by that angle; \
+                 the score does not show it",
+            ),
+            MountEffect::Turned => Err(
+                "A contour run in a cell without a tool turns the camera along the edge, so the \
+                 tool would be turned against the edge by that angle",
+            ),
         }
     }
+}
+
+/// Refuse a run of `cfg` that would bring the camera to the edge although the tool link is not
+/// there.
+fn check_camera_mount(cell: &Cell, cfg: &ScenarioConfig) -> std::result::Result<(), SimError> {
+    let Some(camera) = CameraMount::of(cell) else {
+        return Ok(());
+    };
+    let mut problems = Vec::new();
+    for effect in camera.findings(cfg) {
+        if let Err(why) = CameraMount::consequence(effect, cfg) {
+            problems.push(("tools", format!("missing; {}. {why}", camera.text(effect))));
+        }
+    }
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(SimError::unsupported_cell(problems))
 }
 
 /// What a user should know about `cell` before choosing a task: that it has a tool, or that its
@@ -358,27 +384,41 @@ pub fn camera_mount_notes(cell: &Cell) -> Vec<String> {
     let presets = list_scenarios();
     let findings: Vec<_> = presets
         .iter()
-        .map(|p| camera.findings(&ScenarioConfig::preset(p.id)))
-        .collect();
-    let effects = [
-        (MountEffect::Beside, "Contour and seam following steer"),
-        (MountEffect::Leaning, "Contour and seam following steer"),
-        (MountEffect::Turned, "Contour following steers"),
-    ];
-    effects
-        .into_iter()
-        .filter_map(|(effect, tasks)| {
-            let matters = findings.iter().filter(|f| f.contains(&effect)).count();
-            (matters > 0).then(|| {
-                format!(
-                    "{}. {tasks} by the camera, not by the tool; this matters for {matters} of \
-                     the {} presets",
-                    camera.text(effect),
-                    presets.len()
-                )
-            })
+        .map(|p| {
+            let cfg = ScenarioConfig::preset(p.id);
+            let findings = camera.findings(&cfg);
+            (cfg, findings)
         })
-        .collect()
+        .collect();
+    [
+        MountEffect::Beside,
+        MountEffect::Leaning,
+        MountEffect::Turned,
+    ]
+    .into_iter()
+    .filter_map(|effect| {
+        let of_effect = || findings.iter().filter(|(_, f)| f.contains(&effect));
+        let refused = |cfg: &ScenarioConfig| CameraMount::consequence(effect, cfg).is_err();
+        let refusals = of_effect().filter(|(cfg, _)| refused(cfg)).count();
+        let others = of_effect().count() - refusals;
+        let mut text = camera.text(effect);
+        if refusals > 0 {
+            text += &format!(
+                ". {refusals} of the {} presets follow a contour and are refused until the cell \
+                 file states the tool in `tools`",
+                presets.len()
+            );
+        }
+        if others > 0 {
+            text += &format!(
+                ". {others} of the {} presets steer by the camera, not by the tool, and do not \
+                 allow for it",
+                presets.len()
+            );
+        }
+        (refusals + others > 0).then_some(text)
+    })
+    .collect()
 }
 
 /// Where a laser panel stands, as `surface_3d` states it.
@@ -471,9 +511,11 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
 
     if let Some(camera) = CameraMount::of(cell) {
         for effect in camera.findings(cfg) {
-            let why = CameraMount::consequence(effect, cfg);
-            let text = camera.text(effect);
-            notes.mismatch.push(format!("{text}. {why}"));
+            // A run that is refused says why itself.
+            if let Ok(why) = CameraMount::consequence(effect, cfg) {
+                let text = camera.text(effect);
+                notes.mismatch.push(format!("{text}. {why}"));
+            }
         }
     }
     notes.mismatch.extend(tool_notes(cell, cfg));
@@ -490,6 +532,7 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
             fields.join(", ")
         )),
     }
+    notes.ignored.extend(unknown_tool_note(cell, cfg));
     let static_camera = cfg.object_follow.as_ref();
     if static_camera.is_some_and(|f| f.static_camera.is_some()) {
         notes.ignored.push(

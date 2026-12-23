@@ -15,7 +15,7 @@ use vg_eval::{
     ScenarioConfig, ScenarioId, camera_mount_notes, cell_notes, editable_preset, list_scenarios,
     run_scenario_with, scenario_workcell,
 };
-use vg_sim::{Cell, Surface3D, Workcell};
+use vg_sim::{Cell, SimError, Surface3D, Workcell};
 
 const CELLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cells");
 
@@ -248,13 +248,15 @@ fn a_stated_value_that_a_reader_would_expect_in_the_result_gets_a_sentence() {
 }
 
 /// The scenario's static camera is the only sensor that takes the place of one of the cell:
-/// every other camera and rig of the calibration follows the cell file in every preset.
+/// every other camera and rig of the calibration follows the cell file in every preset. The
+/// cameras move along their view, because a contour run needs a tool if the wrist camera is beside
+/// the tool link.
 #[test]
 fn a_run_with_another_camera_than_the_cell_says_so() {
     let moved = edited("moved-cameras", |d| {
         for camera in d["scene"]["cameras"].as_array_mut().expect("cameras") {
             for path in [
-                "/parent_se3_self/translation/0",
+                "/parent_se3_self/translation/2",
                 "/params/intrinsics/fx",
                 "/params/intrinsics/fy",
             ] {
@@ -399,8 +401,22 @@ fn mount_note(cell: &Cell, cfg: &ScenarioConfig, about: &str) -> Option<String> 
         .find(|n| n.starts_with("the wrist camera is") && n.contains(about))
 }
 
-/// Contour following steers the camera and scores the tool, so each of the three shows up at the
-/// tool in its own way, and each text comes only with its own cause.
+/// The reason with `about` for which a run of `cfg` does not start because `cell` has no tool.
+fn mount_refusal(cell: &Cell, cfg: &ScenarioConfig, about: &str) -> Option<String> {
+    let error = scenario_workcell(cell, cfg).err()?;
+    let Some(SimError::UnsupportedCell(error)) = error.downcast_ref() else {
+        panic!("{error:#}");
+    };
+    let mut texts = error.issues.iter().map(|issue| {
+        assert_eq!(issue.path, "tools");
+        issue.message.clone()
+    });
+    texts.find(|text| text.contains(about))
+}
+
+/// A contour run without a tool brings the camera to the edge. A mount that leaves the tool link
+/// beside the edge or turned against it is a reason to refuse the run, and one that only lets the
+/// tool lean is a note. Each text comes only with its own cause.
 #[test]
 fn a_wrist_camera_that_does_not_look_along_the_tool_is_named() {
     let line = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
@@ -408,9 +424,13 @@ fn a_wrist_camera_that_does_not_look_along_the_tool_is_named() {
     let all = |cell: &Cell, cfg: &ScenarioConfig| {
         [BESIDE, TILTED, TURNED].map(|about| mount_note(cell, cfg, about).is_some())
     };
+    let refused = |cell: &Cell, cfg: &ScenarioConfig| {
+        [BESIDE, TILTED, TURNED].map(|about| mount_refusal(cell, cfg, about).is_some())
+    };
     for info in list_scenarios() {
         let cfg = ScenarioConfig::preset(info.id);
         assert_eq!(all(Cell::built_in(), &cfg), [false; 3], "{:?}", info.id);
+        assert_eq!(refused(Cell::built_in(), &cfg), [false; 3], "{:?}", info.id);
     }
 
     let (beside, tilted, turned) = (
@@ -418,17 +438,25 @@ fn a_wrist_camera_that_does_not_look_along_the_tool_is_named() {
         camera_mounted(0.0, 5.0, 0.0),
         camera_mounted(0.0, 0.0, 2.0),
     );
-    assert_eq!(all(&beside, &line), [true, false, false]);
-    assert_eq!(all(&tilted, &line), [false, true, false]);
-    assert_eq!(all(&turned, &line), [false, false, true]);
-    assert_eq!(all(&camera_mounted(10.0, 5.0, 2.0), &line), [true; 3]);
+    let everything = camera_mounted(10.0, 5.0, 2.0);
+    for (cell, noted, stopped) in [
+        (&beside, [false; 3], [true, false, false]),
+        (&tilted, [false, true, false], [false; 3]),
+        (&turned, [false; 3], [false, false, true]),
+        (&everything, [false, true, false], [true, false, true]),
+    ] {
+        assert_eq!(all(cell, &line), noted);
+        assert_eq!(refused(cell, &line), stopped);
+    }
     // The seam follower turns the camera as well, but scores the camera and not the tool.
     assert_eq!(all(&beside, &laser), [true, false, false]);
     assert_eq!(all(&tilted, &laser), [false, true, false]);
     assert_eq!(all(&turned, &laser), [false; 3]);
+    assert_eq!(refused(&everything, &laser), [false; 3]);
 
     let has = |cell: &Cell, about: &str, number: &str| {
-        let text = mount_note(cell, &line, about).expect("a text");
+        let text = mount_note(cell, &line, about).or_else(|| mount_refusal(cell, &line, about));
+        let text = text.expect("a text");
         assert!(text.contains(number), "{text}");
     };
     has(&beside, BESIDE, "at 10.0 mm");
@@ -442,41 +470,28 @@ fn a_wrist_camera_that_does_not_look_along_the_tool_is_named() {
         ScenarioId::G8StaticGuide,
     ] {
         let cfg = ScenarioConfig::preset(id);
-        assert_eq!(all(&camera_mounted(10.0, 5.0, 2.0), &cfg), [false; 3]);
+        assert_eq!(all(&everything, &cfg), [false; 3]);
+        assert_eq!(refused(&everything, &cfg), [false; 3]);
     }
 }
 
-/// What the texts say is what the tool does in a run along a straight line, where the nearest edge
-/// is the one that it follows.
-#[test]
-fn the_mount_of_the_wrist_camera_moves_the_tool_as_the_text_says() {
-    let line = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
-    let errors = |cell: &Cell| {
-        let summary = run(cell, &line).expect("runs").summary;
-        [
-            summary.cross_track_rms_mm,
-            summary.yaw_rms_deg,
-            summary.tilt_rms_deg,
-        ]
-        .map(|value| value.expect("a contour run"))
-    };
-    let near = |found: [f64; 3], expected: [f64; 3]| {
-        let off = |i: usize| (found[i] - expected[i]).abs();
-        let close = off(0) < 0.2 && off(1) < 0.1 && off(2) < 0.1;
-        assert!(close, "{found:?} and not {expected:?} mm, deg and deg");
-    };
-    near(errors(&camera_mounted(10.0, 0.0, 0.0)), [10.0, 0.0, 0.0]);
-    near(errors(&camera_mounted(0.0, 5.0, 0.0)), [0.0, 0.0, 5.0]);
-    near(errors(&camera_mounted(0.0, 0.0, 2.0)), [0.0, 2.0, 0.0]);
-}
-
-/// A tilted camera is not refused. The contour run fails the limit of its tilt, and only a seam run
-/// says that its score leaves the lean out.
+/// A tilted camera is not refused, and its text is true: the tool stays on the edge and leans by the
+/// tilt, so the contour run fails the limit of that. Only a seam run says that its score leaves the
+/// lean out.
 #[test]
 fn a_tilted_wrist_camera_fails_a_contour_run_by_the_tilt_of_the_tool() {
     let cell = camera_mounted(0.0, 5.0, 0.0);
     let line = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
-    let reasons = run(&cell, &line).expect("runs").summary.failure_reasons;
+    let summary = run(&cell, &line).expect("runs").summary;
+    let found = [
+        summary.cross_track_rms_mm,
+        summary.yaw_rms_deg,
+        summary.tilt_rms_deg,
+    ];
+    let [mm, yaw, tilt] = found.map(|value| value.expect("a contour run"));
+    let close = mm < 0.2 && yaw < 0.1 && (tilt - 5.0).abs() < 0.1;
+    assert!(close, "{mm} mm, {yaw} deg and {tilt} deg");
+    let reasons = summary.failure_reasons;
     assert!(
         matches!(&reasons[..], [only] if only.starts_with("tilt_rms_deg")),
         "{reasons:?}"
@@ -493,21 +508,7 @@ fn a_tilted_wrist_camera_fails_a_contour_run_by_the_tilt_of_the_tool() {
     }
 }
 
-/// The lean along the path is that of the tool against its travel, also when the tool is turned by
-/// half a turn: the same mount then leans the other way.
-#[test]
-fn the_lean_along_the_path_does_not_depend_on_how_the_tool_is_turned() {
-    let line = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
-    let lean = |turn_deg: f64| {
-        let log = run(&camera_mounted(0.0, 5.0, turn_deg), &line).expect("runs");
-        log.summary.final_tilt_along_deg.expect("a contour run")
-    };
-    let (straight, turned) = (lean(0.0), lean(180.0));
-    assert!((straight.abs() - 5.0).abs() < 0.1, "{straight}");
-    assert!((straight + turned).abs() < 0.2, "{straight} and {turned}");
-}
-
-/// The texts start at a tenth of the limits of the run, here 0.5 mm and 1.5 deg.
+/// Notes and refusals start at a tenth of the limits of the run, here 0.5 mm and 1.5 deg.
 #[test]
 fn a_small_error_of_the_mount_is_not_named() {
     let line = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
@@ -518,7 +519,9 @@ fn a_small_error_of_the_mount_is_not_named() {
         ([0.0, 0.0, -0.149], [0.0, 0.0, -0.151], TURNED),
     ] {
         let note = |[mm, tilt, turn]: [f64; 3]| {
-            mount_note(&camera_mounted(mm, tilt, turn), &line, about).is_some()
+            let cell = camera_mounted(mm, tilt, turn);
+            mount_note(&cell, &line, about).is_some()
+                || mount_refusal(&cell, &line, about).is_some()
         };
         assert!(!note(below), "{below:?}");
         assert!(note(above), "{above:?}");
@@ -534,11 +537,29 @@ fn a_cell_says_how_many_presets_its_camera_mount_concerns() {
     let presets = list_scenarios();
     assert_eq!(notes.len(), 3, "{notes:?}");
     for (note, about) in notes.iter().zip([BESIDE, TILTED, TURNED]) {
-        let named = presets
-            .iter()
-            .filter(|p| mount_note(&cell, &ScenarioConfig::preset(p.id), about).is_some());
-        let share = format!("{} of the {} presets", named.count(), presets.len());
-        assert!(note.contains(about) && note.contains(&share), "{note}");
+        assert!(note.contains(about), "{note}");
+        let share = |of: &dyn Fn(&ScenarioConfig) -> bool| {
+            let n = presets
+                .iter()
+                .filter(|p| of(&ScenarioConfig::preset(p.id)))
+                .count();
+            (n > 0).then(|| format!("{n} of the {} presets", presets.len()))
+        };
+        for (share, then) in [
+            (
+                share(&|cfg| mount_refusal(&cell, cfg, about).is_some()),
+                " follow a contour and are refused",
+            ),
+            (
+                share(&|cfg| mount_note(&cell, cfg, about).is_some()),
+                " steer by the camera",
+            ),
+        ] {
+            match share {
+                Some(share) => assert!(note.contains(&(share + then)), "{note}"),
+                None => assert!(!note.contains(then), "{note}"),
+            }
+        }
     }
     let turned = camera_mount_notes(&camera_mounted(0.0, 0.0, 90.0));
     assert!(
@@ -835,7 +856,7 @@ fn changed_one_by_one(folder: &str) -> (Vec<Changed>, Vec<String>) {
 /// change, by reason and without the index in a list.
 const NOT_CHANGED: [(&str, &[&str]); 7] = [
     (
-        "a run with a tool is refused or names both as unused; see `tool_start_check.rs`",
+        "not in the built-in cell; `tool_tip.rs` moves the tool in each direction",
         &["tools", "uncertainty.tools"],
     ),
     (

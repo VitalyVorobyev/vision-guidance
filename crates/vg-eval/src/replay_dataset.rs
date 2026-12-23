@@ -263,6 +263,19 @@ pub fn save_gray_png(path: &Path, img: &Image<u8>) -> Result<()> {
     Ok(())
 }
 
+/// A dataset does not hold the tool, and a replay steers the camera.
+fn refuse_tool(cell: &Cell) -> Result<()> {
+    match cell.tool() {
+        Some(tool) => Err(SimError::Unsupported(format!(
+            "tools: a replay steers the wrist camera and not the tip of `{}`, which its dataset \
+             does not hold",
+            tool.id
+        ))
+        .into()),
+        None => Ok(()),
+    }
+}
+
 /// Execute deterministic replay of a PNG dataset manifest through `vg-perception` + `vg-control`
 /// and emit a standard [`ExperimentLog`] carrying the manifest's declared fidelity tier.
 ///
@@ -270,13 +283,7 @@ pub fn save_gray_png(path: &Path, img: &Image<u8>) -> Result<()> {
 /// change the recorded frames.
 pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<ExperimentLog> {
     let run_start = Instant::now();
-    if let Some(tool) = cell.tool() {
-        return Err(SimError::Unsupported(format!(
-            "tools: a replay steers the wrist camera and not the tip of `{}`",
-            tool.id
-        ))
-        .into());
-    }
+    refuse_tool(cell)?;
     let raw = std::fs::read_to_string(manifest_path)
         .with_context(|| format!("failed to read manifest {}", manifest_path.display()))?;
     let manifest: ReplayDatasetManifest = serde_json::from_str(&raw)?;
@@ -453,6 +460,8 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
                     observed_lateral_mm: outcome.observation.as_ref().map(|o| o.lateral_error_mm),
                     sigma_lat_mm,
                     sigma_yaw_deg,
+                    tip_sigma_lat_mm: None,
+                    tip_sigma_yaw_deg: None,
                     perception_lat_err_mm: perc_err_mm,
                     perception_yaw_err_deg: None,
                     is_predicted: ctrl.last_step_was_predicted(),
@@ -503,6 +512,7 @@ pub fn write_synthetic_replay_dataset(
     cfg: &ScenarioConfig,
     max_frames: usize,
 ) -> Result<PathBuf> {
+    refuse_tool(cell)?;
     let frames_dir = out_dir.join("frames");
     std::fs::create_dir_all(&frames_dir)?;
 

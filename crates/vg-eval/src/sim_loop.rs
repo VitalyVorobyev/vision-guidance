@@ -239,6 +239,8 @@ pub(crate) fn lost_summary() -> ObservationSummary {
         observed_lateral_mm: None,
         sigma_lat_mm: None,
         sigma_yaw_deg: None,
+        tip_sigma_lat_mm: None,
+        tip_sigma_yaw_deg: None,
         perception_lat_err_mm: None,
         perception_yaw_err_deg: None,
         is_predicted: false,
