@@ -125,9 +125,9 @@ describe("choosing a cell", () => {
     expect(stale()).toBeNull();
   });
 
-  it("does not take a run from the Vision Lab for one with the settings on screen", () => {
+  it("does not take a run from the Vision Lab for one with the settings on screen", async () => {
     for (const seed of [7204, 401]) {
-      useGuidanceStore.getState().loadExternalRun(run("e6_prior_guided_acquisition_moved", builtIn, seed) as never);
+      await useGuidanceStore.getState().runExternal(async () => run("e6_prior_guided_acquisition_moved", builtIn, seed) as never);
       expect(useGuidanceStore.getState().activeScenario).toBe("e6_prior_guided_acquisition_moved");
       expect(stale()).toBe("settings");
     }

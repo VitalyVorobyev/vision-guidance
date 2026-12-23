@@ -60,13 +60,13 @@ describe("run requests are latest-wins", () => {
   });
 
   it("ends the older request, so that the server stops its run", () => {
-    const { selectScenario, loadExternalRun } = useGuidanceStore.getState();
+    const { selectScenario, runExternal } = useGuidanceStore.getState();
     selectScenario("e4_eye_in_hand_contour_follow");
     selectScenario("e1_external_line_open_loop");
     const [older, newer] = pending;
     expect(older!.signal.aborted).toBe(true);
     expect(newer!.signal.aborted).toBe(false);
-    loadExternalRun(fakeRun("g1_pose_reach_nominal"));
+    void runExternal(async () => fakeRun("g1_pose_reach_nominal"));
     expect(newer!.signal.aborted).toBe(true);
   });
 
