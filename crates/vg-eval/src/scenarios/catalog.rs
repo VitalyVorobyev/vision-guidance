@@ -48,6 +48,9 @@ pub struct ScenarioDescriptor {
     /// Human-readable pass criteria generated from the preset [`AcceptanceGate`](crate::AcceptanceGate).
     #[serde(default)]
     pub success_criteria: Vec<String>,
+    /// Why the scenario fails as it is, for a scenario that does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_failure: Option<String>,
     /// Ordered processing chain the scenario actually runs.
     #[serde(default)]
     pub pipeline: Vec<PipelineStage>,
@@ -164,6 +167,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
                 tags: tags_for(&cfg),
                 goal: spec.goal.to_owned(),
                 success_criteria: success_criteria_for(&cfg),
+                known_failure: known_failure(spec.id).map(str::to_owned),
                 pipeline: pipeline_for(&cfg),
                 fidelity_note: fidelity_note_for(&cfg).to_owned(),
                 guidance_laws: if cfg.pose_reach.is_some() {
@@ -176,6 +180,32 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             }
         })
         .collect()
+}
+
+/// Why a scenario fails as it is, so that nobody takes the failure for a fault of their
+/// installation. `tests/regression_baseline.rs` compares the list with the recorded verdicts.
+fn known_failure(id: ScenarioId) -> Option<&'static str> {
+    match id {
+        ScenarioId::E5CurvedSurfaceSeam => Some(
+            "This scenario fails today, and your installation is not the cause: the tilt of the tool to the surface is over its limit. The tool starts to turn too late and then lags behind the curved surface. This is a known defect of the seam follower.",
+        ),
+        ScenarioId::E5VariableGapAdaptiveSpeed => Some(
+            "This scenario fails today, and your installation is not the cause: the rotation about the surface normal is over its limit. The follower does not know the direction of the first millimetres of the seam, and the tool steers by a wrong one. This is a known defect of the seam follower.",
+        ),
+        ScenarioId::E5SpatterAndMovingSeam => Some(
+            "This scenario fails today, and your installation is not the cause: the cross-track error and the rotation about the surface normal are over their limits. The follower measures the direction of the seam as if the seam stood still, and it moves. This is a known defect of the seam follower.",
+        ),
+        ScenarioId::E5LaserCalibMismatch => Some(
+            "This scenario fails on purpose: the laser plane is not where the controller believes it to be, nothing corrects that, and the tool keeps a wrong distance.",
+        ),
+        ScenarioId::G1PoseReachCalibMismatch => Some(
+            "This scenario fails on purpose with its own guidance law: PBVS does not see the error of the camera mount and ends beside the goal. Choose IBVS to compare.",
+        ),
+        ScenarioId::G7ClutterClassical => Some(
+            "This scenario fails on purpose: a second part of the same shape lies beside the target, the search refuses to choose, and the robot holds. The scenario with proposals finds the right one.",
+        ),
+        _ => None,
+    }
 }
 
 /// Short facets of a configuration, derived from what its runner actually does.

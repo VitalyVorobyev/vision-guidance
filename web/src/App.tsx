@@ -24,7 +24,7 @@ import { PresentView } from "./components/PresentView";
 import { parsePresent } from "./lib/present";
 import { usePlaybackClock } from "./lib/usePlaybackClock";
 import { checkSelectedCell } from "./store/useCellStore";
-import { useGuidanceStore, useRunChanges, useStaleReason, type WorkspaceTab } from "./store/useGuidanceStore";
+import { useGuidanceStore, useStaleReason, type WorkspaceTab } from "./store/useGuidanceStore";
 import { STALE_TEXT } from "./lib/stale";
 import { familyFlags, runFamily } from "./lib/runFamily";
 import { seedText, verdictText } from "./lib/runModel";
@@ -99,7 +99,6 @@ export function App() {
   const runData = useGuidanceStore((s) => s.runData);
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
   const stale = useStaleReason();
-  const runChanges = useRunChanges();
 
   usePlaybackClock();
 
@@ -144,7 +143,7 @@ export function App() {
   const statusStart = [
     {
       label: "Scenario",
-      value: runData && runData.log.scenario_id + (runChanges.length > 0 ? " (settings changed)" : ""),
+      value: runData && runData.log.scenario_id + (runData.changes?.length ? " (changed)" : ""),
     },
     { label: "Cell", value: runData?.log.cell?.name },
     { label: "Fidelity", value: runData?.log.fidelity },

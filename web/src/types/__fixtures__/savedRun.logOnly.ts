@@ -4,6 +4,7 @@
 import type { LoggedRun } from "../api";
 
 export default {
+  "changes": ["Seed: 9007199254740993 (scenario: 401)"],
   "events": [
     {
       "kind": "disturbance",

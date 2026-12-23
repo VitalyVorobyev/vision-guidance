@@ -98,6 +98,15 @@ fn every_baseline_case_passes_except_the_listed_ones() {
         .map(|id| id.slug())
         .collect();
     assert_eq!(failing, listed, "failing cases in the baseline");
+    let explained: BTreeSet<String> = list_scenarios()
+        .into_iter()
+        .filter(|d| d.known_failure.is_some())
+        .map(|d| d.slug)
+        .collect();
+    assert!(
+        explained.iter().map(String::as_str).eq(listed),
+        "the catalogue says of other scenarios that they fail: {explained:?}"
+    );
 
     let mut expected = preset_slugs();
     expected.extend(REGRESSION_MC_SCENARIOS.map(|id| format!("{MC_CASE_PREFIX}{}", id.slug())));
