@@ -327,6 +327,9 @@ with placements up to 110 mm off the station, these passed the ratio (0.6) and t
 | 0.6 to 0.7 | 59 | 16 | 4.6 mm |
 | 0.75 and more | 108 | 0 | 0.9 mm |
 
+The last row does not hold in general: two later dome scenes with 0.79 and 0.90 in the image were
+accepted 3.7 and 3.2 mm off ([results](../results/object-following.md#cold-start-result-of-the-confirmation)).
+
 The dome sets the limits: `Degraded` below 0.75, `Lost` below 0.5, where the run already calls the
 part out of view. The other two parts need less: with 0.55 in the image none of their 493 poses was
 off. One limit for all parts costs them right starts between 0.6 and 0.75 in the image: of 88
