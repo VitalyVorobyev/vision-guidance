@@ -120,6 +120,7 @@ export function TaskSection({ draft, update }: SectionProps) {
                   // The limits up to the loss of the observation need a stop because of it.
                   const {
                     expect_stopped: _,
+                    view_lost_from_start: fromStart,
                     max_cross_track_before_event_mm: crossTrack,
                     max_yaw_before_event_deg: yaw,
                     ...gate
@@ -131,6 +132,7 @@ export function TaskSection({ draft, update }: SectionProps) {
                     gate: {
                       ...gate,
                       expect_stopped: cause,
+                      view_lost_from_start: fromStart,
                       max_cross_track_before_event_mm: crossTrack,
                       max_yaw_before_event_deg: yaw,
                     },

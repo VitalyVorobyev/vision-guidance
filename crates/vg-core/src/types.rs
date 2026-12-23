@@ -1282,6 +1282,10 @@ pub struct RunSummary {
     /// Length of the way that the tool moved after the observation was taken away (mm). Absent when the controller did not stop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_travel_mm: Option<f64>,
+    /// Why neither the time of the stop nor the path before it was judged, for a run that has to
+    /// stop because of lost observations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_not_judged: Option<String>,
     /// Not scored: how far the tool would miss a goal given in coordinates of the part (mm),
     /// at the process point: on the declared optical axis, as far from the camera as the part's
     /// origin is at the goal. Only for runs whose goal is a camera pose; they score the camera, and
@@ -1586,6 +1590,7 @@ mod tests {
                 cross_track_before_event_mm: None,
                 yaw_before_event_deg: None,
                 stop_travel_mm: None,
+                stop_not_judged: None,
                 tool_miss_if_goal_from_part_mm: None,
                 tool_miss_if_goal_from_part_deg: None,
                 settling_time_s: Some(0.01),

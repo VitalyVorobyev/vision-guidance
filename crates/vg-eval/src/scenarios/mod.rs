@@ -8,6 +8,7 @@
 //! | `presets` | preset constructors, one module per experiment family |
 //! | `validate` | [`ScenarioConfig::validate`] |
 //! | `overrides` | [`ScenarioOverrides`]: the run-request knobs shared by the server, CLI and wasm |
+//! | `stop_event` | [`ScenarioConfig::stop_event`]: when a run that loses its view has to stop |
 //! | `catalog` | [`list_scenarios`], descriptors, pipeline and [`ScenarioConfig::scheduled_events`] |
 
 mod catalog;
@@ -16,6 +17,7 @@ mod id;
 mod overrides;
 mod presets;
 mod registry;
+mod stop_event;
 mod validate;
 
 #[cfg(test)]
@@ -32,6 +34,7 @@ pub use config::{
 pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
 pub use overrides::{OverrideError, ScenarioOverrides};
 pub use registry::{SCENARIOS, ScenarioSpec};
+pub use stop_event::StopEvent;
 pub(crate) use validate::gate_errors;
 
 /// Format a quantity with at most two decimals, keeping at least one (`1.0`, `0.55`).

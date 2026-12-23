@@ -102,6 +102,9 @@ pub(crate) fn lost_observation_stop() -> ScenarioConfig {
                 // As `line_follow_disturbance`, the same task without the event.
                 max_cross_track_before_event_mm: Some(1.6),
                 max_yaw_before_event_deg: Some(1.5),
+                // At 45 mm/s the tool covers 36 mm of the 160 mm line until the frames are lost,
+                // a share of 0.225. The start and small corrections may cost a tenth of it.
+                min_progress_frac: Some(0.2),
                 ..AcceptanceGate::NONE
             },
         )

@@ -844,7 +844,7 @@ function GoalCard({ run }: { run: RunResponse }) {
                     measured={sum.stop_travel_mm}
                     unit="mm"
                     pass={null}
-                    hint="The run fails if the tool moves farther than at the commanded speed in the time for which the last frame may be used."
+                    hint="On a part that stands still, the run fails if the tool moves farther than it can until the robot knows of the loss and has braked."
                   />
                 )}
                 <GateRow
@@ -890,7 +890,7 @@ function GoalCard({ run }: { run: RunResponse }) {
             {gates.expectStopped && (
               <p className="mt-1 text-[11px] text-fg-muted">
                 Safety gate: expects latched <span className="font-mono text-fg">Stopped</span> because
-                of {gates.expectStopped}.
+                of {gates.expectStopped}. {sum.stop_not_judged}
               </p>
             )}
             {sum.failure_reasons.length > 0 && (

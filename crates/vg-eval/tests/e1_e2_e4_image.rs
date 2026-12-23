@@ -134,12 +134,12 @@ fn e4_image_occlusion_fails_with_a_stop_that_the_cover_did_not_cause() {
             .find(|r| r.contains("stopped unexpectedly"))
             .expect("a reason that names the stop")
     };
-    let lost = run(|cfg| cfg.timing.random_dropout_prob = 1.0);
+    let lost = run(|cfg| cfg.render.occlusion_rect_px = Some([0, 0, 4000, 4000]));
     assert!(
         lost.contains("at 0.50 s because of lost observations"),
         "{lost}"
     );
-    assert!(lost.contains("at 1.30 to 1.56 s"), "{lost}");
+    assert!(lost.contains("at 1.32 to 1.33 s"), "{lost}");
     let clock = run(|cfg| cfg.timing.clock_offset_s = 0.08);
     assert!(clock.contains("because of a clock fault"), "{clock}");
     assert!(clock.contains("because of lost observations"), "{clock}");
