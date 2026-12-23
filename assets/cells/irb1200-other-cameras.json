@@ -114,7 +114,7 @@
         "resolution": [1440, 1080]
       }
     ],
-    "description": "ABB IRB 1200-5/0.90 at its turned bench, as in irb1200-bench.json, with other cameras: more pixels, other lenses and baselines, the wrist camera beside the tool and tilted towards it, the overhead camera higher"
+    "description": "ABB IRB 1200-5/0.90 at its turned bench, as in irb1200-bench.json, with other cameras: more pixels, other lenses and baselines, the wrist camera beside the tool and tilted towards it, the overhead camera higher, and a straight torch whose tip was measured"
   },
   "roles": {
     "robot": "irb1200",
@@ -125,6 +125,15 @@
     "external_stereo": { "left": "rig_ext_cam0", "right": "rig_ext_cam1" }
   },
   "laser_plane": { "normal": [-0.8191520442889918, 0.0, -0.573576436351046], "offset_m": 0.21549648952006795 },
+  "tools": [
+    {
+      "id": "torch",
+      "parent_se3_self": {
+        "rotation": [0.003490639, -0.002617975, 9.138e-06, 0.999990481],
+        "translation": [0.0006, -0.0009, 0.3743]
+      }
+    }
+  ],
   "uncertainty": {
     "pixel_noise_floor_px": 0.15,
     "robot": null,
@@ -143,7 +152,8 @@
     },
     "wrist_stereo": { "baseline_sigma_mm": 0.05, "vergence_sigma_deg": 0.02 },
     "external_stereo": { "baseline_sigma_mm": 0.05, "vergence_sigma_deg": 0.02 },
-    "laser_plane": null
+    "laser_plane": null,
+    "tools": { "torch": { "position_sigma_mm": 0.5, "rotation_sigma_deg": 0.5 } }
   },
   "arm_capsules": [
     { "name": "column", "from_link": "base", "to_link": "link_2", "radius_m": 0.129 },

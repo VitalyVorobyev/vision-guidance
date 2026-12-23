@@ -5,7 +5,9 @@
 
 use std::path::Path;
 
-use vg_eval::{RunOptions, ScenarioConfig, ScenarioId, camera_mount_notes, run_scenario_with};
+use vg_eval::{
+    RunOptions, ScenarioConfig, ScenarioId, camera_mount_notes, preset_in, run_scenario_with,
+};
 use vg_sim::{Cell, Workcell};
 
 fn cell(file: &str) -> Cell {
@@ -54,15 +56,49 @@ fn the_irb1200_passes_pose_reach_contour_and_part_following() {
     }
 }
 
-/// Many presets fail in this cell, which `docs/dev/results/other-robots.md` explains. The program
-/// must load it and say how the wrist camera is mounted against the tool.
+/// The cell in `file` without its tool, written to a folder of its own.
+fn without_tool(file: &str) -> Cell {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let text = std::fs::read_to_string(assets.join("cells").join(file)).expect("the cell file");
+    let mut document: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    document.as_object_mut().expect("a cell").remove("tools");
+    let uncertainty = document["uncertainty"].as_object_mut();
+    uncertainty.expect("uncertainties").remove("tools");
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("without-tool");
+    std::fs::create_dir_all(&folder).expect("a folder for the cell");
+    let up = "../".repeat(folder.components().count());
+    let robots = assets.join("robots/abb_irb1200_5_90/robot.json");
+    let robots = robots.display().to_string();
+    document["scene"]["robots"][0]["manifest"] =
+        format!("{up}{}", robots.trim_start_matches('/')).into();
+    let path = folder.join(file);
+    std::fs::write(&path, document.to_string()).expect("write the cell");
+    Cell::load(&path).expect("a valid cell")
+}
+
+/// `docs/dev/results/other-robots.md` explains which presets fail in this cell. Its wrist camera is
+/// beside the tool and tilted, and the tool that the cell states makes up for it. Without the tool
+/// the same run is refused.
 #[test]
 #[ignore = "needs scripts/fetch_robot.py abb_irb1200_5_90"]
-fn the_cell_with_other_cameras_runs_and_its_camera_beside_the_tool_is_named() {
-    let cell = cell("irb1200-other-cameras.json");
-    Workcell::nominal(&cell).expect("runs");
-    let notes = camera_mount_notes(&cell);
+fn the_cell_with_other_cameras_brings_its_tool_to_the_edge() {
+    let with_tool = cell("irb1200-other-cameras.json");
+    Workcell::nominal(&with_tool).expect("runs");
+    let id = ScenarioId::E4EyeInHandContourFollow;
+    let log = run_scenario_with(
+        &with_tool,
+        &preset_in(&with_tool, id),
+        RunOptions::default(),
+    );
+    let summary = log.expect("runs").summary;
+    assert!(summary.success, "{:?}", summary.failure_reasons);
+
+    let bare = without_tool("irb1200-other-cameras.json");
+    let notes = camera_mount_notes(&bare);
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(notes[0].contains("59.0 mm"), "{notes:?}");
     assert!(notes[1].contains("9.0 deg"), "{notes:?}");
+    let refused = run_scenario_with(&bare, &ScenarioConfig::preset(id), RunOptions::default());
+    let why = refused.expect_err("no tool").to_string();
+    assert!(why.contains("59.0 mm"), "{why}");
 }
