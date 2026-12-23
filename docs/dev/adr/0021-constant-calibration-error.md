@@ -4,7 +4,7 @@ Status: accepted (2026-12-23). Details: [appendix](0021-appendix.md).
 
 ## Context
 
-With DS8 errors the part is 3.7 mm off in the robot frame, and the mean NEES of the pose filter is 17 to 19 instead of 6 (`F46`). The joint calibration covariance is unused (`F51`), and the moving-part tracker states its covariance about the wrong point (`F35`).
+With DS8 errors the part is 3.7 mm off in the robot frame, and the mean NEES of the pose filter is 23 to 26 instead of 6 with latency and lag, and 69 to 80 with ideal timing (`F46`). The joint calibration covariance is unused (`F51`), and the moving-part tracker states its covariance about the wrong point (`F35`).
 
 ## Error model
 
@@ -14,7 +14,7 @@ With DS8 errors the part is 3.7 mm off in the robot frame, and the mean NEES of 
 | Robot pose (joint zeros, kinematics) | robot pose, nearly constant while following | 6×6 flange covariance or `J Σq Jᵀ` |
 | Image noise, joint noise | frame | measurement covariance |
 
-`Se3CvFilter` declares 0.3 mm and 0.2° for the first two, as noise that is new in every frame. A linear model of the filter puts all eight measured NEES values of the study inside its 95 % range (KUKA 1.6 to 6.0, DS8 17 to 58; [table](0021-appendix.md#why-nees-is-17-to-19)). The declared size, too small for DS8, is the main cause: one unfiltered measurement would already give about 55. Latency hides part of it. The two arms share their random draws, so they are not independent evidence.
+`Se3CvFilter` declares 0.3 mm and 0.2° for the first two, as noise that is new in every frame. The declared size, too small for DS8, is the main cause: the estimate is off by 3.7 mm where the filter states 0.3 to 0.7 mm per axis. Latency hides part of it. A linear model of the filter predicts this: all eight measured NEES values of the study are inside its 95 % range ([table and limits of the argument](0021-appendix.md#why-nees-is-23-to-26)). The two arms share their random draws, so they are not independent evidence.
 
 ## Decision
 
@@ -32,7 +32,7 @@ With DS8 errors the part is 3.7 mm off in the robot frame, and the mean NEES of 
 
 It is not enough for a tool or gripper on the flange, or for the part's pose in the robot frame. An intrinsics error does not cancel either, unless the goal was taught with the same camera at the same place in the image.
 
-**Limit.** This holds for wrist-camera filters with a memory (1 / gain) of at most 3 frames. Today it is at most 1.8 frames, after step 4 it is 1.3. With 7 frames and a camera turning at 60°/s, a Schmidt-Kalman filter gives the better absolute pose (3.2 against 3.9 mm), output addition the better following (0.3 against 1.8 mm). That case needs a new decision. A static camera has no such limit.
+**Limit.** This holds for wrist-camera filters with a memory (1 / gain) of at most 3 frames. Today it is at most 1.8 frames, after step 4 it is 1.2. With 7 frames and a camera turning at 60°/s, a Schmidt-Kalman filter gives the better absolute pose (3.2 against 3.9 mm), output addition the better following (0.3 against 1.8 mm). That case needs a new decision. A static camera has no such limit.
 
 ### Parameters taken as exact
 
@@ -82,7 +82,7 @@ The small errors in [real-robot.md](../results/real-robot.md) hold **relative to
 | Controller sees | same estimate | the same with a short memory | estimate shifted by a guess | slower estimate |
 | Bias observable | not needed | not needed | **no**, while camera and part keep their relative pose | no |
 | Cost | two 6×6 products | cross-covariance | 6 to 12 states | none |
-| Sigma half / double | position NEES 6.5 to 11 / 0.7 (ideal 3) | same | motion leaks into the bias | changes the gain |
+| Sigma half / double | position NEES 8.6 to 12 / 0.75 (ideal 3) | same | motion leaks into the bias | changes the gain |
 
 A is chosen: B gives the same result at a higher cost. C needs deliberate camera motion, which is calibration (`F64`).
 
@@ -94,22 +94,37 @@ A is chosen: B gives the same result at a higher cost. C needs deliberate camera
 - **T2.** The noise given to the filter equals the tracker covariance about the object origin plus the declared joint noise, for all three sources of a pose: wrist tracking, survey and static camera.
 - **T3.** Any missing source makes `Σ_abs` missing.
 
-**Statistical** (tier B, 60 new scenes per cell): mean NEES of a run, with a 95 % bootstrap interval over **seeds**. Inside [1.2, 5.0] the declared variance is at most about 1.7 times too small and 2.5 times too large.
+**Statistical** (tier B, 60 new scenes per cell, 120 for N5): mean NEES of a run, with a 95 % bootstrap interval over **seeds**.
+
+**Scored steps:** the first control step that uses a camera frame, once per frame, in the steady window. Scored is the pose the controller uses at that step, so with ideal timing the frame is 0 ms old, with latency 30 or 40 ms. Later steps of the same frame only predict and are not scored. The static camera is scored once per run, at the last frame that shows the part. The mean NEES of every study and preset with a moving 3D part counts the same steps.
+
+Inside [1.2, 5.0] the declared variance is at most about 1.7 times too small and 2.5 times too large.
 
 | Gate | Accepted | Expected |
 |---|---|---|
-| N1 KUKA and DS8, both parts, ideal timing | position interval inside [1.2, 5.0] | 2.5, 2.9 |
-| N2 same with latency and lag: not overconfident | upper end ≤ 5.0 | 1.6, 2.8 |
-| N3 N1 scored with half and double sigma | must fail | 6.5 to 11, 0.7 |
-| N4 rotation: hand-eye 5 mrad, 0.5 mm, 0.45 m | position as N1; 6 values, upper end ≤ 7 | 2.7; 4.0 |
-| N5 correlated: hand-eye 5 mrad **about the part**, 0.6 mm | as N4 | 2.4; 4.8 |
-| N6 static camera, occluded preset | position as N1 | 2.9 |
+| N1 KUKA and DS8, both parts, ideal timing | position interval inside [1.2, 5.0] | 2.8, 3.0 |
+| N2 same with latency and lag | as N1 | 2.0, 2.9 |
+| N3 N1 scored with half and double sigma | must fail | 8.6 to 12, 0.75 |
+| N4 rotation: hand-eye 5 mrad, 0.5 mm, 0.45 m | position as N1; 6 values, upper end ≤ 7 | 2.9; 4.4 |
+| N5 correlated: hand-eye 5 mrad **about the part**, 0.6 mm, 120 scenes | as N4 | 2.7; 5.4 |
+| N6 static camera, occluded preset | position as N1 | 3.2 |
 | N7 follow error, step 4 against step 3, paired | upper end ≤ +0.02 mm, +0.02° | not known |
 | N8 safety, step 4 against step 3 | no new stop, lost lock, rejected frame or changed verdict | |
+| N9 cells of N1, N4 and N5, **without the drawn error**, on `Σ_filter` alone | upper end: position ≤ 5.0, 6 values ≤ 7 | 0.4, 0.5; 2.4, 0.8 |
 
-N5 tests `F51`: scored with single sigmas it must fail (expected 0.9). The DS8 matrix itself could not show that at this distance (2.8 against 3.0).
+N5 tests `F51`: scored with single sigmas it must fail (expected 1.0). The DS8 matrix itself could not show that at this distance (2.8 against 3.0).
 
-| Planted fault | Caught by | Passes N1, N4, N5 at most (simulated) |
+**Why N9.** A large calibration covariance also covers an error that nobody declared. A constant error of 0.5 mm from another source passes each cell of N1 in 98 % or more of the simulated studies. The study knows the error it has drawn, takes it out, and scores the rest on the filter's covariance alone. There 0.5 mm gives 5.4, 0.7 mm gives 10 and 0.3 mm gives 2.2.
+
+**What the gate cannot find:**
+
+- a constant error below about 0.5 mm that comes from neither calibration nor robot. It stays below the limit of N9;
+- such an error of any size on a part or motion that the cells do not contain, such as the snowflake ([below](#consequences));
+- a wrong model of an error that is not drawn: intrinsics, laser plane, rig.
+
+**Probability that a right implementation passes everything:** at least 98 % (simulated, with the tracker covariance and remaining errors of today's runs). The chances that single checks fail add up to 1.9 %, whether they are independent or not: N6 0.9 %, the four cells of N2 0.7 %, N1 0.1 %, N4 and N5 0.1 %, N3 and N9 below 0.1 %.
+
+| Planted fault | Caught by | Passes N1, N2, N4, N5 at most (simulated) |
 |---|---|---:|
 | Hand-eye rotation or lever arm missing | T1, N4, N5 | 0 % |
 | Sign of `r × t`; camera axes not rotated | T1, N4 (6 values) | 0 % |
@@ -117,21 +132,21 @@ N5 tests `F51`: scored with single sigmas it must fail (expected 0.9). The DS8 m
 | Correlations inside the hand-eye dropped | T1, N5 | 0 % |
 | Correlation between sources dropped | **T1 only** | not simulated |
 | Rig inverse missing | **T1 only** | not simulated |
-| Rotation transposed | **T1 only** | 67 % |
+| Rotation transposed | T1, N4 | 8 % |
 | Robot term with the camera's `R` and `t` | **T1 only** | not simulated |
 | Intrinsics block wrong or missing | **T1 only** | not simulated |
-| Sigma half or double | N1 | 0.1 % |
-| Robot term missing | **T1 only** | 98 % |
-| Position-rotation blocks dropped | **T1 only** | 92 % |
-| Calibration added twice | **T1** | 16 % |
+| Sigma half or double | N1 | 0 % |
+| Robot term missing | **T1 only** | 59 % |
+| Position-rotation blocks dropped | **T1 only** | 70 % |
+| Calibration added twice | T1, N2 | 4 % |
 | Pose of now instead of the capture | **T1 only** | not simulated |
-| `F35` not fixed | **T2 only** | 68 % |
-| 0.3 mm / 0.2° kept | **T2 only** | 99 % |
+| `F35` not fixed | T2, sometimes N2 | 23 % |
+| 0.3 mm / 0.2° kept | **T2 only** | 88 % |
 | Missing uncertainty read as zero | **T3 only** | not simulated |
 
-In Python the right formulas pass T1 at 2e-10. Over 200 random joint matrices the smallest pose fault was off by 7 %, and the pose of now by 1.3 % after a turn of only 1°. One 6×6 matrix per source would not show a missing rig inverse or a dropped correlation between sources at all. A right implementation passed all of 400 simulated gates.
+In Python the right formulas pass T1 at 2e-10. Over 200 random joint matrices the smallest pose fault was off by 7 %, and the pose of now by 1.3 % after a turn of only 1°. One 6×6 matrix per source would not show a missing rig inverse or a dropped correlation between sources at all.
 
-**Seeds.** Pilot, three runs per cell, decides nothing: base 61000. Baseline on the old filter: base 63000. Gate: 65000, run with steps 3 and 4. After a failed gate and its fix: 66000, then 67000. Stride 7919; consecutive for the static camera. Limits stay fixed. A run without a score leaves its cell undecided, and the gate does not pass. `vg-cli nees-gate` holds limits, seeds and run counts as constants. It refuses the gate seeds while the follower reports only its filter's covariance, and the baseline seeds after that. Cost: 600 runs of about 6 s per pass, plus the static camera.
+**Seeds.** Pilot, three runs per cell, decides nothing: base 61000. Baseline on the old filter: base 63000. Gate: 65000, run with steps 3 and 4. After a failed gate and its fix: 66000, then 67000. Stride 7919; consecutive for the static camera. Limits stay fixed. A run without a score leaves its cell undecided, and the gate does not pass. `vg-cli nees-gate` holds limits, seeds and run counts as constants. It refuses the gate seeds while the follower reports only its filter's covariance, and the baseline seeds after that. Cost: 720 runs of 3 to 15 s per pass.
 
 ## Steps
 
@@ -147,9 +162,9 @@ Results are published after step 4 only.
 
 ## Consequences
 
-- The exit of M8 can claim agreement at ideal timing, and only "not overconfident" with latency.
+- The exit of M8 can claim agreement within the range of N1 and N2, with ideal timing and with latency and lag.
 - The cell file ([ADR 0020](0020-cell-file-and-task-type.md)) needs room for a labelled matrix, including external camera and laser plane, and for joint noise.
 - A wrong edge (`F50`) or a lost corner (`F52`) is an outlier; no sigma may be raised to cover it.
-- **Known overconfident case:** `g7_snowflake_turntable_tilt` has no calibration error, yet its pose is 0.53 mm and 0.42° off. Its NEES is 5.2 today and an estimated 9 to 14 after step 4, because 0.3 mm and 0.2° hide a tracker error. No noise is added to hide it again.
+- **Known overconfident case:** `g7_snowflake_turntable_tilt` has no calibration error, yet its pose is 0.53 mm and 0.42° off. Its NEES is 7.7 today (one run) and about 20 after step 4 (estimated for this error in random directions, with the camera distances of the other two parts), because 0.3 mm and 0.2° hide a tracker error. No noise is added to hide it again.
 - **Open:** the normalised innovation averaged 0.01 to 0.1 in eight of ten dome trials, where 6 is expected. For the dome the declared frame noise is too large; other parts were not tried.
 - **Assumed:** Gaussian errors, a linear filter model for all expected values, independent robot errors at two distant poses. The study's DS8 level puts the robot's 2.1 mm into a constant hand-eye; in the data it changes between views.
