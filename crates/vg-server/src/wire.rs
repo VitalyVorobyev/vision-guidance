@@ -229,6 +229,9 @@ pub struct LoggedRun {
     /// As in [`DrawnRun`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub no_repeat: Vec<String>,
+    /// As in [`DrawnRun`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program_note: Option<String>,
 }
 
 /// A saved run in the cell that made it.
@@ -241,6 +244,10 @@ pub struct DrawnRun {
     /// sentence each. Absent if nothing in the log says so.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub no_repeat: Vec<String>,
+    /// That another version of the program made the run, or one that is not known, so that a
+    /// repeat can differ. No fault and no hint of one. Absent if it was this program.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program_note: Option<String>,
     /// What the 3D view and the camera images can show wrongly, because the log does not hold it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scene_note: Option<String>,

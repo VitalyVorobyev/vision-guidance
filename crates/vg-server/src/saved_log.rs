@@ -10,12 +10,17 @@ use anyhow::{Context, Result as AnyResult, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vg_core::{CellId, ExperimentLog};
-use vg_eval::{ContentRef, MAX_RUN_STEPS, ScenarioConfig, UPSTREAM_PINS, run_memory};
+use vg_eval::{
+    ContentRef, ExternalPriorMode, FileDoubt, MAX_RUN_STEPS, ScenarioConfig, UPSTREAM_PINS,
+    doubtful_files, file_note, program_note, run_memory,
+};
+use vg_program::PROGRAM;
 use vg_sim::Cell;
 
 use crate::cells::StudioCell;
 use crate::changes::{NOT_COMPARED, changes, depends_on_cell};
 use crate::error::read_json;
+use crate::guard::checked_hash;
 use crate::state::{
     AppState, RunReports, build_cached_run, check_config, check_files_and_workpiece, check_seed,
 };
@@ -72,6 +77,7 @@ pub(crate) enum SavedLog {
     Drawn {
         run_id: String,
         no_repeat: Vec<String>,
+        program_note: Option<String>,
         scene_note: Option<String>,
     },
     /// Its cell or its configuration is not to be had.
@@ -98,10 +104,22 @@ impl AppState {
             let refused = check_seed("seed", cfg.seed).err()?;
             Some(refusal(cfg, &refused.error))
         });
-        let mut no_repeat = cfg
-            .as_ref()
-            .map_or_else(|_| Vec::new(), |cfg| no_repeat(&log, cfg));
-        let scene_note = cfg.as_ref().ok().and_then(scene_note);
+        let known = cfg.as_ref().ok().map(|cfg| {
+            let files = doubtful_files(&log, cfg, |r| checked_hash(&self.workpieces, r));
+            // A run with such a file is not drawn, and `no_scene` may give the same reason.
+            let unreadable = files.iter().filter_map(|(file, doubt)| match doubt {
+                FileDoubt::Unreadable(why) => Some((why.clone(), file_note(file, doubt))),
+                _ => None,
+            });
+            let unreadable: Vec<_> = unreadable.collect();
+            (
+                no_repeat(&log, cfg, &files),
+                scene_note(cfg, &files),
+                unreadable,
+            )
+        });
+        let (mut no_repeat, scene_note, unreadable) = known.unwrap_or_default();
+        let program_note = program_note(&log, PROGRAM);
         let drawn = cfg
             .map_err(|e| format!("This version cannot read the configuration in the log: {e}."))
             .and_then(|cfg| self.cell_to_draw(&log, &cfg).map(|cell| (cell, cfg)))
@@ -127,11 +145,14 @@ impl AppState {
                 self.saved_log = Some(SavedLog::Drawn {
                     run_id: RUN_ID.to_owned(),
                     no_repeat,
+                    program_note,
                     scene_note,
                 });
                 None
             }
             Err(no_scene) => {
+                let unsaid = unreadable.iter().filter(|(why, _)| !no_scene.contains(why));
+                no_repeat.extend(unsaid.map(|(_, note)| note.clone()));
                 no_repeat.extend(seed_refused);
                 no_repeat.extend(not_compared.then(|| NOT_COMPARED.to_owned()));
                 self.saved_log = Some(SavedLog::LogOnly(Arc::new(LoggedRun {
@@ -141,6 +162,7 @@ impl AppState {
                     changes,
                     no_scene: no_scene.clone(),
                     no_repeat,
+                    program_note,
                 })));
                 Some(no_scene)
             }
@@ -196,8 +218,13 @@ fn refusal(cfg: &ScenarioConfig, why: &str) -> String {
     format!("The server refuses to repeat this run{seed}: {why}.")
 }
 
-/// Why a run with the configuration of the log can differ from the saved one.
-fn no_repeat(log: &ExperimentLog, cfg: &ScenarioConfig) -> Vec<String> {
+/// Why a run with the configuration of the log can differ from the saved one, except for the files
+/// that cannot be read.
+fn no_repeat(
+    log: &ExperimentLog,
+    cfg: &ScenarioConfig,
+    files: &[(ContentRef<'_>, FileDoubt)],
+) -> Vec<String> {
     let mut reasons = Vec::new();
     if log.cell.is_none() {
         reasons.push(
@@ -213,15 +240,9 @@ fn no_repeat(log: &ExperimentLog, cfg: &ScenarioConfig) -> Vec<String> {
             log.seed, cfg.seed
         ));
     }
-    let files = files_of(cfg);
-    if !files.is_empty() {
-        let them = if files.len() == 1 { "it" } else { "they" };
-        reasons.push(format!(
-            "The run used {}. The log does not say which content {them} had, and the next run \
-             takes the content that is here now.",
-            files.join(" and ")
-        ));
-    }
+    let other = files.iter();
+    let other = other.filter(|(_, doubt)| !matches!(doubt, FileDoubt::Unreadable(_)));
+    reasons.extend(other.map(|(file, doubt)| file_note(file, doubt)));
     if log.upstream_pins != UPSTREAM_PINS {
         reasons.push(format!(
             "The run was made with other versions of the libraries it computes with ({}) than \
@@ -245,33 +266,39 @@ fn no_repeat(log: &ExperimentLog, cfg: &ScenarioConfig) -> Vec<String> {
     reasons
 }
 
-/// What a run of `cfg` reads from files that a log only names.
-fn files_of(cfg: &ScenarioConfig) -> Vec<String> {
-    let text = |r| match r {
-        ContentRef::Workpiece(id) => format!("the local workpiece `{id}`"),
-        ContentRef::File(path) => format!("the file `{path}`"),
-    };
-    cfg.content_refs().into_iter().map(text).collect()
-}
-
 /// What the 3D view and the images of a saved run can show wrongly.
-fn scene_note(cfg: &ScenarioConfig) -> Option<String> {
-    let refs = cfg.content_refs().into_iter();
-    let slugs = refs.filter_map(|r| match r {
-        ContentRef::Workpiece(id) => Some(format!("`{id}`")),
-        ContentRef::File(_) => None,
-    });
-    let slugs = slugs.collect::<Vec<_>>();
-    let (parts, content) = match slugs.len() {
-        0 => return None,
-        1 => ("workpiece", "the one"),
-        _ => ("workpieces", "those"),
+fn scene_note(cfg: &ScenarioConfig, files: &[(ContentRef<'_>, FileDoubt)]) -> Option<String> {
+    let drawn = |file: &ContentRef<'_>| match file {
+        ContentRef::Workpiece(id) => Some(format!("the local workpiece `{id}`")),
+        // The path that it gives is drawn. Frozen proposals are drawn from the log.
+        ContentRef::File(path) => {
+            let prior = &cfg.external_prior_mode;
+            let is_prior =
+                matches!(prior, ExternalPriorMode::FrozenJsonPrior { path: p } if p == path);
+            is_prior.then(|| format!("the outline from the file `{path}`"))
+        }
     };
-    Some(format!(
-        "The log does not say which content the local {parts} {} had. The 3D view and the camera \
-         images show {content} that this server has now.",
-        slugs.join(" and ")
-    ))
+    let of = |wanted: fn(&FileDoubt) -> bool, then: &str| {
+        let shown = files.iter().filter(|(_, doubt)| wanted(doubt));
+        let shown: Vec<_> = shown.filter_map(|(file, _)| drawn(file)).collect();
+        (!shown.is_empty()).then(|| {
+            format!(
+                "The 3D view and the camera images show {} with the content that this server has \
+                 now. {then}",
+                shown.join(" and ")
+            )
+        })
+    };
+    let changed = of(
+        |d| matches!(d, FileDoubt::Changed { .. }),
+        "The run had another content.",
+    );
+    let unknown = of(
+        |d| matches!(d, FileDoubt::NotInLog),
+        "The log does not say which content the run had.",
+    );
+    let notes: Vec<_> = changed.into_iter().chain(unknown).collect();
+    (!notes.is_empty()).then(|| notes.join(" "))
 }
 
 /// The fields of a readable `config` that have no meaning in this version, by their paths, at

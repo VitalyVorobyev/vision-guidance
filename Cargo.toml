@@ -6,6 +6,7 @@ members = [
     "crates/vg-control",
     "crates/vg-eval",
     "crates/vg-studies",
+    "crates/vg-program",
     "crates/vg-cli",
     "crates/vg-server",
     "crates/vg-wasm",
@@ -28,6 +29,7 @@ vg-perception = { path = "crates/vg-perception" }
 vg-control = { path = "crates/vg-control" }
 vg-eval = { path = "crates/vg-eval" }
 vg-studies = { path = "crates/vg-studies" }
+vg-program = { path = "crates/vg-program" }
 
 # Upstream pinned repositories (do not fork kinematics, camera projection, or metrology)
 etendue-core = { git = "https://github.com/VitalyVorobyev/etendue.git", rev = "d95ad1969dca7343c630cc89bbf65b7cc28abab4" }

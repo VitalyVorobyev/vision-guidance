@@ -153,7 +153,7 @@ export function App() {
       value: runData
         ? streaming
           ? live.status === "stopped" ? "live (stopped)" : "live"
-          : stale ? STALE_TEXT[stale].short : "up to date"
+          : stale ? STALE_TEXT[stale].short : runData.program_note ? "saved run" : "up to date"
         : undefined,
     },
   ];

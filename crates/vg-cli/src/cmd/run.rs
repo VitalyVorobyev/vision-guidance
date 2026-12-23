@@ -11,6 +11,7 @@ use vg_eval::{
     RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, cell_notes, fit_to_tool,
     run_pose_reach_with, run_scenario_with,
 };
+use vg_program::PROGRAM;
 
 use crate::args::{
     ControllerArg, StereoArg, Switch, load_cell, parse_law, parse_scenario, parse_tilt_deg,
@@ -115,20 +116,19 @@ pub fn run(args: RunArgs) -> Result<()> {
         eprintln!("note: this run does not use: {}", notes.unused.join(", "));
     }
     let workpieces = WorkpieceLibrary::from_dir_or_env(args.workpiece_dir);
-    let log = if pose_reach {
-        let outcome = run_pose_reach_with(&cell, &cfg, RunOptions::default())?;
-        print_summary(&outcome.log);
-        print_pose_reach(&outcome.report);
-        outcome.log
+    let opts = RunOptions::default();
+    let (mut log, report) = if pose_reach {
+        let outcome = run_pose_reach_with(&cell, &cfg, opts)?;
+        (outcome.log, Some(outcome.report))
     } else {
-        let log = run_scenario_with(
-            &cell,
-            &cfg,
-            RunOptions::default().with_workpieces(&workpieces),
-        )?;
-        print_summary(&log);
-        log
+        let opts = opts.with_workpieces(&workpieces);
+        (run_scenario_with(&cell, &cfg, opts)?, None)
     };
+    log.program = Some(PROGRAM.to_owned());
+    print_summary(&log);
+    if let Some(report) = report {
+        print_pose_reach(&report);
+    }
     if let Some(path) = args.out {
         fs::write(&path, serde_json::to_string_pretty(&log)?)?;
         println!("wrote {}", path.display());

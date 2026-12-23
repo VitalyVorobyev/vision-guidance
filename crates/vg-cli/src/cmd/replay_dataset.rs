@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Args;
 use vg_eval::{compare_replay_logs, run_replay_dataset};
+use vg_program::PROGRAM;
 
 use crate::print::print_summary;
 
@@ -23,7 +24,8 @@ pub struct ReplayDatasetArgs {
 }
 
 pub fn run(args: ReplayDatasetArgs) -> Result<()> {
-    let log = run_replay_dataset(vg_sim::Cell::built_in(), &args.manifest)?;
+    let mut log = run_replay_dataset(vg_sim::Cell::built_in(), &args.manifest)?;
+    log.program = Some(PROGRAM.to_owned());
     print_summary(&log);
     if let Some(base_manifest) = &args.compare {
         let base_log = run_replay_dataset(vg_sim::Cell::built_in(), base_manifest)?;

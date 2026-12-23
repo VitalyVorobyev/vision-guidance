@@ -76,6 +76,12 @@ pub fn print_summary(log: &ExperimentLog) {
     if let Some(cell) = &log.cell {
         println!("  cell={} hash={}", cell.name, cell.content_hash);
     }
+    for file in &log.files {
+        println!("  file={} hash={}", file.name, file.content_hash);
+    }
+    if let Some(program) = &log.program {
+        println!("  program={program}");
+    }
     println!(
         "  cross_track: rms={} p95={} max={} | yaw: rms={} max={} | standoff_rms={} standoff_final={}",
         measured(s.cross_track_rms_mm, 4, "mm"),

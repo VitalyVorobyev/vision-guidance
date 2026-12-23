@@ -138,12 +138,14 @@ pub(crate) async fn saved_run_handler(
         Some(SavedLog::Drawn {
             run_id,
             no_repeat,
+            program_note,
             scene_note,
         }) => {
             let Json(run) = run_response_handler(State(state), Path(run_id)).await?;
             SavedRun::Drawn(Box::new(DrawnRun {
                 run,
                 no_repeat,
+                program_note,
                 scene_note,
             }))
         }
