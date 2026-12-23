@@ -180,6 +180,20 @@ impl TryFrom<Fields> for CalibrationCovariance {
     type Error = CoreError;
 
     fn try_from(f: Fields) -> Result<Self> {
+        if f.matrix.len() != f.labels.len() {
+            return Err(bad("the matrix does not match its labels"));
+        }
+        covariance_matrix(&f.matrix, |i| f.labels[i].clone())?;
+        if f.view_scatter.is_some_and(|k| !(k.is_finite() && k > 0.0)) {
+            return Err(bad("the view scatter is not a positive number"));
+        }
+        Self::with_checked_names(f)
+    }
+}
+
+impl CalibrationCovariance {
+    /// `f`, whose matrix is a covariance, if its names are valid.
+    fn with_checked_names(f: Fields) -> Result<Self> {
         let named = [&f.labels, &f.held_fixed, &f.assumed_exact];
         for label in named.into_iter().flatten() {
             if !is_label(label) {
@@ -197,13 +211,6 @@ impl TryFrom<Fields> for CalibrationCovariance {
                     "`{held}` has an uncertainty and is also named as fixed or exact"
                 )));
             }
-        }
-        if f.matrix.len() != f.labels.len() {
-            return Err(bad("the matrix does not match its labels"));
-        }
-        covariance_matrix(&f.matrix, |i| f.labels[i].clone())?;
-        if f.view_scatter.is_some_and(|k| !(k.is_finite() && k > 0.0)) {
-            return Err(bad("the view scatter is not a positive number"));
         }
         Ok(Self(f))
     }
@@ -227,9 +234,14 @@ fn is_label(label: &str) -> bool {
 }
 
 fn first_duplicate(list: &[String]) -> Option<&String> {
-    let mut sorted: Vec<&String> = list.iter().collect();
-    sorted.sort_unstable();
-    sorted.windows(2).find(|w| w[0] == w[1]).map(|w| w[0])
+    let repeated = |(i, l): (usize, &String)| list[..i].contains(l);
+    list.iter().enumerate().find(|&e| repeated(e)).map(|e| e.1)
+}
+
+/// Whether `sigma` is a sigma whose square is a number. A diagonal matrix of such squares is a
+/// covariance, so whoever builds one from checked sigmas need not test its eigenvalues.
+fn has_variance(sigma: f64) -> bool {
+    sigma >= 0.0 && sigma.powi(2).is_finite()
 }
 
 /// `rows` as a matrix, if it can be a covariance: square, finite, symmetric and without a
@@ -314,7 +326,7 @@ impl CalibrationCovariance {
     /// An unknown or repeated label, or a negative sigma.
     pub fn independent(sigmas: impl IntoIterator<Item = (String, f64)>) -> Result<Self> {
         let (labels, sigmas): (Vec<String>, Vec<f64>) = sigmas.into_iter().unzip();
-        if let Some(i) = sigmas.iter().position(|s| !(s.is_finite() && *s >= 0.0)) {
+        if let Some(i) = sigmas.iter().position(|s| !has_variance(*s)) {
             return Err(bad(format!("the sigma of `{}` is invalid", labels[i])));
         }
         let n = sigmas.len();
@@ -322,7 +334,12 @@ impl CalibrationCovariance {
         for (i, sigma) in sigmas.iter().enumerate() {
             matrix[i][i] = sigma.powi(2);
         }
-        Self::new(labels, matrix, Vec::new(), None)
+        debug_assert!(covariance_matrix(&matrix, |i| labels[i].clone()).is_ok());
+        Self::with_checked_names(Fields {
+            labels,
+            matrix,
+            ..Fields::default()
+        })
     }
 
     /// Labels of the parameters with an uncertainty, in the order of [`Self::matrix`].
@@ -487,7 +504,14 @@ impl RobotUncertainty {
     ) -> Result<Self> {
         let flange =
             flange_from_sigmas(rotation_sigma_deg.to_radians(), mm_to_m(position_sigma_mm))?;
-        Self::new(Some(flange), Some(joint_noise_sigma_deg.to_radians()))
+        let noise = joint_noise_sigma_deg.to_radians();
+        if !(noise.is_finite() && noise >= 0.0) {
+            return Err(bad("the joint noise is invalid"));
+        }
+        Ok(Self(RobotFields {
+            systematic: Some(flange),
+            joint_noise_sigma_rad: Some(noise),
+        }))
     }
 
     /// Check in a simulation that a robot stated without error has none. `joint_error_rad`
@@ -547,14 +571,16 @@ impl RobotUncertainty {
 
 /// Independent flange errors with one sigma for the rotation (rad) and one for the position (m).
 pub(crate) fn flange_from_sigmas(rotation_rad: f64, position_m: f64) -> Result<RobotError> {
-    if ![rotation_rad, position_m].iter().all(|s| *s >= 0.0) {
+    if ![rotation_rad, position_m].into_iter().all(has_variance) {
         return Err(bad("a robot sigma is invalid"));
     }
     let sigma = |i: usize| if i < 3 { rotation_rad } else { position_m };
+    let matrix = rows(&Matrix6::from_fn(|i, j| {
+        if i == j { sigma(i).powi(2) } else { 0.0 }
+    }));
+    debug_assert!(covariance_matrix(&matrix, |i| POSE_AXES[i].to_owned()).is_ok());
     Ok(RobotError::Flange {
-        matrix: rows(&Matrix6::from_fn(|i, j| {
-            if i == j { sigma(i).powi(2) } else { 0.0 }
-        })),
+        matrix,
         basis: FlangeBasis::StatedSigmas,
     })
 }
@@ -700,7 +726,7 @@ impl CalibrationSet {
         fields
             .assumed_exact
             .extend(names.iter().map(|n| (*n).to_owned()));
-        self.calibration_covariance = Some(fields.try_into()?);
+        self.calibration_covariance = Some(CalibrationCovariance::with_checked_names(fields)?);
         Ok(())
     }
 
@@ -1058,6 +1084,31 @@ mod tests {
             CalibrationCovariance::new(two(), vec![vec![1.0, 0.0], vec![0.0, 1.0]], two(), None);
         assert!(error(both).contains("also named"));
         assert!(CalibrationCovariance::independent([("board.pose.tx".to_owned(), -1.0)]).is_err());
+    }
+
+    /// The last sigma is a number, its square is not.
+    #[test]
+    fn a_sigma_that_is_no_sigma_is_refused() {
+        let (a, b) = ("board.pose.tx", "board.pose.ty");
+        let independent = |names: [&str; 2], sigma| {
+            CalibrationCovariance::independent(
+                names.map(|n| n.to_owned()).into_iter().zip([1.0, sigma]),
+            )
+        };
+        let robot = RobotUncertainty::from_sigmas;
+        for good in [0.0, 0.1] {
+            independent([a, b], good).unwrap();
+            robot(good, good, good).unwrap();
+        }
+        for wrong in [-1e-3, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e200] {
+            assert!(independent([a, b], wrong).is_err(), "{wrong}");
+            assert!(robot(wrong, 0.1, 0.1).is_err(), "{wrong}");
+            assert!(robot(0.1, wrong, 0.1).is_err(), "{wrong}");
+        }
+        for wrong in [-1e-3, f64::NAN, f64::INFINITY] {
+            assert!(robot(0.1, 0.1, wrong).is_err(), "{wrong}");
+        }
+        assert!(error(independent([a, a], 0.1)).contains("twice"));
     }
 
     #[test]
