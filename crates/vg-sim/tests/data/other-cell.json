@@ -198,7 +198,8 @@
     "external_camera": { "position_sigma_mm": 0.3, "rotation_sigma_deg": 0.02, "focal_sigma_px": 0.6, "principal_sigma_px": 0.9 },
     "wrist_stereo": { "baseline_sigma_mm": 0.08, "vergence_sigma_deg": 0.03 },
     "external_stereo": { "baseline_sigma_mm": 0.12, "vergence_sigma_deg": 0.04 },
-    "laser_plane": null
+    "laser_plane": null,
+    "assumed_exact": ["wrist_camera.k3", "wrist_stereo.right.p1"]
   },
   "arm_capsules": [
     { "name": "upper_arm", "from_link": "upper_arm_link", "to_link": "forearm_link", "radius_m": 0.045 },

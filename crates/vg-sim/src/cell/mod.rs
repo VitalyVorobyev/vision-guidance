@@ -23,8 +23,8 @@ use nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use vg_core::{
-    CalibrationSet, CalibrationUncertainty, CameraCalibration, LaserPlaneCalibration,
-    StereoRigCalibration,
+    CalibrationCovariance, CalibrationSet, CalibrationUncertainty, CameraCalibration,
+    LaserPlaneCalibration, Observer, StereoRigCalibration, camera_parameters, mm_to_m,
 };
 
 use crate::appearance::{AreaLight, CellAppearance, TableMaterial};
@@ -137,7 +137,7 @@ fn stated<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 
 /// One-sigma uncertainty of the calibration, one block for each calibrated item. A block is
 /// required exactly when the cell has the item, and may be `null` ([`Stated`]).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CellUncertainty {
     /// Smallest error of an edge or feature position in the image (px).
@@ -183,6 +183,11 @@ pub struct CellUncertainty {
         deserialize_with = "stated"
     )]
     pub laser_plane: Stated<LaserPlaneUncertainty>,
+    /// Camera parameters taken as exact although their uncertainty is not known, by the names of
+    /// [`camera_parameters`], such as `wrist_camera.k3`. A run with a true error in one of them
+    /// is refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumed_exact: Vec<String>,
 }
 
 /// One-sigma error of the robot itself, apart from any sensor.
@@ -197,6 +202,16 @@ pub struct RobotUncertainty {
     /// Noise of each joint angle that is new in every image (deg). It is not the repeatability of
     /// a data sheet, which is a distance at the flange.
     pub joint_noise_sigma_deg: f64,
+}
+
+impl RobotUncertainty {
+    fn for_guidance(self) -> vg_core::Result<vg_core::RobotUncertainty> {
+        vg_core::RobotUncertainty::from_sigmas(
+            self.position_sigma_mm,
+            self.rotation_sigma_deg,
+            self.joint_noise_sigma_deg,
+        )
+    }
 }
 
 /// One-sigma uncertainty of the table frame.
@@ -219,6 +234,20 @@ pub struct CameraUncertainty {
     pub focal_sigma_px: f64,
     /// Principal point, for each axis (px).
     pub principal_sigma_px: f64,
+}
+
+impl CameraUncertainty {
+    /// Sigmas (rad, m, px) of the first ten [`camera_parameters`]. The others are those of the
+    /// distortion, which the file does not state.
+    fn of_parameters(self) -> [f64; 10] {
+        let rotation = self.rotation_sigma_deg.to_radians();
+        let position = mm_to_m(self.position_sigma_mm);
+        let (focal, principal) = (self.focal_sigma_px, self.principal_sigma_px);
+        [
+            rotation, rotation, rotation, position, position, position, focal, focal, principal,
+            principal,
+        ]
+    }
 }
 
 /// One-sigma uncertainty of a stereo pair's relative pose.
@@ -428,6 +457,40 @@ impl CellSpec {
             resolution: camera.resolution,
             parent_se3_camera: anchored_pose(&self.scene, id)?.1,
         })
+    }
+
+    /// Names of the parameters of every camera with a role, each with the sigma that the file
+    /// states for it. External stereo pairs have no names.
+    fn camera_errors(&self) -> vg_core::Result<Vec<(String, Option<f64>)>> {
+        let (roles, u) = (&self.roles, &self.uncertainty);
+        let pair = roles.wrist_stereo.as_ref();
+        let mut errors = Vec::new();
+        for (observer, id, stated) in [
+            (
+                Observer::WristCamera,
+                roles.wrist_camera.as_ref(),
+                u.wrist_camera,
+            ),
+            (
+                Observer::ExternalCamera,
+                roles.external_camera.as_ref(),
+                u.external_camera,
+            ),
+            (Observer::WristStereoLeft, pair.map(|p| &p.left), None),
+            (Observer::WristStereoRight, pair.map(|p| &p.right), None),
+        ] {
+            let Some(camera) = self.scene.cameras.iter().find(|c| Some(&c.id) == id) else {
+                continue;
+            };
+            let sigmas = stated.flatten().map(CameraUncertainty::of_parameters);
+            let names = camera_parameters(observer, &camera.params)?.into_iter();
+            errors.extend(
+                names
+                    .enumerate()
+                    .map(|(i, name)| (name, sigmas.and_then(|s| s.get(i).copied()))),
+            );
+        }
+        Ok(errors)
     }
 
     fn stereo(
@@ -704,7 +767,9 @@ impl Cell {
         else {
             return Err(unsupported("roles", "a needed item is missing"));
         };
-        Ok(CalibrationSet {
+        let errors = spec.camera_errors()?.into_iter();
+        let stated = errors.filter_map(|(name, sigma)| Some((name, sigma?)));
+        let mut set = CalibrationSet {
             eye_in_hand,
             external,
             stereo_eih: spec.stereo(spec.roles.wrist_stereo.as_ref(), u.wrist_stereo),
@@ -718,14 +783,17 @@ impl Cell {
                 focal_sigma_px: wrist.focal_sigma_px,
                 principal_sigma_px: wrist.principal_sigma_px,
             },
-            calibration_covariance: None,
-            robot_uncertainty: None,
+            calibration_covariance: Some(CalibrationCovariance::independent(stated)?),
+            robot_uncertainty: u.robot.map(RobotUncertainty::for_guidance).transpose()?,
             laser_plane: spec.laser_plane.map(|plane| LaserPlaneCalibration {
                 normal_cam: plane.normal,
                 offset_m: plane.offset_m,
             }),
             version: spec.calibration_version.clone(),
-        })
+        };
+        let exact: Vec<&str> = u.assumed_exact.iter().map(String::as_str).collect();
+        set.assume_exact(&exact)?;
+        Ok(set)
     }
 
     /// This cell with another external camera, mounted at `external.table_se3_camera`. It is a

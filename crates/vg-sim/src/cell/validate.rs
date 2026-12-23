@@ -201,6 +201,7 @@ pub(super) fn check_spec(spec: &CellSpec) -> Checked<()> {
     check_cameras(spec, &mut issues);
     check_laser(spec, &mut issues);
     check_uncertainty(spec, &mut issues);
+    check_assumed_exact(spec, &mut issues);
     check_numbers(spec, &mut issues);
     issues.finish()?;
 
@@ -487,6 +488,25 @@ fn check_uncertainty(spec: &CellSpec, issues: &mut Issues) {
     }
     let written = serde_json::to_value(u).unwrap_or(Value::Null);
     walk(&written, "uncertainty", issues);
+}
+
+/// Every name in `uncertainty.assumed_exact` is a camera parameter without a stated uncertainty.
+fn check_assumed_exact(spec: &CellSpec, issues: &mut Issues) {
+    let names = &spec.uncertainty.assumed_exact;
+    // `check_camera_model` reports a camera model whose parameters have no names.
+    let Ok(errors) = spec.camera_errors() else {
+        return;
+    };
+    for (i, name) in names.iter().enumerate() {
+        let problem = match errors.iter().find(|(known, _)| known == name) {
+            None => "is not a parameter of a camera of this cell",
+            Some((_, Some(_))) => "has an uncertainty in this file, so it is not exact",
+            Some(_) if names[..i].contains(name) => "is listed twice",
+            Some(_) => continue,
+        };
+        let path = format!("uncertainty.assumed_exact[{i}]");
+        issues.push(path, format!("`{name}` {problem}"));
+    }
 }
 
 /// What a sensor is fixed to.

@@ -125,6 +125,21 @@ pub(crate) fn lens_parameters(params: &CameraParams) -> Result<&'static [&'stati
     }
 }
 
+/// Labels of all parameters of the observer's camera: its pose `rx, ry, rz, tx, ty, tz`, then its
+/// lens in the order of [`Source::Lens`].
+///
+/// # Errors
+/// A camera model whose parameters have no labels.
+pub fn camera_parameters(observer: Observer, params: &CameraParams) -> Result<Vec<String>> {
+    let camera = observer.camera_label();
+    let pose = POSE_AXES.map(|a| format!("{camera}.pose.{a}"));
+    let lens = lens_parameters(params)?.iter();
+    Ok(pose
+        .into_iter()
+        .chain(lens.map(|p| format!("{camera}.{p}")))
+        .collect())
+}
+
 /// Value of a lens parameter of [`lens_parameters`].
 fn lens_value(params: &CameraParams, name: &str) -> Option<f64> {
     let i = &params.intrinsics;
@@ -650,16 +665,12 @@ impl CalibrationSet {
     /// Whether `label` is a parameter of a camera this cell has.
     fn has_parameter(&self, label: &str) -> Result<bool> {
         for observer in CAMERA_OBSERVERS {
-            let name = label
-                .strip_prefix(observer.camera_label())
-                .and_then(|l| l.strip_prefix('.'));
-            let (Some(name), Ok(camera)) = (name, self.camera_of(observer)) else {
-                continue;
-            };
-            return Ok(match name.strip_prefix("pose.") {
-                Some(axis) => POSE_AXES.contains(&axis),
-                None => lens_parameters(&camera.params)?.contains(&name),
-            });
+            if let (true, Ok(camera)) = (
+                label.starts_with(observer.camera_label()),
+                self.camera_of(observer),
+            ) {
+                return Ok(camera_parameters(observer, &camera.params)?.contains(&label.to_owned()));
+            }
         }
         Ok(false)
     }
@@ -773,7 +784,6 @@ impl CalibrationSet {
         let calibration = self.stated_covariance()?;
         for &(sign, observer, effect) in parts {
             let params = &self.camera_of(observer)?.params;
-            let camera = observer.camera_label();
             if observer == Observer::WristLaser {
                 missing.push("laser_plane".to_owned());
             }
@@ -786,11 +796,8 @@ impl CalibrationSet {
                     missing.push("robot".to_owned());
                 }
             }
-            let pose = POSE_AXES.map(|a| format!("{camera}.pose.{a}")).to_vec();
-            let lens: Vec<String> = lens_parameters(params)?
-                .iter()
-                .map(|p| format!("{camera}.{p}"))
-                .collect();
+            let mut pose = camera_parameters(observer, params)?;
+            let lens = pose.split_off(POSE_AXES.len());
             let Some(calibration) = calibration else {
                 missing.extend(pose.into_iter().chain(lens));
                 continue;

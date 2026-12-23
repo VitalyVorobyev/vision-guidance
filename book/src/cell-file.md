@@ -110,6 +110,8 @@ Every number is one standard deviation between 0 and 100. There is one block for
 
 `joint_noise_sigma_deg` is not the repeatability of a data sheet: that (ISO 9283) is a distance at the flange in mm, a different quantity.
 
+The distortion of a camera has no uncertainty in the file, and counts as not known. If you accept a parameter as exact all the same, name it in `assumed_exact`, one name for each parameter, for example `["wrist_camera.k3"]`. The simulator then refuses a run in which that parameter has an error. A name starts with the role, `wrist_camera`, `external_camera`, `wrist_stereo.left` or `wrist_stereo.right`. Then follows the parameter: `fx`, `fy`, `cx`, `cy`, `k1`, `k2`, `k3`, `p1`, `p2`, or `pose.rx`, `pose.ry`, `pose.rz`, `pose.tx`, `pose.ty`, `pose.tz` for the pose on the tool link or in the world. A parameter that has an uncertainty in the file cannot be in the list.
+
 For a stereo pair the file states only the baseline and the vergence. How well the pair's pose on its mount and the lenses of its cameras are known cannot be stated yet, and counts as not known.
 
 | Field | Unit | Meaning |
@@ -133,6 +135,7 @@ For a stereo pair the file states only the baseline and the vergence. How well t
 | `uncertainty.external_stereo.vergence_sigma_deg` | deg | Angle between the two cameras |
 | `uncertainty.laser_plane.offset_sigma_mm` | mm | Offset of the light sheet |
 | `uncertainty.laser_plane.normal_sigma_deg` | deg | Direction of its normal |
+| `uncertainty.assumed_exact` | | Names of camera parameters taken as exact although their uncertainty is not known (optional) |
 
 ## Robot arm
 
