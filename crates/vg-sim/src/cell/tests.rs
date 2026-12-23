@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use etendue_scene::{FrameSpec, LaserSpec};
 use nalgebra::{Point3, Translation3, UnitQuaternion, Vector3};
 use serde_json::{Value, json};
@@ -52,7 +54,7 @@ fn bench() -> Value {
 /// A laser on the wrist rig that lies in the built-in cell's laser plane.
 fn laser_in_plane() -> LaserSpec {
     let plane = Cell::ur5e_bench().spec().laser_plane.unwrap();
-    let normal = Vector3::from(plane.normal_cam);
+    let normal = Vector3::from(plane.normal);
     LaserSpec {
         id: "laser".to_owned(),
         parent: FrameRef::from("rig_eih"),
@@ -211,6 +213,22 @@ fn check_true_scene(cell: &Cell) {
     assert!(distance_mm(&assumed.laser_plane.unwrap()) > 1.0);
 }
 
+/// A hand-eye error is an error of the sensor head: the rig that carries the wrist sensors moves
+/// with the wrist camera. The rig of the external pair stays, and so do the frames.
+#[test]
+fn the_wrist_rig_moves_with_the_wrist_camera() {
+    let cell = Workcell::from_cell(Cell::ur5e_bench(), &every_deviation()).unwrap();
+    let nominal = &Cell::ur5e_bench().spec().scene;
+    let pose = |scene: &SceneSpec, id: &str| anchored_pose(scene, id).unwrap().1;
+    let in_camera = |scene: &SceneSpec| pose(scene, "cam_eih").inverse() * pose(scene, "rig_eih");
+    let kept = in_camera(nominal).inverse() * in_camera(cell.scene());
+    assert!(kept.translation.vector.norm() < 1e-14, "{kept}");
+    assert!(kept.rotation.angle() < 1e-7, "{kept}");
+    let moved = pose(nominal, "rig_eih").inverse() * pose(cell.scene(), "rig_eih");
+    assert!(moved.translation.vector.norm() > 1e-3, "{moved}");
+    assert_eq!(pose(nominal, "rig_ext"), pose(cell.scene(), "rig_ext"));
+}
+
 /// A laser close to the camera is where the file says, too.
 #[test]
 fn no_deviation_leaves_a_close_laser_plane_where_it_is() {
@@ -264,7 +282,7 @@ fn the_built_in_cell_file_agrees_with_the_remaining_constants() {
     assert_eq!(spec.table_size_m, TABLE_TOP_SIZE_M);
     assert_eq!(spec.floor_z_m, FLOOR_Z_WORLD_M);
     assert_eq!(spec.pedestal_size_m, PEDESTAL_SIZE_M);
-    assert_eq!(spec.appearance, CellAppearance::default());
+    assert_eq!(spec.appearance.for_renderer(), CellAppearance::default());
 
     let links = Workcell::new(&Default::default())
         .unwrap()
@@ -351,6 +369,14 @@ fn unknown_fields_are_rejected_at_every_depth() {
         ("", "lazer_plane"),
         ("/roles", "roles.lazer_plane"),
         ("/uncertainty", "uncertainty.lazer_plane"),
+        ("/uncertainty/table", "uncertainty.table.lazer_plane"),
+        (
+            "/uncertainty/wrist_camera",
+            "uncertainty.wrist_camera.lazer_plane",
+        ),
+        ("/laser_plane", "laser_plane.lazer_plane"),
+        ("/appearance", "appearance.lazer_plane"),
+        ("/appearance/light", "appearance.light.lazer_plane"),
         ("/arm_capsules/0", "arm_capsules[0].lazer_plane"),
         ("/scene", "scene.lazer_plane"),
         ("/scene/cameras/1", "scene.cameras[1].lazer_plane"),
@@ -376,7 +402,7 @@ fn unknown_fields_are_rejected_at_every_depth() {
 
 #[test]
 fn required_roles_must_be_there() {
-    for role in ["robot", "tool", "table"] {
+    for role in ["robot", "table"] {
         rejects(
             "roles",
             &format!("missing field `{role}`"),
@@ -416,18 +442,23 @@ fn a_role_must_name_an_item_of_the_scene() {
 }
 
 #[test]
-fn the_tool_is_the_robots_tool_link() {
-    let found = problems(set("/roles/tool", json!("flange")));
+fn wrist_sensors_are_on_the_tool_link_of_the_robot() {
+    let found = problems(|d| {
+        *d = serde_json::from_str(&d.to_string().replace("ur5e/tool0", "ur5e/flange")).unwrap();
+    });
+    let paths: Vec<_> = found.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(
+        paths[..3],
+        [
+            "roles.wrist_camera",
+            "roles.wrist_stereo.left",
+            "roles.wrist_stereo.right"
+        ]
+    );
     assert!(
-        found
-            .iter()
-            .any(|i| i.path == "roles.wrist_camera" && i.message.contains("ur5e/flange")),
+        found[0].message.contains("tool link `ur5e/tool0`"),
         "{found:?}"
     );
-    rejects("roles.tool", "which is `tool0`", |d| {
-        *d = serde_json::from_str(&d.to_string().replace("ur5e/tool0", "ur5e/flange")).unwrap();
-        d["roles"]["tool"] = json!("flange");
-    });
 }
 
 #[test]
@@ -444,17 +475,18 @@ fn a_camera_has_one_role() {
 fn sensors_are_attached_where_their_role_says() {
     rejects(
         "roles.wrist_camera",
-        "attached to `ur5e/tool0`, but it is attached to `world`",
+        "a link of the robot, but it is fixed to `world`",
         set("/scene/cameras/0/parent", json!("world")),
     );
-    rejects(
-        "roles.wrist_camera",
-        "attached to `ur5e/forearm_link`",
-        set("/scene/cameras/0/parent", json!("ur5e/forearm_link")),
+    let found = problems(set("/scene/cameras/0/parent", json!("ur5e/forearm_link")));
+    assert_eq!(found[0].path, "roles.wrist_camera");
+    assert!(
+        found[0].message.contains("fixed to `ur5e/forearm_link`"),
+        "{found:?}"
     );
     rejects(
         "roles.external_camera",
-        "attached to `world`, but it is attached to `ur5e/tool0`",
+        "the world, but it is fixed to `ur5e/tool0`",
         set("/scene/cameras/1/parent", json!("ur5e/tool0")),
     );
     rejects(
@@ -471,7 +503,7 @@ fn stereo_pairs_are_complete_and_in_order() {
     });
     rejects(
         "uncertainty.external_stereo",
-        "no stereo pair",
+        "the cell has no roles.external_stereo",
         remove("/roles", "external_stereo"),
     );
 }
@@ -520,10 +552,10 @@ fn rotations_must_be_unit_quaternions() {
         ),
     );
     rejects(
-        "appearance.light.table_se3_light",
+        "appearance.light.rotation_xyzw",
         "length 1",
         set(
-            "/appearance/light/table_se3_light/rotation",
+            "/appearance/light/rotation_xyzw",
             json!([0.0, 0.0, 0.0, 0.9]),
         ),
     );
@@ -547,6 +579,20 @@ fn impossible_intrinsics_are_rejected() {
     }
     let found = problems(set("/scene/cameras/1/resolution", json!([0, 480])));
     assert_eq!(found[0].path, "scene.cameras[1].resolution");
+    // Physical optics would be a second description of the same camera. A value of them that
+    // equals its default is still a known field.
+    rejects(
+        "scene.cameras[1].optics",
+        "calibrated `params` alone",
+        |d| {
+            d["scene"]["cameras"][1]["optics"] = json!({
+                "sensor": {"pixel_pitch_m": 3.45e-6},
+                "lens": {"focal_length_m": 0.012, "f_number": 4.0},
+                "focus_distance_m": 0.7,
+                "tilt_rad": [0.0, 0.0],
+            });
+        },
+    );
     rejects(
         "scene.cameras[1].params",
         "Scheimpflug",
@@ -568,20 +614,19 @@ fn impossible_intrinsics_are_rejected() {
 #[test]
 fn the_laser_plane_must_be_usable() {
     rejects(
-        "laser_plane.normal_cam",
+        "laser_plane.normal",
         "length 1",
-        set("/laser_plane/normal_cam", json!([-0.8, 0.0, -0.5])),
+        set("/laser_plane/normal", json!([-0.8, 0.0, -0.5])),
     );
     rejects(
         "laser_plane.offset_m",
         "must be > 0",
         set("/laser_plane/offset_m", json!(-0.2)),
     );
-    rejects(
-        "laser_plane",
-        "roles.wrist_camera is missing",
-        remove("/roles", "wrist_camera"),
-    );
+    rejects("laser_plane", "roles.wrist_camera is missing", |d| {
+        remove("/roles", "wrist_camera")(d);
+        remove("/uncertainty", "wrist_camera")(d);
+    });
 }
 
 #[test]
@@ -619,12 +664,13 @@ fn a_drawn_laser_must_agree_with_the_laser_plane() {
     let on_the_ceiling = with(|l| l.parent = FrameRef::world());
     let found = problems(on_the_ceiling);
     assert!(
-        found[0].message.contains("attached to `ur5e/tool0`"),
+        found[0].message.contains("a link of the robot"),
         "{found:?}"
     );
     rejects("laser_plane", "missing", |d| {
         with(|_| {})(d);
-        d.as_object_mut().unwrap().remove("laser_plane");
+        remove("", "laser_plane")(d);
+        remove("/uncertainty", "laser_plane")(d);
     });
 }
 
@@ -637,6 +683,11 @@ fn the_robot_stands_at_the_world_origin() {
             "/scene/robots/0/parent_se3_self/translation",
             json!([0.0, 0.0, 0.1]),
         ),
+    );
+    rejects(
+        "scene.robots[0].parent_se3_self",
+        "robot base is the world frame",
+        set("/scene/robots/0/parent", json!("table")),
     );
     let two = problems(|d| {
         let mut second = d["scene"]["robots"][0].clone();
@@ -707,8 +758,8 @@ fn sizes_and_uncertainties_must_be_possible() {
             "empty",
         ),
         (
-            "/uncertainty/eih_pos_sigma_mm",
-            "uncertainty.eih_pos_sigma_mm",
+            "/uncertainty/wrist_camera/position_sigma_mm",
+            "uncertainty.wrist_camera.position_sigma_mm",
             json!(-0.1),
             "between 0 and 100 mm",
         ),
@@ -749,10 +800,16 @@ fn sizes_and_uncertainties_must_be_possible() {
             "1 to 4096 in total",
         ),
         (
-            "/appearance/ambient_frac",
-            "appearance.ambient_frac",
+            "/appearance/ambient_fraction",
+            "appearance.ambient_fraction",
             json!(1.5),
             "between 0 and 0.95",
+        ),
+        (
+            "/appearance/floor_albedo",
+            "appearance.floor_albedo",
+            json!(1.2),
+            "between 0 and 1",
         ),
     ] {
         rejects(path, message, set(at, value));
@@ -807,8 +864,8 @@ fn sizes_that_would_exhaust_the_computer_are_rejected() {
             "between 0 and 1000",
         ),
         (
-            "/appearance/table/max_scratch_len_mm",
-            "appearance.table.max_scratch_len_mm",
+            "/appearance/table/max_scratch_length_mm",
+            "appearance.table.max_scratch_length_mm",
             json!(201.0),
             "between 4 and 200 mm",
         ),
@@ -877,6 +934,34 @@ fn an_enlarged_wrist_camera_keeps_the_image_limit() {
     assert!(error.contains("14000000 pixels"), "{error}");
 }
 
+/// Every calibrated item with its uncertainty block, and the block's fields.
+const BLOCKS: [(&str, &[&str]); 5] = [
+    (
+        "wrist_camera",
+        &[
+            "position_sigma_mm",
+            "rotation_sigma_deg",
+            "focal_sigma_px",
+            "principal_sigma_px",
+        ],
+    ),
+    (
+        "external_camera",
+        &[
+            "position_sigma_mm",
+            "rotation_sigma_deg",
+            "focal_sigma_px",
+            "principal_sigma_px",
+        ],
+    ),
+    ("wrist_stereo", &["baseline_sigma_mm", "vergence_sigma_deg"]),
+    (
+        "external_stereo",
+        &["baseline_sigma_mm", "vergence_sigma_deg"],
+    ),
+    ("table", &["height_sigma_mm"]),
+];
+
 /// Nobody measured a value that the file leaves out, so none is filled in.
 #[test]
 fn a_missing_uncertainty_is_rejected() {
@@ -885,56 +970,257 @@ fn a_missing_uncertainty_is_rejected() {
         "missing field `uncertainty`",
         remove("", "uncertainty"),
     );
-    for field in [
-        "pixel_noise_floor_px",
-        "eih_pos_sigma_mm",
-        "eih_rot_sigma_deg",
-        "table_z_sigma_mm",
-        "focal_sigma_px",
-        "principal_sigma_px",
-    ] {
+    for field in ["pixel_noise_floor_px", "table"] {
         rejects(
             "uncertainty",
             &format!("missing field `{field}`"),
             remove("/uncertainty", field),
         );
     }
+    for block in [
+        "wrist_camera",
+        "external_camera",
+        "wrist_stereo",
+        "external_stereo",
+        "laser_plane",
+    ] {
+        let path = format!("uncertainty.{block}");
+        rejects(
+            &path,
+            "Write null if it is not known",
+            remove("/uncertainty", block),
+        );
+    }
+    for (block, fields) in BLOCKS {
+        for field in fields {
+            let path = format!("uncertainty.{block}");
+            rejects(&path, &format!("missing field `{field}`"), |d| {
+                let block = d["uncertainty"][block].as_object_mut().unwrap();
+                block.remove(*field).unwrap();
+            });
+        }
+    }
+    let one = json!({"offset_sigma_mm": 0.1});
+    rejects(
+        "uncertainty.laser_plane",
+        "missing field `normal_sigma_deg`",
+        set("/uncertainty/laser_plane", one),
+    );
 }
 
+/// `null` says "not known". The file may say it, and it stays `null` when it is written again.
 #[test]
-fn a_stereo_pair_without_its_uncertainty_is_rejected() {
-    for (pair, at) in [
-        ("wrist_stereo", "/uncertainty/wrist_stereo"),
-        ("external_stereo", "/uncertainty/external_stereo"),
-    ] {
-        let path = format!("uncertainty.{pair}");
-        rejects(&path, "missing", remove("/uncertainty", pair));
-        for field in ["baseline_sigma_mm", "vergence_sigma_deg"] {
-            let message = format!("missing field `{field}`");
-            rejects(&path, &message, remove(at, field));
+fn an_uncertainty_may_be_unknown_but_not_a_number_in_it() {
+    for (block, fields) in BLOCKS {
+        let mut document = bench();
+        document["uncertainty"][block] = Value::Null;
+        let spec = CellSpec::from_json(&document.to_string()).unwrap();
+        let written = serde_json::to_value(&spec).unwrap();
+        assert_eq!(written["uncertainty"].get(block), Some(&Value::Null));
+        for field in fields {
+            let found = problems(|d| d["uncertainty"][block][field] = Value::Null);
+            assert_eq!(found.len(), 1, "{block}.{field}: {found:?}");
         }
+    }
+    rejects(
+        "uncertainty.pixel_noise_floor_px",
+        "null",
+        set("/uncertainty/pixel_noise_floor_px", Value::Null),
+    );
+}
+
+/// A block for something that the cell does not have describes nothing.
+#[test]
+fn an_uncertainty_without_its_item_is_rejected() {
+    rejects(
+        "uncertainty.laser_plane",
+        "the cell has no laser_plane",
+        |d| {
+            d.as_object_mut().unwrap().remove("laser_plane");
+        },
+    );
+    rejects(
+        "uncertainty.external_stereo",
+        "the cell has no roles.external_stereo",
+        remove("/roles", "external_stereo"),
+    );
+}
+
+/// The built-in cell states its uncertainties, equal to the values used so far. The external
+/// camera has the values that a static-camera scenario declares by default. Nobody has measured
+/// or modelled the uncertainty of the laser plane.
+#[test]
+fn the_built_in_cell_states_its_uncertainties() {
+    let camera = |position_sigma_mm, rotation_sigma_deg| {
+        Some(Some(CameraUncertainty {
+            position_sigma_mm,
+            rotation_sigma_deg,
+            focal_sigma_px: 0.0,
+            principal_sigma_px: 0.0,
+        }))
+    };
+    let pair = Some(Some(StereoUncertainty {
+        baseline_sigma_mm: 0.05,
+        vergence_sigma_deg: 0.02,
+    }));
+    let expected = CellUncertainty {
+        pixel_noise_floor_px: 0.15,
+        table: Some(TableUncertainty {
+            height_sigma_mm: 0.20,
+        }),
+        wrist_camera: camera(0.15, 0.05),
+        external_camera: camera(0.3, 0.02),
+        wrist_stereo: pair,
+        external_stereo: pair,
+        laser_plane: Some(None),
+    };
+    assert_eq!(Cell::ur5e_bench().spec().uncertainty, expected);
+}
+
+/// The problems that keep the simulator from running a valid cell.
+fn unsupported_by_the_simulator(edit: impl FnOnce(&mut Value)) -> Vec<Issue> {
+    let mut document = bench();
+    edit(&mut document);
+    let spec = CellSpec::from_json(&document.to_string()).unwrap();
+    let cell = Cell::new(spec, Cell::ur5e_bench().robot().clone()).unwrap();
+    match Workcell::from_cell(&cell, &CellDeviations::default()) {
+        Ok(_) => Vec::new(),
+        Err(SimError::UnsupportedCell(e)) => e.issues,
+        Err(other) => panic!("{other}"),
     }
 }
 
-/// The built-in cell states its uncertainties, equal to the values used so far.
+/// These fields are valid, but the program still uses the values of the built-in cell.
 #[test]
-fn the_built_in_cell_states_its_uncertainties() {
-    let u = Cell::ur5e_bench().spec().uncertainty;
-    let pair = Some(StereoUncertainty {
-        baseline_sigma_mm: 0.05,
-        vergence_sigma_deg: 0.02,
+fn a_value_that_nothing_reads_yet_is_refused_by_name() {
+    assert!(unsupported_by_the_simulator(|_| {}).is_empty());
+    let laser_sigma = json!({"offset_sigma_mm": 0.1, "normal_sigma_deg": 0.05});
+    for (at, path, value) in [
+        (
+            "/scene/robots/0/initial_q/0",
+            "scene.robots[0].initial_q",
+            json!(0.01),
+        ),
+        ("/arm_capsules/2/radius_m", "arm_capsules", json!(0.039)),
+        ("/arm_capsules", "arm_capsules", json!([])),
+        ("/pedestal_size_m/1", "pedestal_size_m", json!(0.26)),
+        (
+            "/uncertainty/external_camera/position_sigma_mm",
+            "uncertainty.external_camera.position_sigma_mm",
+            json!(0.31),
+        ),
+        (
+            "/uncertainty/external_camera/rotation_sigma_deg",
+            "uncertainty.external_camera.rotation_sigma_deg",
+            json!(0.03),
+        ),
+        (
+            "/uncertainty/laser_plane",
+            "uncertainty.laser_plane",
+            laser_sigma,
+        ),
+    ] {
+        let found = unsupported_by_the_simulator(set(at, value));
+        assert_eq!(found.len(), 1, "{path}: {found:?}");
+        assert_eq!(found[0].path, path);
+        assert!(
+            found[0].message.contains("does not read this field yet"),
+            "{found:?}"
+        );
+    }
+    let renamed = unsupported_by_the_simulator(|d| {
+        *d = serde_json::from_str(&d.to_string().replace("\"ur5e", "\"arm")).unwrap();
     });
-    let expected = CellUncertainty {
-        pixel_noise_floor_px: 0.15,
-        eih_pos_sigma_mm: 0.15,
-        eih_rot_sigma_deg: 0.05,
-        table_z_sigma_mm: 0.20,
-        focal_sigma_px: 0.0,
-        principal_sigma_px: 0.0,
-        wrist_stereo: pair,
-        external_stereo: pair,
+    assert_eq!(renamed[0].path, "scene.robots[0].id", "{renamed:?}");
+
+    // Another robot with the same id and link names in the cell file.
+    let bench = Cell::ur5e_bench();
+    let manifest = UR5E_MANIFEST_JSON.replacen("\"id\": \"ur5e\"", "\"id\": \"other\"", 1);
+    assert_ne!(manifest, UR5E_MANIFEST_JSON);
+    let manifest: RobotManifest = serde_json::from_str(&manifest).unwrap();
+    let robot = RobotModel::from_urdf_str(UR5E_URDF, &manifest).unwrap();
+    let cell = Cell::new(bench.spec().clone(), robot).unwrap();
+    let error = Workcell::from_cell(&cell, &CellDeviations::default())
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("scene.robots[0].manifest"),
+        "{error}"
+    );
+}
+
+/// No number takes the place of a `null`: the simulator says which one it needs.
+#[test]
+fn an_unknown_uncertainty_that_perception_needs_is_refused_by_name() {
+    for (block, _) in BLOCKS {
+        let path = format!("uncertainty.{block}");
+        let found = unsupported_by_the_simulator(|d| d["uncertainty"][block] = Value::Null);
+        assert_eq!(found.len(), 1, "{block}: {found:?}");
+        assert_eq!(found[0].path, path);
+        assert!(found[0].message.contains("null"), "{found:?}");
+    }
+}
+
+/// The simulator has one focal and one principal point uncertainty for both cameras.
+#[test]
+fn cameras_with_different_lens_uncertainties_are_refused() {
+    for field in ["focal_sigma_px", "principal_sigma_px"] {
+        for camera in ["wrist_camera", "external_camera"] {
+            let found = unsupported_by_the_simulator(|d| {
+                d["uncertainty"][camera][field] = json!(0.5);
+            });
+            assert_eq!(found.len(), 1, "{field}: {found:?}");
+            assert_eq!(found[0].path, "uncertainty.external_camera");
+        }
+        let both = unsupported_by_the_simulator(|d| {
+            d["uncertainty"]["wrist_camera"][field] = json!(0.5);
+            d["uncertainty"]["external_camera"][field] = json!(0.5);
+        });
+        assert!(both.is_empty(), "{both:?}");
+    }
+}
+
+/// A quaternion written with six digits or more is made exact, and one with full precision
+/// keeps every bit.
+#[test]
+fn a_rotation_with_few_digits_is_normalised() {
+    let angle = 0.7_f64;
+    let exact = [0.0, (0.5 * angle).sin(), 0.0, (0.5 * angle).cos()];
+    let read = |rotation: [f64; 4]| {
+        let mut document = bench();
+        document["scene"]["rigs"][0]["parent_se3_self"]["rotation"] = json!(rotation);
+        document["appearance"]["light"]["rotation_xyzw"] = json!([0.0, 0.0, 0.0, 1.0 + 5e-7]);
+        let text = document.to_string();
+        let parsed = parse_json::<CellSpec>(&text).map(|mut spec| {
+            spec.normalise_rotations();
+            spec
+        });
+        let spec = parsed.unwrap();
+        let light = spec.appearance.light.rotation_xyzw;
+        let q = spec.scene.rigs[0].parent_se3_self.rotation;
+        ([q.i, q.j, q.k, q.w], light)
     };
-    assert_eq!(u, expected);
+    assert_eq!(read(exact).0, exact);
+    let short = exact.map(|v| (v * 1e7).round() / 1e7);
+    let (q, light) = read(short);
+    let norm = q.iter().map(|v| v * v).sum::<f64>().sqrt();
+    assert!((norm - 1.0).abs() < 1e-15, "{norm}");
+    assert!(q.iter().zip(short).all(|(a, b)| (a - b).abs() < 1e-6));
+    assert_eq!(light, [0.0, 0.0, 0.0, 1.0]);
+
+    // From end to end: 5e-7 off is accepted, 2e-6 off is not.
+    let scaled = |by: f64| {
+        set(
+            "/scene/cameras/1/parent_se3_self/rotation",
+            json!([by, 0.0, 0.0, 0.0]),
+        )
+    };
+    assert!(problems(scaled(1.0 + 5e-7)).is_empty());
+    rejects(
+        "scene.cameras[1].parent_se3_self",
+        "unit length",
+        scaled(1.0 + 2e-6),
+    );
 }
 
 /// Syntax errors and trailing text are problems of the whole document.
@@ -984,21 +1270,37 @@ fn a_missing_role_is_reported_and_not_filled_in() {
         spec.scene.cameras.retain(|c| used.contains(&c.id));
         Cell::new(spec, Cell::ur5e_bench().robot().clone()).unwrap()
     };
-    let refused = |cell: &Cell| {
-        Workcell::from_cell(cell, &CellDeviations::default())
+    let refused = |cell: &Cell, path: &str| {
+        let error = Workcell::from_cell(cell, &CellDeviations::default())
             .err()
             .unwrap()
-            .to_string()
+            .to_string();
+        assert!(error.contains(&format!("{path}: missing")), "{error}");
     };
-    let no_external = without(|s| s.roles.external_camera = None);
-    assert!(refused(&no_external).contains("`external_camera`"));
+    let no_external = without(|s| {
+        s.roles.external_camera = None;
+        s.uncertainty.external_camera = None;
+    });
+    refused(&no_external, "roles.external_camera");
     let no_wrist = without(|s| {
         s.roles.wrist_camera = None;
+        s.uncertainty.wrist_camera = None;
         s.laser_plane = None;
+        s.uncertainty.laser_plane = None;
     });
-    assert!(refused(&no_wrist).contains("`wrist_camera`"));
-    let no_laser = without(|s| s.laser_plane = None);
-    assert!(refused(&no_laser).contains("`laser_plane`"));
+    refused(&no_wrist, "roles.wrist_camera");
+    // A cell without a laser plane runs, and nobody is told of one. A deviation of it would be
+    // ignored, so it is refused.
+    let no_laser = without(|s| {
+        s.laser_plane = None;
+        s.uncertainty.laser_plane = None;
+    });
+    let cell = Workcell::from_cell(&no_laser, &CellDeviations::default()).unwrap();
+    assert!(cell.assumed_calibration().inner().laser_plane.is_none());
+    assert!(cell.true_calibration().inner().laser_plane.is_none());
+    let error = Workcell::from_cell(&no_laser, &every_deviation()).err();
+    let error = error.unwrap().to_string();
+    assert!(error.contains("laser_mismatch"), "{error}");
 
     let no_stereo = without(|s| {
         (s.roles.wrist_stereo, s.roles.external_stereo) = (None, None);
@@ -1021,43 +1323,54 @@ fn nothing_hangs_on_an_item_that_a_deviation_moves() {
     let camera = Cell::ur5e_bench().spec().scene.cameras[1]
         .parent_se3_self
         .inverse();
-    let below_camera = |pose: &Value| {
-        let pose: Isometry3<f64> = serde_json::from_value(pose.clone()).unwrap();
-        json!(camera * pose)
+    // `item` stays where it is, but hangs on the external camera.
+    let hang = move |item: &mut Value| {
+        let pose = item["parent_se3_self"].clone();
+        let pose = camera * serde_json::from_value::<Isometry3<f64>>(pose).unwrap();
+        item["parent_se3_self"] = json!(pose);
+        item["parent"] = json!("cam_ext");
     };
-    rejects("roles.table", "hangs on `cam_ext`", |d| {
-        let table = &mut d["scene"]["frames"][0];
-        table["parent_se3_self"] = below_camera(&table["parent_se3_self"]);
-        table["parent"] = json!("cam_ext");
+    let message = "`cam_ext` is in scene.cameras";
+    rejects("scene.frames[0].parent", message, |d| {
+        hang(&mut d["scene"]["frames"][0]);
     });
-    // Through a frame as well.
-    rejects("roles.table", "hangs on `cam_ext`", |d| {
+    rejects("scene.rigs[1].parent", message, |d| {
+        hang(&mut d["scene"]["rigs"][1]);
+    });
+    // The table through a frame, and a sensor through two.
+    let mounts = |d: &mut Value| {
         let mut mount = d["scene"]["frames"][0].clone();
         mount["id"] = json!("mount");
-        mount["parent"] = json!("cam_ext");
-        mount["parent_se3_self"] = below_camera(&mount["parent_se3_self"]);
+        hang(&mut mount);
         d["scene"]["frames"].as_array_mut().unwrap().push(mount);
+    };
+    rejects("scene.frames[1].parent", message, |d| {
+        mounts(d);
         d["scene"]["frames"][0]["parent"] = json!("mount");
         d["scene"]["frames"][0]["parent_se3_self"] = json!(Isometry3::<f64>::identity());
     });
-    let pair = problems(|d| {
-        let rig = &mut d["scene"]["rigs"][1];
-        rig["parent_se3_self"] = below_camera(&rig["parent_se3_self"]);
-        rig["parent"] = json!("cam_ext");
+    rejects("scene.frames[1].parent", message, |d| {
+        let table = d["scene"]["frames"][0]["parent_se3_self"].clone();
+        mounts(d);
+        let table: Isometry3<f64> = serde_json::from_value(table).unwrap();
+        for i in [4, 5] {
+            let rig = &d["scene"]["rigs"][1]["parent_se3_self"];
+            let rig: Isometry3<f64> = serde_json::from_value(rig.clone()).unwrap();
+            let camera = &mut d["scene"]["cameras"][i];
+            let pose = camera["parent_se3_self"].clone();
+            let pose = serde_json::from_value::<Isometry3<f64>>(pose).unwrap();
+            let pose = table.inverse() * rig * pose;
+            camera["parent_se3_self"] = json!(pose);
+            camera["parent"] = json!("mount");
+        }
     });
-    let paths: Vec<_> = pair.iter().map(|i| i.path.as_str()).collect();
-    assert_eq!(
-        paths,
-        ["roles.external_stereo.left", "roles.external_stereo.right"]
-    );
-    assert!(pair[0].message.contains("hangs on `cam_ext`"), "{pair:?}");
     let laser = problems(|d| {
         let mut laser = laser_in_plane();
         laser.parent = FrameRef::from("cam_eih");
         d["scene"]["lasers"] = json!([laser]);
         d["roles"]["laser"] = json!("laser");
     });
-    assert!(laser[0].message.contains("hangs on `cam_eih`"), "{laser:?}");
+    assert_eq!(laser[0].path, "scene.lasers[0].parent", "{laser:?}");
 }
 
 /// Catches most rotations whose four numbers are in another order.
@@ -1105,6 +1418,9 @@ fn a_misspelt_field_is_found_even_when_it_is_null() {
             "/scene/cameras/0/parent_se3_self",
             "scene.cameras[0].parent_se3_self.skwe",
         ),
+        ("/laser_plane", "laser_plane.skwe"),
+        ("/uncertainty", "uncertainty.skwe"),
+        ("/appearance/table", "appearance.table.skwe"),
     ] {
         let found = problems(|d| d.pointer_mut(at).unwrap()["skwe"] = Value::Null);
         assert_eq!(found.len(), 1, "{path}: {found:?}");
@@ -1152,28 +1468,25 @@ fn items_that_nothing_uses_are_rejected() {
 #[test]
 fn values_that_the_renderer_would_change_are_rejected() {
     rejects(
-        "appearance.ambient_frac",
+        "appearance.ambient_fraction",
         "between 0 and 0.95",
-        set("/appearance/ambient_frac", json!(0.96)),
+        set("/appearance/ambient_fraction", json!(0.96)),
     );
     rejects(
-        "appearance.table.max_scratch_len_mm",
+        "appearance.table.max_scratch_length_mm",
         "between 4 and 200 mm",
-        set("/appearance/table/max_scratch_len_mm", json!(3.9)),
+        set("/appearance/table/max_scratch_length_mm", json!(3.9)),
     );
     let up = json!([1.0, 0.0, 0.0, 0.0]);
     rejects(
         "appearance.light",
         "shine down on the table",
-        set("/appearance/light/table_se3_light/rotation", up),
+        set("/appearance/light/rotation_xyzw", up),
     );
     rejects(
         "appearance.light",
         "shine down on the table",
-        set(
-            "/appearance/light/table_se3_light/translation/2",
-            json!(-0.5),
-        ),
+        set("/appearance/light/position_m/2", json!(-0.5)),
     );
 }
 
@@ -1267,8 +1580,8 @@ fn values_out_of_range_are_rejected_with_the_range() {
             "at most 10 m",
         ),
         (
-            "/uncertainty/table_z_sigma_mm",
-            "uncertainty.table_z_sigma_mm",
+            "/uncertainty/table/height_sigma_mm",
+            "uncertainty.table.height_sigma_mm",
             json!(1e300),
             "between 0 and 100 mm",
         ),
@@ -1287,4 +1600,327 @@ fn values_out_of_range_are_rejected_with_the_range() {
             d["scene"]["cameras"][i]["resolution"] = json!([3000, 3000]);
         }
     });
+}
+
+/// A cell in which every value that the simulator reads differs from the built-in cell.
+const OTHER_CELL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/other-cell.json");
+
+fn other_cell() -> (Value, Cell) {
+    let document = serde_json::from_str(&std::fs::read_to_string(OTHER_CELL).unwrap()).unwrap();
+    (document, Cell::load(Path::new(OTHER_CELL)).unwrap())
+}
+
+/// The numbers and names of a document with their paths. A rotation is one value.
+fn leaves(value: &Value, path: &str, out: &mut Vec<(String, Value)>) {
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            for (key, value) in map {
+                let dot = if path.is_empty() { "" } else { "." };
+                leaves(value, &format!("{path}{dot}{key}"), out);
+            }
+        }
+        Value::Array(items) if !path.contains("rotation") => {
+            for (i, value) in items.iter().enumerate() {
+                leaves(value, &format!("{path}[{i}]"), out);
+            }
+        }
+        _ => out.push((path.to_owned(), value.clone())),
+    }
+}
+
+/// Keeps the test cell useful: a new field must differ in it, or be listed here with the reason.
+#[test]
+fn every_value_of_the_other_cell_differs_from_the_built_in_cell() {
+    let equal_by_rule = [
+        "format",
+        "scene.version",
+        // The robot and what nothing reads yet: another value is refused.
+        "scene.robots[0]",
+        "arm_capsules",
+        "pedestal_size_m",
+        "uncertainty.external_camera.position_sigma_mm",
+        "uncertainty.external_camera.rotation_sigma_deg",
+        "uncertainty.laser_plane",
+        "roles.robot",
+    ];
+    let list = |document: &Value| {
+        let mut out = Vec::new();
+        leaves(document, "", &mut out);
+        out
+    };
+    let (built_in, other) = (list(&bench()), list(&other_cell().0));
+    let mut same = Vec::new();
+    for (path, value) in &built_in {
+        let exempt = equal_by_rule.iter().any(|p| path.starts_with(p))
+            || path.ends_with(".type")
+            // Two items on the same link or in the world.
+            || path.ends_with(".parent");
+        let other = other.iter().find(|(p, _)| p == path);
+        let (_, other) = other.unwrap_or_else(|| panic!("the other cell has no {path}"));
+        if value == other && !exempt {
+            same.push(path);
+        }
+    }
+    assert!(same.is_empty(), "equal in both cells: {same:?}");
+}
+
+/// Every value of a user's cell arrives where the simulator, perception or the renderer uses it.
+/// The expected values come from the document and not from the types under test.
+#[test]
+fn every_value_of_a_cell_reaches_its_place_of_use() {
+    let (d, cell) = other_cell();
+    let workcell = Workcell::from_cell(&cell, &CellDeviations::default()).unwrap();
+    let assumed = workcell.assumed_calibration().inner();
+    let truth = workcell.true_calibration().inner();
+    let number = |at: &str| d.pointer(at).and_then(Value::as_f64).unwrap();
+    let pose = |list: &str, i: usize| -> Isometry3<f64> {
+        serde_json::from_value(d["scene"][list][i]["parent_se3_self"].clone()).unwrap()
+    };
+    let near = |a: &Isometry3<f64>, b: &Isometry3<f64>, name: &str| {
+        let d = a.inverse() * b;
+        let error = d.translation.vector.norm() + d.rotation.angle();
+        assert!(error < 1e-7, "{name}: {a} {b}");
+    };
+
+    // Poses, composed by hand along the chain of each item.
+    let room = pose("frames", 1);
+    let table = room * pose("frames", 0);
+    let (head, gantry) = (pose("rigs", 0), room * pose("rigs", 1));
+    let home: Vec<f64> =
+        serde_json::from_value(d["scene"]["robots"][0]["initial_q"].clone()).unwrap();
+    let poses = workcell.resolve_true_poses(&home);
+    let tcp = poses.world_se3_tcp;
+    let (wrist_l, wrist_r) = poses.world_se3_cam_eih_stereo.unwrap();
+    let (ceiling_l, ceiling_r) = poses.world_se3_cam_ext_stereo.unwrap();
+    near(&poses.world_se3_table, &table, "table");
+    near(&assumed.world_se3_table, &table, "assumed table");
+    let (wrist_pair, ceiling_pair) = (
+        assumed.stereo_eih.as_ref().unwrap(),
+        assumed.stereo_ext.as_ref().unwrap(),
+    );
+    for (i, world_se3_camera, anchor, chain, assumed, truth) in [
+        (
+            0,
+            poses.world_se3_cam_eih,
+            tcp,
+            head,
+            &assumed.eye_in_hand,
+            &truth.eye_in_hand,
+        ),
+        (
+            1,
+            poses.world_se3_cam_ext,
+            Isometry3::identity(),
+            room,
+            &assumed.external,
+            &truth.external,
+        ),
+        (
+            2,
+            wrist_l,
+            tcp,
+            head,
+            &wrist_pair.left,
+            &truth.stereo_eih.as_ref().unwrap().left,
+        ),
+        (
+            3,
+            wrist_r,
+            tcp,
+            head,
+            &wrist_pair.right,
+            &truth.stereo_eih.as_ref().unwrap().right,
+        ),
+        (
+            4,
+            ceiling_l,
+            Isometry3::identity(),
+            gantry,
+            &ceiling_pair.left,
+            &truth.stereo_ext.as_ref().unwrap().left,
+        ),
+        (
+            5,
+            ceiling_r,
+            Isometry3::identity(),
+            gantry,
+            &ceiling_pair.right,
+            &truth.stereo_ext.as_ref().unwrap().right,
+        ),
+    ] {
+        let expected = chain * pose("cameras", i);
+        let name = d["scene"]["cameras"][i]["id"].to_string();
+        near(&world_se3_camera, &(anchor * expected), &name);
+        for calibration in [assumed, truth] {
+            near(&calibration.parent_se3_camera, &expected, &name);
+            let camera = &d["scene"]["cameras"][i];
+            assert_eq!(json!(calibration.params), camera["params"], "{name}");
+            assert_eq!(
+                json!(calibration.resolution),
+                camera["resolution"],
+                "{name}"
+            );
+        }
+    }
+
+    // Calibration results.
+    assert_eq!(assumed.version, d["calibration_version"].as_str().unwrap());
+    let (told, real) = (assumed.laser_plane.unwrap(), truth.laser_plane.unwrap());
+    let plane = &d["laser_plane"];
+    assert_eq!(json!(told.normal_cam), plane["normal"]);
+    assert_eq!(json!(told.offset_m), plane["offset_m"]);
+    // The simulator gives the true normal length 1 again, which can change its last digit.
+    let turned = Vector3::from(told.normal_cam) - Vector3::from(real.normal_cam);
+    assert!(turned.norm() < 1e-15, "{turned}");
+    assert_eq!(real.offset_m, told.offset_m);
+    let sigma = |at: &str| number(&format!("/uncertainty/{at}"));
+    let u = &assumed.uncertainty;
+    for (used, at) in [
+        (u.pixel_noise_floor_px, "pixel_noise_floor_px"),
+        (u.eih_pos_sigma_mm, "wrist_camera/position_sigma_mm"),
+        (u.eih_rot_sigma_deg, "wrist_camera/rotation_sigma_deg"),
+        (u.focal_sigma_px, "wrist_camera/focal_sigma_px"),
+        (u.principal_sigma_px, "wrist_camera/principal_sigma_px"),
+        (u.table_z_sigma_mm, "table/height_sigma_mm"),
+        (
+            wrist_pair.baseline_sigma_mm,
+            "wrist_stereo/baseline_sigma_mm",
+        ),
+        (
+            wrist_pair.vergence_sigma_deg,
+            "wrist_stereo/vergence_sigma_deg",
+        ),
+        (
+            ceiling_pair.baseline_sigma_mm,
+            "external_stereo/baseline_sigma_mm",
+        ),
+        (
+            ceiling_pair.vergence_sigma_deg,
+            "external_stereo/vergence_sigma_deg",
+        ),
+    ] {
+        assert_eq!(used, sigma(at), "{at}");
+    }
+
+    // What the renderer draws.
+    let context = workcell.render_context();
+    assert_eq!(json!(context.table_size_m()), d["table_size_m"]);
+    let floor = table.translation.z + context.floor_z_table_m();
+    assert!((floor - number("/floor_z_m")).abs() < 1e-12, "{floor}");
+    let light = &d["appearance"]["light"];
+    assert_eq!(json!(context.light_centre()), light["position_m"]);
+    let rotation: [f64; 4] = serde_json::from_value(light["rotation_xyzw"].clone()).unwrap();
+    let panel = Isometry3::from_parts(
+        Translation3::from(context.light_centre().coords),
+        UnitQuaternion::new_normalize(nalgebra::Quaternion::from(rotation)),
+    );
+    let samples = context.light_samples();
+    assert_eq!(samples.len(), 3 * 5);
+    // The first of 3 x 5 samples on a panel of 0.7 m x 0.5 m.
+    let first = panel * Point3::new(-0.35 + 0.7 / 6.0, -0.25 + 0.5 / 10.0, 0.0);
+    assert!(
+        (samples[0] - first).norm() < 1e-12,
+        "{:?} {first:?}",
+        samples[0]
+    );
+    let used = context.appearance();
+    let appearance = |at: &str| number(&format!("/appearance/{at}"));
+    for (used, at) in [
+        (used.ambient_frac, "ambient_fraction"),
+        (used.floor_albedo, "floor_albedo"),
+        (used.table.texture_seed as f64, "table/texture_seed"),
+        (used.table.grain_contrast, "table/grain_contrast"),
+        (used.table.scratches as f64, "table/scratches"),
+        (used.table.max_scratch_len_mm, "table/max_scratch_length_mm"),
+        (used.table.scratch_contrast, "table/scratch_contrast"),
+    ] {
+        assert_eq!(used, appearance(at), "{at}");
+    }
+}
+
+/// The reference page for users lists exactly the fields that a file can have.
+#[test]
+fn the_book_lists_every_field_of_the_format() {
+    fn fields(value: &Value, path: &str, out: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) if !path.ends_with("parent_se3_self") => {
+                for (key, value) in map {
+                    let dot = if path.is_empty() { "" } else { "." };
+                    fields(value, &format!("{path}{dot}{key}"), out);
+                }
+            }
+            Value::Array(items) if items.first().is_some_and(Value::is_object) => {
+                for item in items {
+                    fields(item, &format!("{path}[]"), out);
+                }
+            }
+            // A kind of scene item that is refused.
+            Value::Array(items) if items.is_empty() => {}
+            _ => {
+                out.insert(path.to_owned());
+            }
+        }
+    }
+    // A cell with every optional field that is allowed.
+    let mut document = other_cell().0;
+    document["uncertainty"]["laser_plane"] =
+        json!({"offset_sigma_mm": 0.1, "normal_sigma_deg": 0.05});
+    let laser = &mut document["scene"]["lasers"][0];
+    laser["waist_distance_m"] = json!(0.3);
+    laser["power_w"] = json!(0.01);
+    laser["camera"] = json!("wrist");
+    let spec = CellSpec::from_json(&document.to_string()).unwrap();
+    let debug = format!("{spec:#?}");
+    let absent: BTreeSet<&str> = debug
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(": None,"))
+        .collect();
+    assert_eq!(
+        absent.into_iter().collect::<Vec<_>>(),
+        ["ambient", "layout", "optics", "reflectance"],
+        "add a new optional field to this test"
+    );
+    let mut expected = BTreeSet::new();
+    fields(&serde_json::to_value(&spec).unwrap(), "", &mut expected);
+
+    let page = include_str!("../../../../book/src/cell-file.md");
+    let rows = page.lines().filter_map(|l| l.strip_prefix("| `"));
+    let listed: Vec<String> = rows
+        .map(|l| l.split('`').next().unwrap().to_owned())
+        .collect();
+    let unique: BTreeSet<String> = listed.iter().cloned().collect();
+    assert_eq!(listed.len(), unique.len(), "a field is listed twice");
+    let missing: Vec<_> = expected.difference(&unique).collect();
+    let unknown: Vec<_> = unique.difference(&expected).collect();
+    assert!(
+        missing.is_empty() && unknown.is_empty(),
+        "book/src/cell-file.md: missing {missing:?}, unknown {unknown:?}"
+    );
+}
+
+/// Strong distortion maps some points far outside the view into the image. That is no view of
+/// the table.
+#[test]
+fn a_table_that_only_the_distortion_puts_in_the_image_is_not_seen() {
+    let down = UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI);
+    let aside = down * UnitQuaternion::from_axis_angle(&Vector3::y_axis(), 1.28_f64.atan());
+    rejects("roles.external_camera", "52 deg off its axis", |d| {
+        let camera = &mut d["scene"]["cameras"][1];
+        camera["parent_se3_self"]["rotation"] = json!(aside);
+        camera["params"]["distortion"]["k1"] = json!(-0.6);
+        camera["params"]["distortion"]["k2"] = json!(0.0);
+    });
+}
+
+/// Each call scales the camera as it is now, and the limit counts the cameras as they are now.
+#[test]
+fn the_wrist_camera_can_be_scaled_again() {
+    let cell = Workcell::from_cell(Cell::ur5e_bench(), &CellDeviations::default()).unwrap();
+    // 320 x 240 to 1280 x 960, to 640 x 480, to 2560 x 1920.
+    let cell = cell.with_eye_in_hand_scale(4.0).unwrap();
+    let cell = cell.with_eye_in_hand_scale(0.5).unwrap();
+    let cell = cell.with_eye_in_hand_scale(4.0).unwrap();
+    let wrist = &cell.assumed_calibration().inner().eye_in_hand;
+    assert_eq!(wrist.resolution, [2560, 1920]);
+    assert!(cell.with_eye_in_hand_scale(2.0).is_err());
 }

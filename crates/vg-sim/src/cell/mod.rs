@@ -9,22 +9,25 @@
 //! [`CellSpec::from_json`] reads and checks the document alone. [`Cell::load`] also reads the
 //! robot it names and checks the two against each other.
 
+mod support;
 mod validate;
 
 use std::path::Path;
 use std::sync::OnceLock;
 
 use etendue_kinematics::RobotModel;
-use etendue_scene::{FrameRef, Issue, RobotManifest, SceneSpec, ValidationError};
-use nalgebra::Isometry3;
+use etendue_scene::{
+    FrameRef, Issue, RobotManifest, SceneSpec, UNIT_QUATERNION_TOLERANCE, ValidationError,
+};
+use nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use vg_core::{
     CalibrationSet, CalibrationUncertainty, CameraCalibration, LaserPlaneCalibration,
     StereoRigCalibration,
 };
 
-use crate::appearance::CellAppearance;
+use crate::appearance::{AreaLight, CellAppearance, TableMaterial};
 use crate::error::{Result, SimError};
 use crate::workcell::{ExternalCameraOverride, UR5E_MANIFEST_JSON};
 
@@ -35,10 +38,13 @@ pub const CELL_FORMAT: &str = "vg-cell/1";
 pub const UR5E_BENCH_CELL_JSON: &str = include_str!("../../../../assets/cells/ur5e-bench.json");
 const UR5E_URDF: &str = include_str!("../../../../assets/robots/ur5e/robot.urdf");
 
+/// Largest deviation of a rotation quaternion's length from 1 in a file.
+const QUATERNION_TOLERANCE: f64 = 1e-6;
+
 /// Result of reading or checking a cell: every problem found, each with its field.
 type Checked<T> = std::result::Result<T, ValidationError>;
 
-/// A cell file.
+/// A cell file. The book's page "The cell file" lists every field with its unit, frame and range.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CellSpec {
@@ -50,16 +56,16 @@ pub struct CellSpec {
     pub scene: SceneSpec,
     /// Which scene items guidance uses, and for what.
     pub roles: CellRoles,
-    /// The calibrated light sheet of the wrist laser, in the wrist camera's frame. Absent when
-    /// the cell has no calibrated laser.
+    /// The calibrated light sheet of the wrist laser. Absent when the cell has no calibrated
+    /// laser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub laser_plane: Option<LaserPlaneCalibration>,
+    pub laser_plane: Option<LaserPlaneSpec>,
     /// How well the calibration is known.
     pub uncertainty: CellUncertainty,
     /// The arm as capsules, for shadows and occlusion.
     pub arm_capsules: Vec<CapsuleSpec>,
-    /// Light, tabletop and part material.
-    pub appearance: CellAppearance,
+    /// Light, tabletop and floor.
+    pub appearance: AppearanceSpec,
     /// Size of the worktable top along the table frame's X and Y, centred on it (metres).
     pub table_size_m: [f64; 2],
     /// World height of the floor (metres).
@@ -68,15 +74,14 @@ pub struct CellSpec {
     pub pedestal_size_m: [f64; 2],
 }
 
-/// Which scene items play which role. Robot, tool and table are required. An absent role means
-/// that the cell does not have the item; nothing takes its place.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Which scene items play which role. Robot and table are required. An absent role means that
+/// the cell does not have the item; nothing takes its place. The wrist sensors are fixed to the
+/// tool link of the robot's manifest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CellRoles {
     /// Robot id.
     pub robot: String,
-    /// Link of the robot that carries the wrist sensors: the tool link of its manifest.
-    pub tool: String,
     /// Frame at the centre of the worktable's work plane, `+Z` up.
     pub table: String,
     /// Camera on the tool.
@@ -106,29 +111,96 @@ pub struct StereoRole {
     pub right: String,
 }
 
-/// One-sigma uncertainty of the calibration. Every value is required: an uncertainty that is
-/// not known must not read as a small one.
+/// The calibrated light sheet of the wrist laser, in the wrist camera's frame: the points `X`
+/// with `normal · X + offset_m = 0`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaserPlaneSpec {
+    /// Unit normal.
+    pub normal: [f64; 3],
+    /// Offset (metres), positive: the normal points from the sheet to the camera.
+    pub offset_m: f64,
+}
+
+/// An uncertainty as the file states it. `None`: the block is absent, because the cell does not
+/// have the item. `Some(None)`: the block is `null`, the uncertainty is not known. No number
+/// ever replaces a `null`.
+pub type Stated<T> = Option<Option<T>>;
+
+/// Reads a block that is there; serde's default handles one that is not.
+fn stated<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    de: D,
+) -> std::result::Result<Stated<T>, D::Error> {
+    Option::deserialize(de).map(Some)
+}
+
+/// One-sigma uncertainty of the calibration, one block for each calibrated item. A block is
+/// required exactly when the cell has the item, and may be `null` ([`Stated`]).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CellUncertainty {
-    /// Smallest pixel localisation error (px).
+    /// Smallest error of an edge or feature position in the image (px).
     pub pixel_noise_floor_px: f64,
-    /// Wrist camera position in the tool frame, per axis (mm).
-    pub eih_pos_sigma_mm: f64,
-    /// Wrist camera rotation (deg).
-    pub eih_rot_sigma_deg: f64,
-    /// Height of the table plane (mm).
-    pub table_z_sigma_mm: f64,
+    /// The table frame. Always required; `None` is `null`.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub table: Option<TableUncertainty>,
+    /// Wrist camera, in the tool link.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "stated"
+    )]
+    pub wrist_camera: Stated<CameraUncertainty>,
+    /// External camera, in the world.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "stated"
+    )]
+    pub external_camera: Stated<CameraUncertainty>,
+    /// Wrist stereo pair.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "stated"
+    )]
+    pub wrist_stereo: Stated<StereoUncertainty>,
+    /// External stereo pair.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "stated"
+    )]
+    pub external_stereo: Stated<StereoUncertainty>,
+    /// The laser plane, in the wrist camera's frame.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "stated"
+    )]
+    pub laser_plane: Stated<LaserPlaneUncertainty>,
+}
+
+/// One-sigma uncertainty of the table frame.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableUncertainty {
+    /// Height of the work plane (mm).
+    pub height_sigma_mm: f64,
+}
+
+/// One-sigma uncertainty of a calibrated camera.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraUncertainty {
+    /// Position, for each axis (mm).
+    pub position_sigma_mm: f64,
+    /// Rotation, about each axis (deg).
+    pub rotation_sigma_deg: f64,
     /// Focal length (px).
     pub focal_sigma_px: f64,
-    /// Principal point (px).
+    /// Principal point, for each axis (px).
     pub principal_sigma_px: f64,
-    /// Wrist stereo pair; present exactly when the cell has that pair.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wrist_stereo: Option<StereoUncertainty>,
-    /// External stereo pair; present exactly when the cell has that pair.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub external_stereo: Option<StereoUncertainty>,
 }
 
 /// One-sigma uncertainty of a stereo pair's relative pose.
@@ -139,6 +211,95 @@ pub struct StereoUncertainty {
     pub baseline_sigma_mm: f64,
     /// Angle between the two cameras (deg).
     pub vergence_sigma_deg: f64,
+}
+
+/// One-sigma uncertainty of the laser plane.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaserPlaneUncertainty {
+    /// Offset along the normal (mm).
+    pub offset_sigma_mm: f64,
+    /// Direction of the normal (deg).
+    pub normal_sigma_deg: f64,
+}
+
+/// Light, tabletop and floor of the cell. The part's material and the exposure belong to the
+/// scenario and the renderer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppearanceSpec {
+    /// Overhead light panel.
+    pub light: LightPanelSpec,
+    /// Share of the light at the table's centre that comes from the room and not from the panel.
+    pub ambient_fraction: f64,
+    /// Albedo of the floor.
+    pub floor_albedo: f64,
+    /// Surface of the tabletop.
+    pub table: TableSurfaceSpec,
+}
+
+/// A rectangular light panel above the table. It shines along its own `-Z` axis.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LightPanelSpec {
+    /// Centre of the panel in the table frame (metres).
+    pub position_m: [f64; 3],
+    /// Rotation of the panel in the table frame, as a unit quaternion `x, y, z, w`.
+    pub rotation_xyzw: [f64; 4],
+    /// Size along the panel's own X and Y (metres).
+    pub size_m: [f64; 2],
+    /// Samples along X and Y, for soft shadows.
+    pub samples: [usize; 2],
+}
+
+/// Surface of the tabletop: fine grain and faint scratches.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableSurfaceSpec {
+    /// Seed of the texture.
+    pub texture_seed: u64,
+    /// Relative variation of the albedo by the grain.
+    pub grain_contrast: f64,
+    /// Number of scratches.
+    pub scratches: usize,
+    /// Largest length of a scratch (mm).
+    pub max_scratch_length_mm: f64,
+    /// Largest relative change of the albedo along a scratch.
+    pub scratch_contrast: f64,
+}
+
+impl LightPanelSpec {
+    /// Pose of the panel in the table frame.
+    fn table_se3_light(&self) -> Isometry3<f64> {
+        let [x, y, z, w] = self.rotation_xyzw;
+        Isometry3::from_parts(
+            Translation3::from(self.position_m),
+            UnitQuaternion::new_unchecked(Quaternion::new(w, x, y, z)),
+        )
+    }
+}
+
+impl AppearanceSpec {
+    /// What the renderer uses: this light, table and floor, with its own part and exposure.
+    pub(crate) fn for_renderer(&self) -> CellAppearance {
+        CellAppearance {
+            light: AreaLight {
+                table_se3_light: self.light.table_se3_light(),
+                size_m: self.light.size_m,
+                samples: self.light.samples,
+            },
+            ambient_frac: self.ambient_fraction,
+            floor_albedo: self.floor_albedo,
+            table: TableMaterial {
+                texture_seed: self.table.texture_seed,
+                grain_contrast: self.table.grain_contrast,
+                scratches: self.table.scratches,
+                max_scratch_len_mm: self.table.max_scratch_length_mm,
+                scratch_contrast: self.table.scratch_contrast,
+            },
+            ..CellAppearance::default()
+        }
+    }
 }
 
 /// A capsule between the origins of two robot links.
@@ -176,6 +337,10 @@ fn issue(path: &str, message: impl ToString) -> ValidationError {
     }
 }
 
+fn unsupported(path: &str, message: &str) -> SimError {
+    SimError::UnsupportedCell(issue(path, message))
+}
+
 impl CellSpec {
     /// Read a cell file and check everything that needs no robot model.
     ///
@@ -190,8 +355,9 @@ impl CellSpec {
         let header: Header = parse_json(text)?;
         validate::check_format(header.format.as_ref())?;
 
-        let spec: Self = parse_json(text)?;
+        let mut spec: Self = parse_json(text)?;
         validate::check_unknown_fields(&parse_json(text)?, &spec)?;
+        spec.normalise_rotations();
         spec.validate()?;
         Ok(spec)
     }
@@ -204,10 +370,36 @@ impl CellSpec {
         validate::check_spec(self)
     }
 
-    /// The frame every wrist sensor is attached to, `"<robot>/<tool>"`.
-    #[must_use]
-    pub fn tool_frame(&self) -> FrameRef {
-        FrameRef::robot_link(&self.roles.robot, &self.roles.tool)
+    /// Give every rotation length 1 that was written with six digits or more. One that has
+    /// length 1 to within [`UNIT_QUATERNION_TOLERANCE`] keeps its numbers, and one that is
+    /// further off than [`QUATERNION_TOLERANCE`] stays as it is and fails the validation.
+    fn normalise_rotations(&mut self) {
+        let normalised = |norm: f64| {
+            let off = (norm - 1.0).abs();
+            off > UNIT_QUATERNION_TOLERANCE && off <= QUATERNION_TOLERANCE
+        };
+        let scene = &mut self.scene;
+        let frames = scene.frames.iter_mut().map(|i| &mut i.parent_se3_self);
+        let robots = scene.robots.iter_mut().map(|i| &mut i.parent_se3_self);
+        let rigs = scene.rigs.iter_mut().map(|i| &mut i.parent_se3_self);
+        let cameras = scene.cameras.iter_mut().map(|i| &mut i.parent_se3_self);
+        let lasers = scene.lasers.iter_mut().map(|i| &mut i.parent_se3_self);
+        for pose in frames
+            .chain(robots)
+            .chain(rigs)
+            .chain(cameras)
+            .chain(lasers)
+        {
+            let q = *pose.rotation.quaternion();
+            if normalised(q.norm()) {
+                pose.rotation = UnitQuaternion::new_normalize(q);
+            }
+        }
+        let q = &mut self.appearance.light.rotation_xyzw;
+        let norm = q.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if normalised(norm) {
+            *q = q.map(|v| v / norm);
+        }
     }
 
     /// Calibration of the scene camera `id`, with its pose in the tool link or the world.
@@ -223,9 +415,9 @@ impl CellSpec {
     fn stereo(
         &self,
         role: Option<&StereoRole>,
-        sigma: Option<StereoUncertainty>,
+        sigma: Stated<StereoUncertainty>,
     ) -> Option<StereoRigCalibration> {
-        let (role, sigma) = (role?, sigma?);
+        let (role, sigma) = (role?, sigma??);
         let (left, right) = (self.camera(&role.left)?, self.camera(&role.right)?);
         Some(StereoRigCalibration {
             left_se3_right: left.parent_se3_camera.inverse() * right.parent_se3_camera,
@@ -384,12 +576,14 @@ impl Cell {
     /// Join a cell file with its robot model.
     ///
     /// # Errors
-    /// Every problem of the file ([`CellSpec::validate`]) or of the two together: a tool link
-    /// that is not the robot's, a home pose outside its limits, a link it does not have.
+    /// Every problem of the file ([`CellSpec::validate`]) or of the two together: a sensor on
+    /// another link than the robot's tool link, a home pose outside its limits or from which a
+    /// wrist camera does not see the table, a link the robot does not have.
     pub fn new(spec: CellSpec, robot: RobotModel) -> Checked<Self> {
         spec.validate()?;
-        validate::check_robot(&spec, &robot)?;
-        Ok(Self { spec, robot })
+        let cell = Self { spec, robot };
+        validate::check_robot(&cell)?;
+        Ok(cell)
     }
 
     /// Read a cell file and the robot it names. The robot's manifest is found relative to the
@@ -446,6 +640,13 @@ impl Cell {
         &self.spec
     }
 
+    /// The frame every wrist sensor is fixed to, `"<robot>/<tool link>"`.
+    #[must_use]
+    pub fn tool_frame(&self) -> FrameRef {
+        let tool = &self.robot.links()[self.robot.tcp_link()];
+        FrameRef::robot_link(&self.spec.roles.robot, tool)
+    }
+
     /// The robot model.
     #[must_use]
     pub const fn robot(&self) -> &RobotModel {
@@ -455,35 +656,53 @@ impl Cell {
     /// The calibration that perception and control are given.
     ///
     /// # Errors
-    /// [`SimError::MissingRole`] when the cell has no wrist camera, external camera or laser
-    /// plane: [`CalibrationSet`] cannot express their absence.
+    /// [`SimError::UnsupportedCell`] with every reason why the simulator cannot run this cell:
+    /// - the cell has no wrist camera or no external camera, which [`CalibrationSet`] always
+    ///   holds;
+    /// - an uncertainty that perception needs is `null`, or the two cameras differ in the
+    ///   uncertainty of their lenses, for which there is one value;
+    /// - the robot, its home pose, the arm capsules, the pedestal, or the uncertainty of the
+    ///   external camera's pose or of the laser plane differ from the built-in cell: nothing
+    ///   reads these fields yet.
     pub fn assumed_calibration(&self) -> Result<CalibrationSet> {
+        support::check_supported(self).map_err(SimError::UnsupportedCell)?;
         let spec = &self.spec;
-        let camera = |role: &Option<String>, name| {
-            role.as_deref()
-                .and_then(|id| spec.camera(id))
-                .ok_or(SimError::MissingRole(name))
-        };
-        let table = anchored_pose(&spec.scene, &spec.roles.table);
         let u = &spec.uncertainty;
+        let camera = |role: &Option<String>| role.as_deref().and_then(|id| spec.camera(id));
+        let (
+            Some(eye_in_hand),
+            Some(external),
+            Some((_, world_se3_table)),
+            Some(table),
+            Some(Some(wrist)),
+        ) = (
+            camera(&spec.roles.wrist_camera),
+            camera(&spec.roles.external_camera),
+            anchored_pose(&spec.scene, &spec.roles.table),
+            u.table,
+            u.wrist_camera,
+        )
+        else {
+            return Err(unsupported("roles", "a needed item is missing"));
+        };
         Ok(CalibrationSet {
-            eye_in_hand: camera(&spec.roles.wrist_camera, "wrist_camera")?,
-            external: camera(&spec.roles.external_camera, "external_camera")?,
+            eye_in_hand,
+            external,
             stereo_eih: spec.stereo(spec.roles.wrist_stereo.as_ref(), u.wrist_stereo),
             stereo_ext: spec.stereo(spec.roles.external_stereo.as_ref(), u.external_stereo),
-            world_se3_table: table.ok_or(SimError::MissingRole("table"))?.1,
+            world_se3_table,
             uncertainty: CalibrationUncertainty {
                 pixel_noise_floor_px: u.pixel_noise_floor_px,
-                eih_pos_sigma_mm: u.eih_pos_sigma_mm,
-                eih_rot_sigma_deg: u.eih_rot_sigma_deg,
-                table_z_sigma_mm: u.table_z_sigma_mm,
-                focal_sigma_px: u.focal_sigma_px,
-                principal_sigma_px: u.principal_sigma_px,
+                eih_pos_sigma_mm: wrist.position_sigma_mm,
+                eih_rot_sigma_deg: wrist.rotation_sigma_deg,
+                table_z_sigma_mm: table.height_sigma_mm,
+                focal_sigma_px: wrist.focal_sigma_px,
+                principal_sigma_px: wrist.principal_sigma_px,
             },
-            laser_plane: Some(
-                spec.laser_plane
-                    .ok_or(SimError::MissingRole("laser_plane"))?,
-            ),
+            laser_plane: spec.laser_plane.map(|plane| LaserPlaneCalibration {
+                normal_cam: plane.normal,
+                offset_m: plane.offset_m,
+            }),
             version: spec.calibration_version.clone(),
         })
     }
@@ -492,20 +711,20 @@ impl Cell {
     /// different cell, not a deviation: the system is told about the new camera.
     ///
     /// # Errors
-    /// [`SimError::MissingRole`] when the cell has no external camera to replace, and
+    /// [`SimError::UnsupportedCell`] when the cell has no external camera to replace, and
     /// [`SimError::Scene`] when the camera is not valid.
     pub fn with_external_camera(&self, external: &ExternalCameraOverride) -> Result<Self> {
         let mut cell = self.clone();
-        let world_se3_table = anchored_pose(&self.spec.scene, &self.spec.roles.table)
-            .ok_or(SimError::MissingRole("table"))?
-            .1;
+        let missing = || unsupported("roles.external_camera", "there is no camera to replace");
+        let table = &self.spec.roles.table;
+        let (_, world_se3_table) = anchored_pose(&self.spec.scene, table).ok_or_else(missing)?;
         let camera = cell
             .spec
             .scene
             .cameras
             .iter_mut()
             .find(|c| Some(&c.id) == self.spec.roles.external_camera.as_ref())
-            .ok_or(SimError::MissingRole("external_camera"))?;
+            .ok_or_else(missing)?;
         camera.parent = FrameRef::world();
         camera.parent_se3_self = world_se3_table * external.table_se3_camera;
         camera.params = external.params.clone();

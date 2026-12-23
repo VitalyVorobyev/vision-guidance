@@ -1,0 +1,243 @@
+{
+  "format": "vg-cell/1",
+  "calibration_version": "other-v7",
+  "scene": {
+    "version": 1,
+    "frames": [
+      {
+        "id": "bench",
+        "parent": "room",
+        "parent_se3_self": { "rotation": [0.0, 0.0, 0.09983341664682815, 0.9950041652780258], "translation": [-0.37, -0.22, 0.12] }
+      },
+      {
+        "id": "room",
+        "parent": "world",
+        "parent_se3_self": {
+          "rotation": [-0.0, -0.0, -0.024997395914712332, 0.9996875162757026],
+          "translation": [-0.1, 0.1, -0.03]
+        }
+      }
+    ],
+    "robots": [
+      {
+        "id": "ur5e",
+        "parent": "world",
+        "parent_se3_self": { "rotation": [0.0, 0.0, 0.0, 1.0], "translation": [0.0, 0.0, 0.0] },
+        "manifest": "../../../../assets/robots/ur5e/robot.json",
+        "initial_q": [0.0, -1.5707963267948966, 1.5707963267948966, -1.5707963267948966, -1.5707963267948966, 0.0]
+      }
+    ],
+    "rigs": [
+      {
+        "id": "head",
+        "parent": "ur5e/tool0",
+        "parent_se3_self": { "rotation": [0.0, 0.0, 0.04997916927067833, 0.9987502603949663], "translation": [0.003, 0.007, 0.05] }
+      },
+      {
+        "id": "gantry",
+        "parent": "room",
+        "parent_se3_self": {
+          "rotation": [0.9971888181122075, 0.07492970727274234, 4.588121308630603e-18, 6.106020471233236e-17],
+          "translation": [-0.36, -0.23, 0.95]
+        }
+      }
+    ],
+    "cameras": [
+      {
+        "id": "wrist",
+        "parent": "head",
+        "parent_se3_self": {
+          "rotation": [0.0, 0.01499943750632809, 0.0, 0.9998875021093592],
+          "translation": [0.012, -0.006, 0.004]
+        },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": {
+            "type": "brown_conrady5",
+            "k1": -0.05,
+            "k2": 0.01,
+            "k3": 0.001,
+            "p1": 0.0002,
+            "p2": -0.0003,
+            "iters": 10
+          },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 610.0, "fy": 605.0, "cx": 203.0, "cy": 148.0 }
+        },
+        "resolution": [400, 300]
+      },
+      {
+        "id": "ceiling",
+        "parent": "room",
+        "parent_se3_self": {
+          "rotation": [0.9998000066665778, 1.224565157660257e-18, -0.01999866669333308, 6.122009389758634e-17],
+          "translation": [-0.35, -0.2, 1.0]
+        },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": {
+            "type": "brown_conrady5",
+            "k1": -0.04,
+            "k2": 0.012,
+            "k3": 0.002,
+            "p1": -0.0001,
+            "p2": 0.0004,
+            "iters": 10
+          },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 1100.0, "fy": 1090.0, "cx": 395.0, "cy": 305.0 }
+        },
+        "resolution": [800, 600]
+      },
+      {
+        "id": "wrist_left",
+        "parent": "head",
+        "parent_se3_self": {
+          "rotation": [0.0, 0.044984814037660234, 0.0, 0.9989876708478425],
+          "translation": [-0.03, 0.004, 0.002]
+        },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": {
+            "type": "brown_conrady5",
+            "k1": -0.04,
+            "k2": 0.012,
+            "k3": 0.002,
+            "p1": -0.0001,
+            "p2": 0.0004,
+            "iters": 10
+          },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 615.0, "fy": 612.0, "cx": 210.0, "cy": 150.0 }
+        },
+        "resolution": [416, 312]
+      },
+      {
+        "id": "wrist_right",
+        "parent": "head",
+        "parent_se3_self": {
+          "rotation": [-0.0, -0.04997916927067833, -0.0, 0.9987502603949663],
+          "translation": [0.035, 0.005, 0.003]
+        },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": {
+            "type": "brown_conrady5",
+            "k1": -0.05,
+            "k2": 0.01,
+            "k3": 0.001,
+            "p1": 0.0002,
+            "p2": -0.0003,
+            "iters": 10
+          },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 620.0, "fy": 618.0, "cx": 214.0, "cy": 163.0 }
+        },
+        "resolution": [432, 324]
+      },
+      {
+        "id": "ceiling_left",
+        "parent": "gantry",
+        "parent_se3_self": { "rotation": [0.0, 0.059964006479444595, 0.0, 0.9982005399352042], "translation": [-0.1, 0.01, 0.02] },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": {
+            "type": "brown_conrady5",
+            "k1": -0.05,
+            "k2": 0.01,
+            "k3": 0.001,
+            "p1": 0.0002,
+            "p2": -0.0003,
+            "iters": 10
+          },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 1010.0, "fy": 1005.0, "cx": 355.0, "cy": 272.0 }
+        },
+        "resolution": [720, 540]
+      },
+      {
+        "id": "ceiling_right",
+        "parent": "gantry",
+        "parent_se3_self": {
+          "rotation": [-0.0, -0.0649542388347826, -0.0, 0.9978882436713011],
+          "translation": [0.11, 0.012, 0.015]
+        },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": {
+            "type": "brown_conrady5",
+            "k1": -0.04,
+            "k2": 0.012,
+            "k3": 0.002,
+            "p1": -0.0001,
+            "p2": 0.0004,
+            "iters": 10
+          },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 1020.0, "fy": 1015.0, "cx": 371.0, "cy": 270.0 }
+        },
+        "resolution": [736, 552]
+      }
+    ],
+    "lasers": [
+      {
+        "id": "beam",
+        "parent": "head",
+        "parent_se3_self": {
+          "rotation": [0.0004740395040406347, 0.9527530360505537, 0.031600263369635055, 0.3020974196148829],
+          "translation": [0.17549476973943118, -0.009999200239920028, 0.11912370157917701]
+        },
+        "fan_half_angle": 0.3,
+        "fan_length": 0.5,
+        "wavelength_nm": 450.0,
+        "beam_waist_m": 0.0002
+      }
+    ],
+    "description": "Every value that the simulator reads differs from the built-in cell"
+  },
+  "roles": {
+    "robot": "ur5e",
+    "table": "bench",
+    "wrist_camera": "wrist",
+    "external_camera": "ceiling",
+    "wrist_stereo": { "left": "wrist_left", "right": "wrist_right" },
+    "external_stereo": { "left": "ceiling_left", "right": "ceiling_right" },
+    "laser": "beam"
+  },
+  "laser_plane": { "normal": [-0.7998400479840055, 0.019996001199600138, -0.5998800359880041], "offset_m": 0.2 },
+  "uncertainty": {
+    "pixel_noise_floor_px": 0.21,
+    "table": { "height_sigma_mm": 0.35 },
+    "wrist_camera": { "position_sigma_mm": 0.22, "rotation_sigma_deg": 0.07, "focal_sigma_px": 0.6, "principal_sigma_px": 0.9 },
+    "external_camera": { "position_sigma_mm": 0.3, "rotation_sigma_deg": 0.02, "focal_sigma_px": 0.6, "principal_sigma_px": 0.9 },
+    "wrist_stereo": { "baseline_sigma_mm": 0.08, "vergence_sigma_deg": 0.03 },
+    "external_stereo": { "baseline_sigma_mm": 0.12, "vergence_sigma_deg": 0.04 },
+    "laser_plane": null
+  },
+  "arm_capsules": [
+    { "name": "upper_arm", "from_link": "upper_arm_link", "to_link": "forearm_link", "radius_m": 0.045 },
+    { "name": "forearm", "from_link": "forearm_link", "to_link": "wrist_1_link", "radius_m": 0.038 },
+    { "name": "wrist_body", "from_link": "wrist_1_link", "to_link": "wrist_3_link", "radius_m": 0.038 },
+    { "name": "end_effector", "from_link": "wrist_2_link", "to_link": "tool0", "radius_m": 0.034 }
+  ],
+  "appearance": {
+    "light": {
+      "position_m": [0.1, -0.2, 1.5],
+      "rotation_xyzw": [0.04997916927067833, 0.0, 0.0, 0.9987502603949663],
+      "size_m": [0.7, 0.5],
+      "samples": [3, 5]
+    },
+    "ambient_fraction": 0.4,
+    "floor_albedo": 0.2,
+    "table": {
+      "texture_seed": 77,
+      "grain_contrast": 0.03,
+      "scratches": 40,
+      "max_scratch_length_mm": 25.0,
+      "scratch_contrast": 0.02
+    }
+  },
+  "table_size_m": [0.8, 0.7],
+  "floor_z_m": -0.6,
+  "pedestal_size_m": [0.25, 0.25]
+}

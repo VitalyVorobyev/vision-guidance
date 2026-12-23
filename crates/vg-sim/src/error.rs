@@ -22,9 +22,9 @@ pub enum SimError {
         error: etendue_scene::ValidationError,
     },
 
-    /// The cell lacks an item that the simulator needs. Nothing takes its place.
-    #[error("the cell file has no `{0}`, which this simulation needs")]
-    MissingRole(&'static str),
+    /// A valid cell that the simulator cannot run. Nothing is filled in or ignored instead.
+    #[error("the simulator cannot run this cell: {0}")]
+    UnsupportedCell(etendue_scene::ValidationError),
 
     /// JSON parsing failure for bundled robot manifest.
     #[error("manifest JSON error: {0}")]
