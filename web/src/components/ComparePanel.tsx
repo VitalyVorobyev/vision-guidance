@@ -119,6 +119,8 @@ function poseErrors(run: RunResponse) {
 /** Whether a comparison is about poses; a contour run and a pose run have no error in common. */
 const isPoseRun = (run: RunResponse) => familyFlags(runFamily(run)).cameraPath;
 
+const size = (v: number | undefined) => (v == null ? undefined : Math.abs(v));
+
 const difference = (a: number | undefined, b: number | undefined) => (a == null || b == null ? undefined : b - a);
 
 interface DeltaRow {
@@ -181,7 +183,7 @@ export function ComparePanel() {
         : null;
     const errorName = (poseErrors(compareData.baseline) ?? poseErrors(compareData.candidate))?.name ?? "";
     const [poseA, poseB] = [poseErrors(compareData.baseline), poseErrors(compareData.candidate)];
-    const poseRow = (key: string, metric: string, x: number | undefined, y: number | undefined): DeltaRow => ({
+    const errorRow = (key: string, metric: string, x: number | undefined, y: number | undefined): DeltaRow => ({
       key,
       metric,
       baseline: x?.toFixed(3) ?? "—",
@@ -190,11 +192,11 @@ export function ComparePanel() {
     });
     const errors: DeltaRow[] = pose
       ? [
-          poseRow("pos", `${errorName} Position Error (mm)`, poseA?.posMm, poseB?.posMm),
+          errorRow("pos", `${errorName} Position Error (mm)`, poseA?.posMm, poseB?.posMm),
           ...(poseA?.maxMm != null || poseB?.maxMm != null
-            ? [poseRow("pos_max", "Largest Steady Follow Position Error (mm)", poseA?.maxMm, poseB?.maxMm)]
+            ? [errorRow("pos_max", "Largest Steady Follow Position Error (mm)", poseA?.maxMm, poseB?.maxMm)]
             : []),
-          poseRow("rot", `${errorName} Orientation Error (deg)`, poseA?.rotDeg, poseB?.rotDeg),
+          errorRow("rot", `${errorName} Orientation Error (deg)`, poseA?.rotDeg, poseB?.rotDeg),
         ]
       : [
           {
@@ -232,6 +234,12 @@ export function ComparePanel() {
                     dNormal == null ? null : dNormal < -1e-4 ? true : dNormal > 1e-4 ? false : null,
                 },
               ]
+            : []),
+          ...(a.standoff_rms_mm != null || b.standoff_rms_mm != null
+            ? [errorRow("standoff_rms", "Standoff RMS (mm)", a.standoff_rms_mm, b.standoff_rms_mm)]
+            : []),
+          ...(a.final_standoff_mm != null || b.final_standoff_mm != null
+            ? [errorRow("standoff_final", "Final Standoff (mm)", size(a.final_standoff_mm), size(b.final_standoff_mm))]
             : []),
         ];
     return [
@@ -323,6 +331,9 @@ export function ComparePanel() {
                   <span className="font-medium text-fg">{k === "baseline" ? "Baseline" : "Candidate"}:</span>{" "}
                   {log.scenario_id}
                   {!!changes?.length && `, changed: ${changes.join("; ")}`}
+                  {log.summary.failure_reasons.length > 0 && (
+                    <span className="block text-fg">Failed: {log.summary.failure_reasons.join("; ")}</span>
+                  )}
                 </li>
               );
             })}

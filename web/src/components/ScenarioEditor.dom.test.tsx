@@ -545,6 +545,7 @@ describe("the comparison", () => {
         tracking_coverage_pct: 100,
         total_wall_time_ms: 1,
         success: true,
+        failure_reasons: [],
         uncertainty_coverage_95_pct: 12,
         ...summary,
       },
@@ -589,6 +590,12 @@ describe("the comparison", () => {
     expect(await cells({ yaw_rms_deg: 1 }, { yaw_rms_deg: 2 }, "Normal Error")).toBeUndefined();
   });
 
+  it("shows the error in height, whatever its sign", async () => {
+    const row = await cells({ final_standoff_mm: 1 }, { final_standoff_mm: -3.2 }, "Final Standoff");
+    expect(row).toEqual(["1.000", "3.200", "+2.200"]);
+    expect(await cells({}, {}, "Final Standoff")).toBeUndefined();
+  });
+
   it("compares runs to a pose by their pose errors, not by one axis of them", async () => {
     const reach = (final_pos_err_mm: number) => ({
       pose_reach: { metrics: { final_pos_err_mm, final_rot_err_deg: 0.5 }, time_s: [0], pos_err_mm: [9] },
@@ -603,7 +610,7 @@ describe("the comparison", () => {
     const table = async (a: object, b: object) => {
       const compareData = {
         baseline: { ...run({ cross_track_rms_mm: 80, yaw_rms_deg: 5 }), changes: ["Seed: 7 (scenario: 1)"], ...a },
-        candidate: { ...run({ cross_track_rms_mm: 16, yaw_rms_deg: 1 }), changes: [], ...b },
+        candidate: { ...run({ cross_track_rms_mm: 16, failure_reasons: ["too far"] }), changes: [], ...b },
         comparison: { delta_cross_track_rms_mm: -64, cross_track_improvement_factor: 5 },
       } as unknown as ReturnType<typeof useGuidanceStore.getState>["compareData"];
       await act(async () => useGuidanceStore.setState({ compareData, compareError: null }));
@@ -616,6 +623,7 @@ describe("the comparison", () => {
     expect(g1).toContain("Final Position Error (mm)3.0001.000-2.000");
     expect(g1).toContain("Final Orientation Error (deg)0.5000.500");
     expect(g1).toContain("Baseline: x, changed: Seed: 7 (scenario: 1)");
+    expect(g1).toContain("Candidate: xFailed: too far");
     const g7 = await table(follow(1), follow(2));
     expect(g7).toContain("Steady Follow Position Error (mm)1.0002.000+1.000");
     expect(g7).toContain("Largest Steady Follow Position Error (mm)2.0004.000+2.000");
