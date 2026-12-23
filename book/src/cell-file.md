@@ -6,7 +6,7 @@ The file holds the values that the system is *told*. How the real cell deviates 
 
 `cargo run -p vg-cli -- cell my-cell.json` checks a file: it prints the first errors, or `valid` and whether the simulator can run the cell. `cargo run --release -p vg-cli -- run g1_pose_reach_nominal --cell my-cell.json` runs a scenario in it. It first says what does not fit: a value of the scenario that belongs to another cell, an uncertainty that the file states and this run does not use, and a camera of the scenario that takes the place of the cell's. Part following takes its wrist images at a multiple of the resolution that the file states (`object_follow.eih_scale`, 2 in the scenarios that come with the program), and says so too. Then it lists all values of the file that the run does not use. It names a value of a camera or a rig by its role, such as `roles.wrist_camera.resolution`, and a name stands for everything below it. The log of a run names the cell and a hash of its content. The path of a file, its layout, comments in the URDF and the way a number is written do not change the hash. `export-config <scenario> --cell my-cell.json` writes a scenario for this cell; the panel of a laser scenario is stated in the world and therefore fits one cell. A Rust program loads a file with `vg_sim::Cell::load` and gives it to a runner of `vg_eval`.
 
-**A camera that does not look along the tool.** Contour and seam following bring the *camera* to the edge, not the tool. If the camera is not on the axis of the tool link, the tool runs beside the edge by up to about that distance, depending on the direction of the edge. If the camera is tilted, the tool leans by that angle. A contour run reports this as the tilt of the tool and fails if it exceeds the limit; the score of a seam run does not show it. If the camera is turned about its own axis, contour following turns the tool against the edge by that angle. The program says which of the three applies, and by how much, both for a cell file and for a run, from a tenth of the run's limits on. The scored error can be smaller than the distance, because it is measured to the nearest edge.
+**A camera that does not look along the tool.** In a cell that states its [tool](#tool), contour following brings the tip to the edge, wherever the camera is. Without a tool, contour and seam following bring the *camera* there. A contour run is then refused if the camera is beside the axis of the tool link or turned about its own axis against it, because the tool would be beside the edge or turned against it. If the camera is only tilted, the run starts and the tool leans by that angle. A contour run reports this as the tilt of the tool and fails if it exceeds the limit; the score of a seam run does not show it. Seam runs start in all three cases. The program says which of the three applies, and by how much, both for a cell file and for a run, from a tenth of the run's limits on.
 
 ## In the Studio
 
@@ -125,7 +125,7 @@ The offset is positive, so the normal points from the sheet towards the camera. 
 
 ## Tool
 
-Optional. The tip is the point where the process happens, for a torch the end of the wire and not of the nozzle. Without a tool, contour and seam following bring the camera to the edge, see "A camera that does not look along the tool".
+Optional. The tip is the point where the process happens, for a torch the end of the wire and not of the nozzle. With a tool, contour following brings the tip to the edge. Without one, contour and seam following bring the camera there, see "A camera that does not look along the tool".
 
 | Field | Unit | Meaning | Allowed |
 |---|---|---|---|
@@ -165,7 +165,18 @@ The four numbers must have length 1 to within 1e-6. If yours have fewer decimals
 
 `vg-cli cell` prints the tool for comparison with the controller: millimetres, the three angles, the quaternion in the order of ABB, and in words where the tool points. With a `pitch` of 90° many pairs of `roll` and `yaw` mean the same rotation; the one with `roll` 0 is printed. The tool link of the URDF may be turned against the flange of the controller, so compare one displayed pose of the robot as well.
 
-In a cell with a tool, a contour or seam scenario needs `tool_gap_mm`, the distance from the tip to the part. The stand-off and the look-ahead then come from the tool, so a scenario that states them is refused. The start check also refuses a run whose camera does not see its point, or whose laser line is not ahead of the tip. **No controller steers the tip yet**, so contour and seam runs in a cell with a tool are refused. To run them today, take `tools` and `uncertainty.tools` out of the file; they then bring the wrist camera to the edge. The other tasks run and do not use the tool.
+In a cell with a tool, a contour or seam scenario needs `tool_gap_mm`, the distance from the tip to the part. The stand-off and the look-ahead then come from the tool, so a scenario that states them is refused. The start check also refuses a run whose camera does not see its point, or whose laser line is not ahead of the tip.
+
+What a contour run with a tool does:
+
+- It holds the tip `tool_gap_mm` above the edge, `+Z` straight down and `+X` along the edge. The feed is the speed of the tip. The camera measures the edge point nearest to the tip.
+- The score is that of the *true* tip. `tool_error_mm_deg` in the scenario puts it beside the stated one, to see what a badly measured tool does: `x, y, z` in millimetres and `roll, pitch, yaw` in degrees, along and about the axes of the stated tip. The robot does not know this error.
+- The tilt in the result is that of the tip: the angle between its true axis and the normal of the part. The run fails if its RMS exceeds the limit (`gate.max_tilt_rms_deg`).
+- Each step has `tip_sigma_lat_mm` and `tip_sigma_yaw_deg`, the uncertainty of the measured edge together with that of the tool. They are missing if the uncertainty of the tool is not known.
+- The run fails if the true tip touches the part. The gap rests on the assumed height of the table, so a run warns if the gap is below three sigma of that height.
+- If the edge is lost, the reason of the stop says where in the image it was expected.
+
+**Seam runs do not steer the tip yet**, so they are refused in a cell with a tool. To run them today, take `tools` and `uncertainty.tools` out of the file; they then bring a point on the axis of the wrist camera to the seam. The other tasks run and do not use the tool.
 
 ## Uncertainty
 

@@ -102,7 +102,9 @@ simulated truth: `tilt_along_deg` along the path and `tilt_across_deg` across it
 when the axis of the tool is perpendicular to the part, whatever the heading. The image measures
 neither of them. The law turns the camera to look straight down as far as the assumed
 calibration tells it, so the tool leans when the part is tilted, when the camera is mounted at an
-angle to the tool, or when the calibration is wrong. The RMS of both together is limited like
+angle to the tool, or when the calibration is wrong. If the cell states a tool, the law turns the
+tip of the tool instead, and the tilt is that of the tip: the mount of the camera then does not
+matter, and an error in the stated tool does. The RMS of both together is limited like
 the heading, and to at most 3.5°.
 
 "Along" and "across" refer to the edge that is nearest to the tool. If the tool runs far beside
@@ -202,12 +204,14 @@ feedforward term. That is the estimator of chapter 8.
 
 `ContourFollowerController::step` in `crates/vg-control/src/contour.rs` implements
 (7.1)–(7.6). After the safety check (chapter 10) and the optional estimator (chapter 8), the core is
-short:
+short. `point` is what the run brings to the edge: the camera, or the tip of the tool if the cell
+states one. For the tip, everything above holds with the pose of the tip in place of $T_{TC}$ and the
+gap in place of $h^{*}$.
 
 ```rust
 let r_desired = desired_downward_camera_rotation(obs.tangent_world);
-let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
-let raw_lat_err_m = (cam_pos_w - edge_w).dot(&n_w) - desired_lat_m;
+let r_err = assumed_world_se3_point.rotation.inverse() * r_desired;
+let raw_lat_err_m = (point_w - edge_w).dot(&n_w) - desired_lat_m;
 
 let speed_scale = 1.0 / (1.0 + self.cfg.curvature_slowdown_mm * curvature_inv_mm.abs());
 let v_tangent_nom = self.cfg.nominal_speed_m_s * speed_scale;
@@ -217,13 +221,13 @@ let v_tangent = mpc_out.v_tangent_m_s;
 let lat_err_m = mpc_out.effective_lat_err_m;
 
 let omega_ff_world = Vector3::new(0.0, 0.0, v_tangent * curvature_inv_mm * 1000.0 + obj_omega_z);
-let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw
-    + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
+let w_point = r_err.scaled_axis() * self.cfg.gain_yaw
+    + assumed_world_se3_point.rotation.inverse() * omega_ff_world;
 
-let standoff_err_m = (cam_pos_w.z - surface_z_m) - self.cfg.camera_standoff_m();
+let height_err_m = (point_w.z - surface_z_m) - self.point.height_m();
 let v_world = t_w * v_tangent + obj_ff_vel_world
     - n_w * (self.cfg.gain_lateral * lat_err_m)
-    - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m);
+    - Vector3::z() * (self.cfg.gain_standoff * height_err_m);
 ```
 
 `bound_mpc` is the optional BoundMPC speed governor (`BoundMpcGovernor` in
@@ -231,8 +235,8 @@ let v_world = t_w * v_tangent + obj_ff_vel_world
 the nominal speed and the raw lateral error unchanged, and the code is (7.1)–(7.6).
 The factor 1000 converts
 the curvature from 1/mm to 1/m. `obj_ff_vel_world` and `obj_omega_z` are the velocity
-feedforward of the estimator and are zero without it. The resulting camera twist is
-converted to a flange twist with the assumed hand-eye transform and to joint velocities
+feedforward of the estimator and are zero without it. The resulting twist of the
+point is converted to a flange twist with the pose of the point at the flange and to joint velocities
 by damped least squares, as in chapter 3.
 
 Three properties of this implementation are worth stating.
