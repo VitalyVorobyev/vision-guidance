@@ -22,7 +22,8 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H71 | Further holds never end in a stop: too few correspondences, failed ray-plane intersection, failed look, degenerate homography, resolver holds. | control |  | [#221](https://github.com/VitalyVorobyev/vision-guidance/issues/221) |
 | H73 | One good frame resets the loss timer, so an intermittent loss never ends in a stop. Pull-in and seam lock ignore the position sigma. | control | ✱ | [#224](https://github.com/VitalyVorobyev/vision-guidance/issues/224) |
 | H75 | The first 14 mm of a laser seam get an invented direction, and the tangent of a moving seam is biased. Two presets fail their rotation limit. | perception | ✱ | [#226](https://github.com/VitalyVorobyev/vision-guidance/issues/226) |
-| H76 | Remaining scores that are not measured or not checked: laser progress, covariance of a static camera, open-loop runs, a false watchdog alarm, a stop without tracking. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
+| H81 | The wrist stereo watchdog does not measure a rig error, and an edge hidden from one eye raises a false fault. | perception | ✱ | [#243](https://github.com/VitalyVorobyev/vision-guidance/issues/243) |
+| H76 | Progress of the open-loop pose run is a position, not travel. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
 | H80 | The line run (E1) follows either of two equal edges, and the score accepts both. | perception |  | [#237](https://github.com/VitalyVorobyev/vision-guidance/issues/237) |
 | H77 | Small gaps in logging and tests after the safety fixes. | control | ✱ | [#229](https://github.com/VitalyVorobyev/vision-guidance/issues/229) |
 | H78 | Stereo can lock on two parallel edges at a false height, and a missing covariance gets a default. Close before a real camera is connected. | perception | ✱ | [#231](https://github.com/VitalyVorobyev/vision-guidance/issues/231) |
