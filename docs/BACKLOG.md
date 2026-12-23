@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H81, C38, F69.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H83, C38, F69.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -64,7 +64,8 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | F47 | The simulated calibration error cannot express hand-eye tilt, intrinsic, distortion or table-pose error. | sim |  | [#157](https://github.com/VitalyVorobyev/vision-guidance/issues/157) |
 | F48 | Stronger baselines: a fair single-camera arm for stereo pose reach, a wrongly declared sigma for the static camera, laser speckle. | eval |  | [#158](https://github.com/VitalyVorobyev/vision-guidance/issues/158) |
 | F50 | The edge tracker reports a valid edge when its window has passed a corner (284 of 1,728 sides in two real images). | perception | ✱ | [#168](https://github.com/VitalyVorobyev/vision-guidance/issues/168) |
-| F51 | Use the joint calibration covariance on every path that reads a calibration sigma, and find out why it is too cautious on DS8 (NEES 0.161). ADR 0021, steps 1 and 5. | core | ✱ | [#169](https://github.com/VitalyVorobyev/vision-guidance/issues/169) |
+| F51 | Use the labelled calibration covariance on every path that reads a calibration sigma, add a source for the table height, and find out why DS8 is too cautious (NEES 0.161; 0.189 with the full robot covariance). ADR 0021, step 5; step 1 is done. | core | ✱ | [#169](https://github.com/VitalyVorobyev/vision-guidance/issues/169) |
+| H82 | The snowflake pose has a constant error of 0.53 mm and 0.42° that its covariance does not contain. | perception | ✱ | [#246](https://github.com/VitalyVorobyev/vision-guidance/issues/246) |
 | F52 | The contour follower loses parts that move at constant speed: 11 of 30 new scenes stop, 7 of them L-brackets. | control | ✱ | [#170](https://github.com/VitalyVorobyev/vision-guidance/issues/170) |
 | F53 | Compare BoundMPC with a nominal controller slowed to the same average speed. | eval |  | [#171](https://github.com/VitalyVorobyev/vision-guidance/issues/171) |
 | F64 | Calibrate inside the simulated cell, then guide. | core |  | [#203](https://github.com/VitalyVorobyev/vision-guidance/issues/203) |

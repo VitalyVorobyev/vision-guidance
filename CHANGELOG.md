@@ -10,6 +10,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Changed (critical review, 2026-12)
 
+- **Calibration errors have names and correlations (`F51`, step 1).** The full covariance of a hand-eye export and the robot's own error can be read and propagated to what a camera measures. A parameter without a known uncertainty is an error unless `uncertainty.assumed_exact` in the cell file names it, and every result repeats that name. No controller uses it yet, so no result changes. `real-eval` also reports the NEES with the full robot covariance.
 - **Cell files (`F54`, step 1).** Robot, cameras, laser plane, table and calibration uncertainty of a cell come from one checked JSON file (`vg-cell/1`); the built-in cell is `assets/cells/ur5e-bench.json`, and the book explains every field. Nothing is guessed or ignored: what the simulator cannot use yet, such as another robot, is refused by name.
 - **`vg-cli cell <file>`** checks a cell file and says whether the simulator can run it.
 - **`vg-sim` API:** new `Cell`, `CellSpec` and `Workcell::from_cell`; the calibration constants and their builders are removed.
