@@ -46,8 +46,9 @@ fn a_pose_far_from_every_hypothesis_is_found() {
     }
 }
 
-/// A dome partly outside the image. A pose whose edges lie mostly outside it has few that can be
-/// missing, and must not win by that.
+/// A dome partly outside the image. The additional starts also settle on poses that lie mostly
+/// outside it. Such a pose has few edges that can be missing. This guards the ranking: if edges
+/// outside the image cost nothing, one of these poses ranks first here and the start is refused.
 #[test]
 fn a_pose_mostly_outside_the_image_does_not_win() {
     let cfg = ColdStartConfig {
