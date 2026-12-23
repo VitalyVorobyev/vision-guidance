@@ -304,6 +304,17 @@ impl LoopMode for ObjectFollowMode<'_> {
                 er.push(b);
             }
         }
+        let mut next_capture_s = 0.0;
+        let window_frames = (0..k.n_steps)
+            .map(|i| i as f64 * cfg.dt_s)
+            .filter(|t| {
+                let due = t + 1e-12 >= next_capture_s;
+                if due {
+                    next_capture_s += k.cam_period_s;
+                }
+                due && in_window(*t)
+            })
+            .count();
         // Once per camera frame: between frames the filter only predicts, so more steps of the
         // same frame are not more evidence.
         let mut seen = HashSet::new();
@@ -410,6 +421,7 @@ impl LoopMode for ObjectFollowMode<'_> {
             log,
             report,
             estimates,
+            window_frames,
         })
     }
 }

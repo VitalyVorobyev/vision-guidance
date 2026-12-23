@@ -117,6 +117,9 @@ pub struct StaticStudyTrial {
     /// Wall time of the run (s). Not reproducible: left out of the JSON.
     #[serde(skip)]
     pub wall_s: f64,
+    /// The controller stopped during the run.
+    #[serde(default)]
+    pub stopped: bool,
     /// Run-level gate failures.
     pub failure_reasons: Vec<String>,
 }
@@ -338,6 +341,7 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
             ],
             mask_score: r.mask_score,
             wall_s,
+            stopped: out.report.stopped,
             failure_reasons: out.report.failure_reasons.clone(),
         });
     }
@@ -747,6 +751,7 @@ mod tests {
             hidden_fraction_end_pred_true: [None, None],
             mask_score: OcclusionScore::default(),
             wall_s: 0.0,
+            stopped: false,
             failure_reasons: Vec::new(),
         }
     }

@@ -358,6 +358,9 @@ pub struct ObjectFollowOutcome {
     /// The estimates behind [`ObjectFollowReport::nees_mean`], one per camera frame of the
     /// steady window.
     pub estimates: Vec<ScoredEstimate>,
+    /// Camera frames that the schedule puts into the steady window, up to the planned end of the
+    /// run. More than `estimates` when images were lost or the run ended early.
+    pub window_frames: usize,
 }
 
 /// An estimate the controller used, against the truth. World axes, `[δp; δθ]` in metres and
