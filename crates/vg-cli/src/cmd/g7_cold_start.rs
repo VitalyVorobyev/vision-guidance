@@ -9,7 +9,7 @@ use vg_core::{WorkpieceLibrary, WorkpieceRef};
 use vg_eval::ScenarioId;
 use vg_studies::{ColdStartConfig, format_cold_start_markdown, run_cold_start_study};
 
-use crate::args::{parse_scenario, parse_workpiece};
+use crate::args::{parse_scenario, parse_share_range, parse_workpiece};
 
 #[derive(Args, Debug)]
 pub struct G7ColdStartArgs {
@@ -25,6 +25,10 @@ pub struct G7ColdStartArgs {
     /// Half extent of the random placement around the station (mm).
     #[arg(long, default_value_t = 25.0)]
     pub placement_mm: f64,
+    /// Move the camera sideways until a random share of the part's visible edges in this range is
+    /// in the image, for example `0.4,0.9`.
+    #[arg(long, value_parser = parse_share_range)]
+    pub in_view: Option<[f64; 2]>,
     /// Workpiece to use instead of the scenario's: a built-in asset or a local slug.
     #[arg(long, value_parser = parse_workpiece)]
     pub asset: Option<WorkpieceRef>,
@@ -44,6 +48,7 @@ pub fn run(args: G7ColdStartArgs) -> Result<()> {
             trials: args.trials,
             base_seed: args.base_seed,
             placement_half_mm: args.placement_mm,
+            in_view: args.in_view,
             asset: args.asset,
             ..ColdStartConfig::new(args.scenario)
         },
