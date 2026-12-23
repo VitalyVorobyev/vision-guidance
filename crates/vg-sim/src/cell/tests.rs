@@ -1013,7 +1013,7 @@ fn robot_sigma() -> Value {
     json!({
         "position_sigma_mm": 0.2,
         "rotation_sigma_deg": 0.03,
-        "joint_repeatability_deg": 0.004,
+        "joint_noise_sigma_deg": 0.004,
     })
 }
 
@@ -1033,13 +1033,13 @@ fn the_robots_own_error_is_stated_completely_or_not_known() {
     let expected = RobotUncertainty {
         position_sigma_mm: 0.2,
         rotation_sigma_deg: 0.03,
-        joint_repeatability_deg: 0.004,
+        joint_noise_sigma_deg: 0.004,
     };
     assert_eq!(with(robot_sigma()), Some(expected));
     for (field, unit) in [
         ("position_sigma_mm", "mm"),
         ("rotation_sigma_deg", "deg"),
-        ("joint_repeatability_deg", "deg"),
+        ("joint_noise_sigma_deg", "deg"),
     ] {
         let path = format!("uncertainty.robot.{field}");
         let edited = |value: Option<Value>| {
