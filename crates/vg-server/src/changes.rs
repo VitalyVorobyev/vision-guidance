@@ -9,6 +9,10 @@ const MAX_TEXTS: usize = 12;
 /// Longest value that a text shows.
 const MAX_VALUE_CHARS: usize = 40;
 
+/// Said when a run cannot be compared whole because its cell is not known.
+pub(crate) const NOT_COMPARED: &str = "Without the cell of the run it is not known whether its \
+     stand-off, look-ahead, tool gap and seam panel are those of the scenario.";
+
 /// What the Studio calls a value. Others have the name that they have in the configuration.
 const NAMES: &[(&str, &str)] = &[
     ("seed", "Seed"),
@@ -35,24 +39,21 @@ const NAMES: &[(&str, &str)] = &[
     ("pose_reach.fov_governor.enabled", "FOV governor"),
     ("object_follow.follow.fov.enabled", "FOV governor"),
     ("object_follow.follow.feedforward", "Velocity feedforward"),
+    ("object_follow.scene.distractors", "Distractors"),
 ];
 
 /// One text for each value of `cfg` that differs from the scenario that it names, as that
 /// scenario runs in `cell`. Empty for the scenario as it is.
 ///
-/// Without the cell nothing is said of the values that its tool decides.
+/// Without the cell nothing is said of the values that depend on it; see [`depends_on_cell`].
 pub(crate) fn changes(cell: Option<&Cell>, cfg: &ScenarioConfig) -> Vec<String> {
-    let mut preset = ScenarioConfig::preset(cfg.id);
-    if let Some(cell) = cell {
-        preset = fit_to_tool(cell, preset);
-    } else {
-        preset.contour.desired_standoff_m = cfg.contour.desired_standoff_m;
-        preset.laser.control.desired_standoff_m = cfg.laser.control.desired_standoff_m;
-        preset.laser.control.tool_lookahead_m = cfg.laser.control.tool_lookahead_m;
-        preset.tool_gap_mm = cfg.tool_gap_mm;
-    }
-    // A name that the user gave changes nothing.
+    let preset = ScenarioConfig::preset(cfg.id);
+    let mut preset = match cell {
+        Some(cell) => fit_to_tool(cell, preset),
+        None => with_values_of_cell(preset, cfg),
+    };
     let mut run = cfg.clone();
+    // A name that the user gave changes nothing.
     run.custom_title = None;
     // Geometry that one of them leaves to the program is the same as when it is written out. A
     // configuration that does not fit the cell has none, so then both stay as they are.
@@ -69,6 +70,27 @@ pub(crate) fn changes(cell: Option<&Cell>, cfg: &ScenarioConfig) -> Vec<String> 
         out.push(format!("{more} other values"));
     }
     out
+}
+
+/// `preset` with the values of `cfg` that depend on the cell: those of the tool, and the panel,
+/// whose place a scenario leaves to the program.
+fn with_values_of_cell(mut preset: ScenarioConfig, cfg: &ScenarioConfig) -> ScenarioConfig {
+    preset.contour.desired_standoff_m = cfg.contour.desired_standoff_m;
+    preset.laser.control.desired_standoff_m = cfg.laser.control.desired_standoff_m;
+    preset.laser.control.tool_lookahead_m = cfg.laser.control.tool_lookahead_m;
+    preset.tool_gap_mm = cfg.tool_gap_mm;
+    if preset.surface_3d.is_none() {
+        preset.surface_3d.clone_from(&cfg.surface_3d);
+    }
+    preset
+}
+
+/// Whether `cfg` differs from its scenario in a value that depends on the cell, so that
+/// [`changes`] without the cell leaves something out.
+pub(crate) fn depends_on_cell(cfg: &ScenarioConfig) -> bool {
+    let json = |cfg: &ScenarioConfig| serde_json::to_value(cfg).unwrap_or_default();
+    let preset = ScenarioConfig::preset(cfg.id);
+    json(&preset) != json(&with_values_of_cell(preset, cfg))
 }
 
 fn compare(path: &str, run: &Value, scenario: &Value, out: &mut Vec<String>) {
@@ -91,6 +113,23 @@ fn compare(path: &str, run: &Value, scenario: &Value, out: &mut Vec<String>) {
         return;
     }
     let name = NAMES.iter().find(|(p, _)| *p == path).map_or(path, |n| n.1);
+    if let (Value::Array(a), Value::Array(b)) = (run, scenario)
+        && a.len() == b.len()
+    {
+        if a.iter().chain(b).any(Value::is_object) {
+            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                compare(&format!("{path}[{i}]"), a, b, out);
+            }
+            return;
+        }
+        if is_long(run) || is_long(scenario) {
+            let n = a.len();
+            out.push(format!(
+                "{name}: list of {n} with other values than in the scenario"
+            ));
+            return;
+        }
+    }
     out.push(format!(
         "{name}: {} (scenario: {})",
         text(run),
@@ -107,22 +146,20 @@ fn text(value: &Value) -> String {
             .get("type")
             .and_then(Value::as_str)
             .map_or_else(|| "set".to_owned(), |kind| kind.replace('_', " ")),
-        other => {
-            let text = other.to_string();
-            if text == "[]" {
-                "none".to_owned()
-            } else if text.chars().count() > MAX_VALUE_CHARS {
-                "another list".to_owned()
-            } else {
-                text
-            }
-        }
+        Value::Array(list) if list.is_empty() => "none".to_owned(),
+        Value::Array(list) if is_long(value) => format!("list of {}", list.len()),
+        other => other.to_string(),
     }
+}
+
+fn is_long(value: &Value) -> bool {
+    value.to_string().chars().count() > MAX_VALUE_CHARS
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vg_eval::object_scene::DistractorSpec;
     use vg_eval::{ScenarioId, ScenarioOverrides, list_scenarios};
 
     fn of(cfg: &ScenarioConfig) -> Vec<String> {
@@ -150,8 +187,38 @@ mod tests {
         assert_eq!(texts.len(), 2, "{texts:?}");
         assert!(!texts.iter().any(|t| t.contains("surface_3d")), "{texts:?}");
         assert_eq!(changes(None, &cfg), Vec::<String>::new());
+        assert!(depends_on_cell(&cfg));
+
+        // Also with the panel written out, as the editor does it.
+        cfg = with_editable_fields(Cell::built_in(), ScenarioConfig::preset(cfg.id)).unwrap();
+        assert!(cfg.surface_3d.is_some());
+        assert_eq!(changes(None, &cfg), Vec::<String>::new());
+        assert!(depends_on_cell(&cfg));
+        assert!(!depends_on_cell(&ScenarioConfig::preset(cfg.id)));
         cfg.seed += 1;
         assert_eq!(changes(None, &cfg).len(), 1);
+    }
+
+    #[test]
+    fn a_change_in_a_list_names_its_entry_or_the_number_of_values() {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::G7ClutterProposals);
+        let distractors = |cfg: &mut ScenarioConfig, edit: fn(&mut Vec<DistractorSpec>)| {
+            let scene = cfg.object_follow.as_mut().unwrap().scene.as_mut();
+            edit(&mut scene.unwrap().distractors);
+        };
+        distractors(&mut cfg, |list| list[2].count += 1);
+        let entry = "object_follow.scene.distractors[2].count: 2 (scenario: 1)";
+        assert_eq!(of(&cfg), [entry]);
+        distractors(&mut cfg, |list| list.truncate(1));
+        let text = of(&cfg).join("; ");
+        assert!(
+            text.starts_with("Distractors: list of 1 (scenario: list of "),
+            "{text}"
+        );
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        cfg.false_proposal_times_s = vec![1.5; 20];
+        let times = ["false_proposal_times_s: list of 20 (scenario: [0.9,1.8,2.7])"];
+        assert_eq!(of(&cfg), times);
     }
 
     #[test]

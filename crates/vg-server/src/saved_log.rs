@@ -14,7 +14,7 @@ use vg_eval::{ContentRef, MAX_RUN_STEPS, ScenarioConfig, UPSTREAM_PINS, run_memo
 use vg_sim::Cell;
 
 use crate::cells::StudioCell;
-use crate::changes::changes;
+use crate::changes::{NOT_COMPARED, changes, depends_on_cell};
 use crate::error::read_json;
 use crate::state::{
     AppState, RunReports, build_cached_run, check_config, check_files_and_workpiece, check_seed,
@@ -92,6 +92,7 @@ impl AppState {
         let cell = made_in.as_ref().map(|c| &c.cell);
         let changes = cfg.as_ref().map(|cfg| changes(cell, cfg));
         let changes = changes.unwrap_or_default();
+        let not_compared = cell.is_none() && cfg.as_ref().is_ok_and(depends_on_cell);
         let events = events.unwrap_or_default();
         let seed_refused = cfg.as_ref().ok().and_then(|cfg| {
             let refused = check_seed("seed", cfg.seed).err()?;
@@ -132,6 +133,7 @@ impl AppState {
             }
             Err(no_scene) => {
                 no_repeat.extend(seed_refused);
+                no_repeat.extend(not_compared.then(|| NOT_COMPARED.to_owned()));
                 self.saved_log = Some(SavedLog::LogOnly(Arc::new(LoggedRun {
                     run_id: RUN_ID.to_owned(),
                     log,
