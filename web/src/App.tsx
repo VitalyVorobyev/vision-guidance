@@ -24,7 +24,8 @@ import { PresentView } from "./components/PresentView";
 import { parsePresent } from "./lib/present";
 import { usePlaybackClock } from "./lib/usePlaybackClock";
 import { checkSelectedCell } from "./store/useCellStore";
-import { useGuidanceStore, useRunOutOfDate, type WorkspaceTab } from "./store/useGuidanceStore";
+import { useGuidanceStore, useStaleReason, type WorkspaceTab } from "./store/useGuidanceStore";
+import { STALE_TEXT } from "./lib/stale";
 
 const DOCK_KEY = "vision-guidance-dock-h";
 const DOCK_DEFAULT = 340;
@@ -85,7 +86,7 @@ export function App() {
   const setWorkspaceTab = useGuidanceStore((s) => s.setWorkspaceTab);
   const runData = useGuidanceStore((s) => s.runData);
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
-  const dirty = useRunOutOfDate();
+  const stale = useStaleReason();
 
   usePlaybackClock();
 
@@ -137,7 +138,7 @@ export function App() {
       value: runData
         ? streaming
           ? live.status === "stopped" ? "live (stopped)" : "live"
-          : dirty ? "settings changed" : "up to date"
+          : stale ? STALE_TEXT[stale].short : "up to date"
         : undefined,
     },
   ];

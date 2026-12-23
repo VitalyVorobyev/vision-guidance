@@ -3,7 +3,8 @@ import { Play, Radio, RefreshCw, RotateCw, Square } from "lucide-react";
 import { familyFlags, scenarioFamily } from "../lib/runFamily";
 import { scenarioMeta } from "../lib/runModel";
 import { useCellStore, useRobotInfo } from "../store/useCellStore";
-import { useGuidanceStore, useRunOutOfDate } from "../store/useGuidanceStore";
+import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
+import { STALE_TEXT } from "../lib/stale";
 import { CellButton } from "./CellMenu";
 import { ScenarioBrowser, ScenarioButton } from "./ScenarioBrowser";
 
@@ -19,12 +20,12 @@ const FIDELITY_LABEL: Record<string, string> = {
 /** The single place a simulation is computed. Everything else only replays or edits settings. */
 function RunButton() {
   const running = useGuidanceStore((s) => s.running);
-  const dirty = useRunOutOfDate();
+  const stale = useStaleReason();
   const runSimulation = useGuidanceStore((s) => s.runSimulation);
 
-  const label = running ? "Running…" : dirty ? "Re-run (settings changed)" : "Run simulation";
-  const tip = dirty
-    ? "The settings no longer match the run on screen. Compute a new run with the current settings."
+  const label = running ? "Running…" : stale ? STALE_TEXT[stale].button : "Run simulation";
+  const tip = stale
+    ? `${STALE_TEXT[stale].long} Compute a new run with the current settings.`
     : "Compute a new run on the server with the current settings, then replay it below.";
   return (
     <Tooltip content={tip}>
@@ -33,11 +34,11 @@ function RunButton() {
         onClick={() => void runSimulation()}
         disabled={running}
         // Amber instead of the signal blue: "what you see is out of date" must read differently from "ready".
-        className={dirty && !running ? "border-amber-500 bg-amber-500 text-black hover:bg-amber-400" : ""}
+        className={stale && !running ? "border-amber-500 bg-amber-500 text-black hover:bg-amber-400" : ""}
       >
         {running ? (
           <RefreshCw className="size-3.5 animate-spin" />
-        ) : dirty ? (
+        ) : stale ? (
           <RotateCw className="size-3.5" />
         ) : (
           <Play className="size-3.5" />
@@ -94,6 +95,7 @@ export function Toolbar() {
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const activeCustomConfig = useGuidanceStore((s) => s.activeCustomConfig);
   const live = useGuidanceStore((s) => s.live);
+  const stale = useStaleReason();
   const streaming = live != null && live.status !== "done";
   const summary = streaming ? undefined : runData?.log.summary;
   // Compare and Sweep have their own run buttons; the header's one is for the Studio run.
@@ -133,7 +135,10 @@ export function Toolbar() {
         )}
         {inStudio && summary && (
           <span className="inline-flex shrink-0 whitespace-nowrap max-lg:hidden">
-            <Badge tone={summary.success ? "normal" : "defect"}>{summary.success ? "Gate passed" : "Gate failed"}</Badge>
+            {/* The scenario beside it is the chosen one, which may not be that of the run. */}
+            <Badge tone={stale ? "neutral" : summary.success ? "normal" : "defect"}>
+              {stale ? "Previous run" : "Gate"} {summary.success ? "passed" : "failed"}
+            </Badge>
           </span>
         )}
         {inStudio && summary && (summary.recovery_count ?? 0) > 0 && (
