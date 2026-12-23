@@ -35,7 +35,7 @@ Tracking and control:
 - **The edge tracker does not notice when its window passes a corner.** In two real images 284 of 1,728 valid sides were over 2 px off.
 - **Thin margins.** `e4_eye_in_hand_contour_follow` passes its yaw gate at 3.04° of 3.5° and fails from 80 ms delay. `e2_hybrid_textured_ablation` passes at 2.95° of 3.0°.
 - **Staleness needs synchronised clocks.** A camera clock ahead is noticed only beyond the latency plus 40 ms.
-- **The wrist stereo watchdog detects no rig error**, and an edge hidden from one eye raises a false fault.
+- **The stereo watchdogs detect no rig error**, and an edge hidden from one eye raises a false fault.
 - **The laser watchdog takes any thin bright line for the stripe.**
 - **Two laser presets fail their rotation limit** (7.0° of 4.5°, 8.5° of 3.5°): [laser-seam.md](results/laser-seam.md).
 - **BoundMPC and the delay filter at constant speed miss their gates** on new scenes per seed. Most older multi-seed tables use one scene with many noise draws.
