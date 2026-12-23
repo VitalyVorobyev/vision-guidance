@@ -3,14 +3,16 @@
 use axum::Json;
 use axum::extract::State;
 use vg_control::GuidanceLawKind;
-use vg_eval::{LawVariant, MonteCarloReport, run_pose_reach_monte_carlo_with};
+use vg_eval::{
+    LawVariant, MonteCarloReport, PoseReachSpec, ScenarioConfig, run_pose_reach_monte_carlo_with,
+};
 
 use crate::error::{ApiError, ApiJson};
 use crate::routes::runs::build_config_from_request;
 use crate::state::{AppState, check_seed, execute_and_cache};
 use crate::wire::{
     EstimatorMode, PoseReachCompareRequest, PoseReachCompareResponse, PoseReachCompareRow,
-    PoseReachMonteCarloRequest,
+    PoseReachMonteCarloRequest, RunRequest,
 };
 use crate::{MAX_MC_TRIALS_TIER_A, MAX_MC_TRIALS_TIER_B};
 
@@ -18,13 +20,7 @@ pub(crate) async fn pose_reach_compare_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<PoseReachCompareRequest>,
 ) -> Result<Json<PoseReachCompareResponse>, ApiError> {
-    let base_cfg = build_config_from_request(&req.run)?;
-    let Some(spec) = base_cfg.pose_reach.as_ref() else {
-        return Err(ApiError::bad_request(format!(
-            "`{}` is not a pose-reach (g1_*) scenario",
-            req.run.scenario
-        )));
-    };
+    let (base_cfg, spec) = pose_reach_config(&req.run)?;
     let tolerance = spec.tolerance;
     let laws = req.laws.clone();
     let distinct = laws.iter().enumerate().all(|(i, l)| !laws[..i].contains(l));
@@ -43,10 +39,7 @@ pub(crate) async fn pose_reach_compare_handler(
                 let mut rows = Vec::with_capacity(laws.len());
                 let mut runs = Vec::with_capacity(laws.len());
                 for law in laws {
-                    let mut cfg = base_cfg.clone();
-                    if let Some(pr) = cfg.pose_reach.as_mut() {
-                        pr.law = law;
-                    }
+                    let cfg = with_law(&base_cfg, law);
                     let run = execute_and_cache(&state, &cell.cell, cfg, cancel)?;
                     let report = run
                         .pose_reach
@@ -75,6 +68,26 @@ pub(crate) async fn pose_reach_compare_handler(
     Ok(Json(resp))
 }
 
+/// The configuration of a pose-reach request and its task.
+fn pose_reach_config(run: &RunRequest) -> Result<(ScenarioConfig, PoseReachSpec), ApiError> {
+    let cfg = build_config_from_request(run)?;
+    match cfg.pose_reach.clone() {
+        Some(spec) => Ok((cfg, spec)),
+        None => Err(ApiError::bad_request(format!(
+            "`{}` is not a pose-reach (g1_*) scenario",
+            run.scenario
+        ))),
+    }
+}
+
+fn with_law(cfg: &ScenarioConfig, law: GuidanceLawKind) -> ScenarioConfig {
+    let mut cfg = cfg.clone();
+    if let Some(pr) = cfg.pose_reach.as_mut() {
+        pr.law = law;
+    }
+    cfg
+}
+
 pub(crate) async fn pose_reach_monte_carlo_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<PoseReachMonteCarloRequest>,
@@ -88,13 +101,7 @@ pub(crate) async fn pose_reach_monte_carlo_handler(
              Leave out `seed` and set `base_seed`",
         ));
     }
-    let cfg = build_config_from_request(&req.run)?;
-    if cfg.pose_reach.is_none() {
-        return Err(ApiError::bad_request(format!(
-            "`{}` is not a pose-reach (g1_*) scenario",
-            req.run.scenario
-        )));
-    }
+    let (cfg, _) = pose_reach_config(&req.run)?;
     let max_trials = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
         MAX_MC_TRIALS_TIER_B
     } else {
@@ -149,4 +156,35 @@ pub(crate) async fn pose_reach_monte_carlo_handler(
         })
         .await?;
     Ok(Json(report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vg_eval::list_scenarios;
+
+    /// The page names a scenario and the laws, so a comparison changes only the law and a study
+    /// draws its trials from the scenario as it is.
+    #[test]
+    fn a_law_comparison_and_a_study_start_from_the_preset() {
+        let json = |cfg: &ScenarioConfig| serde_json::to_value(cfg).unwrap();
+        let mut n = 0;
+        for d in list_scenarios() {
+            let preset = ScenarioConfig::preset(d.id);
+            let compare = serde_json::json!({ "scenario": d.slug, "laws": ["pbvs", "ibvs"] });
+            let compare: PoseReachCompareRequest = serde_json::from_value(compare).unwrap();
+            let study = serde_json::json!({ "scenario": d.slug, "trials": 1, "laws": ["pbvs"] });
+            let study: PoseReachMonteCarloRequest = serde_json::from_value(study).unwrap();
+            let Some(own) = preset.pose_reach.as_ref() else {
+                assert!(pose_reach_config(&compare.run).is_err(), "{}", d.slug);
+                continue;
+            };
+            n += 1;
+            let (cfg, _) = pose_reach_config(&compare.run).ok().unwrap();
+            assert_eq!(json(&with_law(&cfg, own.law)), json(&preset), "{}", d.slug);
+            let (cfg, _) = pose_reach_config(&study.run).ok().unwrap();
+            assert_eq!(json(&cfg), json(&preset), "{}", d.slug);
+        }
+        assert!(n >= 5, "{n} pose-reach scenarios");
+    }
 }

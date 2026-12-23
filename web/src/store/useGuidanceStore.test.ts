@@ -23,6 +23,10 @@ vi.mock("../api/client", () => ({
     },
     cancelLive: async () => {},
     sweep: () => Promise.reject(new ApiRequestError(429, ["busy"])),
+    scenarios: async () => [],
+    cells: () => new Promise(() => {}),
+    poseCompare: async () => Promise.reject(new Error("not run")),
+    poseMonteCarlo: async () => Promise.reject(new Error("not run")),
     comparePreset: (preset: string) =>
       new Promise((resolve, reject) => compares.push({ preset, resolve, reject })),
     // Frames are not under test: never answer.
@@ -31,7 +35,9 @@ vi.mock("../api/client", () => ({
   },
 }));
 
+const { api } = await import("../api/client");
 const { useGuidanceStore } = await import("./useGuidanceStore");
+const { usePoseReachStore } = await import("./usePoseReachStore");
 
 function fakeRun(scenario: string): RunResponse {
   return {
@@ -80,6 +86,63 @@ describe("run requests are latest-wins", () => {
     }
     // Ends the last live run before its stream is opened.
     selectScenario(scenarioList[0]!.slug);
+  });
+
+  it("compares the laws of every scenario with nothing but its name and the laws", async () => {
+    const asked = vi.spyOn(api, "poseCompare");
+    const study = vi.spyOn(api, "poseMonteCarlo");
+    const own = usePoseReachStore.getState();
+    const { cmpLaws: laws, mcLaws, mcTrials: trials, mcBaseSeed: base_seed } = own;
+    const scenarios = scenarioList.filter((d) => d.settings.guidance_law);
+    expect(scenarios.length).toBeGreaterThan(4);
+    for (const { slug: scenario } of scenarios) {
+      own.setCmp({ cmpScenario: scenario });
+      await own.runCmp();
+      expect(asked.mock.lastCall![0]).toEqual({ scenario, laws });
+      own.setMc({ mcScenario: scenario });
+      await own.runMc();
+      expect(study.mock.lastCall![0]).toEqual({ scenario, laws: mcLaws, trials, base_seed, estimator: "off" });
+    }
+    own.setCmp({ cmpEstimator: true });
+    await own.runCmp();
+    expect(asked.mock.lastCall![0]).toMatchObject({ use_estimator: true });
+    usePoseReachStore.setState(own);
+    vi.restoreAllMocks();
+  });
+
+  it("sweeps every scenario as it is, and takes a seed only from its own settings", async () => {
+    useGuidanceStore.setState({ scenarios: scenarioList });
+    const sweep = vi.spyOn(api, "sweep").mockResolvedValue([]);
+    const { selectScenario, changeSettings, runLatencySweep, runCustomConfig } = useGuidanceStore.getState();
+    for (const { slug } of scenarioList) {
+      selectScenario(slug);
+      await runLatencySweep();
+      expect(sweep.mock.lastCall).toEqual([slug, expect.any(Array), undefined]);
+      changeSettings({ seed: 402 });
+      await runLatencySweep();
+      expect(sweep.mock.lastCall![2]).toBe(402);
+    }
+    // A configuration of the user is another scenario, which the changed seed was not for.
+    const id = "e1_external_line_open_loop";
+    vi.spyOn(api, "runConfig").mockResolvedValue(fakeRun(id));
+    await runCustomConfig({ id, seed: 9 } as ScenarioConfig);
+    expect(useGuidanceStore.getState().activeScenario).toBe(id);
+    await runLatencySweep();
+    expect(sweep.mock.lastCall).toEqual([id, expect.any(Array), undefined]);
+    useGuidanceStore.setState({ activeCustomConfig: null });
+    vi.restoreAllMocks();
+  });
+
+  it("leaves out a shape in the address that the scenario has no use for", async () => {
+    vi.spyOn(api, "scenarios").mockResolvedValue(scenarioList);
+    for (const { slug, settings } of scenarioList) {
+      const shape = settings.shape_preset === "kidney" ? "plate" : "kidney";
+      void useGuidanceStore.getState().init({ scenario: slug, shape, skipCompare: true });
+      await vi.waitFor(() => expect(pending[pending.length - 1]?.req).toMatchObject({ scenario: slug }));
+      const expected = settings.shape_preset === null ? { scenario: slug } : { scenario: slug, shape_preset: shape };
+      expect(pending[pending.length - 1]!.req, slug).toEqual(expected);
+    }
+    vi.restoreAllMocks();
   });
 
   it("sends what the user has changed, and nothing for a value given back", () => {
