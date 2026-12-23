@@ -29,6 +29,15 @@ fn the_ds8_subset_reproduces_its_documented_result() {
     close("epipolar", stereo.epipolar_median_px, 0.1624, 0.001);
     close("D1", r.nees_marginal, 0.002788, 0.02);
     close("D2", r.nees_joint, 0.09852, 0.02);
+    // The robot's error as the second moment of its corrections, beside the gate's value.
+    close(
+        "D2 with the robot's corrections",
+        r.nees_robot_corrections.unwrap(),
+        0.11588,
+        0.02,
+    );
+    // Everything is stated under the assumption that k3 is exact.
+    assert_eq!(r.conditional_on, ["wrist_camera.k3"]);
     let verdicts: Vec<(&str, bool)> = r.gates.iter().map(|g| (g.id.as_str(), g.pass)).collect();
     assert_eq!(
         verdicts,
