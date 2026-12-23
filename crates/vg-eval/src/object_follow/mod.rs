@@ -52,6 +52,7 @@ mod survey;
 pub use setup::{
     nominal_station, object_follow_model, object_follow_start_q, object_follow_true_pose,
     render_object_follow_view, render_object_follow_view_with_robot,
+    render_object_follow_view_with_second_part,
 };
 
 /// Desired camera pose relative to the object: looking at the model centre from `standoff_m`

@@ -273,7 +273,9 @@ function DetectionGhosts({ run, asset, portal }: { run: RunResponse; asset: Obje
         portal={portal}
       >
         {ev.ambiguous
-          ? `ambiguous · ${ev.candidates.length} hypotheses`
+          ? ev.refusal === "second_part"
+            ? "ambiguous · two equal parts"
+            : `ambiguous · ${ev.candidates.length} hypotheses`
           : `detected · fit ${(best.inlier_ratio * 100).toFixed(0)} % · ${ev.candidates.length - 1} rejected`}
       </Tag>
     </>

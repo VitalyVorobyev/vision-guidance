@@ -162,6 +162,7 @@ export function detectVerdict(ev: ObjectDetectEvidence): string {
   const o = ev.choice_log10_odds;
   const odds = o != null ? `odds 10^${Math.floor(o)}, needs 10^${min}` : "no rival";
   if (!ev.ambiguous) return `${cand} · ${odds}`;
+  if (ev.refusal === "second_part") return "ambiguous · two equal parts";
   return o != null && o < min ? `ambiguous · ${odds}` : "ambiguous · fit unclear";
 }
 

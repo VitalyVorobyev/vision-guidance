@@ -936,21 +936,38 @@ pub struct ObjectDetectCandidate {
     pub misses: usize,
 }
 
+/// Why a cold-start detection names no winner. Each reason asks for something else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectDetectRefusal {
+    /// The best hypothesis does not track cleanly, or too much of it is outside the image: look
+    /// from another place.
+    FitUnclear,
+    /// Another pose of the same part fits the image about as well: show the features that tell the
+    /// two apart.
+    PosesTie,
+    /// A second part of the same shape lies beside the best one: take one away, or tell them apart
+    /// by their look.
+    SecondPart,
+}
+
 /// Evidence of one cold-start detection: what the detector weighed and how it decided.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ObjectDetectEvidence {
     /// Up to four mutually distinct hypotheses (modulo the model symmetry), best first.
     pub candidates: Vec<ObjectDetectCandidate>,
     /// log10 of the odds of the best hypothesis against its closest rival, from the edges that
-    /// tell the two apart. 0 if a second such part lies beside it. `None` without a rival, and in
-    /// logs that hold a margin instead.
+    /// tell the two apart. `None` without a rival, and in logs that hold a margin instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_log10_odds: Option<f64>,
     /// What [`Self::choice_log10_odds`] must reach to call a winner.
     #[serde(default)]
     pub min_choice_log10_odds: f64,
-    /// No winner: the odds are too low, or the best hypothesis does not track cleanly.
+    /// No winner; [`Self::refusal`] says why.
     pub ambiguous: bool,
+    /// Why there is no winner. `None` with a winner, and in logs that do not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<ObjectDetectRefusal>,
     /// Chamfer hypotheses searched.
     pub hypotheses: usize,
 }

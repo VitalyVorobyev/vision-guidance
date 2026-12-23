@@ -8,7 +8,9 @@ use vision_metrology::Image;
 
 use super::edges::Sample;
 use super::occluders::OccluderDepthMap;
-use super::{Cam, DetectFrame, ObjectTrackerConfig, SupportPlaneHint};
+use super::{
+    Cam, DetectFrame, ObjectTrackerConfig, SupportPlaneHint, least_distance_of_two_parts_m,
+};
 use crate::error::Result;
 
 pub(super) struct OrientedDistance {
@@ -233,7 +235,8 @@ fn push_segment_samples(out: &mut Vec<Sample>, a: Vector3<f64>, b: Vector3<f64>,
 pub struct ObjectSearchResult {
     /// Hypotheses kept after non-maximum suppression (`world_se3_object` on the support
     /// plane, assumed world), best chamfer score first, at most
-    /// [`ObjectTrackerConfig::detect_refine_top`].
+    /// [`ObjectTrackerConfig::detect_refine_top`]. As many follow from the places where a second
+    /// part can be.
     pub seeds_world_se3_object: Vec<Isometry3<f64>>,
     /// Chamfer hypotheses evaluated.
     pub hypotheses: usize,
@@ -405,18 +408,34 @@ pub(super) fn search_hypotheses(
     let hypotheses = scored.len();
     scored.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    // Non-maximum suppression in (x, y, yaw mod period).
-    let mut picked: Vec<(f64, f64, f64)> = Vec::new();
-    for &(_, x, y, yaw) in &scored {
-        let far = picked.iter().all(|&(px, py, pyaw)| {
-            let dyaw = (yaw - pyaw).rem_euclid(period);
-            let dyaw = dyaw.min(period - dyaw);
-            (x - px).hypot(y - py) > 0.010 || dyaw > 20f64.to_radians()
-        });
-        if far {
-            picked.push((x, y, yaw));
+    // The best hypotheses after non-maximum suppression in (x, y, yaw mod period), among those that
+    // `allowed` lets through.
+    let best = |allowed: &dyn Fn(f64, f64) -> bool| {
+        let mut picked: Vec<(f64, f64, f64)> = Vec::new();
+        for &(_, x, y, yaw) in scored.iter().filter(|s| allowed(s.1, s.2)) {
             if picked.len() >= cfg.detect_refine_top {
                 break;
+            }
+            let far = picked.iter().all(|&(px, py, pyaw)| {
+                let dyaw = (yaw - pyaw).rem_euclid(period);
+                let dyaw = dyaw.min(period - dyaw);
+                (x - px).hypot(y - py) > 0.010 || dyaw > 20f64.to_radians()
+            });
+            if far {
+                picked.push((x, y, yaw));
+            }
+        }
+        picked
+    };
+    let mut picked = best(&|_, _| true);
+    // All of them can lie on one of two equal parts. The best ones far enough away from the first to
+    // be a part of their own join them, so that the verdict sees both parts.
+    let beside_m = least_distance_of_two_parts_m(model);
+    if let Some(&(x0, y0, _)) = picked.first() {
+        let beside = |x: f64, y: f64| (x - x0).hypot(y - y0) >= beside_m;
+        for seed in best(&beside) {
+            if !picked.contains(&seed) {
+                picked.push(seed);
             }
         }
     }

@@ -942,7 +942,7 @@ pub fn teach_appearance(
         &hint,
         &spec.tracker,
     )?;
-    let Some(best) = det.best.as_ref().filter(|_| !det.ambiguous) else {
+    let Some(best) = det.best.as_ref().filter(|_| !det.ambiguous()) else {
         bail!("teach image: the target was not found unambiguously");
     };
     let teach_sig = appearance_signature(

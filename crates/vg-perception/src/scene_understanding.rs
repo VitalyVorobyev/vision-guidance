@@ -65,7 +65,7 @@ impl SceneUnderstanding {
 }
 
 fn classify(det: &ObjectDetectOutcome) -> UnderstandOutcome {
-    match (&det.best, det.ambiguous) {
+    match (&det.best, det.ambiguous()) {
         (Some(_), false) => UnderstandOutcome::Found,
         (Some(_), true) => UnderstandOutcome::Ambiguous,
         (None, _) => UnderstandOutcome::NotFound,

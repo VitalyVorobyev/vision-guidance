@@ -199,10 +199,13 @@ fn detector_finds_both_workpieces_from_a_cold_start() {
         let (ep, er) = pose_error(model, &best.camera_se3_object, &(cam.inverse() * obj));
         eprintln!(
             "{id:?}: {} hypotheses, err {ep:.3} mm / {er:.3} deg, misses {} vs {:?}, ambiguous {}",
-            det.hypotheses, det.best_misses, det.runner_up_misses, det.ambiguous
+            det.hypotheses,
+            det.best_misses,
+            det.runner_up_misses,
+            det.ambiguous()
         );
         assert!(ep < 1.0 && er < 0.5, "{id:?}: {ep:.3} mm / {er:.3} deg");
-        assert!(!det.ambiguous, "{id:?}");
+        assert!(!det.ambiguous(), "{id:?}");
         // The reported hypotheses: best first, ranked by misses, at most DETECT_CANDIDATES.
         let c = &det.candidates;
         assert!(!c.is_empty() && c.len() <= vg_perception::DETECT_CANDIDATES);
@@ -294,7 +297,7 @@ fn cold_start_detection_is_right_or_honestly_ambiguous() {
             let best = det.best.expect("a hypothesis");
             let (ep, er) = pose_error(model, &best.camera_se3_object, &(cam.inverse() * obj));
             let ok = ep < 1.5 && er < 1.0;
-            match (ok, det.ambiguous) {
+            match (ok, det.ambiguous()) {
                 (true, false) => right += 1,
                 (_, true) => ambiguous += 1,
                 (false, false) => {
