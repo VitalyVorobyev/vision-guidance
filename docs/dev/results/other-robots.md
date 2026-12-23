@@ -53,7 +53,9 @@ No run comes near a singularity: the smallest manipulability is 0.027, the thres
 |---|---|---|
 | Wrist camera | 320 × 240, focal length 520 px | binned to 720 × 540, 6 mm lens, 870 px |
 | Its mount | on the tool axis, 40 mm in front of the tool link | 55 mm beside it, 30 mm in front, tilted by 9° towards the axis |
-| Overhead camera | 640 × 480, 950 px | 1440 × 1080, 8 mm lens, 2319 px, 0.85 m above the table |
+| Overhead camera | 640 × 480, 950 px, 0.72 m above the table | 1440 × 1080, 8 mm lens, 2319 px, 0.85 m above the table |
+| Baseline of the wrist pair and of the overhead pair | 80 mm, 240 mm | 60 mm, 200 mm |
+| Home position | as the first ABB cell | another one, with the wrist camera where it was at the start |
 
 `vg-cli cell` says that the axis of the wrist camera passes the tool link at 59.0 mm, and that the camera is tilted by 9.0 deg against the axis of the tool link.
 
@@ -62,23 +64,28 @@ Each preset ran once, with no change to a preset, limit or gain. To find the cau
 | Cell | Pass | Fail | Refused |
 |---|---:|---:|---:|
 | ABB with the cameras of the UR5e cell | 44 | 8 | 0 |
-| Only the new mounts | 30 | 22 | 0 |
+| Only the new mounts | 28 | 24 | 0 |
 | Only the new lenses and resolutions | 41 | 10 | 1 |
-| Both, this cell | 28 | 23 | 1 |
+| Both, this cell | 26 | 25 | 1 |
 
-**A cell that fails honestly.** 24 of the 52 presets fail here, for these reasons. "Measured" means that one change alone brings the failure or removes it; "read" means that the code or the log shows it.
+**A cell that fails honestly.** 26 of the 52 presets do not pass here, for these reasons. "Measured" means that one change alone brings the failure or removes it; "read" means that the code or the log shows it.
 
 | Runs | Cause | Known from |
 |---|---|---|
-| 15 contour runs of E0 to E4 and E6 | They bring the camera over the edge, so the tool runs beside it (`H98`): by 56 to 59 mm RMS along the lines of E0 and E1, where the largest single error is 64 mm, and by 19 to 30 mm on the closed parts of E2 to E6, where the score takes the nearest edge. In `e1_external_line_open_loop` the error is 58.98 mm, the distance that the cell file gives. With the new mounts alone it is 11.03 mm: the overhead camera fitted the other long edge of the bar, 48 mm away, and the two errors partly cancel | measured |
-| `e3_dynamic_constant_velocity` loses the edge after 3.5 s | The search window of the edge tracker is 22 px, whatever the lens. With the new lens alone, five of five seeds fail; with the window scaled by the focal length (36.8 px), five of five pass at 0.19 to 0.21 mm | measured |
+| 17 contour runs of E0 to E4 and E6. `e2_hybrid_textured_ablation` is one of them and fails in the first ABB cell as well | They bring the camera over the edge, so the tool runs beside it (`H98`): by 56 to 59 mm RMS along the lines of E0 and E1, where the largest single error is 64 mm, and by 19 to 30 mm on the closed parts of E2 to E6, where the score takes the nearest edge. In `e1_external_line_open_loop` the error is 58.98 mm, the distance that the cell file gives. With the new mounts alone it is 11.03 mm: the overhead camera fitted the other long edge of the bar, 48 mm away, and the two errors partly cancel | measured |
+| `e3_dynamic_constant_velocity`, also one of the 17, loses the edge after 3.5 s | The search window of the edge tracker is 22 px, whatever the lens (`H108`). With the new lens alone, five of five seeds fail; with the window scaled by the focal length (36.8 px), five of five pass at 0.19 to 0.21 mm | measured |
 | `e6_prior_guided_acquisition_scaled` is refused | The frozen contour is stored in pixels of the UR5e cell's overhead camera (`H100`). Its length is 617.8 px in every cell, and a wider search does not find the edge | measured |
 | `g7_clutter_learned` never finds the part | The frozen proposals are looked up by image size and brightness, which another camera never matches (`H100`). The run says only that the part was not acquired | lens or resolution alone: measured; the reason: read |
-| `e5_overhead_guided_laser_lock` (yaw 3.65 deg, limit 3.5 deg) | The wider view sees the stripe after 0.1 s instead of 0.3 s. The arm is pulled to the seam before the approach has turned the camera, and the error of 7.7 deg stays for 1.6 s, because the direction of the seam is known only after 14 mm of travel (`H75`) | wider view alone: measured; the reason: read |
+| `e5_overhead_guided_laser_lock` (yaw 3.65 deg, limit 3.5 deg) | The wider view sees the stripe after 0.02 s instead of 0.22 s. The arm is pulled to the seam before the approach has turned the camera, and the error of 7.7 deg stays for 1.6 s, because the direction of the seam is known only after 14 mm of travel (`H75`) | wider view alone: measured; the reason: read |
 
 The other failures are known from the first ABB cell: `e0_ibvs_converge`, `e5_curved_surface_seam`, `e5_laser_calib_mismatch`, `e5_spatter_and_moving_seam`, `g1_pose_reach_calib_mismatch` and `g7_clutter_classical`.
 
-**A pass that does not hold.** `e0_lost_observation_stop`, `e4_occlusion_hold_stop`, `e4_open_loop_baseline` and `e4_photometric_metallic_glare` pass although the tool is 25 to 59 mm (RMS) beside the edge, because they have no limit for the position (`H99`).
+**A pass that does not hold for the tool.** Nine of the 26 runs that pass. In all of them the tool link is up to 59 mm beside the point that the run guides (`H98`).
+
+- `e4_open_loop_baseline` and `e4_photometric_metallic_glare` pass without a limit for the position, as their catalogue text says. The tool is 25.3 and 27.1 mm (RMS) beside the edge.
+- Seven laser runs score the point on the axis of the camera and not the tool, whose link is 59 mm beside it: `e5_tilted_plane_laser`, `e5_grazing_ray_guard`, `e5_lap_joint_laser`, `e5_fillet_corner_laser`, `e5_variable_gap_adaptive_speed`, `e5_blind_search_and_lock` and `e5_cross_sensor_calib_watchdog`. The note of each run says so.
+
+`e0_lost_observation_stop` and `e4_occlusion_hold_stop` passed here in the same way until they got a [limit for the path before the loss](contour.md#a-run-that-has-to-stop-is-judged-up-to-the-event-2026-12-23-limits-written-before-the-values). Now they fail with 59.0 mm and 26.5 mm.
 
 **One preset passes here and not in the first ABB cell.** `e5_variable_gap_adaptive_speed` has a yaw error of 2.67 deg here and 7.03 deg there (limit 4.5 deg). A wrist camera that is only shifted by 55 mm brings the pass; the tilt, the lens and the overhead camera do not (measured). In both cells the tool first turns the wrong way. In this cell it turns back after 0.5 s, at 6.3 deg, in the first one after 1.2 s, at 16.7 deg (read from the logs). Why it does so earlier is not known, so this pass says nothing in favour of such a mount. Before the seam direction came from 14 mm of samples, the tool turned away from the seam in this cell (76.6 deg).
 
