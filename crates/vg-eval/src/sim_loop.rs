@@ -731,6 +731,9 @@ pub(crate) fn run_loop<M: LoopMode>(
     };
     let cell = k.cell;
     let robot = cell.robot();
+    if let Some(r) = &cell.assumed_calibration().inner().robot_uncertainty {
+        r.check_exact_against(&apply_joint_bias(&vec![0.0; robot.dof()], &k.cfg.actuator))?;
+    }
     let mut steps = Vec::with_capacity(k.n_steps);
     for step_idx in 0..k.n_steps {
         let step_wall_start = WallClock::start();
