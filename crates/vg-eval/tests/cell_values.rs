@@ -1,19 +1,26 @@
 //! A value of a cell file reaches the run, or the run says that it does not use it.
 
+use std::collections::BTreeSet;
+use std::num::NonZero;
 use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde_json::{Value, json};
+use nalgebra::{Quaternion, Unit, UnitQuaternion, Vector3};
+use serde_json::{Number, Value, json};
+use vg_control::GuidanceLawKind;
 use vg_core::{ExperimentLog, FidelityTier, StereoRigMode};
 use vg_eval::golden::ScenarioRun;
 use vg_eval::{
-    ScenarioConfig, ScenarioId, cell_notes, editable_preset, run_scenario_with, scenario_workcell,
+    ScenarioConfig, ScenarioId, cell_notes, editable_preset, list_scenarios, run_scenario_with,
+    scenario_workcell,
 };
 use vg_sim::Cell;
 
 const CELLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cells");
 
 /// The built-in cell after `edit`, loaded from a file in a folder of its own with its robot.
-fn edited(name: &str, edit: impl FnOnce(&mut Value)) -> Cell {
+fn load_edited(name: &str, edit: impl FnOnce(&mut Value)) -> Result<Cell, String> {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cell-values-{name}"));
     std::fs::create_dir_all(&folder).expect("folder");
     let cells = Path::new(CELLS);
@@ -28,7 +35,11 @@ fn edited(name: &str, edit: impl FnOnce(&mut Value)) -> Cell {
     edit(&mut document);
     let file = folder.join("cell.json");
     std::fs::write(&file, document.to_string()).expect("written");
-    Cell::load(&file).expect("a valid cell")
+    Cell::load(&file).map_err(|e| e.to_string())
+}
+
+fn edited(name: &str, edit: impl FnOnce(&mut Value)) -> Cell {
+    load_edited(name, edit).expect("a valid cell")
 }
 
 fn run(cell: &Cell, cfg: &ScenarioConfig) -> anyhow::Result<ExperimentLog> {
@@ -81,6 +92,35 @@ fn the_parked_arm_stays_within_its_joint_limits() {
     assert!((start(-6.2) + 5.1).abs() < 0.05, "{}", start(-6.2));
 }
 
+/// The actuator holds every joint 0.05 rad away from its limits, 6.283 rad for the first joint. A
+/// start pose beyond that would jump in the first step.
+#[test]
+fn a_start_pose_within_the_margin_of_a_joint_limit_is_refused() {
+    let mut cfg = short(ScenarioId::G8StaticGuide, 0.05);
+    let mut start = |q0: f64| {
+        let follow = cfg.object_follow.as_mut().expect("G8");
+        let camera = follow.static_camera.as_mut().expect("G8");
+        camera.start_q = Cell::built_in().home_q().to_vec();
+        camera.start_q[0] = q0;
+        run(Cell::built_in(), &cfg).map(|log| log.steps[0].q[0])
+    };
+    assert!((start(6.2).expect("runs") - 6.2).abs() < 0.01);
+    let error = start(6.27).expect_err("within the margin").to_string();
+    assert!(
+        error.contains("joint 1") && error.contains("6.2332"),
+        "{error}"
+    );
+
+    // The parked arm turns the other way when only the margin is in the way.
+    let parked = short(ScenarioId::G8StaticGuide, 0.05);
+    let log = run(&home_turned_to(5.15), &parked).expect("runs");
+    assert!(
+        (log.steps[0].q[0] - 4.05).abs() < 0.05,
+        "{}",
+        log.steps[0].q[0]
+    );
+}
+
 #[test]
 fn a_start_pose_outside_the_joint_limits_is_an_error_that_names_the_joint() {
     let mut cfg = short(ScenarioId::G8StaticGuide, 0.05);
@@ -91,7 +131,7 @@ fn a_start_pose_outside_the_joint_limits_is_an_error_that_names_the_joint() {
         .map(|_| ())
         .expect_err("joint 3")
         .to_string();
-    for part in ["joint 3", "3.5", "3.14"] {
+    for part in ["joint 3", "3.5", "3.0916"] {
         assert!(error.contains(part), "{error}");
     }
 }
@@ -129,8 +169,7 @@ fn stated_sigma(cell: &Cell, cfg: &ScenarioConfig) -> f64 {
     sigma[sigma.len() / 2]
 }
 
-/// The laser tracker states its uncertainty from `uncertainty.pixel_noise_floor_px`. The trackers
-/// of the stereo pairs use the value for a diagnostic that a log does not hold.
+/// The laser tracker states its uncertainty from `uncertainty.pixel_noise_floor_px`.
 #[test]
 fn the_pixel_noise_of_the_cell_reaches_the_laser_tracker() {
     let noisy = edited("noisy", |d| {
@@ -144,125 +183,9 @@ fn the_pixel_noise_of_the_cell_reaches_the_laser_tracker() {
     assert!(after > 2.0 * before, "{before} mm, then {after} mm");
 }
 
-/// A change of one value of a cell file.
-type Edit = fn(&mut Value);
-
 fn hash(cell: &Cell, cfg: &ScenarioConfig) -> String {
     let run = ScenarioRun::run(cell, cfg).expect("runs");
     run.golden_hash().expect("hash")
-}
-
-/// What the line names can change without a change in the run. The other values change it, but for
-/// the floor: no camera of these runs sees past the table.
-#[test]
-fn a_run_names_the_values_of_the_cell_that_it_does_not_use() {
-    let edits: [(&str, Edit); 11] = [
-        ("pedestal_size_m", |d| {
-            d["pedestal_size_m"] = json!([0.3, 0.4]);
-        }),
-        ("floor_z_m", |d| d["floor_z_m"] = json!(-0.3)),
-        ("table_size_m", |d| d["table_size_m"] = json!([0.5, 0.4])),
-        ("appearance", |d| {
-            d["appearance"]["ambient_fraction"] = json!(0.5);
-        }),
-        ("arm_capsules", |d| {
-            for capsule in d["arm_capsules"].as_array_mut().expect("list") {
-                capsule["radius_m"] = json!(0.09);
-            }
-        }),
-        ("roles.external_camera", |d| {
-            d["scene"]["cameras"][1]["parent_se3_self"]["translation"][0] = json!(-0.45);
-        }),
-        ("uncertainty.wrist_stereo", |d| {
-            d["uncertainty"]["wrist_stereo"]["baseline_sigma_mm"] = json!(0.5);
-        }),
-        ("roles.wrist_stereo", |d| {
-            let cameras = d["scene"]["cameras"].as_array_mut().expect("list");
-            let right = cameras.iter_mut().find(|c| c["id"] == "rig_eih_cam1");
-            let x = &mut right.expect("right camera")["parent_se3_self"]["translation"][0];
-            *x = json!(x.as_f64().expect("number") + 0.001);
-        }),
-        ("uncertainty.external_stereo", |d| {
-            d["uncertainty"]["external_stereo"]["baseline_sigma_mm"] = json!(0.5);
-        }),
-        ("roles.external_stereo", |d| {
-            let cameras = d["scene"]["cameras"].as_array_mut().expect("list");
-            let right = cameras.iter_mut().find(|c| c["id"] == "rig_ext_cam1");
-            let x = &mut right.expect("right camera")["parent_se3_self"]["translation"][0];
-            *x = json!(x.as_f64().expect("number") + 0.001);
-        }),
-        ("laser_plane", |d| {
-            d["laser_plane"]["offset_m"] = json!(0.21);
-        }),
-    ];
-    let with = |id, fidelity, stereo_rig| ScenarioConfig {
-        fidelity,
-        stereo_rig,
-        ..short(id, 0.1)
-    };
-    use FidelityTier::{Analytical, SyntheticImage};
-    use StereoRigMode::{CeilingStereo, Mono, WristStereo};
-    let pose = ScenarioId::G1PoseReachNominal;
-    let bench = ["floor_z_m", "table_size_m", "appearance"];
-    let guided = ScenarioId::E5OverheadGuidedLaserLock;
-    for (cfg, used) in [
-        (with(pose, Analytical, Mono), vec![]),
-        (with(pose, SyntheticImage, Mono), bench.to_vec()),
-        (
-            with(pose, SyntheticImage, WristStereo),
-            [&bench[..], &["roles.wrist_stereo"]].concat(),
-        ),
-        (
-            with(pose, SyntheticImage, CeilingStereo),
-            [&bench[..], &["roles.external_stereo"]].concat(),
-        ),
-        (
-            with(ScenarioId::E4EyeInHandContourFollow, SyntheticImage, Mono),
-            [&bench[..], &["roles.external_camera"]].concat(),
-        ),
-        (
-            with(ScenarioId::E5TiltedPlaneLaser, SyntheticImage, Mono),
-            vec!["laser_plane"],
-        ),
-        (
-            with(guided, SyntheticImage, Mono),
-            vec!["roles.external_camera", "laser_plane"],
-        ),
-        (
-            with(ScenarioId::G7DomeConveyorWobble, SyntheticImage, Mono),
-            bench.to_vec(),
-        ),
-        (
-            with(ScenarioId::G8StaticGuideOccluded, SyntheticImage, Mono),
-            [&bench[..], &["arm_capsules"]].concat(),
-        ),
-    ] {
-        let contour = cfg.id == ScenarioId::E4EyeInHandContourFollow;
-        let name = format!("{} {:?}", cfg.id.slug(), cfg.stereo_rig);
-        let notes = cell_notes(Cell::built_in(), &cfg);
-        assert_eq!(notes.len(), 1, "{notes:?}");
-        let unused = |field: &str| notes[0].contains(field);
-        let stated: Vec<_> = edits
-            .iter()
-            .map(|(f, _)| *f)
-            .filter(|f| !unused(f))
-            .collect();
-        assert_eq!(stated, used, "{name}: {}", notes[0]);
-
-        let before = hash(Cell::built_in(), &cfg);
-        let all_unused = edited("unused", |d| {
-            for (_, edit) in edits.iter().filter(|(f, _)| unused(f)) {
-                edit(d);
-            }
-        });
-        assert_eq!(hash(&all_unused, &cfg), before, "{name} uses one of them");
-        // Table and light are the same code in every rendered run.
-        let shared = |f: &str| bench.contains(&f) && !contour;
-        for (field, edit) in edits.iter().filter(|(f, _)| !unused(f) && !shared(f)) {
-            let changed = hash(&edited("used", edit), &cfg) != before;
-            assert_eq!(changed, *field != "floor_z_m", "{name}: {field}");
-        }
-    }
 }
 
 #[test]
@@ -303,4 +226,544 @@ fn a_panel_from_another_cell_is_named() {
     let cell = scenario_workcell(&higher, &there).expect("runs");
     let origin = there.surface_3d.expect("a panel").origin_world_m();
     assert!((origin[2] - cell.table_centre_world_m()[2] - 0.015).abs() < 1e-12);
+}
+
+/// One value of a cell file and a change that a run which uses it has to show.
+struct Leaf {
+    path: String,
+    /// JSON pointers, each with its new value.
+    edits: Vec<(String, Value)>,
+}
+
+/// Every number of `value`. Numbers that cannot change one by one count as one: a rotation, a
+/// direction, the radii of the arm (a camera seldom sees all its parts), and the lens sigmas of
+/// the wrist camera, which the external camera has to repeat.
+fn leaves(value: &Value, path: &str, pointer: &str, out: &mut Vec<Leaf>) {
+    let name = pointer.rsplit('/').find(|p| p.parse::<usize>().is_err());
+    let name = name.unwrap_or_default();
+    let mut push = |edits| {
+        out.push(Leaf {
+            path: path.to_owned(),
+            edits,
+        });
+    };
+    let here = |changed| vec![(pointer.to_owned(), changed)];
+    match value {
+        Value::Array(q) if name.starts_with("rotation") => {
+            // The table has to stay level.
+            let axis = if path.contains("frames") {
+                Vector3::z()
+            } else {
+                Vector3::new(1.0, 2.0, 3.0)
+            };
+            push(here(turned(q, axis)));
+        }
+        Value::Array(n) if name == "normal" => {
+            let n = Vector3::from_iterator(n.iter().map(|v| v.as_f64().expect("number")));
+            push(here(json!((n + Vector3::new(0.0, 0.02, 0.0)).normalize())));
+        }
+        Value::Array(capsules) if name == "arm_capsules" => {
+            let radius = |c: &Value| json!(3.0 * c["radius_m"].as_f64().expect("number"));
+            let all = capsules.iter().enumerate();
+            push(
+                all.map(|(i, c)| (format!("{pointer}/{i}/radius_m"), radius(c)))
+                    .collect(),
+            );
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                leaves(
+                    item,
+                    &format!("{path}[{i}]"),
+                    &format!("{pointer}/{i}"),
+                    out,
+                );
+            }
+        }
+        Value::Object(fields) => {
+            for (key, item) in fields {
+                let dot = if path.is_empty() { "" } else { "." };
+                let (path, pointer) = (format!("{path}{dot}{key}"), format!("{pointer}/{key}"));
+                leaves(item, &path, &pointer, out);
+            }
+        }
+        Value::Number(n) => {
+            let changed = other_number(name, n);
+            let mut edits = here(changed.clone());
+            let lens = ["focal_sigma_px", "principal_sigma_px"].contains(&name);
+            if lens && path.starts_with("uncertainty.wrist_camera") {
+                edits.push((pointer.replace("wrist_camera", "external_camera"), changed));
+            }
+            push(edits);
+        }
+        _ => {}
+    }
+}
+
+/// The rotation after a further turn by 0.01 rad.
+fn turned(q: &[Value], axis: Vector3<f64>) -> Value {
+    let q: Vec<f64> = q.iter().map(|v| v.as_f64().expect("number")).collect();
+    let q = UnitQuaternion::from_quaternion(Quaternion::new(q[3], q[0], q[1], q[2]));
+    let q = q * UnitQuaternion::from_axis_angle(&Unit::new_normalize(axis), 0.01);
+    json!([q.i, q.j, q.k, q.w])
+}
+
+/// Another value of the field `name`, far enough from `n` to change what is computed from it.
+fn other_number(name: &str, n: &Number) -> Value {
+    if let Some(n) = n.as_u64() {
+        return match name {
+            "resolution" => json!(n * 11 / 20),
+            "iters" => json!(1),
+            "scratches" => json!(3 * n),
+            _ => json!(n + 1),
+        };
+    }
+    let x = n.as_f64().expect("number");
+    json!(match name {
+        "translation" => x + 0.004,
+        "initial_q" => x + 0.01,
+        // Not a whole number of pixels, which would only shift the image.
+        "fx" | "fy" | "cx" | "cy" => x - 37.3,
+        _ if name.contains("sigma") || name.contains("noise") => 20.0 * x + 5.0,
+        _ => 1.2 * x + 0.02,
+    })
+}
+
+/// The names of the value at `path`: the path itself and, in a camera or a rig, the path from
+/// each role that this item has.
+fn names_of(path: &str, cell: &Value) -> Vec<String> {
+    let mut names = vec![path.to_owned()];
+    let Some((list, rest)) = path.strip_prefix("scene.").and_then(|p| p.split_once('[')) else {
+        return names;
+    };
+    let (index, rest) = rest.split_once(']').expect("an index");
+    let item = &cell["scene"][list][index.parse::<usize>().expect("an index")]["id"];
+    let cameras = cell["scene"]["cameras"].as_array().expect("list");
+    let is_it = |camera: &Value| {
+        let camera = cameras.iter().find(|c| c["id"] == *camera);
+        camera.is_some_and(|c| c["id"] == *item || c["parent"] == *item)
+    };
+    for (role, items) in cell["roles"].as_object().expect("roles") {
+        for (eye, camera) in [
+            ("", items),
+            (".left", &items["left"]),
+            (".right", &items["right"]),
+        ] {
+            if *camera == *item || is_it(camera) {
+                names.push(format!("roles.{role}{eye}{rest}"));
+            }
+        }
+    }
+    names
+}
+
+/// Whether the line about unused fields names this value or something that contains it.
+fn is_named(note: &str, names: &[String]) -> bool {
+    let list = note.split_once(": ").expect("a list").1;
+    let list = list.split(';').next().expect("a list");
+    let mut fields = list
+        .split(", ")
+        .map(|f| f.split(" (").next().expect("a field"));
+    fields.any(|field| {
+        let within = |name: &String| {
+            name.strip_prefix(field)
+                .map(|r| r.starts_with(['.', '[']) || r.is_empty())
+        };
+        names.iter().any(|name| within(name) == Some(true))
+    })
+}
+
+/// The runs of the test below: every runner, and what decides which values it reads.
+fn one_run_of_each_kind() -> Vec<(ScenarioConfig, &'static str)> {
+    use FidelityTier::{Analytical, SyntheticImage};
+    use StereoRigMode::{CeilingStereo, Mono, WristStereo};
+    // Rendering is slow, so these runs end soon after every value has had its effect.
+    let seconds = |id, fidelity| match (id, fidelity) {
+        (ScenarioId::E4EyeInHandContourFollow, _) => 0.3,
+        (ScenarioId::E5TiltedPlaneLaser | ScenarioId::E5OverheadGuidedLaserLock, _) => 0.3,
+        (_, SyntheticImage) => 0.12,
+        _ => 0.3,
+    };
+    let mut runs: Vec<_> = [
+        (ScenarioId::E0PbvsConverge, Analytical, Mono),
+        (ScenarioId::E0IbvsConverge, Analytical, Mono),
+        (ScenarioId::E0LineFollowDisturbance, Analytical, Mono),
+        (ScenarioId::G1PoseReachNominal, Analytical, Mono),
+        (ScenarioId::G1PoseReachNominal, SyntheticImage, Mono),
+        (ScenarioId::G1PoseReachNominal, SyntheticImage, WristStereo),
+        (
+            ScenarioId::G1PoseReachNominal,
+            SyntheticImage,
+            CeilingStereo,
+        ),
+        (ScenarioId::E1ExternalLineOpenLoop, SyntheticImage, Mono),
+        (ScenarioId::E4EyeInHandContourFollow, SyntheticImage, Mono),
+        (
+            ScenarioId::E4EyeInHandContourFollow,
+            SyntheticImage,
+            WristStereo,
+        ),
+        (
+            ScenarioId::E4EyeInHandContourFollow,
+            SyntheticImage,
+            CeilingStereo,
+        ),
+        (
+            ScenarioId::E4PhotometricCrossPolarized,
+            SyntheticImage,
+            Mono,
+        ),
+        (ScenarioId::E5TiltedPlaneLaser, SyntheticImage, Mono),
+        (ScenarioId::E5OverheadGuidedLaserLock, SyntheticImage, Mono),
+        (
+            ScenarioId::E5OverheadGuidedLaserLock,
+            SyntheticImage,
+            CeilingStereo,
+        ),
+        (ScenarioId::G7DomeConveyorWobble, SyntheticImage, Mono),
+        (ScenarioId::G8StaticGuideOccluded, SyntheticImage, Mono),
+    ]
+    .into_iter()
+    .map(|(id, fidelity, stereo_rig)| {
+        let cfg = ScenarioConfig {
+            fidelity,
+            stereo_rig,
+            ..short(id, seconds(id, fidelity))
+        };
+        (cfg, id.slug())
+    })
+    .collect();
+    for law in GuidanceLawKind::ALL {
+        for fidelity in [Analytical, SyntheticImage] {
+            let id = ScenarioId::G1PoseReachNominal;
+            let mut cfg = short(id, seconds(id, fidelity));
+            cfg.fidelity = fidelity;
+            cfg.pose_reach.as_mut().expect("G1").law = law;
+            runs.insert(0, (cfg, law.slug()));
+        }
+    }
+    let mut both = short(ScenarioId::E4EyeInHandContourFollow, 0.3);
+    both.stereo_rig = StereoRigMode::DualStereo;
+    runs.insert(0, (both, "both pairs"));
+    // A platform smaller than the part, so that the part's edges are seen against the table.
+    let follow = runs.last_mut().expect("G8").0.object_follow.as_mut();
+    let platform = &mut follow.expect("G8").platform;
+    (platform.half_x_mm, platform.half_y_mm) = (60.0, 60.0);
+    runs
+}
+
+/// A number of the cell file that a valid cell can change.
+struct Changed {
+    leaf: Leaf,
+    names: Vec<String>,
+    /// The built-in cell with this number changed.
+    cell: Cell,
+}
+
+impl Changed {
+    fn is_named(&self, note: &str) -> bool {
+        is_named(note, &self.names)
+    }
+}
+
+fn change(d: &mut Value, leaf: &Leaf) {
+    for (pointer, value) in &leaf.edits {
+        *d.pointer_mut(pointer).expect("a value") = value.clone();
+    }
+}
+
+/// The built-in cell once for each number of its file, and the paths of the numbers whose change
+/// makes the file invalid; the error then has to name them.
+fn changed_one_by_one(folder: &str) -> (Vec<Changed>, Vec<String>) {
+    let mut document = Value::Null;
+    edited(folder, |d| document = d.clone());
+    let mut all = Vec::new();
+    leaves(&document, "", "", &mut all);
+    // The steps that remove the lens distortion change a result by so little that often only one
+    // eye of a pair shows it, so they change for both eyes at once.
+    let steps = |leaf: &Leaf| {
+        let names = names_of(&leaf.path, &document);
+        let field = names
+            .last()
+            .expect("a name")
+            .strip_suffix(".params.distortion.iters");
+        field
+            .and_then(|f| f.strip_suffix(".right"))
+            .map(str::to_owned)
+    };
+    let (right, mut all): (Vec<_>, Vec<_>) = all.into_iter().partition(|l| steps(l).is_some());
+    for leaf in right {
+        let left = steps(&leaf).expect("a pair") + ".left.params.distortion.iters";
+        let mut leaves = all.iter_mut();
+        let both = leaves.find(|l| names_of(&l.path, &document).contains(&left));
+        both.expect("the left eye").edits.extend(leaf.edits);
+    }
+    let (mut cells, mut invalid) = (Vec::new(), Vec::new());
+    for (i, leaf) in all.into_iter().enumerate() {
+        let list = leaf.path.split('[').next().expect("a path");
+        match load_edited(&format!("{folder}-{i}"), |d| change(d, &leaf)) {
+            Ok(cell) => cells.push(Changed {
+                names: names_of(&leaf.path, &document),
+                leaf,
+                cell,
+            }),
+            Err(e) if e.contains(list) => invalid.push(leaf.path),
+            Err(e) => panic!("{}: {e}", leaf.path),
+        }
+    }
+    (cells, invalid)
+}
+
+/// The places of a cell file that [`every_number_of_a_cell_changes_the_run_or_is_named`] does not
+/// change, by reason and without the index in a list.
+const NOT_CHANGED: [(&str, &[&str]); 6] = [
+    (
+        "the base of the robot is the world frame",
+        &[
+            "scene.robots.parent_se3_self.rotation",
+            "scene.robots.parent_se3_self.translation",
+        ],
+    ),
+    (
+        "a name or a reference to one; `renamed_robot.rs` renames every item",
+        &[
+            "scene.frames.id",
+            "scene.frames.parent",
+            "scene.robots.id",
+            "scene.robots.parent",
+            "scene.rigs.id",
+            "scene.rigs.parent",
+            "scene.cameras.id",
+            "scene.cameras.parent",
+            "roles.robot",
+            "roles.table",
+            "roles.wrist_camera",
+            "roles.external_camera",
+            "roles.wrist_stereo.left",
+            "roles.wrist_stereo.right",
+            "roles.external_stereo.left",
+            "roles.external_stereo.right",
+            "arm_capsules.name",
+            "arm_capsules.from_link",
+            "arm_capsules.to_link",
+        ],
+    ),
+    (
+        "labels, one of which the log repeats, and the file of the robot",
+        &[
+            "calibration_version",
+            "scene.description",
+            "scene.robots.manifest",
+        ],
+    ),
+    (
+        "only one value is accepted, by the file or by the simulator",
+        &[
+            "format",
+            "scene.version",
+            "scene.cameras.params.projection.type",
+            "scene.cameras.params.distortion.type",
+            "scene.cameras.params.sensor.type",
+            "uncertainty.robot",
+            "uncertainty.laser_plane",
+        ],
+    ),
+    (
+        "not in the built-in cell, and refused in every other",
+        &[
+            "scene.lasers",
+            "scene.lights",
+            "scene.ambient",
+            "scene.targets",
+            "scene.parts",
+            "scene.enclosures",
+            "scene.robots.reflectance",
+            "scene.rigs.layout",
+            "scene.cameras.optics",
+            "roles.laser",
+        ],
+    ),
+    (
+        "names of parameters; the note always names it, and the test of every preset sets it",
+        &["uncertainty.assumed_exact"],
+    ),
+];
+
+/// Every place below `value` that is not a number: a text, an empty value, and a field that the
+/// file may have and this one does not. The error for an unknown field lists the known ones.
+fn other_places(value: &Value, path: &str, pointer: &str, out: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(fields) => {
+            let e = load_edited("unknown", |d| {
+                let object = d.pointer_mut(pointer).expect("an object");
+                object["unknown"] = Value::Null;
+            });
+            let e = e.err().expect("an unknown field is refused");
+            // The types of a pose and of a camera model come from another library and give no list.
+            let known = e.split_once("expected").map(|(_, known)| known);
+            let foreign = path.contains("parent_se3_self") || path.contains("params");
+            assert!(known.is_some() || foreign, "{path}: {e}");
+            let known = known.unwrap_or_default().split('`').skip(1).step_by(2);
+            let dot = if path.is_empty() { "" } else { "." };
+            for key in known.filter(|key| !fields.contains_key(*key)) {
+                out.insert(format!("{path}{dot}{key}"));
+            }
+            for (key, item) in fields {
+                let pointer = format!("{pointer}/{key}");
+                other_places(item, &format!("{path}{dot}{key}"), &pointer, out);
+            }
+        }
+        Value::Array(items) if !items.is_empty() => {
+            for (i, item) in items.iter().enumerate() {
+                other_places(item, path, &format!("{pointer}/{i}"), out);
+            }
+        }
+        Value::Number(_) => {}
+        _ => {
+            out.insert(path.to_owned());
+        }
+    }
+}
+
+#[test]
+fn every_run_names_the_parameters_that_are_taken_as_exact() {
+    let cell = edited("exact", |d| {
+        d["uncertainty"]["assumed_exact"] = json!(["wrist_camera.k1"]);
+    });
+    let field = ["uncertainty.assumed_exact".to_owned()];
+    for descriptor in list_scenarios() {
+        let cfg = ScenarioConfig::preset(descriptor.id);
+        let note = &cell_notes(&cell, &cfg)[0];
+        assert!(is_named(note, &field), "{}: {note}", cfg.id.slug());
+    }
+}
+
+/// A new field of the cell file is a number that the tests below change, or it is in the list
+/// above, and the list has nothing else.
+#[test]
+fn every_place_of_a_cell_file_is_changed_or_listed() {
+    let mut document = Value::Null;
+    edited("places", |d| document = d.clone());
+    let mut places = BTreeSet::new();
+    other_places(&document, "", "", &mut places);
+    let (cells, invalid) = changed_one_by_one("places");
+    println!(
+        "{} numbers changed, {} not: {invalid:?}",
+        cells.len(),
+        invalid.len()
+    );
+    for path in invalid {
+        let parts = path
+            .split('[')
+            .map(|p| p.split_once(']').map_or(p, |(_, rest)| rest));
+        places.insert(parts.collect());
+    }
+    let listed = NOT_CHANGED.iter().flat_map(|(_, places)| *places);
+    let listed: BTreeSet<String> = listed.map(|&p| p.to_owned()).collect();
+    let new: Vec<_> = places.difference(&listed).collect();
+    let gone: Vec<_> = listed.difference(&places).collect();
+    assert!(
+        new.is_empty() && gone.is_empty(),
+        "new: {new:?}, gone: {gone:?}"
+    );
+}
+
+/// The built-in cell with every number changed that the note of `cfg` names, and with a camera
+/// parameter taken as exact.
+fn unused_changed(folder: &str, cells: &[Changed], cfg: &ScenarioConfig) -> Cell {
+    let note = &cell_notes(Cell::built_in(), cfg)[0];
+    edited(folder, |d| {
+        d["uncertainty"]["assumed_exact"] = json!(["wrist_camera.k1", "external_camera.k1"]);
+        for c in cells.iter().filter(|c| c.is_named(note)) {
+            // Some of them the simulator does not accept at all.
+            if scenario_workcell(&c.cell, cfg).is_ok() {
+                change(d, &c.leaf);
+            }
+        }
+    })
+}
+
+/// `work` for each item on every core.
+fn on_all_cores<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(1, NonZero::get);
+    std::thread::scope(|scope| {
+        for _ in 0..workers.min(items.len()) {
+            scope.spawn(|| {
+                while let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    work(item);
+                }
+            });
+        }
+    });
+}
+
+/// Every number of the cell file changes the run, or makes it fail with an error, or is named by
+/// [`cell_notes`], and what is named changes nothing. A new field that nobody reads fails this
+/// test; [`NOT_CHANGED`] lists the places that it does not try.
+fn check_every_number(folder: &str, runs: Vec<(ScenarioConfig, &str)>) {
+    let (cells, _) = changed_one_by_one(folder);
+    let found = Mutex::new(Vec::new());
+    for (cfg, name) in runs {
+        let note = &cell_notes(Cell::built_in(), &cfg)[0];
+        let before = hash(Cell::built_in(), &cfg);
+        let all_unused = unused_changed(&format!("{folder}-unused"), &cells, &cfg);
+        let wrong = hash(&all_unused, &cfg) != before;
+        // One run for each value that is not named, and for the others only to find a wrong one.
+        let runs = cells.iter().filter(|c| wrong || !c.is_named(note));
+        on_all_cores(&runs.collect::<Vec<_>>(), |c| {
+            let run = ScenarioRun::run(&c.cell, &cfg).map(|r| r.golden_hash().expect("hash"));
+            let problem = match (c.is_named(note), run) {
+                (false, Ok(after)) if after == before => "changes nothing and is not named",
+                (true, Ok(after)) if after != before => "is named and changes the run",
+                _ => return,
+            };
+            let field = c.names.last().expect("a name");
+            let title = format!("{name} {:?} {:?}", cfg.fidelity, cfg.stereo_rig);
+            found
+                .lock()
+                .unwrap()
+                .push(format!("{title}: {field} {problem}"));
+        });
+    }
+    let mut found = found.into_inner().unwrap();
+    found.sort();
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+}
+
+/// The runs that take less than a tenth of a second.
+#[test]
+fn every_number_of_a_cell_changes_a_quick_run_or_is_named() {
+    let quick = |cfg: &ScenarioConfig| {
+        let laser = cfg.id == ScenarioId::E5TiltedPlaneLaser;
+        laser || cfg.fidelity == FidelityTier::Analytical
+    };
+    let mut runs = one_run_of_each_kind();
+    runs.retain(|(cfg, _)| quick(cfg));
+    assert_eq!(runs.len(), 9);
+    check_every_number("quick", runs);
+}
+
+#[test]
+#[ignore = "runs a scenario for each number of the cell file; use --release and --ignored"]
+fn every_number_of_a_cell_changes_the_run_or_is_named() {
+    check_every_number("slow", one_run_of_each_kind());
+}
+
+/// The other half of the claim, for whole runs: nothing that the note names changes a preset.
+#[test]
+#[ignore = "runs every preset, before a release; use --release and --ignored"]
+fn every_preset_is_free_of_the_values_that_it_is_said_not_to_use() {
+    let (cells, _) = changed_one_by_one("preset-leaf");
+    let ids: Vec<_> = list_scenarios().into_iter().map(|d| d.id).collect();
+    let differ = Mutex::new(Vec::new());
+    on_all_cores(&ids, |&id| {
+        let cfg = ScenarioConfig::preset(id);
+        let cell = unused_changed(&format!("preset-{}", id.slug()), &cells, &cfg);
+        if hash(&cell, &cfg) != hash(Cell::built_in(), &cfg) {
+            differ.lock().unwrap().push(id.slug());
+        }
+    });
+    let differ = differ.into_inner().unwrap();
+    assert!(differ.is_empty(), "{differ:?}");
 }

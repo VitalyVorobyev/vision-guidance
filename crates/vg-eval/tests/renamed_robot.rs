@@ -270,7 +270,7 @@ fn an_arm_with_another_length_moves_differently() {
 
 /// One whole preset for each way a run reads the robot. The arm's shadow in photometric images
 /// and the stereo pairs, which no preset uses, are in [`short_runs`].
-const CODE_PATHS: [ScenarioId; 12] = [
+const CODE_PATHS: [ScenarioId; 13] = [
     // Tier A: a guidance law, contour following, and the random start poses of pose reach.
     ScenarioId::E0IbvsConverge,
     ScenarioId::E0LineFollowDisturbance,
@@ -284,6 +284,8 @@ const CODE_PATHS: [ScenarioId; 12] = [
     // Laser: start from the overhead view, and the overhead camera as a watchdog.
     ScenarioId::E5OverheadGuidedLaserLock,
     ScenarioId::E5CrossSensorCalibWatchdog,
+    // The only preset with a constructor of its own for the cell.
+    ScenarioId::E5GrazingRayGuard,
     // Object following: a moving object, and a survey of a crowded table.
     ScenarioId::G7DomeFastMotion,
     ScenarioId::G7ClutterLearned,
