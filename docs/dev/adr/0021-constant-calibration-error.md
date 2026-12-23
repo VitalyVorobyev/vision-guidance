@@ -96,7 +96,9 @@ A is chosen: B gives the same result at a higher cost. C needs deliberate camera
 
 **Statistical** (tier B, 60 new scenes per cell, 120 for N5): mean NEES of a run, with a 95 % bootstrap interval over **seeds**.
 
-**Scored steps:** the first control step that uses a camera frame, once per frame, in the steady window. Scored is the pose the controller uses at that step, so with ideal timing the frame is 0 ms old, with latency 30 or 40 ms. Later steps of the same frame only predict and are not scored. The static camera is scored once per run, at the last frame that shows the part. The mean NEES of every study and preset with a moving 3D part counts the same steps.
+**Scored steps:** the first control step after a camera frame has arrived, once per frame, in the steady window. A frame that the filter rejects is scored too. Scored is the pose the controller uses at that step, so with ideal timing the frame is 0 ms old, with latency 30 or 40 ms. Later steps of the same frame only predict and are not scored. The static camera is scored once per run, at the last frame that shows the part. The mean NEES of every study and preset with a moving 3D part counts the same steps.
+
+**Undecided cells.** A cell is undecided, and the gate does not pass, if in any run the controller stopped, there is no score, or fewer than 90 % of the camera frames in the steady window were scored. The window counts up to the planned end of the run, so lost images count as missing. Without this rule a run whose images end early passes as a normal one: 15 of 240 frames gave a NEES of 0.25. The report gives the smallest share of each cell.
 
 Inside [1.2, 5.0] the declared variance is at most about 1.7 times too small and 2.5 times too large.
 
@@ -114,15 +116,17 @@ Inside [1.2, 5.0] the declared variance is at most about 1.7 times too small and
 
 N5 tests `F51`: scored with single sigmas it must fail (expected 1.0). The DS8 matrix itself could not show that at this distance (2.8 against 3.0).
 
-**Why N9.** A large calibration covariance also covers an error that nobody declared. A constant error of 0.5 mm from another source passes each cell of N1 in 98 % or more of the simulated studies. The study knows the error it has drawn, takes it out, and scores the rest on the filter's covariance alone. There 0.5 mm gives 5.4, 0.7 mm gives 10 and 0.3 mm gives 2.2.
+**Why N9.** A large calibration covariance also covers an error that nobody declared. A constant error of 0.5 mm from another source passes each cell of N1 in 98 % or more of the simulated studies. The study knows the error it has drawn, takes it out, and scores the rest on the filter's covariance alone. There 0.5 mm gives 5.4, 0.7 mm gives 10 and 0.3 mm gives 2.2. The smallest rotation it finds is about 0.25°, through the 6 values.
+
+N9 depends on T2. If the 0.3 mm and 0.2° stay in the filter, 0.5 mm gives only 2.5 and is not found; the smallest errors found are then about 0.7 mm and 0.5°. The old filter hides more still, about 1 mm.
 
 **What the gate cannot find:**
 
-- a constant error below about 0.5 mm that comes from neither calibration nor robot. It stays below the limit of N9;
+- a constant error below about 0.5 mm or 0.25° that comes from neither calibration nor robot. It stays below the limits of N9;
 - such an error of any size on a part or motion that the cells do not contain, such as the snowflake ([below](#consequences));
 - a wrong model of an error that is not drawn: intrinsics, laser plane, rig.
 
-**Probability that a right implementation passes everything:** at least 98 % (simulated, with the tracker covariance and remaining errors of today's runs). The chances that single checks fail add up to 1.9 %, whether they are independent or not: N6 0.9 %, the four cells of N2 0.7 %, N1 0.1 %, N4 and N5 0.1 %, N3 and N9 below 0.1 %.
+**Probability that a right implementation passes N1 to N6 and N9:** about 98 % (simulated, with the tracker covariance and remaining errors of today's runs). N7 and N8 are not in it. The chances that single checks fail add up to 1.9 %, whether they are independent or not: N6 0.9 %, the four cells of N2 0.7 %, N1 0.1 %, N4 and N5 0.1 %, N3 and N9 below 0.1 %.
 
 | Planted fault | Caught by | Passes N1, N2, N4, N5 at most (simulated) |
 |---|---|---:|
@@ -146,7 +150,17 @@ N5 tests `F51`: scored with single sigmas it must fail (expected 1.0). The DS8 m
 
 In Python the right formulas pass T1 at 2e-10. Over 200 random joint matrices the smallest pose fault was off by 7 %, and the pose of now by 1.3 % after a turn of only 1°. One 6×6 matrix per source would not show a missing rig inverse or a dropped correlation between sources at all.
 
-**Seeds.** Pilot, three runs per cell, decides nothing: base 61000. Baseline on the old filter: base 63000. Gate: 65000, run with steps 3 and 4. After a failed gate and its fix: 66000, then 67000. Stride 7919; consecutive for the static camera. Limits stay fixed. A run without a score leaves its cell undecided, and the gate does not pass. `vg-cli nees-gate` holds limits, seeds and run counts as constants. It refuses the gate seeds while the follower reports only its filter's covariance, and the baseline seeds after that. Cost: 720 runs of 3 to 15 s per pass.
+**Changed after the first pilot.** The pilot decides no check, and no measured NEES set a limit. But these parts were added when its numbers were known:
+
+- N9;
+- the lower limit of N2;
+- 120 runs for N5 instead of 60. This helps a right implementation: its chance to fail there falls from 5 % to 0.1 %;
+- the expected value of N6, which uses the filter covariance of the pilot;
+- the rule for undecided cells.
+
+No accepted range became wider.
+
+**Seeds.** Pilot, three runs per cell, decides no check: base 61000. Baseline on the old filter: base 63000. Gate: 65000, run with steps 3 and 4. After a failed gate and its fix: 66000, then 67000. Stride 7919; consecutive for the static camera. Limits stay fixed. `vg-cli nees-gate` holds limits, seeds and run counts as constants. It refuses the baseline seeds once the follower reports more than its filter's covariance. It refuses the gate seeds before that, and as long as any check has no score in a pilot run (today N5 without correlations). Cost: 720 runs of 3 to 15 s per pass.
 
 ## Steps
 
