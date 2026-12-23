@@ -96,3 +96,23 @@ fn tier_c_blender_cycles_fixture_replays_and_compares_with_tier_b() {
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+/// The export draws the arm at the logged encoder angles, so it takes no scenario whose arm is
+/// somewhere else. A bias of zero is no joint error.
+#[test]
+fn a_scenario_with_joint_errors_is_not_exported() {
+    let dir = std::env::temp_dir().join(format!("vg_joint_error_export_{}", std::process::id()));
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+    cfg.duration_s = 0.1;
+    for (bias_rad, repeatability_rad) in [(1e-3, 0.0), (0.0, 1e-4)] {
+        cfg.actuator.joint_bias_rad = vec![0.0, bias_rad, 0.0, 0.0, 0.0, 0.0];
+        cfg.actuator.repeatability_std_rad = repeatability_rad;
+        let err = export_blender_trajectory(&dir, &cfg, 2).unwrap_err();
+        assert!(err.to_string().contains("encoder"), "{err}");
+        assert!(!dir.exists(), "a refused export leaves no folder");
+    }
+    cfg.actuator.joint_bias_rad = vec![0.0; 6];
+    cfg.actuator.repeatability_std_rad = 0.0;
+    export_blender_trajectory(&dir, &cfg, 2).expect("no joint error");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
