@@ -213,6 +213,8 @@ jobs:
         run: python3 scripts/build_workpiece_models.py --check
       - name: Documents hold current facts, working links and stay short
         run: python3 scripts/check_docs.py
+      - name: No code names the built-in robot
+        run: python3 scripts/check_robot_names.py
       - name: Tests of the Python scripts
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       # No `learned` extra: no torch, no model download, no credentials. The tests check the
