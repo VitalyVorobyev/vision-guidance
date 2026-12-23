@@ -205,6 +205,9 @@ pub struct RunResponse {
     /// What the user should know about this run in its cell. For the built-in cell only what does
     /// not fit it.
     pub cell_notes: CellNotes,
+    /// How the configuration of the run differs from the scenario that it names, one text for each
+    /// value. Empty for a run of the scenario as it is.
+    pub changes: Vec<String>,
     /// Active stereo camera rig extrinsics and baseline geometry (`F22`).
     pub stereo_rig: StereoRigWire,
 }
@@ -219,6 +222,8 @@ pub struct LoggedRun {
     pub log: ExperimentLog,
     /// Scheduled perturbations, if the configuration in the log can be read.
     pub events: Vec<ScenarioEvent>,
+    /// As in [`RunResponse`]; empty if the configuration in the log cannot be read.
+    pub changes: Vec<String>,
     /// Why there is no 3D scene and no camera image, and what to do about it.
     pub no_scene: String,
     /// As in [`DrawnRun`].
@@ -699,6 +704,8 @@ pub struct PreviewSceneResponse {
     pub ik_warning: Option<String>,
     /// What the user should know about a run in this cell, as [`RunResponse::cell_notes`].
     pub cell_notes: CellNotes,
+    /// As in [`RunResponse`].
+    pub changes: Vec<String>,
     /// The place of the scenario's laser panel on this cell's table, when `surface_3d` puts it
     /// elsewhere.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -98,6 +98,8 @@ export interface ScenarioDescriptor {
   /** One-paragraph statement of what the guidance is trying to achieve. */
   goal?: string;
   success_criteria?: string[];
+  /** Why the scenario fails as it is, for one that does. */
+  known_failure?: string;
   pipeline?: PipelineStageMeta[];
   /** What is simulated exactly and what is not. */
   fidelity_note?: string;
@@ -822,6 +824,8 @@ export interface RunResponse {
   cell?: CellWire;
   /** What the user should know about this run in its cell. For the built-in one only `mismatch`. */
   cell_notes: CellNotes;
+  /** How the run differs from the scenario that it names, one text for each value; empty if it does not. */
+  changes: string[];
   /** Active stereo rig extrinsics and baseline geometry (`F22`). Absent on older servers. */
   stereo_rig?: StereoRigWire;
   /** G7 object-follow runs only: the 3D workpiece (display mesh, tracking edges, platform, goal). */
@@ -837,13 +841,13 @@ export interface RunResponse {
   no_repeat?: string[];
 }
 
-type InBothRuns = "run_id" | "log" | "events" | "no_repeat" | "no_scene";
+type InBothRuns = "run_id" | "log" | "changes" | "events" | "no_repeat" | "no_scene";
 
 /**
  * A saved run of which only the log can be shown (`vg_server::LoggedRun`): its cell or its
  * configuration is not to be had. The server has no images of it.
  */
-export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "events" | "no_repeat"> & {
+export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "changes" | "events" | "no_repeat"> & {
   /** Why nothing is drawn, and what to do about it. */
   no_scene: string;
 } & { [K in Exclude<keyof RunResponse, InBothRuns>]?: undefined };
@@ -1849,6 +1853,8 @@ export interface PreviewSceneResponse {
   cell: CellWire;
   /** What the user should know about a run in this cell; empty for the built-in one. */
   cell_notes: CellNotes;
+  /** As in `RunResponse`. */
+  changes: string[];
   /** The place of the scenario's laser panel on this cell's table, when `surface_3d` puts it elsewhere. */
   panel_place?: PanelPlace;
   eih_png_base64?: string | null;

@@ -59,6 +59,8 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
         <p className="mt-0.5 line-clamp-4 text-fg">{sc.goal || sc.description}</p>
       </section>
 
+      {sc.known_failure && <p className="border-l-2 border-amber-500 pl-2 text-xs text-fg">{sc.known_failure}</p>}
+
       {sc.success_criteria && sc.success_criteria.length > 0 && (
         <section>
           <h4 className="text-[11px] font-semibold tracking-wide text-fg-muted uppercase">Pass gates</h4>

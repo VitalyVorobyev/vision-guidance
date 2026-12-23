@@ -14,6 +14,7 @@ use vg_eval::{MAX_RUN_STEPS, ScenarioConfig, run_memory};
 use vg_sim::Cell;
 
 use crate::cells::StudioCell;
+use crate::changes::changes;
 use crate::error::read_json;
 use crate::state::{
     AppState, RunReports, build_cached_run, check_config, check_files_and_workpiece, check_seed,
@@ -84,6 +85,11 @@ impl AppState {
     pub fn open_log(&mut self, log: ExperimentLog) -> Option<String> {
         let cfg = read_json::<ScenarioConfig>(&log.config);
         let events = cfg.as_ref().map(ScenarioConfig::scheduled_events);
+        let made_in = log.cell.as_ref();
+        let made_in = made_in.and_then(|id| self.cells.with_content_of(id));
+        let cell = made_in.as_ref().map(|c| &c.cell);
+        let changes = cfg.as_ref().map(|cfg| changes(cell, cfg));
+        let changes = changes.unwrap_or_default();
         let events = events.unwrap_or_default();
         let seed_refused = cfg.as_ref().ok().and_then(|cfg| {
             let refused = check_seed("seed", cfg.seed).err()?;
@@ -126,6 +132,7 @@ impl AppState {
                     run_id: RUN_ID.to_owned(),
                     log,
                     events,
+                    changes,
                     no_scene: no_scene.clone(),
                     no_repeat,
                 })));

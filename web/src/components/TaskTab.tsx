@@ -1,7 +1,7 @@
 import { Badge, Section, Tooltip } from "@vitavision/ui";
-import { ArrowDown, Check, Info, X } from "lucide-react";
+import { ArrowDown, Check, Info, Minus, X } from "lucide-react";
 import { useRobotInfo } from "../store/useCellStore";
-import { useGuidanceStore, useRunChanges, useStaleReason } from "../store/useGuidanceStore";
+import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT, savedRunNotes } from "../lib/stale";
 import { gatesOf, scenarioMeta } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
@@ -328,14 +328,19 @@ function GateRow({
       </td>
       <td className="py-1 pr-2 text-right font-mono text-fg">
         {measured == null
-          ? "not measured"
+          ? limit != null && pass == null
+            ? "not judged"
+            : "not measured"
           : `${Number.isFinite(measured) ? measured.toFixed(digits ?? (unit === "%" ? 1 : 2)) : "—"} ${unit}`}
       </td>
       <td className="py-1 pr-2 text-right font-mono text-fg-muted">
         {limit != null ? `${higherIsBetter ? "≥" : "≤"} ${limit} ${unit}` : "—"}
       </td>
       <td className="w-5 py-1 text-right">
-        {pass == null ? null : pass ? (
+        {pass == null ? (
+          // A limit that this run does not judge is neither kept nor exceeded.
+          limit != null && <Minus className="inline size-3.5 text-fg-muted" aria-label="not judged" />
+        ) : pass ? (
           <Check className="inline size-3.5 text-emerald-500" aria-label="pass" />
         ) : (
           <X className="inline size-3.5 text-rose-500" aria-label="fail" />
@@ -684,7 +689,6 @@ function GoalCard({ run }: { run: ShownRun }) {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const stale = useStaleReason();
-  const runChanges = useRunChanges();
   // A streaming run has only a placeholder summary: the verdict comes when it ends.
   const streaming = useGuidanceStore((s) => s.live != null && s.live.status !== "done");
   const meta = scenarioMeta(scenarios, run, activeScenario);
@@ -731,11 +735,14 @@ function GoalCard({ run }: { run: ShownRun }) {
           )}
         </div>
 
-        {runChanges.length > 0 && (
+        {!streaming && !ok && meta?.known_failure && (
+          <p className="border-l-2 border-line pl-2 text-[11px] text-fg">{meta.known_failure}</p>
+        )}
+        {!!run.changes?.length && (
           <div className="border-l-2 border-amber-500 pl-2 text-[11px] text-fg">
             This run is not the scenario as it is. Changed:
             <ul className="list-disc pl-4">
-              {runChanges.map((c) => (
+              {run.changes.map((c) => (
                 <li key={c}>{c}</li>
               ))}
             </ul>
@@ -880,7 +887,7 @@ function GoalCard({ run }: { run: ShownRun }) {
                     measured={sum.cross_track_before_event_mm}
                     limit={gates.crossTrackBeforeEventMm}
                     unit="mm"
-                    pass={within(sum.cross_track_before_event_mm, gates.crossTrackBeforeEventMm)}
+                    pass={sum.stop_not_judged ? null : within(sum.cross_track_before_event_mm, gates.crossTrackBeforeEventMm)}
                   />
                 )}
                 {gates.yawBeforeEventDeg != null && (
@@ -889,7 +896,7 @@ function GoalCard({ run }: { run: ShownRun }) {
                     measured={sum.yaw_before_event_deg}
                     limit={gates.yawBeforeEventDeg}
                     unit="°"
-                    pass={within(sum.yaw_before_event_deg, gates.yawBeforeEventDeg)}
+                    pass={sum.stop_not_judged ? null : within(sum.yaw_before_event_deg, gates.yawBeforeEventDeg)}
                   />
                 )}
                 {sum.stop_travel_mm != null && (

@@ -30,6 +30,7 @@ const laser: ScenarioConfig = {
 const accepted = {
   cell: { id: { name: "built-in", content_hash: "0" } },
   cell_notes: { mismatch: [], ignored: [], unused: [] },
+  changes: [],
 } as unknown as PreviewSceneResponse;
 
 /** Requests the tests answer by hand. */
@@ -295,6 +296,17 @@ describe("a laser panel from another cell", () => {
     );
     expect(page.textContent).toContain("X 400.0, Y 100.0, Z 50.0 mm, yaw 30.0°");
     expect(page.textContent).not.toContain("not at its place");
+  });
+});
+
+describe("a configuration with other values than its scenario", () => {
+  it("says how a saved configuration differs from the scenario that it names", async () => {
+    await openEditor(planar);
+    const changes = ["Seed: 7 (scenario: 401)"];
+    await act(async () => useEditorStore.setState({ preview: { ...accepted, changes }, check: { state: "valid" } }));
+    expect(page.textContent).toContain("as it is.Seed: 7 (scenario: 401)");
+    await act(async () => useEditorStore.setState({ preview: accepted }));
+    expect(page.textContent).not.toContain("as it is.");
   });
 });
 

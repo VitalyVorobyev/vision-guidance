@@ -7,7 +7,7 @@
 
 import { useEffect } from "react";
 import { useCellStore } from "../store/useCellStore";
-import { useGuidanceStore, useRunChanges } from "../store/useGuidanceStore";
+import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import { FIDELITY_NAME, experimentOf, shortTitle } from "../lib/scenarioBrowser";
 import { seedText } from "../lib/runModel";
@@ -64,7 +64,6 @@ export function PresentView() {
   }, [forceMeshes]);
 
   const sc = scenarios.find((d) => d.slug === runData?.log.scenario_id);
-  const runChanges = useRunChanges();
   const tierB = runData?.log.fidelity === "synthetic_image";
   const staticCam = isStaticCamera(runData);
 
@@ -90,7 +89,7 @@ export function PresentView() {
           <div className="mt-0.5 text-[11px] text-white/80">
             {FIDELITY_NAME[runData.log.fidelity] ?? runData.log.fidelity}
             {tierB && " (rendered, not a real camera)"} · seed {seedText(runData.log.seed)}
-            {runChanges.length > 0 && ` · changed: ${runChanges.join("; ")}`}
+            {!!runData.changes?.length && ` · changed: ${runData.changes.join("; ")}`}
           </div>
           {runData.object_follow && (
             <>

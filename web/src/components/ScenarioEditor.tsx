@@ -366,6 +366,18 @@ export function ScenarioEditor() {
             {preview && check.state === "valid" && (
               <CellNotesCallout name={preview.cell.id.name} notes={preview.cell_notes} className="mb-3" />
             )}
+            {draft && preview && check.state === "valid" && preview.changes.length > 0 && (
+              <details className="mb-3 border-l-2 border-amber-500 pl-2 text-xs text-fg">
+                <summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-signal">
+                  This is not the scenario {draft.id} as it is.
+                </summary>
+                <ul className="mt-1 list-disc pl-4">
+                  {preview.changes.map((c) => (
+                    <li key={c}>{c}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
             {activeSection !== "json" && entry ? (
               entry.state === "reading" ? (
                 <p className="text-xs text-fg-muted">The server is reading the JSON text…</p>

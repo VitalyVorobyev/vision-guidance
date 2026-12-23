@@ -12,6 +12,7 @@ use vg_sim::{
 };
 
 use crate::cells::cell_url;
+use crate::changes::changes;
 use crate::error::ApiError;
 use crate::render::encode_gray_png_base64;
 use crate::state::{CachedRun, scene_shape_for_cfg};
@@ -369,6 +370,7 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         surface_mesh,
         cell: cell_wire(cached),
         cell_notes: run_notes,
+        changes: changes(Some(cached.cell.cell()), &cached.cfg),
         stereo_rig,
     })
 }
@@ -430,6 +432,7 @@ pub(crate) fn build_preview_scene(
     workpieces: &WorkpieceLibrary,
 ) -> Result<PreviewSceneResponse, ApiError> {
     let cell_notes = cell_notes(cell, cfg);
+    let changes = changes(Some(cell), cfg);
     let panel_place = vg_eval::panel_place(cell, cfg);
     let cell = vg_eval::scenario_workcell(cell, cfg).map_err(|e| ApiError::from_run(&e))?;
     let stereo_rig = stereo_rig_wire(&cell, cfg.stereo_rig);
@@ -583,6 +586,7 @@ pub(crate) fn build_preview_scene(
         image_height: true_cal.eye_in_hand.resolution[1],
         ik_warning: initial.ik_warning,
         cell_notes,
+        changes,
         panel_place,
         stereo_rig,
     })

@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { create } from "zustand";
 import { api } from "../api/client";
 import { errorMessages } from "../lib/apiError";
@@ -14,7 +13,7 @@ import {
   onStart,
   reduceStep,
 } from "../lib/liveRun";
-import { type Changes, type SettingKey, changeTexts, changesAsked, settingsOf, withChanges } from "../lib/settings";
+import { type Changes, type SettingKey, settingsOf, withChanges } from "../lib/settings";
 import { ranInChosenCell } from "../lib/cells";
 import { checkSelectedCell, useCellStore } from "./useCellStore";
 import { useViewStore } from "./useViewStore";
@@ -781,17 +780,6 @@ export function staleReason(
   if (!known || (next.seed != null && next.seed !== log.seed)) return "settings";
   // By the cell it is drawn in: that of a saved log may have another name now.
   return ranInChosenCell(g.runData.cell?.id ?? log.cell, c.selected, c.list) ? null : "cell";
-}
-
-/** How the run on screen differs from its scenario, one text for each setting that was changed. */
-export function useRunChanges(): string[] {
-  const run = useGuidanceStore((g) => g.runData);
-  const made = useGuidanceStore((g) => g.made);
-  const scenarios = useGuidanceStore((g) => g.scenarios);
-  return useMemo(() => {
-    if (!run || made?.runId !== run.run_id) return [];
-    return changeTexts(changesAsked(made.asked), settingsOf(scenarios, run.log.scenario_id));
-  }, [run, made, scenarios]);
 }
 
 export function useStaleReason(): StaleReason | null {

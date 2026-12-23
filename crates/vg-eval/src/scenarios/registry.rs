@@ -283,7 +283,7 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         category: Showcase,
         title: "E5: Curved Cylindrical Surface Seam",
         description: "3D laser-stripe surface tracking over a R=280 mm curved arch panel with 8 deg roll and sign-continuous normal estimation.",
-        goal: "Follow a seam across a curved, rolled panel with the laser line, keeping distance and orientation to the surface. The surface normal changes continuously along the path, so the robot must keep re-estimating it without the estimate flipping direction. The run fails its tilt limit: the tool starts to turn too late and then lags behind the surface.",
+        goal: "Follow a seam across a curved, rolled panel with the laser line, keeping distance and orientation to the surface. The surface normal changes continuously along the path, so the robot must keep re-estimating it without the estimate flipping direction.",
         extra_criteria: &[],
         preset: e5::curved_surface_seam,
     },
@@ -528,7 +528,6 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         extra_criteria: &[
             "Survey → understand → detect → track → follow; the understand result reaches the controller after its modelled latency",
             "Holds at the survey pose when the understand stage is ambiguous or finds nothing",
-            "Expected to fail its gate: no part is followed (a negative result, like `g1_pose_reach_calib_mismatch`)",
         ],
         preset: g7::clutter_classical,
     },

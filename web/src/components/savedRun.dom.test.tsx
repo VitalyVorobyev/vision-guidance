@@ -27,8 +27,12 @@ const saved = ({ run_id, log, events }: RunResponse): LoggedRun => ({
   run_id,
   log,
   events: events ?? [],
+  changes: [],
   no_scene: "Not here.",
 });
+
+/** Markup of the view that `textOf` rendered last. */
+let lastMarkup = "";
 
 async function textOf(run: ShownRun, view: ReactElement): Promise<string> {
   useGuidanceStore.setState({
@@ -41,6 +45,7 @@ async function textOf(run: ShownRun, view: ReactElement): Promise<string> {
   const root = createRoot(page);
   await act(async () => root.render(<TooltipProvider>{view}</TooltipProvider>));
   const text = page.textContent ?? "";
+  lastMarkup = page.innerHTML;
   await act(async () => root.unmount());
   page.remove();
   return text;
@@ -93,21 +98,32 @@ it("says of a saved run also what its verdict does not cover", async () => {
   }
 });
 
-it("names what was changed of the scenario next to the result of a run", async () => {
+it("names what differs from the scenario, and why a scenario fails as it is, next to the result", async () => {
   const run = e4 as unknown as RunResponse;
-  const scenario = run.log.scenario_id;
-  const own = scenarioList.find((d) => d.slug === scenario)!.settings;
-  const show = (changes: object) => {
-    const asked = JSON.stringify({ scenario, ...changes });
-    useGuidanceStore.setState({ scenarios: scenarioList, made: { runId: run.run_id, asked } });
-    return textOf(run, <App />);
-  };
-  const changed = await show({ controller: "open_loop_baseline", delay_ms: 60 });
-  expect(changed).toContain(`${scenario} (settings changed)`);
-  expect(changed).toContain("This run is not the scenario as it is.");
-  expect(changed).toContain("Controller mode open loop baseline (scenario: contour closed loop)");
-  expect(changed).toContain(`Transport delay 60 ms (scenario: ${own.delay_ms} ms)`);
-  const plain = await show({});
-  expect(plain).not.toContain("(settings changed)·");
+  const known_failure = "This scenario fails today.";
+  const scenarios = [{ ...scenarioList[0]!, slug: run.log.scenario_id, known_failure }];
+  useGuidanceStore.setState({ scenarios });
+  const show = (success: boolean, changes: string[]) =>
+    textOf({ ...run, changes, log: { ...run.log, summary: { ...run.log.summary, success } } }, <App />);
+  const changed = await show(false, ["Seed: 7 (scenario: 401)"]);
+  expect(changed).toContain(`${run.log.scenario_id} (changed)`);
+  expect(changed).toContain("This run is not the scenario as it is. Changed:Seed: 7 (scenario: 401)");
+  expect(changed).toContain(known_failure);
+  const plain = await show(true, []);
+  expect(plain).not.toContain("(changed)");
   expect(plain).not.toContain("This run is not the scenario");
+  expect(plain).not.toContain(known_failure);
+});
+
+it("puts neither mark on a limit that was not judged", async () => {
+  const gate = { ...logOnly.log.config.gate, max_cross_track_before_event_mm: 1, max_yaw_before_event_deg: 3.5 };
+  const config = { ...logOnly.log.config, gate };
+  const marks = async (stop_not_judged: string | undefined) => {
+    const summary = { ...logOnly.log.summary, success: true, stop_not_judged };
+    const run = { ...logOnly, log: { ...logOnly.log, config, summary } } as unknown as ShownRun;
+    expect(await textOf(run, <TaskTab />)).toContain("Cross-track before the loss");
+    return ["fail", "not judged"].map((m) => lastMarkup.split(`aria-label="${m}"`).length - 1);
+  };
+  const [failed, open] = await marks(undefined);
+  expect(await marks("The frames arrive too late.")).toEqual([failed! - 2, open! + 2]);
 });

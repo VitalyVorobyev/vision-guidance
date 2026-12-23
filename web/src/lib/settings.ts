@@ -1,4 +1,4 @@
-import type { RunRequest, ScenarioConfig, ScenarioDescriptor, ScenarioSettings } from "../types/api";
+import type { RunRequest, ScenarioDescriptor, ScenarioSettings } from "../types/api";
 
 /** A setting of the Studio: a field of a run request that the scenario has a value for. */
 export type SettingKey = Exclude<keyof ScenarioSettings, "motion">;
@@ -48,22 +48,6 @@ export function withChanges(changes: Changes, patch: Changes, scenario: Scenario
   return Object.fromEntries(
     KEYS.filter((k) => next[k] !== undefined && !(scenario && sameValue(next[k], scenario[k]))).map((k) => [k, next[k]]),
   );
-}
-
-/** Each change in words, with the value that the scenario has. */
-export function changeTexts(changes: Changes, scenario: ScenarioSettings | undefined): string[] {
-  return KEYS.filter((k) => changes[k] !== undefined).map((k) => {
-    const { label, text } = SETTINGS[k];
-    const own = scenario?.[k];
-    return `${label} ${text(changes[k]!)}${own == null ? "" : ` (scenario: ${text(own)})`}`;
-  });
-}
-
-/** What the user had changed for a run, by what the page asked for (`made.asked` of the store). */
-export function changesAsked(asked: string | ScenarioConfig): Changes {
-  if (typeof asked !== "string") return {};
-  const { scenario: _scenario, cell: _cell, ...changes } = JSON.parse(asked) as RunRequest;
-  return changes as Changes;
 }
 
 /** The scenario's own values, if the server has listed it. */
