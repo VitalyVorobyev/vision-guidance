@@ -18,6 +18,7 @@ pub mod l4_export_spec;
 pub mod learned_eval;
 pub mod learned_scenes;
 pub mod list;
+pub mod nees_gate;
 pub mod pose_reach_mc;
 pub mod real_eval;
 pub mod regress;

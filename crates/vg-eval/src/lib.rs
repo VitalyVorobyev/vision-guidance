@@ -43,7 +43,7 @@ pub use metrics::{
     wilson_lower_95_one_sided,
 };
 pub use object_follow::{
-    ObjectFollowOutcome, ObjectFollowReport, ObjectFollowSpec, object_follow_model,
+    ObjectFollowOutcome, ObjectFollowReport, ObjectFollowSpec, ScoredEstimate, object_follow_model,
     object_follow_true_pose, render_object_follow_view, render_object_follow_view_with_robot,
     run_object_follow, run_object_follow_with,
 };

@@ -168,6 +168,7 @@ impl<'a> ObjectFollowMode<'a> {
             max_coast_s: 0.0,
             reacquire_s: None,
             follow_cam_mm: Vec::new(),
+            estimates: Vec::new(),
             stopped: false,
         })
     }

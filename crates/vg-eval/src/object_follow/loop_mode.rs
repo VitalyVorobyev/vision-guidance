@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use anyhow::Result;
-use nalgebra::{Isometry3, Point3, Vector3};
+use nalgebra::{Isometry3, Point3, Vector3, Vector6};
 use vg_control::{Se3Estimate, Se3UpdateOutcome};
 use vg_core::{
     CalibrationBridge, CameraCalibration, CameraId, ControllerStatus, NeesScale, ObjectModel,
@@ -20,7 +20,7 @@ use super::gates::gate_failures;
 use super::static_cam::static_report;
 use super::{
     FollowFrameCounts, ObjectFollowMode, ObjectFollowOutcome, ObjectFollowReport, PoseErrorStats,
-    Stage,
+    ScoredEstimate, Stage,
 };
 
 impl LoopMode for ObjectFollowMode<'_> {
@@ -249,7 +249,7 @@ impl LoopMode for ObjectFollowMode<'_> {
             rec.update = Some(u.kind());
             rec.nis = u.nis();
         }
-        let mut nees = None;
+        let mut scored = None;
         if let Some(est) = info.estimate {
             let truth = self.true_object(k.cell, k.cfg, est.t_s);
             let (sym_idx, ep, er, err6) = self.error_to_truth(&est.world_se3_object, &truth);
@@ -263,10 +263,15 @@ impl LoopMode for ObjectFollowMode<'_> {
                 }
                 self.est_symmetry = Some(sym_idx);
             }
-            nees = nees_of(&est, &err6);
+            scored = Some(ScoredEstimate {
+                error: Vector6::from(err6),
+                filter_covariance: est.pose_covariance(),
+                constant_covariance: None,
+            });
         }
+        self.estimates.push(scored);
         Ok(StepExtras {
-            nees,
+            nees: scored.as_ref().and_then(nees_of),
             nees_scale: NeesScale::Chi2Dof6,
             overlay: self.overlay.take(),
             object_pose: Some(rec),
@@ -274,7 +279,7 @@ impl LoopMode for ObjectFollowMode<'_> {
         })
     }
 
-    fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<ObjectFollowOutcome> {
+    fn finish(mut self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<ObjectFollowOutcome> {
         let cfg = k.cfg;
         let spec = self.spec;
         let steady_from = self.lock_time_s.map(|t| t + spec.steady_after_lock_s);
@@ -301,12 +306,13 @@ impl LoopMode for ObjectFollowMode<'_> {
         // Once per camera frame: between frames the filter only predicts, so more steps of the
         // same frame are not more evidence.
         let mut seen = HashSet::new();
-        let steady_nees: Vec<f64> = steps
+        let (steady_nees, estimates): (Vec<f64>, Vec<ScoredEstimate>) = steps
             .iter()
-            .filter(|s| in_window(s.sim_time_s) && s.observation.status.is_usable())
-            .filter(|s| s.observation.seq.is_some_and(|seq| seen.insert(seq)))
-            .filter_map(|s| s.nees)
-            .collect();
+            .zip(std::mem::take(&mut self.estimates))
+            .filter(|(s, _)| in_window(s.sim_time_s) && s.observation.status.is_usable())
+            .filter(|(s, _)| s.observation.seq.is_some_and(|seq| seen.insert(seq)))
+            .filter_map(|(s, e)| s.nees.zip(e))
+            .unzip();
         let (nees_mean, coverage_95_pct) = if steady_nees.is_empty() {
             (None, None)
         } else {
@@ -392,7 +398,11 @@ impl LoopMode for ObjectFollowMode<'_> {
         summary.joint_coverage_95_pct = report.coverage_95_pct;
         summary.uncertainty_frame_count = steady_nees.len();
         let log = k.experiment_log(steps, summary, Vec::new())?;
-        Ok(ObjectFollowOutcome { log, report })
+        Ok(ObjectFollowOutcome {
+            log,
+            report,
+            estimates,
+        })
     }
 }
 
@@ -454,10 +464,9 @@ fn sigma_mm_deg(est: &Se3Estimate) -> [f64; 6] {
     })
 }
 
-fn nees_of(est: &Se3Estimate, err: &[f64; 6]) -> Option<f64> {
-    let inv = est.pose_covariance().try_inverse()?;
-    let e = nalgebra::Vector6::from_column_slice(err);
-    Some((e.transpose() * inv * e)[(0, 0)])
+fn nees_of(s: &ScoredEstimate) -> Option<f64> {
+    let inv = s.filter_covariance.try_inverse()?;
+    Some((s.error.transpose() * inv * s.error)[(0, 0)])
 }
 
 fn object_in_view(

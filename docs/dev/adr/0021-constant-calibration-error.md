@@ -131,7 +131,7 @@ N5 tests `F51`: scored with single sigmas it must fail (expected 0.9). The DS8 m
 
 In Python the right formulas pass T1 at 2e-10. Over 200 random joint matrices the smallest pose fault was off by 7 %, and the pose of now by 1.3 % after a turn of only 1°. One 6×6 matrix per source would not show a missing rig inverse or a dropped correlation between sources at all. A right implementation passed all of 400 simulated gates.
 
-**Seeds.** Baseline on the old filter: base 63000. Gate: 65000, run with steps 3 and 4. After a failed gate and its fix: 66000, then 67000. Stride 7919; consecutive for the static camera. Limits stay fixed. Cost: 600 runs of about 6 s per pass, plus the static camera.
+**Seeds.** Pilot, three runs per cell, decides nothing: base 61000. Baseline on the old filter: base 63000. Gate: 65000, run with steps 3 and 4. After a failed gate and its fix: 66000, then 67000. Stride 7919; consecutive for the static camera. Limits stay fixed. A run without a score leaves its cell undecided, and the gate does not pass. `vg-cli nees-gate` holds limits, seeds and run counts as constants. It refuses the gate seeds while the follower reports only its filter's covariance, and the baseline seeds after that. Cost: 600 runs of about 6 s per pass, plus the static camera.
 
 ## Steps
 

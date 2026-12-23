@@ -13,6 +13,7 @@
 //! | `benchmark` | Multi-seed benchmark suite across tiers. |
 //! | `studies` | Paired multi-seed statistical studies (`vg-cli study`). |
 //! | `mapmaker` | MEANDER MapMaker truth-free supervisory digest. |
+//! | `nees_gate` | Does the reported pose covariance match the error (ADR 0021)? |
 //! | `object_follow_study` | G7 cold-start detection study. |
 //! | `real_robot` | Tier R: tracker, stereo and uncertainty on real robot images (ADR 0019). |
 //! | `scene_study` | G7 scene-understanding study (ADR 0017). |
@@ -24,6 +25,7 @@ pub mod embedded_contract;
 mod g7_realistic;
 pub mod learned_study;
 pub mod mapmaker;
+pub mod nees_gate;
 pub mod object_follow_study;
 pub mod real_robot;
 pub mod scene_draw;
@@ -52,6 +54,10 @@ pub use learned_study::{
 pub use mapmaker::{
     MAPMAKER_SCHEMA, MapMakerFinding, MapMakerReport, MapMakerSeverity, MapMakerTelemetryDigest,
     SupervisorAction, build_mapmaker_report,
+};
+pub use nees_gate::{
+    MeanNees, NeesCell, NeesCheck, NeesGateReport, NeesRun, NeesVerdict, SeedSet,
+    format_nees_gate_markdown, run_nees_gate,
 };
 pub use object_follow_study::{
     COLD_START_RIGHT_DEG, COLD_START_RIGHT_MM, ColdStartConfig, ColdStartOutcome, ColdStartReport,

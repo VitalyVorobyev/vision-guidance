@@ -27,7 +27,7 @@ For a perturbed frame F with rotation `R` (F in the base) and object origin `t` 
 - **Laser plane** `n · X + o = 0` in the camera frame, for step 5: a seam point `p` on the ray `d` moves by `−d (δo + p · δn) / (n · d)`.
 - With several sources, `H` is the row of these blocks and `Σ_cal` the joint matrix, so that correlations between hand-eye and camera parameters (up to 0.70 on DS8) count.
 
-The simulator's `CalibrationMismatch` takes the hand-eye offset along the tool axes and the tilt about the camera axes. A drawn `(r, τ)` is converted to these fields before a run.
+The simulator's `CalibrationMismatch` takes the hand-eye offset along the assumed camera's axes, a turn about its Z axis, then a tilt. A drawn `(r, τ)` is converted to these fields before a run.
 
 All pose rows were checked against a numeric derivative of the full chain, with a rotated hand-eye and an off-axis part. The largest difference was 1.3e-10. The intrinsics row agrees with a refit of the pose within 0.5 % for a change of 2 px.
 
@@ -67,6 +67,24 @@ Memory 1.3 frames (gain 0.79). Position (3 values) / 6 values:
 | DS8, latency and lag | 2.8 / 3.3 | 2.8 / 3.1 |
 
 The 6-value NEES stays below 6 because the floors are wider than the tracker's real error. For the same reason N4 and N5 have only an upper limit for it.
+
+## Expected of the baseline
+
+The old filter reports no calibration covariance, so N1, N2, N4 and N5 score the covariance of the filter alone. Same linear model, position / 6 values. The last column is the simulated share of 60-seed studies that pass:
+
+| | Expected | Passes |
+|---|---:|---:|
+| N1 KUKA, dome | 5.1 / 6.0 | 5 % |
+| N1 KUKA, housing | 3.9 / 4.5 | 66 % |
+| N1 DS8, dome | 54 / 58 | 0 % |
+| N1 DS8, housing | 44 / 47 | 0 % |
+| N2 KUKA, dome and housing | 1.8 / 2.1 and 1.5 / 1.6 | 100 % |
+| N2 DS8, dome and housing | 19 / 20 and 16 / 17 | 0 % |
+| N4 | 19 / 30 | 0 % |
+| N5 | 3.4 / 8.3 | position 91 %, 6 values 0 % |
+
+- N3, and N5 with single sigmas, change the calibration part only. They have no value here.
+- N6 already scores filter plus calibration covariance, and is expected to pass.
 
 ## Memory of the filter
 

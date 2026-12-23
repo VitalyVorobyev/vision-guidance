@@ -18,6 +18,8 @@ use vg_sim::{
 const SCENE_SALT: u64 = 0x5CE2_0001;
 /// Stream salt of [`RobotErrorLevel::draw`].
 const ROBOT_SALT: u64 = 0x5CE2_0002;
+/// Stream salt of [`place_beside_station`].
+const PLACEMENT_SALT: u64 = 0x6700_57D7;
 
 /// Where the scenes of a contour study come from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +115,21 @@ pub fn draw_planar_scene(cfg: &mut ScenarioConfig) {
         primary: shape,
         ..scene_shape_for_config(cfg)
     });
+}
+
+/// Move the part of an object-follow scenario within ±20 mm and ±30° of its preset place. The
+/// run is told only the preset place, its station.
+pub(crate) fn place_beside_station(cfg: &mut ScenarioConfig) {
+    let mut rng = DeterministicRng::new(cfg.seed).fork(PLACEMENT_SALT);
+    let station = cfg.initial_object_pose;
+    cfg.initial_object_pose = Pose2D {
+        x_m: station.x_m + rng.uniform_range(-0.020, 0.020),
+        y_m: station.y_m + rng.uniform_range(-0.020, 0.020),
+        yaw_rad: station.yaw_rad + rng.uniform_range(-30.0, 30.0).to_radians(),
+    };
+    if let Some(of) = cfg.object_follow.as_mut() {
+        of.station = Some(station);
+    }
 }
 
 /// Size of a robot arm's unknown error, one sigma per axis. The sizes come from two real arms

@@ -18,8 +18,8 @@ use clap::{Parser, Subcommand};
 use cmd::{
     bench, cell, compare, diff_embedded, e2_hybrid, e2_suite, export_blender, export_config,
     g7_cold_start, g7_scene, g8_study, l3_eval, l3_export_seq, l4_eval, l4_export_spec,
-    learned_eval, learned_scenes, list, pose_reach_mc, real_eval, regress, replay, replay_dataset,
-    run, study, sweep,
+    learned_eval, learned_scenes, list, nees_gate, pose_reach_mc, real_eval, regress, replay,
+    replay_dataset, run, study, sweep,
 };
 
 #[derive(Parser)]
@@ -61,6 +61,9 @@ enum Command {
     /// G8 static-camera guidance study (ADR 0018): seeded placements and calibration errors,
     /// one closed-loop run each; the pre-registered gates with Wilson intervals.
     G8Study(g8_study::G8StudyArgs),
+    /// Does the reported covariance of a part's pose match the error (ADR 0021)? Seeded runs
+    /// with hidden calibration and robot errors, scored against fixed limits.
+    NeesGate(nees_gate::NeesGateArgs),
     /// Paired comparison of two `g8-study --out` reports at the same seeds: per outcome the
     /// mean difference with its 95 % interval, worse / better counts and the exact sign test.
     G8Compare(g8_study::G8CompareArgs),
@@ -121,6 +124,7 @@ fn main() -> Result<ExitCode> {
         Command::G7SceneStudy(a) => g7_scene::run_study(a),
         Command::G7SceneExport(a) => g7_scene::run_export(a),
         Command::G8Study(a) => g8_study::run(a),
+        Command::NeesGate(a) => nees_gate::run(a),
         Command::G8Compare(a) => g8_study::compare(a),
         Command::Compare(a) => compare::run(a),
         Command::Sweep(a) => sweep::run(a),
