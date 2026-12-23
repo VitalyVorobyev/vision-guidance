@@ -667,6 +667,7 @@ pub(crate) fn build_experiment_log(
         seed,
         upstream_pins: UPSTREAM_PINS.to_owned(),
         cell: Some(cell),
+        tool: None,
         config,
         steps,
         summary,
@@ -693,6 +694,7 @@ pub(crate) fn scenario_log(
     );
     Ok(ExperimentLog {
         planned_path_world_m,
+        tool: cell.tool().map(|t| t.id.clone()),
         ..log
     })
 }

@@ -77,6 +77,9 @@ fn base(
         reject_glare_stations: true,
         custom_title: None,
         custom_scene: None,
+        set_point_height_m: None,
+        tool_gap_mm: None,
+        tool_error_mm_deg: None,
         gate,
     }
 }

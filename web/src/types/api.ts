@@ -653,6 +653,8 @@ export interface ExperimentLog {
   upstream_pins: string;
   /** The cell of the run. Absent in logs of older versions. */
   cell?: CellId;
+  /** Id of the tool of the cell. Absent for a cell without a tool. */
+  tool?: string;
   config: ScenarioConfig;
   steps: StepRecord[];
   summary: RunSummary;
@@ -1717,6 +1719,12 @@ export interface ScenarioConfig {
   custom_title?: string | null;
   /** G7 object-follow scenarios only. */
   object_follow?: ObjectFollowSpec | null;
+  /** Height of the camera at the goal of an E0 set-point run. Absent: `contour.desired_standoff_m`. */
+  set_point_height_m?: number;
+  /** Distance from the tip of the cell's tool to the part. */
+  tool_gap_mm?: number;
+  /** Error of the tip in the frame of the stated tip: x, y, z (mm), roll, pitch, yaw (deg). */
+  tool_error_mm_deg?: [number, number, number, number, number, number];
   gate: AcceptanceGate;
 }
 

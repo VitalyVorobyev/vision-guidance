@@ -34,7 +34,7 @@ use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use vg_core::{ExperimentLog, OverlaySnapshot2D, RunSummary, StageWallMs, StepRecord};
-use vg_eval::{CancelFlag, StepSink};
+use vg_eval::{CancelFlag, StepSink, fit_to_tool};
 use vg_sim::Cell;
 use vision_metrology::Image;
 
@@ -75,7 +75,8 @@ pub(crate) async fn start_live_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<LiveRequest>,
 ) -> Result<Json<LiveStarted>, ApiError> {
-    let (cfg, cell) = match req {
+    let from_preset = matches!(req, LiveRequest::Run(_));
+    let (mut cfg, cell) = match req {
         LiveRequest::Config(c) => {
             c.config.validate().map_err(ApiError::validation)?;
             (c.config, c.cell)
@@ -83,6 +84,9 @@ pub(crate) async fn start_live_handler(
         LiveRequest::Run(r) => (build_config_from_request(&r)?, r.cell),
     };
     let cell = state.cell(cell).await?;
+    if from_preset {
+        cfg = fit_to_tool(&cell.cell, cfg);
+    }
     check_config(&state, &cell.cell, &cfg)?;
     if cfg.pose_reach.is_some() {
         return Err(ApiError::bad_request(
@@ -206,6 +210,7 @@ fn skeleton(
         seed: cfg.seed,
         upstream_pins: String::new(),
         cell: Some(cell.id().clone()),
+        tool: cell.tool().map(|t| t.id.clone()),
         config: serde_json::to_value(cfg.clone().with_stereo_height_limit())
             .map_err(ApiError::internal)?,
         steps: Vec::new(),

@@ -8,8 +8,8 @@ use clap::Args;
 use vg_control::GuidanceLawKind;
 use vg_core::{WorkpieceLibrary, WorkpieceRef};
 use vg_eval::{
-    RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, cell_notes, run_pose_reach_with,
-    run_scenario_with,
+    RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, cell_notes, fit_to_tool,
+    run_pose_reach_with, run_scenario_with,
 };
 
 use crate::args::{
@@ -101,6 +101,9 @@ pub fn run(args: RunArgs) -> Result<()> {
         ..ScenarioOverrides::default()
     }
     .apply(&mut cfg)?;
+    if args.config.is_none() {
+        cfg = fit_to_tool(&cell, cfg);
+    }
     let notes = cell_notes(&cell, &cfg);
     for note in &notes.mismatch {
         eprintln!("note: {note}");

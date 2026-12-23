@@ -86,7 +86,7 @@ pub struct InitialSceneState {
 /// Construct the canonical preset config for `id`, populating editable geometry fields
 /// such as `surface_3d` (E5 laser) so UI editors and CLI exports expose all tunable fields.
 pub fn editable_preset(cell: &Cell, id: crate::scenarios::ScenarioId) -> Result<ScenarioConfig> {
-    with_editable_fields(cell, ScenarioConfig::preset(id))
+    with_editable_fields(cell, crate::tip::preset_in(cell, id))
 }
 
 /// `cfg` with the geometry its runner would otherwise choose written out: `surface_3d` of an
@@ -191,7 +191,7 @@ pub fn resolve_initial_scene(
             .object_motion
             .table_se3_object(&cfg.initial_object_pose, 0.0);
     let object_se3_cam_goal = Isometry3::from_parts(
-        Translation3::new(0.0, 0.0, cfg.contour.camera_standoff_m()),
+        Translation3::new(0.0, 0.0, cfg.camera_goal_height_m()),
         UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
     );
     let initial_cam_offset = Isometry3::from_parts(
@@ -373,9 +373,9 @@ impl AnalyticalMode {
         let initial_world_se3_obj =
             cell.true_calibration().inner().world_se3_table * initial_table_se3_obj;
 
-        // Goal camera pose relative to the object (straight down at stand-off 0.35 m).
+        // Goal camera pose relative to the object (straight down).
         let object_se3_cam_goal = Isometry3::from_parts(
-            Translation3::new(0.0, 0.0, cfg.contour.camera_standoff_m()),
+            Translation3::new(0.0, 0.0, cfg.camera_goal_height_m()),
             UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
         );
 
@@ -526,7 +526,7 @@ impl AnalyticalMode {
                 along_track_mm: m_to_mm(cam_err.translation.vector.x),
                 standoff_mm: Some(m_to_mm(
                     (poses.world_se3_cam_eih.translation.vector.z - table_z_m)
-                        - cfg.contour.camera_standoff_m(),
+                        - cfg.camera_goal_height_m(),
                 )),
                 yaw_deg: Some(yaw_deg),
                 pose_pos_mm: Some(pos_mm),

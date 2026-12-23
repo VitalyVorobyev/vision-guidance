@@ -1402,6 +1402,9 @@ pub struct ExperimentLog {
     /// proposals).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell: Option<CellId>,
+    /// Id of the tool of the cell. Absent for a cell without a tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
     /// Serialized scenario configuration JSON.
     pub config: serde_json::Value,
     /// Ordered per-step records.
@@ -1468,6 +1471,7 @@ mod tests {
                 name: "test-cell".to_owned(),
                 content_hash: "0123456789abcdef".to_owned(),
             }),
+            tool: None,
             config: serde_json::json!({"dt_s": 0.01}),
             steps: vec![StepRecord {
                 step: 0,
