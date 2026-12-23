@@ -50,7 +50,6 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H98 | Contour following guides the camera, not the tool. With the camera beside the tool, runs are off by 26 to 59 mm. The cell file needs a tool point. | control | ✱ | [#276](https://github.com/VitalyVorobyev/vision-guidance/issues/276) |
 | H97 | The overhead localisation drops a panel that the image border cuts, and does not say so. | perception | ✱ | [#273](https://github.com/VitalyVorobyev/vision-guidance/issues/273) |
 | H100 | Frozen prior and proposal files belong to the overhead camera of the built-in cell and do not say so. | eval | ✱ | [#281](https://github.com/VitalyVorobyev/vision-guidance/issues/281) |
-| H95 | A run in the server has no memory limit: many large camera images can fill the memory. | server |  | [#266](https://github.com/VitalyVorobyev/vision-guidance/issues/266) |
 | H66 | Misspelled or irrelevant configuration fields are ignored. | eval |  | [#191](https://github.com/VitalyVorobyev/vision-guidance/issues/191) |
 | H101 | The Studio shows runs that its button cannot repeat, and settings that have no effect. | web |  | [#282](https://github.com/VitalyVorobyev/vision-guidance/issues/282) |
 | F74 | Part following uses twice the resolution of the cell's camera: a camera of 1920 × 1200 needs up to 3.4 GB, and larger ones are refused. | sim |  | [#290](https://github.com/VitalyVorobyev/vision-guidance/issues/290) |

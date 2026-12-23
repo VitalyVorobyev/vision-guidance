@@ -44,6 +44,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Fixed (critical review, 2026-12)
 
+- **Memory limit of a run (`H95`).** The server refuses a run that can need more than 4 GB for camera images and pixel rays before it starts, and says what to reduce.
 - **A cell that is turned as a whole gives the same runs (`H92`).** The laser panel, the seam direction and the first search for a part follow the table; before, `e5_overhead_guided_laser_lock` failed at 37° and 90°. A panel that a scenario states itself has a new field `yaw_deg`. A run says when such a panel points away from the direction of travel.
 - **Direction of the laser seam (`H47`).** The follower took the direction from two neighbouring measured points, which could be 0.04 mm apart, so noise could turn the tool. It now uses at least 14 mm of seam. A still panel with spatter passes 30 of 30 new scenes (25 before); no scene or preset fails that passed before. The first points of a seam (`H75`) and three known defects stay open.
 - **A run ends when its page does (`H95`).** When the page is closed or starts a newer run, the server ends the old run, comparison, sweep or study after the current step. Before, it went on computing and kept its place, so other runs had to wait. A Vision Lab run no longer replaces a run that was started after it, and "Stop live" before the first event no longer leaves "Run live" disabled.
