@@ -11,7 +11,7 @@ use crate::image_runner::external_render_config;
 use crate::laser_runner::surface_for_scenario;
 use crate::runner::{RunnerKind, runner_kind};
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId, list_scenarios};
-use crate::tip::{check_tool, follows_edge, tool_notes};
+use crate::tip::{check_tool, follows_edge, no_controller, tool_notes};
 
 /// `cell` as the runners simulate it for `cfg`: with the scenario's calibration errors and, for
 /// object following, its static camera and the resolution of its wrist camera. Whoever draws or
@@ -330,10 +330,13 @@ impl CameraMount {
     }
 }
 
-/// What a user should know about `cell` before choosing a task, if its wrist camera does not look
-/// along the tool axis with the tool's `+X` to the right.
+/// What a user should know about `cell` before choosing a task: that it has a tool, or that its
+/// wrist camera does not look along the tool axis with the tool's `+X` to the right.
 #[must_use]
 pub fn camera_mount_notes(cell: &Cell) -> Vec<String> {
+    if let Some(tool) = cell.tool() {
+        return vec![no_controller(tool)];
+    }
     let Some(camera) = CameraMount::of(cell) else {
         return Vec::new();
     };

@@ -633,6 +633,7 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
     let why = refused(&app, "/api/read-config", read).await;
     let why = why["error"].as_str().unwrap();
     assert!(why.contains("laser.control.desired_standoff_m"), "{why}");
+    steers(why);
     // A live run has started when it is refused, so its stream says it.
     for body in [json!({ "scenario": contour, "cell": id }), of_config] {
         let events = ok(&app, "/api/live", Some(body)).await["events_url"].clone();

@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 use vg_core::StereoRigMode;
 use vg_eval::{
-    RunOptions, ScenarioConfig, ScenarioId, cell_notes, preset_in, run_scenario_with,
-    scenario_workcell,
+    ControllerMode, RunOptions, ScenarioConfig, ScenarioId, cell_notes, describe_tool, preset_in,
+    run_replay_dataset, run_scenario_with, scenario_workcell,
 };
 use vg_sim::{BUILT_IN_CELL_JSON, Cell, SimError};
 
@@ -26,34 +26,69 @@ fn load(name: &str, edit: impl FnOnce(&mut Value)) -> Cell {
     Cell::load(&file).expect("a valid cell")
 }
 
-/// The built-in cell with a straight tool, `z_m` in front of the tool link.
-fn with_tool(name: &str, x_m: f64, z_m: f64) -> Cell {
+/// The built-in cell with a tool whose tip is at `tip_m` and turned by `rotation` (x, y, z, w).
+fn with_turned_tool(name: &str, tip_m: [f64; 3], rotation: [f64; 4]) -> Cell {
     load(name, |d| {
         d["tools"] = json!([{
             "id": "torch",
-            "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [x_m, 0.0, z_m]},
+            "parent_se3_self": {"rotation": rotation, "translation": tip_m},
         }]);
         d["uncertainty"]["tools"] = json!({"torch": null});
     })
 }
 
-/// Why `cfg` does not start in `cell`. The type of the error puts the fault in the input.
+/// The built-in cell with a straight tool, `z_m` in front of the tool link.
+fn with_tool(name: &str, x_m: f64, z_m: f64) -> Cell {
+    with_turned_tool(name, [x_m, 0.0, z_m], [0.0, 0.0, 0.0, 1.0])
+}
+
+/// Why `cfg` does not start in `cell`: the scenario does not belong there.
 #[track_caller]
 fn refusal(cell: &Cell, cfg: &ScenarioConfig) -> String {
     match scenario_workcell(cell, cfg) {
         Ok(_) => panic!("{} starts", cfg.id.slug()),
         Err(error) => match error.downcast_ref() {
             Some(SimError::InvalidConfig(why)) => why.clone(),
-            _ => panic!("not a refusal of the input: {error:#}"),
+            _ => panic!("not a fault of the scenario: {error:#}"),
         },
     }
+}
+
+/// What does not fit in a run of `cfg` that brings the tool of `cell` to its goal. The refusal says
+/// first that nothing steers the tip, and that is no fault of the scenario.
+#[track_caller]
+fn misfit(cell: &Cell, cfg: &ScenarioConfig) -> Option<String> {
+    let error = match scenario_workcell(cell, cfg) {
+        Ok(_) => panic!("{} starts", cfg.id.slug()),
+        Err(error) => error,
+    };
+    let Some(SimError::Unsupported(why)) = error.downcast_ref() else {
+        panic!("{error:#}");
+    };
+    assert!(
+        why.starts_with("tools: no controller steers the tip"),
+        "{why}"
+    );
+    assert!(why.contains("Without `tools` and"), "{why}");
+    let (_, misfit) = why.split_once("The run also has this problem: ")?;
+    Some(misfit.to_owned())
+}
+
+/// The pixel that a refusal names.
+#[track_caller]
+fn pixel(why: &str) -> [f64; 2] {
+    let at = why
+        .split("it is at (")
+        .nth(1)
+        .and_then(|t| t.split(')').next());
+    let mut at = at.expect("a pixel").split(", ").map(|n| n.parse().unwrap());
+    [(); 2].map(|()| at.next().expect("two numbers"))
 }
 
 const CONTOUR: ScenarioId = ScenarioId::E4EyeInHandContourFollow;
 const SEAM: ScenarioId = ScenarioId::E5TiltedPlaneLaser;
 
-/// A preset for the cell passes every check and stops at the one that says that nothing steers
-/// the tip yet. The same preset for a cell without a tool starts.
+/// A preset for the cell fits, and is refused because nothing steers the tip yet. The same preset for a cell without a tool starts.
 #[test]
 fn a_preset_is_made_for_the_tool_of_its_cell() {
     let cell = with_tool("tool-fits", 0.0, 0.3);
@@ -61,8 +96,7 @@ fn a_preset_is_made_for_the_tool_of_its_cell() {
         let cfg = preset_in(&cell, id);
         assert_eq!(cfg.tool_gap_mm, Some(5.0));
         assert!(cfg.validate().is_ok());
-        let why = refusal(&cell, &cfg);
-        assert!(why.contains("no controller steers the tip"), "{why}");
+        assert_eq!(misfit(&cell, &cfg), None);
 
         let bench = Cell::built_in();
         let plain = preset_in(bench, id);
@@ -98,8 +132,8 @@ fn a_distance_that_the_tool_gives_is_refused_by_name() {
         (ahead, "laser.control.tool_lookahead_m:"),
         (no_gap, "tool_gap_mm: missing"),
     ] {
-        let why = refusal(&cell, &cfg);
-        assert!(why.starts_with(field), "{field} {why}");
+        let why = misfit(&cell, &cfg).expect("a misfit");
+        assert!(why.contains(field), "{field} {why}");
     }
 }
 
@@ -135,7 +169,7 @@ fn a_gap_or_an_error_of_a_tool_that_the_run_does_not_have_is_refused() {
 #[test]
 fn a_run_that_cannot_see_its_point_is_refused_with_the_pixel() {
     let cell = with_tool("tool-beside", 0.08, 0.3);
-    let why = refusal(&cell, &preset_in(&cell, CONTOUR));
+    let why = misfit(&cell, &preset_in(&cell, CONTOUR)).expect("a misfit");
     assert!(
         why.contains("roles.wrist_camera does not see the edge under the tip"),
         "{why}"
@@ -144,27 +178,152 @@ fn a_run_that_cannot_see_its_point_is_refused_with_the_pixel() {
         why.contains("outside 320 x 240 less 22 px on each side"),
         "{why}"
     );
-    let column = why.split("at (").nth(1).and_then(|t| t.split(',').next());
-    let column: f64 = column.expect("a pixel").parse().expect("a number");
-    assert!((column - 317.0).abs() < 3.0, "{why}");
-
-    // The pair of the wrist has its own view.
-    let mut pair = preset_in(&cell, CONTOUR);
-    pair.stereo_rig = StereoRigMode::WristStereo;
-    let why = refusal(&cell, &pair);
-    assert!(why.contains("roles.wrist_stereo."), "{why}");
+    assert!((pixel(&why)[0] - 317.0).abs() < 3.0, "{why}");
 
     // A run on a given path does not look at the edge.
     let blind = preset_in(&cell, ScenarioId::E4OpenLoopBaseline);
-    let why = refusal(&cell, &blind);
-    assert!(why.contains("no controller steers the tip"), "{why}");
+    assert_eq!(misfit(&cell, &blind), None);
+}
+
+/// Both eyes of the pair must see the edge. They are 40 mm to each side and turned inwards by
+/// 6.52 deg. Worked out by hand for a tip 70 mm to the left at 305 mm: the right eye has it at
+/// atan(110 / 265) - 6.52 = 16.0 deg, 149 px left of the centre, and the left eye at 13.0 deg, which
+/// is inside.
+#[test]
+fn both_eyes_of_the_wrist_pair_must_see_the_edge() {
+    let cell = with_tool("tool-pair", -0.07, 0.3);
+    let mut cfg = preset_in(&cell, CONTOUR);
+    for rig in [StereoRigMode::WristStereo, StereoRigMode::DualStereo] {
+        cfg.stereo_rig = rig;
+        let why = misfit(&cell, &cfg).expect("a misfit");
+        assert!(why.contains("roles.wrist_stereo.right does not"), "{why}");
+        assert!((pixel(&why)[0] - 11.0).abs() < 2.0, "{why}");
+    }
+    for rig in [StereoRigMode::Mono, StereoRigMode::CeilingStereo] {
+        cfg.stereo_rig = rig;
+        assert_eq!(misfit(&cell, &cfg), None, "{rig:?}");
+    }
+}
+
+/// A seam run measures at the laser line, not under the tip. Worked out by hand from the light
+/// sheet of the file: 285 mm in front of the tool link it is 91.5 mm ahead of a tip that the camera
+/// sees in the middle of its image, 520 * 91.5 / 245 = 194 px beside the centre.
+#[test]
+fn a_seam_run_must_see_its_laser_line() {
+    let cell = with_tool("tool-line", 0.0, 0.28);
+    let why = misfit(&cell, &preset_in(&cell, SEAM)).expect("a misfit");
+    assert!(why.contains("does not see the seam at the laser"), "{why}");
+    assert!((pixel(&why)[0] - 354.0).abs() < 3.0, "{why}");
+    assert_eq!(misfit(&cell, &preset_in(&cell, CONTOUR)), None);
+}
+
+/// No rotation in the order of an ABB controller, w first, is half a turn about X in the file: the
+/// tool points back into the robot. So does a bent tool, here by 35 deg about X.
+#[test]
+fn a_rotation_with_w_first_is_named() {
+    let (s, c) = 17.5_f64.to_radians().sin_cos();
+    for (name, rotation) in [
+        ("tool-abb", [1.0, 0.0, 0.0, 0.0]),
+        ("tool-abb-bent", [c, s, 0.0, 0.0]),
+    ] {
+        let cell = with_turned_tool(name, [0.0, 0.0, 0.3], rotation);
+        for id in [CONTOUR, SEAM, ScenarioId::E4OpenLoopBaseline] {
+            let why = misfit(&cell, &preset_in(&cell, id)).expect("a misfit");
+            assert!(why.contains("mm below the part"), "{why}");
+            assert!(why.contains("shows w first"), "{why}");
+        }
+        let text = describe_tool(&cell).join("\n");
+        assert!(text.contains("mm below the part"), "{text}");
+        assert!(text.contains("the tool points along -Z"), "{text}");
+    }
+    let good = with_turned_tool("tool-bent", [0.0, 0.0, 0.3], [s, 0.0, 0.0, c]);
+    let text = describe_tool(&good).join("\n");
+    assert!(!text.contains("below the part"), "{text}");
+    assert!(
+        text.contains("points along (0.000, -0.574, 0.819) and"),
+        "{text}"
+    );
+    assert!(text.contains("q1 to q4: 0.953717, 0.300706,"), "{text}");
+}
+
+/// A controller that a run gets instead of its own does not take the tool out of it.
+#[test]
+fn another_controller_does_not_lead_around_the_tool() {
+    let cell = with_tool("tool-law", 0.0, 0.3);
+    for law in [ControllerMode::Pbvs, ControllerMode::Ibvs] {
+        let mut cfg = preset_in(&cell, CONTOUR);
+        cfg.controller = law;
+        assert_eq!(misfit(&cell, &cfg), None);
+        cfg.set_point_height_m = Some(0.4);
+        let errors = cfg.validate().expect_err("no set point");
+        assert!(errors[0].starts_with("set_point_height_m"), "{errors:?}");
+    }
+    let no_file = std::path::Path::new("no-such-dataset.json");
+    let error = run_replay_dataset(&cell, no_file).unwrap_err();
+    assert!(error.to_string().contains("tools: a replay"), "{error}");
+}
+
+/// What the angles printed for `rotation` say, in degrees.
+fn printed_angles(name: &str, rotation: [f64; 4]) -> [f64; 3] {
+    let cell = with_turned_tool(name, [0.0, 0.0, 0.3], rotation);
+    let line = describe_tool(&cell).remove(0);
+    let (_, angles) = line.split_once("fixed axes x ").expect("angles");
+    let angles = angles.trim_end_matches(" deg").replace(", then y ", " ");
+    let angles = angles.replace(", then z ", " ");
+    let mut angles = angles.split(' ').map(|a| a.parse().expect("a number"));
+    [(); 3].map(|()| angles.next().expect("three angles"))
+}
+
+/// The user compares the printed angles with the controller, so they must give the same pose, also
+/// for a tool bent by exactly 90 deg.
+#[test]
+fn the_printed_angles_are_the_rotation_of_the_tool() {
+    let turn = |[roll, pitch, yaw]: [f64; 3]| {
+        let half = |deg: f64| (0.5 * deg.to_radians()).sin_cos();
+        let ((sr, cr), (sp, cp), (sy, cy)) = (half(roll), half(pitch), half(yaw));
+        // The formulas of the book.
+        [
+            sr * cp * cy - cr * sp * sy,
+            cr * sp * cy + sr * cp * sy,
+            cr * cp * sy - sr * sp * cy,
+            cr * cp * cy + sr * sp * sy,
+        ]
+    };
+    assert_eq!(
+        printed_angles("angles-plain", turn([10.0, 20.0, 30.0])),
+        [10.0, 20.0, 30.0]
+    );
+    for (name, angles) in [
+        ("angles-up", [20.0, 90.0, 50.0]),
+        ("angles-down", [20.0, -90.0, 50.0]),
+        ("angles-near", [-170.0, 89.9995, 100.0]),
+    ] {
+        let rotation = turn(angles);
+        let back = turn(printed_angles(name, rotation));
+        let same: f64 = rotation.iter().zip(back).map(|(a, b)| a * b).sum();
+        let off_deg = 2.0 * same.abs().min(1.0).acos().to_degrees();
+        assert!(off_deg < 2e-3, "{angles:?}: {off_deg} deg off");
+    }
+}
+
+/// A tool that travels along the light sheet never has the seam in front of it.
+#[test]
+fn a_light_sheet_along_the_travel_is_named() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let cell = with_turned_tool("tool-across", [0.0, 0.0, 0.3], [0.0, 0.0, half, half]);
+    let text = describe_tool(&cell).join("\n");
+    assert!(text.contains("travels along +Y of"), "{text}");
+    let sheet = "sheet of the laser does not cross the direction of travel";
+    assert!(text.contains(sheet), "{text}");
+    let why = misfit(&cell, &preset_in(&cell, SEAM)).expect("a misfit");
+    assert!(why.contains("does not cross the direction"), "{why}");
 }
 
 /// The line crosses the axis of the built-in camera at a distance that a longer tool passes.
 #[test]
 fn a_laser_line_behind_the_tip_is_refused_with_the_distance() {
     let cell = with_tool("tool-long", 0.0, 0.6);
-    let why = refusal(&cell, &preset_in(&cell, SEAM));
+    let why = misfit(&cell, &preset_in(&cell, SEAM)).expect("a misfit");
     assert!(why.contains("mm behind the tip of `torch`"), "{why}");
 }
 

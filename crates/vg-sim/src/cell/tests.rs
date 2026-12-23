@@ -1458,6 +1458,8 @@ fn a_rotation_with_few_digits_is_normalised() {
         let mut document = bench();
         document["scene"]["rigs"][0]["parent_se3_self"]["rotation"] = json!(rotation);
         document["appearance"]["light"]["rotation_xyzw"] = json!([0.0, 0.0, 0.0, 1.0 + 5e-7]);
+        with_tool(&mut document);
+        document["tools"][0]["parent_se3_self"]["rotation"] = json!(rotation);
         let text = document.to_string();
         let parsed = parse_json::<CellSpec>(&text).map(|mut spec| {
             spec.normalise_rotations();
@@ -1466,6 +1468,8 @@ fn a_rotation_with_few_digits_is_normalised() {
         let spec = parsed.unwrap();
         let light = spec.appearance.light.rotation_xyzw;
         let q = spec.scene.rigs[0].parent_se3_self.rotation;
+        let tool = spec.tools[0].parent_se3_self.rotation;
+        assert_eq!(tool, q);
         ([q.i, q.j, q.k, q.w], light)
     };
     assert_eq!(read(exact).0, exact);

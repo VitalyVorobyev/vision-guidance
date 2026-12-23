@@ -22,7 +22,7 @@ use vg_core::{
     ObservationEnvelope, ObservationSummary, ObservationTimings, TaskError,
 };
 use vg_perception::{LocalTrackerConfig, track_local_edge};
-use vg_sim::{Cell, PlanarShape, RayCache, render_planar_image};
+use vg_sim::{Cell, PlanarShape, RayCache, SimError, render_planar_image};
 use vision_metrology::{Image, Point2f, curve::Curve};
 
 use crate::image_runner::{scene_shape_for_config, scene_shape_for_preset};
@@ -267,6 +267,13 @@ pub fn save_gray_png(path: &Path, img: &Image<u8>) -> Result<()> {
 /// change the recorded frames.
 pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<ExperimentLog> {
     let run_start = Instant::now();
+    if let Some(tool) = cell.tool() {
+        return Err(SimError::Unsupported(format!(
+            "tools: a replay steers the wrist camera and not the tip of `{}`",
+            tool.id
+        ))
+        .into());
+    }
     let raw = std::fs::read_to_string(manifest_path)
         .with_context(|| format!("failed to read manifest {}", manifest_path.display()))?;
     let manifest: ReplayDatasetManifest = serde_json::from_str(&raw)?;
