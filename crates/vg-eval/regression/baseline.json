@@ -473,17 +473,17 @@
       "passed": true,
       "wall_ms": 191.345459,
       "metrics": {
-        "cross_track_p95_mm": 0.012317243840504212,
-        "cross_track_rms_mm": 0.007526314519602994,
-        "final_progress_frac": 0.9783713552205057,
+        "cross_track_p95_mm": 0.012386772976949317,
+        "cross_track_rms_mm": 0.006785279782351262,
+        "final_progress_frac": 0.9777900722211881,
         "hold_fraction": 0.0058823529411764705,
-        "nees_mean": 0.00023490122498319682,
-        "normal_rms_deg": 0.005683984966733915,
+        "nees_mean": 0.00022517271645222396,
+        "normal_rms_deg": 0.004367771821563881,
         "recovery_count": 0.0,
-        "standoff_rms_mm": 0.013504989860111227,
+        "standoff_rms_mm": 0.013575466023440305,
         "tracking_coverage_pct": 99.41176470588235,
         "uncertainty_coverage_95_pct": 100.0,
-        "yaw_rms_deg": 0.00856252134711834
+        "yaw_rms_deg": 0.016308733159065274
       }
     },
     {
