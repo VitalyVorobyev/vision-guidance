@@ -4,7 +4,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import scenarioList from "../types/__fixtures__/scenarioList";
-import type { ScenarioConfig } from "../types/api";
+import type { ScenarioConfig, ScenarioDescriptor } from "../types/api";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { SetupTab } from "./SettingsTabs";
 
@@ -79,6 +79,18 @@ it("shows the values of the scenario, marks a changed one, and gives the way bac
   const sliders = [...document.querySelectorAll("[role=slider]")];
   expect(sliders.map((e) => e.getAttribute("aria-label"))).toContain("Transport delay (ms)");
   expect(sliders.filter((e) => !e.getAttribute("aria-label"))).toEqual([]);
+});
+
+it("leaves the way back open to a value outside the usual range", async () => {
+  const own: ScenarioDescriptor = scenarioList.find((d) => d.slug === slug)!;
+  const scenarios = [{ ...own, settings: { ...own.settings, delay_ms: 180, part_tilt_deg: [20, 0] as [number, number] } }];
+  await act(async () => useGuidanceStore.setState({ scenarios }));
+  const limit = (name: string) => page.querySelector(`[role="slider"][aria-label="${name}"]`)?.getAttribute("aria-valuemax");
+  expect(limit("Transport delay (ms)")).toBe("180");
+  await act(async () => useGuidanceStore.getState().changeSettings({ delay_ms: 100, part_tilt_deg: [0, 0] }));
+  expect(limit("Transport delay (ms)")).toBe("180");
+  expect(limit("Part roll (°)")).toBe("20");
+  expect(limit("Part pitch (°)")).toBe("15");
 });
 
 it("says how the part of a scenario moves that no step describes", async () => {
