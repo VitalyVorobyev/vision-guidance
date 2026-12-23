@@ -35,7 +35,7 @@ The **Added** entries were written when each feature landed and are kept as hist
   - A limit on a value that was not measured fails.
   - Laser runs start from the drawing, not from the true panel pose, and render all the noise that is asked for.
   - The arm is rendered at its true joint angles, and watching a ceiling-stereo run no longer changes it.
-- **Studies measured again with the corrected scoring.** No verdict changed. With DS8 errors the pose filter is more overconfident than reported before: mean NEES 23 to 26, not 17 to 19 (6 is consistent).
+- **Studies measured again with the corrected scoring.** No verdict changed. The lens blur explains about a third of the photometric position gap, not half. With DS8 errors the pose filter is more overconfident than reported before: mean NEES 23 to 26, not 17 to 19 (6 is consistent).
 - **A scenario whose gate share lies outside its range is refused.**
 - **Experiment logs have schema version 2.** Logs of other versions are refused with a message that says how to repeat the run.
 - **`e1_external_line_open_loop`** runs for 3.8 s and reaches the end of its path.
