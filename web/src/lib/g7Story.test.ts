@@ -42,7 +42,7 @@ function evidence(ambiguous: boolean, odds: number | null = 9.6): ObjectDetectEv
       { est_world_se3_object: iso(2), score: 70, inlier_ratio: 0.25, misses: 50 },
     ],
     choice_log10_odds: odds,
-    min_choice_log10_odds: 3,
+    min_choice_log10_odds: 2,
     ambiguous,
     hypotheses: 1000,
   };

@@ -79,6 +79,22 @@ fn appearance_check_rejects_the_marked_twin() {
     assert!(format_scene_study_markdown(&r).contains("Gate: arm vs comparator"));
 }
 
+/// Two parts of the same shape in the image: their edges cannot say which one is meant, however
+/// clear each of them is. The appearance check can.
+#[test]
+fn two_equal_parts_are_ambiguous_until_their_look_decides() {
+    let (arms, _) = identity_design(&[]);
+    let cfg = SceneStudyConfig {
+        scenes: 1,
+        base_seed: 2_500_029,
+        arms: vec![arms[0].clone(), arms[2].clone()],
+        ..SceneStudyConfig::new(ScenarioId::G7ClutterClassical)
+    };
+    let r = run_scene_study(&cfg, &WorkpieceLibrary::builtin_only()).expect("study");
+    let scores: Vec<SceneScore> = r.trials.iter().map(|t| t.score).collect();
+    assert_eq!(scores, [SceneScore::Ambiguous, SceneScore::FoundCorrect]);
+}
+
 #[test]
 fn scene_study_rejects_scenarios_without_a_scene() {
     let cfg = SceneStudyConfig {

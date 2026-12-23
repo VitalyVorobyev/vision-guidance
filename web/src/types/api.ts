@@ -457,11 +457,11 @@ export interface ObjectDetectCandidate {
 export interface ObjectDetectEvidence {
   /** Up to four mutually distinct hypotheses, best first. Overlay label of rank k: `candidate_k`. */
   candidates: ObjectDetectCandidate[];
-  /** log10 of the odds of the best hypothesis against its closest rival. Absent without a rival. */
+  /** log10 of the odds of the best hypothesis against its closest rival, 0 with a second such part beside it. Absent without a rival. */
   choice_log10_odds?: number | null;
   /** What the odds must reach to call a winner. Absent in logs that hold a margin instead. */
   min_choice_log10_odds?: number;
-  /** No winner: the odds are too low, or the image does not show the edges of the best hypothesis. */
+  /** No winner: the odds are too low, or the best hypothesis does not track cleanly. */
   ambiguous: boolean;
   /** Chamfer hypotheses searched. */
   hypotheses: number;

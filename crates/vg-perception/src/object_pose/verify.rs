@@ -81,10 +81,33 @@ const SUPPORT_BY_CHANCE: f64 = 0.25;
 /// Neighbouring samples gain and lose support together. The counts of the same renders scatter
 /// 1.6 to 5.7 times as much as those of independent samples would.
 const SAMPLES_PER_INDEPENDENT_ONE: f64 = 4.0;
+/// A pose beside the best one is a second part from this share of supported edges on. In cluttered
+/// scenes a second part had at least 75 %, a place without one at most 55 %.
+const SECOND_PART_SUPPORT: f64 = 0.65;
 
-/// log10 of the odds that `pose` is there rather than not, from its edges that `other` does not
-/// have within `apart_px`. 0 if the two poses share all edges.
-fn log10_odds_apart(pose: &[EdgeSupport], other: &[EdgeSupport], apart_px: f64) -> f64 {
+/// The edges that one pose has and another one does not have.
+#[derive(Clone, Copy)]
+struct TellingEdges {
+    n: usize,
+    supported: usize,
+}
+
+impl TellingEdges {
+    /// log10 of the odds that the pose is there rather than not. 0 without telling edges.
+    fn log10_odds(self) -> f64 {
+        let with = (SUPPORT_IF_RIGHT / SUPPORT_BY_CHANCE).log10();
+        let without = ((1.0 - SUPPORT_IF_RIGHT) / (1.0 - SUPPORT_BY_CHANCE)).log10();
+        let missing = self.n - self.supported;
+        (self.supported as f64 * with + missing as f64 * without) / SAMPLES_PER_INDEPENDENT_ONE
+    }
+
+    fn is_second_part(self) -> bool {
+        self.n > 0 && self.supported as f64 >= SECOND_PART_SUPPORT * self.n as f64
+    }
+}
+
+/// The edges of `pose` that `other` does not have within `apart_px`.
+fn telling_edges(pose: &[EdgeSupport], other: &[EdgeSupport], apart_px: f64) -> TellingEdges {
     let cell = |u: [f64; 2]| u.map(|x| (x / apart_px).floor() as i64);
     let mut others = HashMap::<[i64; 2], Vec<[f64; 2]>>::new();
     for s in other {
@@ -101,14 +124,12 @@ fn log10_odds_apart(pose: &[EdgeSupport], other: &[EdgeSupport], apart_px: f64) 
             })
         })
     };
-    let with = (SUPPORT_IF_RIGHT / SUPPORT_BY_CHANCE).log10();
-    let without = ((1.0 - SUPPORT_IF_RIGHT) / (1.0 - SUPPORT_BY_CHANCE)).log10();
-    let sum: f64 = pose
-        .iter()
-        .filter(|s| !shared(s.px))
-        .map(|s| if s.supported { with } else { without })
-        .sum();
-    sum / SAMPLES_PER_INDEPENDENT_ONE
+    let mut out = TellingEdges { n: 0, supported: 0 };
+    for s in pose.iter().filter(|s| !shared(s.px)) {
+        out.n += 1;
+        out.supported += usize::from(s.supported);
+    }
+    out
 }
 
 /// The model's edge samples laid over the distance map of the image's edges. Hidden edges are not
@@ -454,17 +475,19 @@ pub(super) fn refine_and_verify(
     let runner = refined.iter().skip(1).find(|(o, _)| distinct(o));
     let runner_up_score = runner.map_or(0.0, |(o, _)| o.score());
     let runner_up_misses = runner.map(|(_, m)| *m);
-    // The poses share most edges, and shared edges say nothing about which one is right. What
-    // counts are the edges only one of them has: those of the best pose must be there, and those
-    // of the other must not. Few such edges cannot give the odds, whatever they show. Closer than
-    // twice the tolerance, one image edge would support both.
+    // Poses that overlap exclude each other. They share most edges, and shared edges say nothing
+    // about which one is right, so the odds come from the edges only one of them has. Few such
+    // edges cannot give high odds, whatever they show. Closer than twice the tolerance, one image
+    // edge would support both.
+    // A pose beside the best one does not exclude it. If its edges are there, too, two such parts
+    // lie in the image, and nothing says which one is meant: odds of 1 to 1.
     let apart_px = 2.0
         * widen(
             cfg.verify_tolerance_px,
             ModelTolerance::of(model, cam.focal_px(), &best.camera_se3_object).px,
         );
     let (best_support, _) = support_of(&best.camera_se3_object);
-    let mut is_there = true;
+    let beside_m = 2.0 * model.bounding_radius_m();
     let mut choice_log10_odds: Option<f64> = None;
     // The turned copies of a near-cyclic model count as they are: the tracker may have moved the
     // refined ones away.
@@ -476,15 +499,20 @@ pub(super) fn refine_and_verify(
         .map(|o| o.camera_se3_object);
     for other in others.chain(copies) {
         let (support, _) = support_of(&other);
-        let own = log10_odds_apart(&best_support, &support, apart_px);
-        let odds = own - log10_odds_apart(&support, &best_support, apart_px);
-        is_there &= own >= 0.0;
+        let theirs = telling_edges(&support, &best_support, apart_px);
+        let apart_m = (other.translation.vector - best.camera_se3_object.translation.vector).norm();
+        let odds = if apart_m <= beside_m {
+            telling_edges(&best_support, &support, apart_px).log10_odds() - theirs.log10_odds()
+        } else if theirs.is_second_part() {
+            0.0
+        } else {
+            continue;
+        };
         choice_log10_odds = Some(choice_log10_odds.map_or(odds, |o| o.min(odds)));
     }
     // A best fit that does not track cleanly (few inliers, high residual) sits in a local
     // minimum near the object: not a confident detection either.
     let ambiguous = best.state != ObjectTrackState::Tracked
-        || !is_there
         || choice_log10_odds.is_some_and(|o| o < cfg.min_choice_log10_odds);
     best.state = ObjectTrackState::Detecting;
     ObjectDetectOutcome {
@@ -582,21 +610,18 @@ mod tests {
     #[test]
     fn only_edges_that_tell_two_poses_apart_give_odds() {
         let odds = |a: &[EdgeSupport], b: &[EdgeSupport]| {
-            log10_odds_apart(a, b, 3.0) - log10_odds_apart(b, a, 3.0)
+            telling_edges(a, b, 3.0).log10_odds() - telling_edges(b, a, 3.0).log10_odds()
         };
         // A hundred supported edges in common, 2 px apart, say nothing.
         assert_eq!(odds(&row(0.0, 100, 100), &row(2.0, 100, 100)), 0.0);
         let with_tip = |tip_y: f64, n: usize, supported: usize| {
             [row(0.0, 100, 100), row(tip_y, n, supported)].concat()
         };
-        // 24 edges that are there against 24 that are not: enough. Half as many are not.
-        assert!(odds(&with_tip(50.0, 24, 24), &with_tip(90.0, 24, 0)) > 3.0);
-        assert!(odds(&with_tip(50.0, 12, 12), &with_tip(90.0, 12, 0)) < 3.0);
+        // 16 edges that are there against 16 that are not: enough. Half as many are not.
+        assert!(odds(&with_tip(50.0, 16, 16), &with_tip(90.0, 16, 0)) > 2.0);
+        assert!(odds(&with_tip(50.0, 8, 8), &with_tip(90.0, 8, 0)) < 2.0);
         // Both there: no choice.
         assert!(odds(&with_tip(50.0, 24, 16), &with_tip(90.0, 24, 16)).abs() < 1e-9);
-        // Edges that are mostly missing speak against their pose, whatever the other one shows.
-        assert!(log10_odds_apart(&row(0.0, 192, 29), &[], 3.0) < 0.0);
-        assert!(log10_odds_apart(&row(0.0, 192, 140), &[], 3.0) > 0.0);
     }
 
     #[test]

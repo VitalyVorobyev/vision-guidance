@@ -243,13 +243,13 @@ The detector returns `ambiguous` unless **all** of the following hold:
 
 - the best refined pose tracks cleanly (`Tracked`, not `Degraded`): a fit that sits in a
   local minimum near the object is not a confident detection;
-- the edges that tell it apart are there. Against every *distinct* rival the detector looks
-  only at the edges that one of the two poses has and the other does not. Shared edges fit
-  both and say nothing. The best pose must win with odds of at least 1000 to 1, and its own
-  telling edges must be more likely with the pose there than without it. Few telling edges
-  cannot reach these odds, whatever they show. Distinct means not related to the best by one
-  of the model's symmetry transforms and farther than 5 mm or 10° away (2° for a weak-yaw
-  model).
+- it beats every *distinct* rival that overlaps it. The detector looks only at the edges that
+  one of the two poses has and the other does not. Shared edges fit both and say nothing. The
+  best pose must win with odds of at least 100 to 1. Few telling edges cannot reach these
+  odds, whatever they show. Distinct means not related to the best by one of the model's
+  symmetry transforms and farther than 5 mm or 10° away (2° for a weak-yaw model);
+- no second part of the same shape lies beside it. Two equal parts are both really there, so
+  the edges cannot say which one is meant.
 
 For exact symmetry this is automatic: the four dome poses $90^{\circ}$ apart are the same
 detection, so they are never each other's runner-up. The follower fixes which copy it
