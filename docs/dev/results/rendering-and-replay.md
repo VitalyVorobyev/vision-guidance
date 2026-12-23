@@ -86,3 +86,8 @@ Exported 15 frames (`t = 0.0..4.21 s`, `stride = 30`, `seed = 401`) from `e4_eye
 Two changes were not foreseen. The exposure now follows the lens's focus setting; before, it used the depth of each target point. The lens blur is weaker out of focus, because `calib-light` replaced its model.
 
 **What this means.** The conclusions of `SIM-0022` do not depend on the masking approximation that `calib-light` corrected.
+
+## Replays and exports state only what they know (2026-12-23)
+
+- A dataset replay reported a stand-off and a rotation error of 0 that nobody had measured. Both, and the stand-off RMS of the summary, are now absent, and a gate on an absent value fails. No number in this file changes.
+- `vg-cli export-blender` refuses a scenario with a joint bias or repeatability. It draws the arm at the logged encoder angles, which are then not the true ones. The export of this file has neither.

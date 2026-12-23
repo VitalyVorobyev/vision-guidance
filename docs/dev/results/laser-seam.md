@@ -67,3 +67,26 @@ A laser run has two orientation errors: the angle between the tool axis and the 
 - **3D position RMS** covers the steps it is divided by. A search that never locks reported 0 mm; the test case now gives 61.5 mm. No preset is affected.
 - **Not from the scoring:** the residuals of `e5_cross_sensor_calib_watchdog` moved from 5.24 to 5.51 px, and from 0.39 to 0.50 px in the control, because the watchdog now accepts only a narrow bright section as the stripe.
 - **Start pose:** the run starts from the drawing of the panel, not from its true pose. The presets move by round-off only (joint angles within 1.1e-14 rad).
+
+## False alarms fail, progress is travel (2026-12-23, tier B)
+
+**A fault the watchdog reports has to exist.** The gate asked only for a report. With the right calibration and a residual limit of 0.3 px, `e5_cross_sensor_calib_watchdog` stopped on noise and passed. When the watchdog reports a fault, the same disagreement in the overhead image is now computed without noise, from the true and the assumed calibration. If it does not exceed the scenario's limit, the report is a false alarm and the run fails, with or without the gate.
+
+| Calibration error | Limit (px) | Without noise (px) | Verdict |
+|---|---:|---:|---|
+| preset, 1.5° and 2.2 mm | 3.0 | 5.80 | fault; the watchdog measured 5.50 px at that step |
+| a twentieth of it | 0.4 | 0.28 | false alarm |
+| none | 0.3 | 0.00 | false alarm |
+
+The stereo watchdog follows the same rule with the epipolar residual without noise: 16.5 px at a pitch error of 2.5°, limit 0.6 px.
+
+**Progress** was the distance between the tool and the start of the path. A tool that stood still 60 mm along the seam had 0.55 and passed. It is now the length of seam travelled from that start, or from where the tool set out if that is further along; 110 mm counts as 1. The motion of every preset is bit-identical. One run per preset (release, preset seeds):
+
+| Scenario | Before | Now |
+|---|---:|---:|
+| `e5_curved_surface_seam` | 0.4475 | 0.4481 |
+| `e5_laser_calib_mismatch` | 0.244 | 0 |
+| all other E5 presets | | equal to 7 decimals |
+
+- `e5_laser_calib_mismatch` turns away from the seam (77° at the end), and the tool ends 27 mm **behind** the start. The distance counted that as progress. It fails on purpose, before and now.
+- The curved seam is measured along its arc instead of along the chord.
