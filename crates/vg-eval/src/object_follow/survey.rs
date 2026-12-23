@@ -50,6 +50,7 @@ impl ObjectFollowMode<'_> {
         let clock = k.stages.start();
         let (proposals, proposer_latency_s) = proposals_for_frame(
             &source,
+            &k.files,
             &img,
             &instances,
             &s.poses.world_se3_cam_eih,

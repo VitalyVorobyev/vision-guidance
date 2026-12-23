@@ -6,7 +6,7 @@ use etendue_core::calibration::CameraParams;
 use nalgebra::{Isometry3, Matrix6, Point2};
 use serde::{Deserialize, Serialize};
 
-use crate::cell_id::CellId;
+use crate::cell_id::{CellId, FileContent};
 
 /// Evidence fidelity tier attached to every run and metric table entry.
 ///
@@ -1542,10 +1542,11 @@ pub struct ExperimentLog {
     pub seed: u64,
     /// Pinned upstream revision metadata.
     pub upstream_pins: String,
-    /// The cell of the run. Absent in logs of older versions. Cell, `config` and `seed` do not
-    /// say everything that a run depends on: the log does not name the program version, and has
-    /// no hash of the files that `config` refers to (a local workpiece, a frozen prior or
-    /// proposals).
+    /// The program that wrote the log: its version and the commit it was built from. Absent in
+    /// logs of older versions and of a program that does not name itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// The cell of the run. Absent in logs of older versions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell: Option<CellId>,
     /// Id of the tool of the cell. Absent for a cell without a tool.
@@ -1553,6 +1554,10 @@ pub struct ExperimentLog {
     pub tool: Option<String>,
     /// Serialized scenario configuration JSON.
     pub config: serde_json::Value,
+    /// Content of every file that `config` names: a local workpiece, a frozen prior or frozen
+    /// proposals. Empty without such a file, and in logs of older versions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileContent>,
     /// Ordered per-step records.
     pub steps: Vec<StepRecord>,
     /// Aggregated run metrics.
@@ -1617,8 +1622,13 @@ mod tests {
                 name: "test-cell".to_owned(),
                 content_hash: "0123456789abcdef".to_owned(),
             }),
+            program: Some("0.1.0 (0123456789ab)".to_owned()),
             tool: None,
             config: serde_json::json!({"dt_s": 0.01}),
+            files: vec![FileContent {
+                name: "mypart".to_owned(),
+                content_hash: "0123456789abcdef".to_owned(),
+            }],
             steps: vec![StepRecord {
                 step: 0,
                 sim_time_s: 0.01,

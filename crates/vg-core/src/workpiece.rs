@@ -183,6 +183,9 @@ impl WorkpieceEntry {
     }
 }
 
+/// A local model and the [`content_hash`](crate::content_hash) of the file it was read from.
+type HashedModel = (Arc<ObjectModel>, String);
+
 /// Resolves a [`WorkpieceRef`] to its model: the built-ins, plus an optional local directory
 /// of `<slug>/model.json` files. Loaded local models are cached, so every run and every
 /// re-render of one library sees the same geometry. [`Default`] holds the built-ins only.
@@ -208,7 +211,20 @@ impl WorkpieceLibrary {
     pub fn model(&self, id: &WorkpieceRef) -> Result<Arc<ObjectModel>> {
         match id {
             WorkpieceRef::Builtin(b) => Ok(ObjectModel::builtin_arc(*b)),
-            WorkpieceRef::Local(slug) => self.local_model(slug),
+            WorkpieceRef::Local(slug) => self.local_model(slug).map(|(model, _)| model),
+        }
+    }
+
+    /// [`content_hash`](crate::content_hash) of the `model.json` that [`Self::model`] gives the
+    /// model of, also when the file has changed since it was loaded. `None` for a built-in
+    /// workpiece, which is part of the program.
+    ///
+    /// # Errors
+    /// As [`Self::model`].
+    pub fn content_hash(&self, id: &WorkpieceRef) -> Result<Option<String>> {
+        match id {
+            WorkpieceRef::Builtin(_) => Ok(None),
+            WorkpieceRef::Local(slug) => self.local_model(slug).map(|(_, hash)| Some(hash)),
         }
     }
 
@@ -232,14 +248,14 @@ impl WorkpieceLibrary {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn local_model(&self, slug: &LocalWorkpieceSlug) -> Result<Arc<ObjectModel>> {
+    fn local_model(&self, slug: &LocalWorkpieceSlug) -> Result<HashedModel> {
         Err(CoreError::Workpiece(format!(
             "unknown workpiece `{slug}`: local workpieces are not available in this build"
         )))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn local_model(&self, slug: &LocalWorkpieceSlug) -> Result<Arc<ObjectModel>> {
+    fn local_model(&self, slug: &LocalWorkpieceSlug) -> Result<HashedModel> {
         match &self.local {
             Some(local) => local.model(slug),
             None => Err(CoreError::Workpiece(format!(
@@ -293,7 +309,8 @@ mod local {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, PoisonError};
 
-    use super::{LocalWorkpieceSlug, WorkpieceRef};
+    use super::{HashedModel, LocalWorkpieceSlug, WorkpieceRef};
+    use crate::cell_id::content_hash;
     use crate::error::{CoreError, Result};
     use crate::object_model::ObjectModel;
 
@@ -303,7 +320,7 @@ mod local {
     #[derive(Debug)]
     pub(super) struct LocalDir {
         pub(super) root: PathBuf,
-        loaded: Mutex<BTreeMap<LocalWorkpieceSlug, Arc<ObjectModel>>>,
+        loaded: Mutex<BTreeMap<LocalWorkpieceSlug, HashedModel>>,
     }
 
     impl LocalDir {
@@ -314,17 +331,17 @@ mod local {
             }
         }
 
-        pub(super) fn model(&self, slug: &LocalWorkpieceSlug) -> Result<Arc<ObjectModel>> {
+        pub(super) fn model(&self, slug: &LocalWorkpieceSlug) -> Result<HashedModel> {
             let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(m) = loaded.get(slug) {
-                return Ok(Arc::clone(m));
+                return Ok(m.clone());
             }
-            let model = Arc::new(self.load(slug)?);
-            loaded.insert(slug.clone(), Arc::clone(&model));
+            let model = self.load(slug)?;
+            loaded.insert(slug.clone(), model.clone());
             Ok(model)
         }
 
-        fn load(&self, slug: &LocalWorkpieceSlug) -> Result<ObjectModel> {
+        fn load(&self, slug: &LocalWorkpieceSlug) -> Result<HashedModel> {
             let err = |m: String| CoreError::Workpiece(format!("local workpiece `{slug}`: {m}"));
             let path = self.root.join(slug.as_str()).join(MODEL_FILE);
             let text = std::fs::read_to_string(&path).map_err(|e| {
@@ -343,7 +360,7 @@ mod local {
                     model.id
                 )));
             }
-            Ok(model)
+            Ok((Arc::new(model), content_hash(text.as_bytes())))
         }
 
         /// Slug directories holding a model file, sorted.
@@ -461,6 +478,19 @@ mod tests {
             ObjectModel::builtin(WorkpieceAssetId::DomeFixture).triangles
         );
         assert!(Arc::ptr_eq(&a, &lib.model(&id).unwrap()), "cached");
+
+        let file = root.join("copy_part").join("model.json");
+        let text = std::fs::read(&file).unwrap();
+        let hash = Some(crate::content_hash(&text));
+        assert_eq!(lib.content_hash(&id).unwrap(), hash);
+        // A file that changes later is not the one that the runs of this library use.
+        std::fs::write(&file, [&text[..], b"\n"].concat()).unwrap();
+        assert_eq!(lib.content_hash(&id).unwrap(), hash);
+        let fresh = WorkpieceLibrary::with_local_dir(&root);
+        assert_ne!(fresh.content_hash(&id).unwrap(), hash);
+        let builtin = WorkpieceAssetId::DomeFixture.into();
+        assert_eq!(lib.content_hash(&builtin).unwrap(), None);
+
         let entries = lib.entries();
         let local: Vec<_> = entries.iter().filter(|e| !e.builtin).collect();
         assert_eq!(local.len(), 1);

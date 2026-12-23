@@ -32,16 +32,17 @@ use etendue_kinematics::IkOptions;
 use nalgebra::Isometry3;
 use vg_control::MAX_CAPTURE_LEAD_S;
 use vg_core::{
-    CalibrationSet, CameraId, CellId, DeterministicRng, ExperimentLog, FidelityTier, LaserStepExt,
-    NeesScale, ObservationEnvelope, ObservationStatus, ObservationSummary, OverlaySnapshot2D,
-    RecoveryEvent, RobotCommand, RunSummary, StageWallMs, StepRecord, StereoStepExt, TaskError,
-    TimingStepExt,
+    CalibrationSet, CameraId, CellId, DeterministicRng, ExperimentLog, FidelityTier, FileContent,
+    LaserStepExt, NeesScale, ObservationEnvelope, ObservationStatus, ObservationSummary,
+    OverlaySnapshot2D, RecoveryEvent, RobotCommand, RunSummary, StageWallMs, StepRecord,
+    StereoStepExt, TaskError, TimingStepExt,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{ActuatorLimits, ActuatorState, ObservationQueue, TimingPerturbations, Workcell};
 use vision_metrology::Image;
 
 use crate::frame_sink::{EihFrameSink, RunCancelled, StepSink};
+use crate::run_files::RunFiles;
 use crate::runner::UPSTREAM_PINS;
 use crate::scenarios::ScenarioConfig;
 use crate::wall_clock::WallClock;
@@ -393,6 +394,8 @@ pub(crate) struct LoopKernel<'a> {
     pub cam_period_s: f64,
     /// Number of simulation steps.
     pub n_steps: usize,
+    /// The files that the configuration names.
+    pub files: RunFiles,
     /// Per-stage wall time of the current step.
     pub stages: StageTimer,
     /// Recent encoder angles by robot time; filled only when the camera clock is off (`F10`).
@@ -413,6 +416,7 @@ impl<'a> LoopKernel<'a> {
     pub(crate) fn new(
         cfg: &'a ScenarioConfig,
         cell: &'a Workcell,
+        files: RunFiles,
         rng: DeterministicRng,
         q0: Vec<f64>,
         run_clock: WallClock,
@@ -430,6 +434,7 @@ impl<'a> LoopKernel<'a> {
             next_capture_s: 0.0,
             cam_period_s: 1.0 / cfg.timing.camera_fps.max(1.0),
             n_steps: step_count(cfg),
+            files,
             stages: StageTimer::default(),
             q_history: VecDeque::new(),
             run_clock,
@@ -480,6 +485,7 @@ impl<'a> LoopKernel<'a> {
         scenario_log(
             self.cell.cell(),
             self.cfg,
+            self.files.contents(),
             steps,
             summary,
             planned_path_world_m,
@@ -649,7 +655,8 @@ pub(crate) fn assemble_step_record(c: StepCommon, e: StepExtras) -> StepRecord {
     }
 }
 
-/// The one place an [`ExperimentLog`] is put together. It has no planned path.
+/// The one place an [`ExperimentLog`] is put together. It has no planned path, and the program
+/// that asked for the run adds its own name.
 #[must_use]
 pub(crate) fn build_experiment_log(
     scenario_id: String,
@@ -666,9 +673,11 @@ pub(crate) fn build_experiment_log(
         fidelity,
         seed,
         upstream_pins: UPSTREAM_PINS.to_owned(),
+        program: None,
         cell: Some(cell),
         tool: None,
         config,
+        files: Vec::new(),
         steps,
         summary,
         planned_path_world_m: Vec::new(),
@@ -679,6 +688,7 @@ pub(crate) fn build_experiment_log(
 pub(crate) fn scenario_log(
     cell: &vg_sim::Cell,
     cfg: &ScenarioConfig,
+    files: &[FileContent],
     steps: Vec<StepRecord>,
     summary: RunSummary,
     planned_path_world_m: Vec<[f64; 3]>,
@@ -695,6 +705,7 @@ pub(crate) fn scenario_log(
     Ok(ExperimentLog {
         planned_path_world_m,
         tool: cell.tool().map(|t| t.id.clone()),
+        files: files.to_vec(),
         ..log
     })
 }
@@ -988,6 +999,7 @@ mod deviation_tests {
             LoopKernel::new(
                 cfg,
                 cell,
+                RunFiles::default(),
                 DeterministicRng::new(1),
                 q0.clone(),
                 WallClock::start(),

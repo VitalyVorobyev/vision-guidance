@@ -15,6 +15,17 @@ pub enum ContentRef<'a> {
     File(&'a str),
 }
 
+impl<'a> ContentRef<'a> {
+    /// The slug of the workpiece, or the path in the configuration.
+    #[must_use]
+    pub fn name(&self) -> &'a str {
+        match self {
+            Self::Workpiece(id) => id.slug(),
+            Self::File(path) => path,
+        }
+    }
+}
+
 impl ScenarioConfig {
     /// Every file that a run of this configuration reads, each once.
     ///

@@ -44,7 +44,8 @@ use vg_sim::{
 use vision_metrology::Image;
 
 use crate::object_follow::ObjectFollowSpec;
-use crate::scenarios::ScenarioConfig;
+use crate::run_files::RunFiles;
+use crate::scenarios::{ContentRef, ScenarioConfig};
 use crate::sim_loop::{apply_joint_bias, solve_camera_ik};
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
@@ -981,8 +982,15 @@ pub fn survey_frame_proposals(
     let model = workpieces.model(&spec.asset)?;
     let distractors = placed_distractors(cfg, &cell, workpieces, &layout)?;
     let instances = scene_instances(&model, frame.true_world_se3_object, &distractors);
+    let files = match source {
+        ProposalSource::Frozen { path, latency_s: _ } => {
+            RunFiles::read(&[ContentRef::File(path)], None)?
+        }
+        ProposalSource::None | ProposalSource::Simulated(_) => RunFiles::default(),
+    };
     proposals_for_frame(
         source,
+        &files,
         &frame.image,
         &instances,
         &frame.true_world_se3_cam,
@@ -1127,8 +1135,16 @@ impl SceneProposalFile {
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read scene proposals {}", path.display()))?;
-        let f: Self = serde_json::from_str(&text)
-            .with_context(|| format!("invalid scene proposals {}", path.display()))?;
+        Self::from_json(&text)
+            .with_context(|| format!("invalid scene proposals {}", path.display()))
+    }
+
+    /// Parse and check the text of a file, as [`Self::load`] does.
+    ///
+    /// # Errors
+    /// Invalid text.
+    pub fn from_json(text: &str) -> Result<Self> {
+        let f: Self = serde_json::from_str(text)?;
         f.check()?;
         Ok(f)
     }
@@ -1227,9 +1243,10 @@ pub struct UnderstandResult {
 /// Returns `None` for the classical source, and the proposer's own latency (s).
 ///
 /// # Errors
-/// A frozen file that cannot be read.
+/// A frozen file that is not in `files` or is no proposal file.
 pub(crate) fn proposals_for_frame(
     source: &ProposalSource,
+    files: &RunFiles,
     img: &Image<u8>,
     instances: &[(String, &ObjectModel, Isometry3<f64>)],
     true_world_se3_cam: &Isometry3<f64>,
@@ -1249,7 +1266,8 @@ pub(crate) fn proposals_for_frame(
             sim.latency_s,
         )),
         ProposalSource::Frozen { path, latency_s } => {
-            let file = SceneProposalFile::load(&resolve_proposal_path(path))?;
+            let file = SceneProposalFile::from_json(files.text(path)?)
+                .with_context(|| format!("invalid scene proposals `{path}`"))?;
             Ok(match file.lookup(img) {
                 Some(e) => (
                     Some(e.proposals.clone()),

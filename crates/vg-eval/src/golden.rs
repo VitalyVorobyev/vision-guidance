@@ -6,9 +6,9 @@
 //! change of the scoring alone therefore leaves the motion hash as it is.
 //!
 //! Hashed per preset: the canonical `ExperimentLog` JSON with host wall-clock fields zeroed and
-//! the echoed inputs `config`, `cell` and `tool` and the `upstream_pins` string removed and a fixed schema
-//! version (a schema or version change is not a result change; `tests/upstream_pins.rs` checks the
-//! pins), plus the pose-reach or object-follow report or the laser diagnostics. Floating-point
+//! the echoed inputs `config`, `cell`, `tool` and `files` and the names `upstream_pins` and `program`
+//! removed and a fixed schema version (a schema or version change is not a result change;
+//! `tests/upstream_pins.rs` checks the pins), plus the pose-reach or object-follow report or the laser diagnostics. Floating-point
 //! results can differ between platforms (system `libm`), so [`GoldenHashes`] stores them per
 //! platform key (`<arch>-<os>`).
 //!
@@ -278,7 +278,9 @@ fn canonical<T: Serialize>(x: &T) -> Result<Value> {
         map.remove("config");
         map.remove("cell");
         map.remove("tool");
+        map.remove("files");
         map.remove("upstream_pins");
+        map.remove("program");
         // The recorded hashes hold a 1 here, so a new schema version alone changes no hash.
         if let Some(version) = map.get_mut("schema_version") {
             *version = Value::from(1);
@@ -572,9 +574,14 @@ mod tests {
             fidelity: FidelityTier::SyntheticImage,
             seed: 7,
             upstream_pins: "a".to_owned(),
+            program: Some("a".to_owned()),
             cell: Some(Cell::built_in().id().clone()),
             tool: None,
             config: Value::Null,
+            files: vec![vg_core::FileContent {
+                name: "a".to_owned(),
+                content_hash: "a".to_owned(),
+            }],
             summary: crate::metrics::summarize_run(
                 std::slice::from_ref(&step),
                 1.0,
@@ -729,6 +736,7 @@ mod tests {
         let log = |wall: f64, pins: &str, x: f64| {
             serde_json::json!({
                 "config": {"seed": wall}, "upstream_pins": pins, "cell": {"name": pins}, "tool": pins,
+                "program": pins, "files": [{"name": pins, "content_hash": pins}],
                 "steps": [{"wall_step_ms": wall, "stage_wall_ms": {"control": wall}, "x": x}],
             })
         };

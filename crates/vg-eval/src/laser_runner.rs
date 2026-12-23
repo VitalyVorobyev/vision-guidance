@@ -26,6 +26,7 @@ use vision_metrology::Image;
 use crate::calibration_fault::{fail_on, false_alarm, stripe_disagreement_px};
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::metrics::summarize_scenario;
+use crate::run_files::RunFiles;
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
 use crate::seam_travel::SeamTravel;
 use crate::sim_loop::{
@@ -186,10 +187,11 @@ pub fn run_laser_scenario_with(
 ) -> Result<E5RunDiagnostics> {
     let frame_sink = opts.frame_sink;
     let run_clock = WallClock::start();
+    let files = RunFiles::of(cfg, opts.workpieces)?;
     let cell = scenario_workcell(cell, cfg)?;
     let rng = DeterministicRng::new(cfg.seed);
     let (mut mode, q0) = LaserMode::new(cfg, &cell)?;
-    let mut kernel = LoopKernel::new(cfg, &cell, rng, q0, run_clock);
+    let mut kernel = LoopKernel::new(cfg, &cell, files, rng, q0, run_clock);
     if cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
         mode.localize_from_overhead(&mut kernel)?;
     }
