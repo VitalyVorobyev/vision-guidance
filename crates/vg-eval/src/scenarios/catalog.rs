@@ -411,6 +411,11 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     if let Some([from_s, to_s]) = cfg.stop_window_s() {
         out.push(format!("The stop comes at {from_s:.2} to {to_s:.2} s"));
     }
+    if let Some(v) = cfg.max_stop_travel_mm() {
+        out.push(format!(
+            "The tool moves at most {v:.2} mm after the observation is lost"
+        ));
+    }
     if goal_is_a_camera_pose {
         out.push("The goal is a camera pose, so the camera is scored and not the tool".to_owned());
     }

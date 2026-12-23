@@ -839,7 +839,13 @@ function GoalCard({ run }: { run: RunResponse }) {
                   />
                 )}
                 {sum.stop_travel_mm != null && (
-                  <GateRow label="Way after the loss" measured={sum.stop_travel_mm} unit="mm" pass={null} />
+                  <GateRow
+                    label="Way after the loss"
+                    measured={sum.stop_travel_mm}
+                    unit="mm"
+                    pass={null}
+                    hint="The run fails if the tool moves farther than at the commanded speed in the time for which the last frame may be used."
+                  />
                 )}
                 <GateRow
                   label="Coverage"

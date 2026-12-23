@@ -608,7 +608,7 @@ export interface RunSummary {
   /** RMS over the last 0.3 s before the scenario takes the observation away from a run that has to stop. */
   cross_track_before_event_mm?: number;
   yaw_before_event_deg?: number;
-  /** Way of the tool after the observation was taken away (mm). Not limited. */
+  /** Way of the tool after the observation was taken away (mm). The limit follows from the speed and the safety settings. */
   stop_travel_mm?: number;
   /** Not scored: the tool's error for a goal given in part coordinates instead of shown. */
   tool_miss_if_goal_from_part_mm?: number;

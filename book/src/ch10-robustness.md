@@ -231,9 +231,11 @@ from 1.32 s, 0.50 s later. `success=true` means here that the gate `expect_stopp
 was met: the scenario *passes by stopping*. The gate names the reason, here lost
 observations, and the stop has to come 0.50 s to 0.76 s after the view is covered.
 The tool also has to be on its path until then: over the last 0.3 s before the cover the
-cross-track RMS may be 1.0 mm and the yaw RMS 3.5°. The cross-track RMS of 0.214 mm describes the
-0.8 s of motion before the occlusion. (Tier B, seed 403, one run. The tier A
-counterpart `e0_lost_observation_stop` behaves the same.)
+cross-track RMS may be 1.0 mm and the yaw RMS 3.5°. After the cover it may move 10 mm at
+most, the way at 40 mm/s in the 0.25 s for which a frame may be used.
+
+The cross-track RMS of 0.214 mm describes the 0.8 s of motion before the occlusion. (Tier B,
+seed 403, one run. The tier A counterpart `e0_lost_observation_stop` behaves the same.)
 
 ```bash
 vg-cli run e5_grazing_ray_guard

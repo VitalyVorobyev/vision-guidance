@@ -310,9 +310,11 @@ The two presets that lose the view on the way limited no error of the tool: `e0_
 | `e0_lost_observation_stop` (seed 105) | 0.004 mm | 0.02° | 0.50 s | 0.61 mm |
 | `e4_occlusion_hold_stop` (seed 403) | 0.193 mm | 2.93° | 0.52 s | 0.65 mm |
 
-Both pass, and also in the ABB cell (0.013 mm and 0.02°, 0.190 mm and 2.92°). A hand-eye error of 3 mm fails the first one. The robot brakes at the first step without an observation, in the hold, not at the stop. The way after the event has no limit.
+Both pass, and also in the ABB cell (0.013 mm and 0.02°, 0.190 mm and 2.92°). A hand-eye error of 3 mm fails the first one. The robot brakes at the first step without an observation, in the hold, not at the stop.
 
-The named reason also shows a wrong pass of a test case: `e5_cross_sensor_calib_watchdog` with the right calibration and lost frames stopped for the lost frames, and its gate took that as the stop that it expects. Only the missing calibration fault failed the run. Now the reason fails it too.
+The named reason also showed that one condition was met for the wrong reason: `e5_cross_sensor_calib_watchdog` with the right calibration and lost frames stopped for the lost frames, and its gate took that as the stop that it expects. Only the missing calibration fault failed the run. Now the reason fails it too.
+
+**The way after the event** (limit set after the values above were seen). The tool may move at most the commanded speed times the time for which the controller may act on its last frame, 0.25 s: 11.25 mm at the 45 mm/s of `e0_lost_observation_stop`, 10.0 mm at the 40 mm/s of `e4_occlusion_hold_stop`. A delay filter adds its prediction time. The limit follows from the safety settings, not from the values. It is 15 to 18 times larger than they are, so it catches only a robot that keeps moving on old frames.
 
 **No limit, with the reason in the catalogue:** `e4_open_loop_baseline`, `e4_photometric_metallic_glare`, `e5_grazing_ray_guard`, `e5_cross_sensor_calib_watchdog` and `g8_static_guide_joint_error`.
 

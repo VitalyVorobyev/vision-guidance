@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use vg_control::{
     ContourControlConfig, GuidanceLawKind, IbvsConfig, PbvsConfig, Surface3dControlConfig,
 };
-use vg_core::frames::mm_to_m;
+use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{FidelityTier, Pose2D, StereoRigMode, StopCause};
 use vg_sim::{
     ActuatorLimits, CalibrationMismatch, LaserCalibrationMismatch, LaserRenderHazards,
@@ -481,26 +481,43 @@ impl ScenarioConfig {
             .map(|e| e.t_start_s)
     }
 
-    /// Earliest and latest time (s) of the stop that a loss of the observation has to cause, when
-    /// the scenario takes the observation away and the gate expects that stop. The safety monitor
-    /// may use the last frame for `max_stale_s`, the delay filter may predict from it for
-    /// `max_predict_s`, and the stop follows `max_dropout_s` after that at the latest.
-    #[must_use]
-    pub fn stop_window_s(&self) -> Option<[f64; 2]> {
-        if self.gate.expect_stopped != Some(StopCause::ObservationLost) {
-            return None;
-        }
-        let (contour, start_s) = (&self.contour, self.observation_ends_s()?);
+    /// How long the controller may act on the last frame that it got (s): for `max_stale_s`, and
+    /// with the delay filter for its prediction time as well.
+    fn acts_on_last_frame_s(&self) -> f64 {
+        let contour = &self.contour;
         let predicted_s = if contour.use_delay_filter {
             contour.delay_filter.max_predict_s
         } else {
             0.0
         };
-        let earliest_s = start_s + contour.safety.max_dropout_s;
+        contour.safety.max_stale_s + predicted_s
+    }
+
+    /// Earliest and latest time (s) of the stop that a loss of the observation has to cause, when
+    /// the scenario takes the observation away and the gate expects that stop. The controller may
+    /// act on the last frame for a while, and the stop follows `max_dropout_s` after that at the
+    /// latest.
+    #[must_use]
+    pub fn stop_window_s(&self) -> Option<[f64; 2]> {
+        if self.gate.expect_stopped != Some(StopCause::ObservationLost) {
+            return None;
+        }
+        let earliest_s = self.observation_ends_s()? + self.contour.safety.max_dropout_s;
         Some([
             earliest_s,
-            earliest_s + contour.safety.max_stale_s + predicted_s + self.dt_s,
+            earliest_s + self.acts_on_last_frame_s() + self.dt_s,
         ])
+    }
+
+    /// Longest way (mm) of the tool from the loss of the observation to standstill, for the runs
+    /// that have a [`Self::stop_window_s`]: the commanded speed over the time for which the
+    /// controller may act on the last frame. A longer way means that the robot moved blind.
+    #[must_use]
+    pub fn max_stop_travel_mm(&self) -> Option<f64> {
+        self.stop_window_s()?;
+        Some(m_to_mm(
+            self.contour.nominal_speed_m_s * self.acts_on_last_frame_s(),
+        ))
     }
 
     /// Whether a limit of the gate covers the error of the body that the run scores.
