@@ -1,5 +1,6 @@
 //! E0: guidance laws on the analytical (tier A) model.
 
+use vg_core::StopCause;
 use vg_sim::{CalibrationMismatch, ObjectMotion, TimingPerturbations};
 
 use super::base;
@@ -97,7 +98,7 @@ pub(crate) fn lost_observation_stop() -> ScenarioConfig {
             2.5,
             ControllerMode::ContourClosedLoop,
             AcceptanceGate {
-                expect_stopped: true,
+                expect_stopped: Some(StopCause::ObservationLost),
                 ..AcceptanceGate::NONE
             },
         )

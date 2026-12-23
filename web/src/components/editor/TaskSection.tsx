@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { configFamily, familyFlags } from "../../lib/runFamily";
-import { Field, Section, Switch } from "@vitavision/ui";
-import type { FidelityTier } from "../../types/api";
+import { Field, Section } from "@vitavision/ui";
+import type { FidelityTier, StopCause } from "../../types/api";
+import { STOP_CAUSE_TEXT } from "../../lib/runModel";
 import { runnerReads } from "../../lib/runnerReads";
 import { ChoiceGroup } from "../ChoiceGroup";
 import { NumberField, OptionalNumberField, type SectionProps } from "./shared";
@@ -109,13 +110,27 @@ export function TaskSection({ draft, update }: SectionProps) {
             start={0.2}
             onChange={(v) => update((c) => ({ ...c, gate: { ...c.gate, max_final_pos_mm: v } }))}
           />
-          <Switch
-            checked={draft.gate.expect_stopped}
-            onCheckedChange={(v) =>
-              update((c) => ({ ...c, gate: { ...c.gate, expect_stopped: v } }))
-            }
-            label="Require latched safe stop before end"
-          />
+          <Field label="Safe stop">
+            <select
+              aria-label="Safe stop"
+              value={draft.gate.expect_stopped ?? ""}
+              onChange={(e) => {
+                const cause = (e.target.value || undefined) as StopCause | undefined;
+                update((c) => {
+                  const { expect_stopped: _, ...gate } = c.gate;
+                  return { ...c, gate: cause ? { ...gate, expect_stopped: cause } : gate };
+                });
+              }}
+              className="h-7 w-full rounded-control border border-line bg-ground px-2 text-xs text-fg focus:border-signal focus:outline-none"
+            >
+              <option value="">A stop fails the run</option>
+              {Object.entries(STOP_CAUSE_TEXT).map(([cause, text]) => (
+                <option key={cause} value={cause}>
+                  Required because of {text}
+                </option>
+              ))}
+            </select>
+          </Field>
         </div>
       </Section>
     </div>

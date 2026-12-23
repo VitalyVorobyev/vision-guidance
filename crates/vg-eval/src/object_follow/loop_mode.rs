@@ -13,7 +13,7 @@ use vg_core::{
 use vg_sim::workcell::ResolvedCellPoses;
 
 use crate::frame_sink::EihFrameSink;
-use crate::metrics::summarize_run;
+use crate::metrics::summarize_scenario;
 use crate::sim_loop::{Capture, LoopKernel, LoopMode, StepCtx, StepExtras};
 
 use super::gates::gate_failures;
@@ -404,7 +404,7 @@ impl LoopMode for ObjectFollowMode<'_> {
             report.static_guide = Some(sg);
         }
 
-        let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
+        let mut summary = summarize_scenario(&steps, k.total_wall_ms(), cfg);
         for r in &report.failure_reasons {
             if !summary.failure_reasons.contains(r) {
                 summary.failure_reasons.push(r.clone());

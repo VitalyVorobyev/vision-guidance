@@ -352,7 +352,6 @@ export default {
       "false_proposal_times_s": [0.9,1.8,2.7],
       "fidelity": "synthetic_image",
       "gate": {
-        "expect_stopped": false,
         "max_cross_track_rms_mm": 1.0,
         "max_final_pos_mm": null,
         "max_standoff_rms_mm": null,

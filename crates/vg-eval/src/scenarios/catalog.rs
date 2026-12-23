@@ -224,7 +224,7 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     if cfg.object_motion != ObjectMotion::Static && !still_g8 {
         tags.push("moving part".to_owned());
     }
-    if cfg.gate.expect_stopped {
+    if cfg.gate.expect_stopped.is_some() {
         tags.push("safe stop".to_owned());
     }
     tags
@@ -362,7 +362,7 @@ impl ScenarioConfig {
 fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     let mut out = cfg.gate.describe();
     // Extra pass conditions enforced by the runners on top of the generic gate.
-    if runner_kind(cfg) == RunnerKind::Laser && !cfg.gate.expect_stopped {
+    if runner_kind(cfg) == RunnerKind::Laser && cfg.gate.expect_stopped.is_none() {
         if let Some(item) = out.iter_mut().find(|s| s.starts_with("Orientation RMS")) {
             *item = item.replace("Orientation RMS", "Rotation about the normal RMS");
         }
@@ -383,6 +383,9 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
         RunnerKind::Analytical => cfg.controller.guidance_law().is_some(),
         RunnerKind::Image | RunnerKind::Laser | RunnerKind::ObjectFollow => false,
     };
+    if let Some([from_s, to_s]) = cfg.stop_window_s() {
+        out.push(format!("The stop comes at {from_s:.2} to {to_s:.2} s"));
+    }
     if goal_is_a_camera_pose {
         out.push("The goal is a camera pose, so the camera is scored and not the tool".to_owned());
     }

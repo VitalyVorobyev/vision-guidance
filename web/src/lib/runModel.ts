@@ -1,5 +1,5 @@
 import type { Band, Marker } from "@vitavision/charts";
-import type { RecoveryEventKind, RunResponse, ScenarioDescriptor } from "../types/api";
+import type { RecoveryEventKind, RunResponse, ScenarioDescriptor, StopCause } from "../types/api";
 
 /** Pass/fail limits recorded in the run's own config. Every field is optional. */
 export interface RunGates {
@@ -9,12 +9,22 @@ export interface RunGates {
   yawRmsDeg?: number | undefined;
   normalRmsDeg?: number | undefined;
   finalPosMm?: number | undefined;
-  expectStopped?: boolean | undefined;
+  /** Why the run has to stop, in words. */
+  expectStopped?: string | undefined;
   manipulabilityGuard?: number | undefined;
 }
 
 const num = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined;
+
+/** The reasons of a stop, as the reports name them. */
+export const STOP_CAUSE_TEXT: Record<StopCause, string> = {
+  observation_lost: "lost observations",
+  calibration_fault: "a calibration fault",
+  acquisition_timeout: "a target that was not found",
+  clock_fault: "a clock fault",
+  no_path: "a missing path",
+};
 
 export function gatesOf(run: RunResponse | null): RunGates {
   const cfg = run?.log.config as
@@ -31,7 +41,7 @@ export function gatesOf(run: RunResponse | null): RunGates {
     yawRmsDeg: num(g?.max_yaw_rms_deg),
     normalRmsDeg: num(g?.max_normal_rms_deg),
     finalPosMm: num(g?.max_final_pos_mm),
-    expectStopped: g?.expect_stopped === true,
+    expectStopped: STOP_CAUSE_TEXT[g?.expect_stopped as StopCause],
     manipulabilityGuard: num(cfg?.contour?.dls?.manipulability_threshold),
   };
 }

@@ -527,10 +527,12 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
     lost.timing.dropout_windows = vec![(1.0, 2.8)];
     let summary = run_laser_scenario(&lost).unwrap().log.summary;
     assert!(!summary.success);
-    assert_eq!(
-        summary.failure_reasons,
-        ["no watchdog reported a calibration fault"]
-    );
+    let [stop, watchdog] = &summary.failure_reasons[..] else {
+        panic!("{:?}", summary.failure_reasons)
+    };
+    assert!(stop.contains("because of lost observations"), "{stop}");
+    assert!(stop.ends_with("expected a stop because of a calibration fault"));
+    assert_eq!(watchdog, "no watchdog reported a calibration fault");
 
     // A limit below the noise of the image reports a fault that does not exist. That stop is a
     // false alarm, with or without a gate that waits for a fault. The same holds for an error of

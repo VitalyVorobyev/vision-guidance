@@ -288,6 +288,14 @@ The RMS of this one run is 9 % larger, but the two runs follow different edges. 
 
 `e4_occlusion_hold_stop` passed with the view blocked from the start: no observation, progress 0, stopped. Its gate now also asks for a progress of 0.025, 10 mm of the 398 mm contour. In the 0.8 s before the view is blocked the tool covers 0.0522, in the preset (seed 403) and in 30 other seeds (0 to 29, range 0.05215 to 0.05228). The limit is about half of that. The run itself does not change.
 
+## A run that has to stop names the reason (2026-12-23)
+
+A stop preset passed with a stop for any reason and at any time. The gate now names the reason, and in `e0_lost_observation_stop` and `e4_occlusion_hold_stop` the stop has to come between 0.50 s and 0.76 s after the scenario drops the frames or covers the view: the dropout limit (0.50 s) at the earliest, plus the age at which the last frame becomes unusable (0.25 s) and one step at the latest. A delay filter adds its prediction time. A stop at another time or for another reason fails, and the report names both.
+
+All five stop presets stop for their reason: `e5_cross_sensor_calib_watchdog` for the calibration fault, the others for lost observations. The two with an event stop 0.50 s and 0.52 s after it.
+
+The named reason also shows a wrong pass of a test case: `e5_cross_sensor_calib_watchdog` with the right calibration and lost frames stopped for the lost frames, and its gate took that as the stop that it expects. Only the missing calibration fault failed the run. Now the reason fails it too.
+
 ## True height of the tool: the limit (2026-12-23, written before the values)
 
 A contour run logs the true stand-off error of every step, and its RMS is in the summary. No planar preset limits either, so a run may end as a success at any height. No preset uses stereo: a stereo contour run is a preset with `stereo_rig` set, and it has that preset's limits.

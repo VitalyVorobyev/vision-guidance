@@ -41,7 +41,7 @@ const TIMING_KEYS: [&str; 3] = ["stage_wall_ms", "stage_wall_p50_ms", "stage_wal
 /// Of a camera overlay only the points are here. Its polylines mix drawing (model outline, goal)
 /// with measured lines such as the laser stripe, whose triangulated points are in
 /// `profile_3d_world_m`. An object run logs only a part of its edge points.
-pub const MOTION_FIELDS: [&str; 47] = [
+pub const MOTION_FIELDS: [&str; 48] = [
     "planned_path_world_m",
     "steps.step",
     "steps.sim_time_s",
@@ -56,6 +56,7 @@ pub const MOTION_FIELDS: [&str; 47] = [
     "steps.command.joint_vel_rad_s",
     "steps.command.tcp_twist_base",
     "steps.command.status",
+    "steps.command.stop_cause",
     "steps.observation.seq",
     "steps.observation.status",
     "steps.observation.age_ms",
@@ -468,6 +469,7 @@ mod tests {
                 tcp_twist_base: [0.5; 6],
                 status: ControllerStatus::Hold,
                 reason: Some("a".to_owned()),
+                stop_cause: Some(StopCause::ObservationLost),
             },
             actuator_saturated: true,
             manipulability: 0.5,

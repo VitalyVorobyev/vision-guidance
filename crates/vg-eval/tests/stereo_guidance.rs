@@ -262,7 +262,7 @@ fn g2_a_run_that_has_to_stop_needs_no_height_it_cannot_reach() {
             "{elevation_mm} mm"
         );
         // The same run with another task: the stop is a failure.
-        cfg.gate.expect_stopped = false;
+        cfg.gate.expect_stopped = None;
         let s = run_scenario(&cfg).expect("blocked view").summary;
         assert!(!s.success, "{elevation_mm} mm");
     }

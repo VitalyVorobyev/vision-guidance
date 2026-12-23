@@ -119,6 +119,32 @@ fn e4_image_occlusion_triggers_hold_then_latched_stop() {
     assert!(last.command.joint_vel_rad_s.iter().all(|&v| v == 0.0));
 }
 
+/// The proof of this preset is a stop because the covered camera sees nothing. A stop before
+/// that, or for another reason, does not pass.
+#[test]
+fn e4_image_occlusion_fails_with_a_stop_that_the_cover_did_not_cause() {
+    let run = |change: fn(&mut ScenarioConfig)| {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E4OcclusionHoldStop);
+        cfg.gate.min_progress_frac = None;
+        change(&mut cfg);
+        let s = run_scenario(&cfg).unwrap().summary;
+        assert!(!s.success);
+        s.failure_reasons
+            .into_iter()
+            .find(|r| r.contains("stopped unexpectedly"))
+            .expect("a reason that names the stop")
+    };
+    let lost = run(|cfg| cfg.timing.random_dropout_prob = 1.0);
+    assert!(
+        lost.contains("at 0.50 s because of lost observations"),
+        "{lost}"
+    );
+    assert!(lost.contains("at 1.30 to 1.56 s"), "{lost}");
+    let clock = run(|cfg| cfg.timing.clock_offset_s = 0.08);
+    assert!(clock.contains("because of a clock fault"), "{clock}");
+    assert!(clock.contains("because of lost observations"), "{clock}");
+}
+
 /// Progress is where the tool truly got to on the true contour, whoever steers it: a run that
 /// stands still has none, and one that follows the contour has the share it travelled.
 #[test]
@@ -195,6 +221,8 @@ fn a_view_that_is_blocked_from_the_start_does_not_pass_as_a_lost_edge() {
     cfg.render_occlusion_window = Some((0.0, 2.5));
     let (success, reasons) = progress(&cfg);
     assert!(!success);
-    assert_eq!(reasons.len(), 1, "{reasons:?}");
-    assert!(reasons[0].starts_with("final_progress_frac"), "{reasons:?}");
+    let [progress] = &reasons[..] else {
+        panic!("{reasons:?}")
+    };
+    assert!(progress.starts_with("final_progress_frac"), "{progress}");
 }

@@ -25,7 +25,7 @@ use vision_metrology::Image;
 
 use crate::calibration_fault::{fail_on, false_alarm, stripe_disagreement_px};
 use crate::frame_sink::{EihFrameSink, RunOptions};
-use crate::metrics::summarize_run;
+use crate::metrics::summarize_scenario;
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
 use crate::seam_travel::SeamTravel;
 use crate::sim_loop::{
@@ -802,13 +802,13 @@ impl LoopMode for LaserMode {
 
     fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<E5RunDiagnostics> {
         let cfg = k.cfg;
-        let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
+        let mut summary = summarize_scenario(&steps, k.total_wall_ms(), cfg);
         let surface_pos_3d_rms_mm = summary
             .cross_track_rms_mm
             .unwrap_or(f64::NAN)
             .hypot(summary.standoff_rms_mm.unwrap_or(f64::NAN));
         let normal_flip_count = self.normal_flip_count;
-        if !cfg.gate.expect_stopped && normal_flip_count > 0 {
+        if cfg.gate.expect_stopped.is_none() && normal_flip_count > 0 {
             summary.success = false;
             summary
                 .failure_reasons

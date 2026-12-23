@@ -94,11 +94,11 @@ impl IbvsController {
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
         let dof = model.dof();
-        if let Err((status, reason)) =
-            self.safety
-                .check_with(t_sim, latest_obs, not_the_wrist_camera)
+        if let Err(halt) = self
+            .safety
+            .check_with(t_sim, latest_obs, not_the_wrist_camera)
         {
-            return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+            return Ok(halt.into_command(dof));
         }
         let env = latest_obs.expect("safety verified payload exists");
         let obs = env.payload.as_ref().expect("safety verified payload");

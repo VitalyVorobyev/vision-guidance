@@ -862,7 +862,8 @@ function GoalCard({ run }: { run: RunResponse }) {
             </table>
             {gates.expectStopped && (
               <p className="mt-1 text-[11px] text-fg-muted">
-                Safety gate: expects latched <span className="font-mono text-fg">Stopped</span>.
+                Safety gate: expects latched <span className="font-mono text-fg">Stopped</span> because
+                of {gates.expectStopped}.
               </p>
             )}
             {sum.failure_reasons.length > 0 && (

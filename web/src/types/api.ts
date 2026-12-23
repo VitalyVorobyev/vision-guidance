@@ -362,11 +362,21 @@ export interface ObservationSummary {
   is_predicted?: boolean;
 }
 
+/** Kind of the reason why a controller latched a stop. */
+export type StopCause =
+  | "observation_lost"
+  | "calibration_fault"
+  | "acquisition_timeout"
+  | "clock_fault"
+  | "no_path";
+
 export interface RobotCommand {
   joint_vel_rad_s: number[];
   tcp_twist_base: number[];
   status: ControllerStatus;
   reason?: string;
+  /** Only in steps with the status `stopped`. */
+  stop_cause?: StopCause;
 }
 
 export interface StepRecord {
@@ -1550,8 +1560,8 @@ export interface AcceptanceGate {
   max_standoff_rms_mm?: number | null;
   max_final_standoff_mm?: number | null;
   max_height_approach_frac?: number | null;
-  /** Without it, a run in which the controller stops fails. */
-  expect_stopped: boolean;
+  /** The controller has to stop for this reason. Without it, a run in which it stops fails. */
+  expect_stopped?: StopCause;
   /** Minimum fraction of the path covered by the end of the run. */
   min_progress_frac?: number | null;
   min_tracking_coverage_pct?: number | null;
