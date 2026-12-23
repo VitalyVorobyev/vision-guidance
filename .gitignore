@@ -15,6 +15,9 @@ ml/*.egg-info/
 assets/privatepieces/
 # UR5e link meshes: provisioned by scripts/fetch-robot-meshes.sh, not committed (~10 MB).
 assets/robots/*/meshes/
+# Robots other than the built-in one: copied by scripts/fetch_robot.py, not committed.
+assets/robots/*
+!assets/robots/ur5e/
 book/book/
 # WebAssembly package of the book demos: built by book/build-demos.sh, not committed.
 book/src/demos/pkg/
