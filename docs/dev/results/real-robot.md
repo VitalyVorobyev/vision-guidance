@@ -24,7 +24,7 @@ cargo run --release -p vg-cli -- real-eval runs/real/ds8 runs/real/kuka_1
 | R2: median A ≤ 0.30 px, 90 % of images < 0.50 px | **pass**, 0.155 px, 64 of 64 | **pass**, 0.269 px, 28 of 30 |
 | R3: A smaller than B (sign test p < 0.01), ratio ≥ 5 | **pass**, 64 of 64, ratio 11.2 | **pass**, 30 of 30, ratio 5.2 |
 | R4: epipolar ≤ 0.5 px, grid ≤ 1.0 mm | **fail**, 0.102 px, **1.886 mm** | no second camera |
-| R5: uncorrelated NEES outside [0.3, 3], joint inside | **fail**, 0.0044 and **0.161** | **fail**, **2.19** and 0.816 |
+| R5: uncorrelated NEES outside [0.3, 3], with correlations inside | **fail**, 0.0044 and **0.161** | **fail**, **2.19** and 0.816 |
 
 B is smaller here than the 2.61 px and 2.08 px in the pre-registration because it counts only the part of the error across the edge.
 
@@ -35,7 +35,7 @@ B is smaller here than the 2.61 px and 2.08 px in the pre-registration because i
 - **R4 fails, and the gate was badly chosen.** At 1.7 m with a 74 mm baseline, one pixel of disparity is 29.5 mm of depth. 1.9 mm therefore corresponds to about 0.06 px of disparity. The rays agree (0.10 px), but this rig cannot reconstruct the board to 1 mm.
 - **R5 fails in both directions.**
   - Uncorrelated sigmas are useless on DS8: they predict 39 mm where the error is 2.6 mm. On `kuka_1` they happen to be usable (NEES 2.19), so the claim that they are always wrong is refuted.
-  - The joint covariance is closer on both, but too cautious on DS8: it predicts 6.2 mm (NEES 0.161).
+  - The covariance with all correlations is closer on both, but too cautious on DS8: it predicts 6.2 mm (NEES 0.161).
 
 ## Diagnostics added after the run
 
@@ -43,7 +43,15 @@ These explain the result; they do not change a gate.
 
 - **The tracker can report a wrong edge as valid.** In two `kuka_1` images 284 of 1,728 sides are more than 2 px off, with full support and a residual below 0.45 px. The reported pose is off by about 4.3 px *along* the edge there. That pushes the 14 mm window past the corner of the 20 mm square, the last station finds the neighbouring side, and the fitted curve bends towards it. With a ±5 mm window the error disappears: 0 gross errors, largest image 0.300 px. Nothing in the tracker's output shows that the window crossed a corner (`F50`).
 - **Where DS8's cautious prediction comes from.** With an exact calibration and only the robot's stated error (1.7 mrad, 2.2 mm) the NEES is 0.515 on DS8 and 0.920 on `kuka_1`. The rest is the calibration covariance, which `calibration-rs` had scaled up by 53 for scatter between views (`F51`).
-- **The robot's error has a direction** (2026-12-23, one run on all images). The export holds one correction per view: 33 for DS8, 30 for `kuka_1`. Their second moment replaces the two stated sigmas and shows what these hide: on DS8 the rotation error is 2.4 mrad about the gripper's x axis and 0.8 mrad about z, and rotation about x and shift along y have a correlation of 0.72. The joint NEES changes from 0.161 to 0.189 on DS8 and from 0.816 to 0.901 on `kuka_1`. The corrections come from the same views, so this is a consistency check, not a proof. The gate R5 keeps the stated sigmas.
+- **The robot's error has a direction, and its corrections are smaller than the stated sigmas** (2026-12-23, one run on all images). The export holds one correction per view: 33 for DS8, 30 for `kuka_1`. Their second moment replaces the two stated sigmas. On DS8 the rotation error is 2.4 mrad about the gripper's x axis and 0.8 mrad about z, and rotation about x and shift along y have a correlation of 0.72. The NEES with correlations rises on both, for two reasons:
+
+  | Robot covariance | DS8 | `kuka_1` |
+  |---|---|---|
+  | stated sigmas | 0.161 | 0.816 |
+  | size of the corrections, no direction | 0.166 | 0.873 |
+  | corrections in full | 0.189 | 0.901 |
+
+  On DS8 most of the rise is the direction. On `kuka_1` two thirds of it is only that the corrections are smaller than the stated sigmas (0.77 mrad and 0.37 mm against 0.80 mrad and 0.41 mm). The corrections are regularised estimates, so their second moment tends to be too small, and a higher NEES is no proof of a better covariance. They also come from the same views. The gate R5 keeps the stated sigmas.
 - **Every sigma and NEES here is conditional on `k3`.** Both calibrations held it fixed at 0, so its uncertainty is not known. The report repeats this.
 
 ## Committed subset
