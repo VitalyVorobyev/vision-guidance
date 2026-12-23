@@ -337,3 +337,74 @@ housings the old code started 47 right and the new one 1, of 396 snowflakes 167 
 
 **Open.** 16 % of the dome's samples lie on the circle where the dome meets its plate. The image
 shows no edge there, so a right pose of the dome has an inlier ratio of about 0.77.
+
+## Amendment (2026-12-23): one look from another place after a refused start
+
+Decided, not implemented yet. The setting will be `ObjectFollowSpec::look_again`, off by default. It
+stays off by default until collisions are checked, also after its final test has passed.
+
+**Why.** The snowflake has six equal arms, and one of them has a shorter end. Of 305 scenes with 0.75
+to 0.9 of it in the image, that end was outside in 114, and all 114 starts were refused: the first
+pose was right in 61 and turned by 60° or 120° in 53. No rule can decide them from that image. The
+robot then looks again from the same place and stops after 1 s.
+
+**Evidence is a number of edge points.** One visible end gives about 24 of them, at best odds of
+10^2.47 against the limit of 10^2; three points that disagree are enough for a refusal. Starts with
+the part at the edge of the image pass the limit closely (median 10^2.37), so a real image with more
+noise would be refused more often. **Bring the whole part into view, with or without this move.**
+
+**Which pose is judged (`H113`).** The pose with the fewest unsupported edges is not always the one
+that the differing edges prefer. The detector judges the pose that no other refined pose at the same
+place beats by the limit; of several such poses the one with the fewest unsupported edges. If each
+is beaten by another one, the start is refused. Poses far enough apart for two parts are not compared
+here, because between two places the odds mean nothing. In two of 2,000 ordinary scenes the right pose had 21 to 23 of its 23 differing edges in the
+image, the first-ranked one none of 23 and 25, and the start was refused.
+
+**When the robot may move.** All of these must hold in three refused images in a row:
+
+- The part stands still. The run refuses `look_again` together with a moving part and names the scenario.
+- The reason is `poses_tie`; or it is `fit_unclear` only because 0.5 to 0.75 of the part is in the
+  image, while inliers and residual pass their limits for `Tracked`. Never after `second_part`.
+- All remaining poses have their centre within 5 mm of the first one, and the three images agree
+  within 5 mm too. Remaining is every refined pose that the first one does not beat 100 to 1. That is
+  the full list of the verdict, not the four poses in the log.
+- There is one part at a known station. The survey of a cluttered scene (ADR 0017) does not move:
+  how good the centre is there has not been measured.
+
+Measured on development scenes, distance of the first pose's centre from the true one where the
+remaining poses agree:
+
+| Reason | Scenes | More than 5 mm off (95 % interval) | Largest |
+|---|---:|---:|---:|
+| `poses_tie` (snowflake only) | 506 | 0 (at most 0.75 %) | 1.2 mm |
+| Fits, 0.5 to 0.75 in the image (three parts) | 896 | 0 (at most 0.43 %) | 4.6 mm |
+| Other `fit_unclear` | | excluded, some were 50 mm off | 50 mm |
+
+**Where to.** Only the centre is used, no turn and no height of the unconfirmed pose. The camera
+keeps its height and tilt and moves sideways the shortest way until a circle about the centre is in
+the image: the radius of the part plus 5 mm for the error of the centre, 10 px from the image edge.
+Before that, the model says whether the view can decide at all: for each turn that counts as another
+pose, the differing edges in this view must give the limit with the support that the rule assumes
+(0.7 and 0.25). For the snowflake one end gives 10^1.1 and both ends 10^2.3 with that support; the
+10^2.47 above is one end in a perfect image. This needs only the
+edges of the model, so it holds for local parts. If the circle does not fit into the image, or the
+view cannot decide, the robot stays and the reason says so.
+
+**The move.** At most one per run, at most 90 mm, at 50 mm/s: a fifth of the 0.25 m/s that every
+command may have, and 1.8 s for the longest way. Before it starts, the whole way is checked for joint
+limits and reach. It ends after 5 s at the latest, and a stop ends it in the same step. No image prolongs
+it, and images taken on the way are not used and cannot start a second one. The next image is taken at rest, after which the start has the usual 1 s. If it is
+refused again, the robot holds and stops as today.
+
+**What is not checked.** No command of the simulator is checked for collisions, neither with
+obstacles nor of the arm with itself, and this move is no exception. Whoever switches it on must know
+that the space beside the part is free.
+
+**What the log says.** The move is a phase of its own with its reason. A refusal says "the edges that
+tell the poses apart are outside the image" if that is so, also when the move is off.
+
+**Final test, fixed before it runs.** Seeds 2,710,000 (0.4 to 0.9 in the image, 1,000 per part),
+2,720,000 (ordinary, 2,000 per part), 2,730,000 (second part, 500 per part), 2,740,000 (closed loop
+with the move, 400 per part; again with the support plane 5 mm off). No wrong pose; per part at most
+5 % lost starts (upper end of the 95 % interval) with 0.6 and more in the image, after at most one
+move; no command of the move above its limits; ordinary scenes as before.
