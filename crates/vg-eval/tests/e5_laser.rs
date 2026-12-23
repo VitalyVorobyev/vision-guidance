@@ -247,7 +247,9 @@ fn e5_calib_mismatch_degrades_observable_accuracy_and_grazing_ray_latches_stop()
         .expect("a stop");
     let reason = stop.command.reason.as_deref().unwrap_or_default();
     assert!(
-        reason.starts_with("the direction of the seam is not known after"),
+        reason.starts_with("the direction of the seam is not known after")
+            && reason.contains("sigma ")
+            && reason.contains("limit 1.0 deg"),
         "{reason}"
     );
     assert!(stop.sim_time_s < 1.0, "{} s", stop.sim_time_s);

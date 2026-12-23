@@ -873,6 +873,7 @@ impl Surface3dController {
                 let middle = (a.surface + b.surface) * 0.5;
                 seam_at(self.history.iter(), &middle, &start.stated, None)
             });
+        let sigma_deg = place.as_ref().map(|p| p.middle_sigma_deg);
         if let Some(place) = place.filter(|p| p.middle_sigma_deg <= KNOWN_DIRECTION_SIGMA_DEG) {
             let tangent = Vector3::from(place.frame.tangent_world);
             let angle_deg = tangent.angle(&start.stated).to_degrees();
@@ -890,8 +891,13 @@ impl Surface3dController {
         }
         let travel_m = (tool_pt - start.tool_pt).dot(&start.stated);
         if travel_m > MAX_STATED_TRAVEL_M {
+            let measured = sigma_deg.map_or_else(
+                || "too few points along the seam to measure it".to_owned(),
+                |s| format!("sigma {s:.1} deg, limit {KNOWN_DIRECTION_SIGMA_DEG:.1} deg"),
+            );
             return Err(format!(
-                "the direction of the seam is not known after {:.1} mm along the stated direction",
+                "the direction of the seam is not known after {:.1} mm along the stated direction \
+                 ({measured})",
                 m_to_mm(travel_m)
             ));
         }
@@ -1544,6 +1550,7 @@ mod tests {
             );
             let reason = cmd.reason.unwrap();
             assert!(reason.contains("stated direction"), "{reason}");
+            assert_eq!(reason.contains("too few points"), stopped, "{reason}");
         }
     }
 

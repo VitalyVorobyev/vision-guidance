@@ -660,6 +660,10 @@ depth of the groove makes no difference.
   the true seam, and the stripe image has at most 2 grey levels of noise.
 - **The surface frame needs motion.** The first 9 mm or so are used up to measure the direction. A
   seam that turns sharply within the 14 mm to either side of a place is cut short there.
+- **A noisy image can make the start impossible.** The direction has to be known within 1° after
+  18 mm. In the built-in cell this works up to a declared image noise of 0.45 px
+  (`uncertainty.pixel_noise_floor_px`, 0.15 px by default); from 0.5 px on the robot stops. A longer
+  focal length allows more noise.
 - **The normal's sign is kept by continuity only.** No scenario shows a flip (the runs
   above report none), but nothing other than continuity prevents one.
 - **A wrong laser plane is invisible to the loop** (up to 15 mm above) unless a second camera

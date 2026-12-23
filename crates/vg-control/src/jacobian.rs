@@ -83,18 +83,24 @@ const JOINT_ACCELERATION_SHARE: f64 = 0.5;
 /// Rated acceleration of every joint (rad/s²) from the robot manifest. A joint without a positive
 /// one is refused, because no limit could be derived for it.
 pub(crate) fn rated_accelerations(model: &RobotModel) -> Result<Vec<f64>> {
-    let rated = |j: &ActiveJoint| {
-        if j.max_acceleration.is_finite() && j.max_acceleration > 0.0 {
-            Ok(j.max_acceleration)
-        } else {
-            Err(ControlError::InvalidInput(format!(
-                "the robot file gives `max_acceleration` = {} for joint `{}`; the seam follower \
-                 needs the rated value in rad/s²",
-                j.max_acceleration, j.name
-            )))
-        }
-    };
-    model.active_joints().iter().map(rated).collect()
+    model
+        .active_joints()
+        .iter()
+        .map(rated_acceleration)
+        .collect()
+}
+
+fn rated_acceleration(joint: &ActiveJoint) -> Result<f64> {
+    let a = joint.max_acceleration;
+    if a.is_finite() && a > 0.0 {
+        Ok(a)
+    } else {
+        Err(ControlError::InvalidInput(format!(
+            "the robot file gives `max_acceleration` = {a} for joint `{}`; the seam follower needs \
+             the rated value in rad/s²",
+            joint.name
+        )))
+    }
 }
 
 /// Bring `joint_vel` (rad/s) so close to the command before it, `last`, that every joint can follow
@@ -379,11 +385,19 @@ pub(crate) mod tests {
     fn a_joint_without_an_acceleration_is_refused() {
         let mut manifest: RobotManifest =
             serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
+        let mut joint = ur5e_model().active_joints()[2].clone();
         for a in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+            // Loading the file refuses it already, before any motion.
             manifest.joints[2].max_acceleration = a;
             let urdf = include_str!("../../../assets/robots/ur5e/robot.urdf");
-            let model = RobotModel::from_urdf_str(urdf, &manifest).unwrap();
-            let refused = rated_accelerations(&model).unwrap_err().to_string();
+            let refused = RobotModel::from_urdf_str(urdf, &manifest).unwrap_err();
+            assert!(
+                format!("{refused:?}").contains("joints[2].max_acceleration"),
+                "{refused:?}"
+            );
+            // The follower does not rely on it.
+            joint.max_acceleration = a;
+            let refused = rated_acceleration(&joint).unwrap_err().to_string();
             assert!(
                 refused.contains("`elbow_joint`") && refused.contains("`max_acceleration`"),
                 "{refused}"

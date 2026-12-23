@@ -182,13 +182,15 @@ fn stated_sigma(cell: &Cell, cfg: &ScenarioConfig) -> f64 {
     sigma[sigma.len() / 2]
 }
 
-/// The laser tracker states its uncertainty from `uncertainty.pixel_noise_floor_px`.
+/// The laser tracker states its uncertainty from `uncertainty.pixel_noise_floor_px`. A lap joint
+/// shows its seam point in every profile; with this noise the direction, which a groove needs, does
+/// not become known.
 #[test]
 fn the_pixel_noise_of_the_cell_reaches_the_laser_tracker() {
     let noisy = edited("noisy", |d| {
         d["uncertainty"]["pixel_noise_floor_px"] = json!(1.5);
     });
-    let cfg = short(ScenarioId::E5TiltedPlaneLaser, 0.6);
+    let cfg = short(ScenarioId::E5LapJointLaser, 0.3);
     let (before, after) = (
         stated_sigma(Cell::built_in(), &cfg),
         stated_sigma(&noisy, &cfg),

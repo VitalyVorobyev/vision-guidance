@@ -298,3 +298,14 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 - **The correction cannot follow itself.** The direction is fitted to the lit points, and those are the same bit by bit with one direction, with another and with none (`what_the_profile_shows_does_not_depend_on_the_direction`).
 - **The sigma covers the start of a variable gap.** Of the frames in the first 14 mm, 90 % were within 1.96 sigma, now 100 %. There are fewer of them, 88 instead of 270: a groove has no seam point while the direction is not known, and the log counts the frames that are left out.
 - **A moving seam is not solved.** Its measured point got slightly worse, 0.38 to 0.43 mm with spatter and 0.29 to 0.34 mm without (median RMS). In the moving grooves the first 14 mm are within 1.96 sigma in about 80 % of the frames, before in all of them. The NEES on the same frames falls from 1.16 to 0.76 at a depth of 8 mm and from 3.00 to 0.95 at 12 mm.
+
+**New limitation: a declared image noise of 0.5 px or more stops the start in the UR5e cell.** Before, the flat preset and the overhead lock passed there even with 1.5 px. The sigma of the direction is about the noise of one point divided by the spread of the points along the seam, and it has to be at most 1° after 18 mm. Measured with `uncertainty.pixel_noise_floor_px`, one run per preset and value; the noise of the image itself was the same in all runs:
+
+| Cell | Presets | Declared | Starts up to | Stops from |
+|---|---|---:|---:|---:|
+| UR5e, focal length 520 px | tilted plane, curved seam, variable gap, moving seam | 0.15 px | 0.45 px | 0.5 px |
+| UR5e | overhead lock | 0.15 px | 0.5 px | 0.75 px |
+| ABB with other cameras, 870 px | the same four | 0.15 px | 0.75 px | 1.0 px |
+| ABB with other cameras | overhead lock | 0.15 px | 0.5 px | 0.75 px |
+
+With more noise the seam is also followed later: from 17 mm on at 0.45 px, from 9 mm on at 0.15 px (tilted plane, UR5e). The reason of the stop states the sigma and its limit. A slower feed until the direction is known should allow more noise; it is not measured ([H117](../../BACKLOG.md)).
