@@ -139,6 +139,7 @@ Below 0.6 in the image neither program started. The brightness check and the sim
 - **In clutter the limit of 3 mm is met only just.** The farthest accepted pose is 2.94 mm off (scene 2600115), and four of five accepted poses are small errors. The result for clutter therefore depends on the open question of the accuracy there ([#284](https://github.com/VitalyVorobyev/vision-guidance/issues/284)). Outside clutter the farthest is 1.01 mm off and the largest angle 1.8°.
 - **None in the scenes is not never.** 0 of 5,991 accepted poses in the ordinary rows allows a rate of up to 0.05 % (one-sided 95 % bound).
 - **Limit of 65 % for a second part.** With a twin, the second place beside an accepted right part came up to it (0.650, twin partly outside the image); beside a snowflake it reached 0.640.
+- **The detector in the repository is the tested one.** Commit `2cca4ff5` is not in the history; the detector was joined afterwards with a search area that follows the axes of a turned table. On 600 of the scenes (12 pieces of 50, from every series, with the results closest to a limit among them) both give the same reports bit by bit, except the wall time.
 - **Small errors remain.** In the ordinary rows 8 housing and 5 snowflake poses are more than 1° off (at most 1.8°). 6 of the 8 housing poses were right before.
 
 ### Cold start with a wrong support plane
