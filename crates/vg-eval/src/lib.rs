@@ -17,6 +17,7 @@ pub mod regression;
 pub mod replay_dataset;
 pub mod runner;
 pub mod scenarios;
+mod seam_travel;
 mod sim_loop;
 pub mod static_camera;
 mod wall_clock;

@@ -385,9 +385,30 @@ impl Surface3D {
         }
     }
 
+    /// Signed length of the seam from parameter `u0` to `u1` (metres), negative when `u1 < u0`.
+    #[must_use]
+    pub fn seam_length_m(&self, u0: f64, u1: f64) -> f64 {
+        const SEGMENT_M: f64 = 1e-3;
+        let segments = ((u1 - u0).abs() / SEGMENT_M).ceil().max(1.0);
+        let point = |i: f64| {
+            let u = u0 + (u1 - u0) * i / segments;
+            Vector3::from(self.eval_seam(u).point_world_m)
+        };
+        let length: f64 = (0..segments as usize)
+            .map(|i| (point(i as f64 + 1.0) - point(i as f64)).norm())
+            .sum();
+        length.copysign(u1 - u0)
+    }
+
     /// Find the closest seam Darboux frame `(point, t, n, b)` to an arbitrary 3D world point `p`.
     #[must_use]
     pub fn nearest_seam_frame(&self, world_pt_m: [f64; 3]) -> SeamFrame3D {
+        self.eval_seam(self.nearest_seam_parameter(world_pt_m))
+    }
+
+    /// Seam parameter `u` (metres) of the seam point closest to a world point.
+    #[must_use]
+    pub fn nearest_seam_parameter(&self, world_pt_m: [f64; 3]) -> f64 {
         let half_len = self.seam_half_length_m();
         let (mut lo, mut hi) = (-half_len * 1.4, half_len * 1.4);
         let p = Vector3::new(world_pt_m[0], world_pt_m[1], world_pt_m[2]);
@@ -432,7 +453,7 @@ impl Surface3D {
                 f2 = dist_sq(x2);
             }
         }
-        self.eval_seam(0.5 * (lo + hi))
+        0.5 * (lo + hi)
     }
 
     /// Intersect the true laser light sheet with the 3D surface across cross-seam coordinates `v`.
