@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H83, C38, F69.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H85, C38, F69.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -22,8 +22,10 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H71 | Further holds never end in a stop: too few correspondences, failed ray-plane intersection, failed look, degenerate homography, resolver holds. | control |  | [#221](https://github.com/VitalyVorobyev/vision-guidance/issues/221) |
 | H73 | One good frame resets the loss timer, so an intermittent loss never ends in a stop. Pull-in and seam lock ignore the position sigma. | control | ✱ | [#224](https://github.com/VitalyVorobyev/vision-guidance/issues/224) |
 | H75 | The first 14 mm of a laser seam get an invented direction, and the tangent of a moving seam is biased. Two presets fail their rotation limit. | perception | ✱ | [#226](https://github.com/VitalyVorobyev/vision-guidance/issues/226) |
-| H81 | The stereo watchdogs do not measure a rig error; a pitch error of 0.1° turned an accepted part pose by 3.3°, and an edge hidden from one eye raises a false fault. | perception | ✱ | [#243](https://github.com/VitalyVorobyev/vision-guidance/issues/243) |
-| H76 | Progress of the open-loop pose run is a position, not travel. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
+| H81 | The stereo watchdogs do not measure a rig error, and an edge hidden from one eye raises a false fault. Two eyes can check pitch only, so an honest pitch check replaces them. | perception | ✱ | [#243](https://github.com/VitalyVorobyev/vision-guidance/issues/243) |
+| H83 | A stereo pitch error of 0.1° tilts the measured part pose by up to 5°, and its covariance does not say so. | perception | ✱ | [#248](https://github.com/VitalyVorobyev/vision-guidance/issues/248) |
+| H84 | A stereo contour run passes with a height error of 27 mm. | eval | ✱ | [#249](https://github.com/VitalyVorobyev/vision-guidance/issues/249) |
+| H76 | Progress of the open-loop pose run is a position, not travel. A replay with object truth passes at 0 % coverage. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
 | H80 | The line run (E1) follows either of two equal edges, and the score accepts both. | perception |  | [#237](https://github.com/VitalyVorobyev/vision-guidance/issues/237) |
 | H77 | Small gaps in logging and tests after the safety fixes. | control | ✱ | [#229](https://github.com/VitalyVorobyev/vision-guidance/issues/229) |
 | H78 | Stereo can lock on two parallel edges at a false height, and a missing covariance gets a default. Close before a real camera is connected. | perception | ✱ | [#231](https://github.com/VitalyVorobyev/vision-guidance/issues/231) |
