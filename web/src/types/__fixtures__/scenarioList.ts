@@ -795,7 +795,8 @@ export default [
     "id": "e5_curved_surface_seam",
     "known_failure": {
       "as_is": "This scenario fails today, and your installation is not the cause: the tilt of the tool to the surface is over its limit. The tool starts to turn too late and then lags behind the curved surface. This is a known defect of the seam follower.",
-      "changed": "Without your changes this scenario fails because the tilt of the tool to the surface is over its limit. The tool starts to turn too late and then lags behind the curved surface. This is a known defect of the seam follower."
+      "changed": "Without your changes this scenario fails because the tilt of the tool to the surface is over its limit. The tool starts to turn too late and then lags behind the curved surface. This is a known defect of the seam follower.",
+      "scenario": "The scenario as it is fails because the tilt of the tool to the surface is over its limit. The tool starts to turn too late and then lags behind the curved surface. This is a known defect of the seam follower."
     },
     "pose_tolerance": null,
     "settings": {
@@ -835,7 +836,8 @@ export default [
     "id": "e5_laser_calib_mismatch",
     "known_failure": {
       "as_is": "This scenario fails on purpose: the laser plane is not where the controller believes it to be, nothing corrects that, and the tool keeps a wrong distance.",
-      "changed": "Without your changes this scenario fails because the laser plane is not where the controller believes it to be, nothing corrects that, and the tool keeps a wrong distance."
+      "changed": "Without your changes this scenario fails because the laser plane is not where the controller believes it to be, nothing corrects that, and the tool keeps a wrong distance.",
+      "scenario": "The scenario as it is fails because the laser plane is not where the controller believes it to be, nothing corrects that, and the tool keeps a wrong distance."
     },
     "pose_tolerance": null,
     "settings": {
@@ -983,7 +985,8 @@ export default [
     "id": "e5_variable_gap_adaptive_speed",
     "known_failure": {
       "as_is": "This scenario fails today, and your installation is not the cause: the rotation about the surface normal is over its limit. The follower does not know the direction of the first millimetres of the seam, and the tool steers by a wrong one. This is a known defect of the seam follower.",
-      "changed": "Without your changes this scenario fails because the rotation about the surface normal is over its limit. The follower does not know the direction of the first millimetres of the seam, and the tool steers by a wrong one. This is a known defect of the seam follower."
+      "changed": "Without your changes this scenario fails because the rotation about the surface normal is over its limit. The follower does not know the direction of the first millimetres of the seam, and the tool steers by a wrong one. This is a known defect of the seam follower.",
+      "scenario": "The scenario as it is fails because the rotation about the surface normal is over its limit. The follower does not know the direction of the first millimetres of the seam, and the tool steers by a wrong one. This is a known defect of the seam follower."
     },
     "pose_tolerance": null,
     "settings": {
@@ -1131,7 +1134,8 @@ export default [
     "id": "e5_spatter_and_moving_seam",
     "known_failure": {
       "as_is": "This scenario fails today, and your installation is not the cause: the cross-track error and the rotation about the surface normal are over their limits. The follower measures the direction of the seam as if the seam stood still, and it moves. This is a known defect of the seam follower.",
-      "changed": "Without your changes this scenario fails because the cross-track error and the rotation about the surface normal are over their limits. The follower measures the direction of the seam as if the seam stood still, and it moves. This is a known defect of the seam follower."
+      "changed": "Without your changes this scenario fails because the cross-track error and the rotation about the surface normal are over their limits. The follower measures the direction of the seam as if the seam stood still, and it moves. This is a known defect of the seam follower.",
+      "scenario": "The scenario as it is fails because the cross-track error and the rotation about the surface normal are over their limits. The follower measures the direction of the seam as if the seam stood still, and it moves. This is a known defect of the seam follower."
     },
     "pose_tolerance": null,
     "settings": {
@@ -1390,7 +1394,8 @@ export default [
     "id": "g1_pose_reach_calib_mismatch",
     "known_failure": {
       "as_is": "This scenario fails on purpose: PBVS does not see the error of the camera mount, and the camera ends 3 mm too close to the part, along its optical axis. Choose IBVS to compare.",
-      "changed": "Without your changes this scenario fails because PBVS does not see the error of the camera mount, and the camera ends 3 mm too close to the part, along its optical axis."
+      "changed": "Without your changes this scenario fails because PBVS does not see the error of the camera mount, and the camera ends 3 mm too close to the part, along its optical axis.",
+      "scenario": "The scenario as it is fails because PBVS does not see the error of the camera mount, and the camera ends 3 mm too close to the part, along its optical axis."
     },
     "pose_tolerance": {"pos_mm":1.0,"rot_deg":0.5},
     "settings": {
@@ -1696,7 +1701,8 @@ export default [
     "id": "g7_clutter_classical",
     "known_failure": {
       "as_is": "This scenario fails on purpose: a second part of the same shape lies beside the target, the search refuses to choose, and the robot holds. The scenario with proposals finds the right one.",
-      "changed": "Without your changes this scenario fails because a second part of the same shape lies beside the target, the search refuses to choose, and the robot holds."
+      "changed": "Without your changes this scenario fails because a second part of the same shape lies beside the target, the search refuses to choose, and the robot holds.",
+      "scenario": "The scenario as it is fails because a second part of the same shape lies beside the target, the search refuses to choose, and the robot holds."
     },
     "pose_tolerance": null,
     "settings": {

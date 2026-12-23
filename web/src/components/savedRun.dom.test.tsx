@@ -7,7 +7,7 @@ import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
 import scenarioList from "../types/__fixtures__/scenarioList";
 import logOnly from "../types/__fixtures__/savedRun.logOnly";
-import type { LoggedRun, RunResponse, ShownRun } from "../types/api";
+import type { CellId, CellList, LoggedRun, RunResponse, ShownRun } from "../types/api";
 
 const asked: string[] = [];
 vi.mock("../api/client", () => ({
@@ -16,7 +16,10 @@ vi.mock("../api/client", () => ({
 vi.mock("./Viewport3D", () => ({ Viewport3D: () => null }));
 
 const { useGuidanceStore } = await import("../store/useGuidanceStore");
+const { useCellStore } = await import("../store/useCellStore");
+const { useViewStore } = await import("../store/useViewStore");
 const { App } = await import("../App");
+const { ScenarioBrowser } = await import("./ScenarioBrowser");
 const { MapMakerTab } = await import("./MapMakerTab");
 const { SweepPanel } = await import("./SweepPanel");
 const { TaskTab } = await import("./TaskTab");
@@ -44,7 +47,8 @@ async function textOf(run: ShownRun, view: ReactElement): Promise<string> {
   const page = document.body.appendChild(document.createElement("div"));
   const root = createRoot(page);
   await act(async () => root.render(<TooltipProvider>{view}</TooltipProvider>));
-  const text = page.textContent ?? "";
+  // With the dialogs, which are not in the page itself.
+  const text = document.body.textContent ?? "";
   lastMarkup = page.innerHTML;
   await act(async () => root.unmount());
   page.remove();
@@ -100,7 +104,11 @@ it("says of a saved run also what its verdict does not cover", async () => {
 
 it("names what differs from the scenario, and why a scenario fails as it is, next to the result", async () => {
   const run = e4 as unknown as RunResponse;
-  const known_failure = { as_is: "This scenario fails today.", changed: "Without your changes it fails." };
+  const known_failure = {
+    as_is: "This scenario fails today.",
+    changed: "Without your changes it fails.",
+    scenario: "The scenario as it is fails.",
+  };
   const scenarios = [{ ...scenarioList[0]!, slug: run.log.scenario_id, known_failure }];
   useGuidanceStore.setState({ scenarios });
   const show = (success: boolean, changes: string[]) =>
@@ -115,6 +123,35 @@ it("names what differs from the scenario, and why a scenario fails as it is, nex
   expect(plain).not.toContain("(changed)");
   expect(plain).not.toContain("This run is not the scenario");
   expect(plain).not.toContain(known_failure.as_is);
+
+  // A saved run, drawn or only its log, may be of an older version or of values nobody knows.
+  useGuidanceStore.setState({ savedRunId: run.run_id });
+  const summary = { ...run.log.summary, success: false };
+  for (const shown of [{ ...run, changes: [] }, saved(run)]) {
+    const text = await textOf({ ...shown, log: { ...run.log, summary } }, <App />);
+    expect(text).toContain(known_failure.scenario);
+    expect(text).not.toContain(known_failure.as_is);
+  }
+  expect(await show(false, ["Seed: 7 (scenario: 401)"])).toContain(known_failure.changed);
+  useGuidanceStore.setState({ savedRunId: null });
+
+  // So may a run in another cell.
+  const cells = [{ name: "ur5e-bench", built_in: true, state: "ready", id: { name: "ur5e-bench", content_hash: "1" } }];
+  useCellStore.setState({ list: { cells, notes: [] } as unknown as CellList });
+  expect(await show(false, [])).toContain(known_failure.scenario);
+
+  // The list of scenarios names the cell of which it is known.
+  useViewStore.setState({ browserOpen: true });
+  const listed = async (selected: CellId | null) => {
+    useCellStore.setState({ selected });
+    return textOf(run, <ScenarioBrowser />);
+  };
+  expect(await listed(null)).toContain(known_failure.as_is);
+  const elsewhere = await listed({ name: "long-arm", content_hash: "2" });
+  expect(elsewhere).toContain(`Cell ur5e-bench: ${known_failure.scenario}`);
+  expect(elsewhere).not.toContain(known_failure.as_is);
+  useViewStore.setState({ browserOpen: false });
+  useCellStore.setState({ list: null, selected: null });
 });
 
 it("puts neither mark on a limit that was not judged", async () => {

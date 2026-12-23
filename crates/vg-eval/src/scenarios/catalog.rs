@@ -75,7 +75,13 @@ pub struct KnownFailure {
     pub as_is: String,
     /// For a run with changed values, which can fail for another reason.
     pub changed: String,
+    /// About the scenario and not about a run: for a saved log, of which nobody knows whether it
+    /// is the scenario as it is, and for another cell.
+    pub scenario: String,
 }
+
+/// How [`KnownFailure::scenario`] starts.
+const SCENARIO: &str = "The scenario as it is fails because";
 
 /// How [`KnownFailure::changed`] starts.
 const CHANGED: &str = "Without your changes this scenario fails because";
@@ -204,11 +210,13 @@ fn known_failure(id: ScenarioId) -> Option<KnownFailure> {
                 "This scenario fails today, and your installation is not the cause: {why} {known}"
             ),
             changed: format!("{CHANGED} {why} {known}"),
+            scenario: format!("{SCENARIO} {why} {known}"),
         }
     };
     let on_purpose = |why: &str, other: &str| KnownFailure {
         as_is: format!("This scenario fails on purpose: {why}{other}"),
         changed: format!("{CHANGED} {why}"),
+        scenario: format!("{SCENARIO} {why}"),
     };
     Some(match id {
         ScenarioId::E5CurvedSurfaceSeam => defect(

@@ -1,8 +1,8 @@
 import { Badge, Section, Tooltip } from "@vitavision/ui";
 import { ArrowDown, Check, Info, Minus, X } from "lucide-react";
-import { useRobotInfo } from "../store/useCellStore";
+import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
-import { STALE_TEXT, savedRunNotes } from "../lib/stale";
+import { STALE_TEXT, failureText, savedRunNotes } from "../lib/stale";
 import { gatesOf, heightIsDeclared, scenarioMeta } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
 import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
@@ -20,7 +20,7 @@ import { cameraGoalText } from "../lib/poseReach";
 import { stageLabel } from "../lib/robotScene";
 import { shownStaticView } from "../lib/g7Story";
 import { PITCH_CHECK_TEXT, pitchCheckText } from "../lib/stereoPitch";
-import { hasNotes } from "../lib/cells";
+import { hasNotes, ranInChosenCell } from "../lib/cells";
 import { CellNotesList } from "./CellMenu";
 import type {
   ControllerStatus,
@@ -691,6 +691,8 @@ function GoalCard({ run }: { run: ShownRun }) {
   const stale = useStaleReason();
   // A streaming run has only a placeholder summary: the verdict comes when it ends.
   const streaming = useGuidanceStore((s) => s.live != null && s.live.status !== "done");
+  const saved = useGuidanceStore((s) => s.savedRunId === run.run_id);
+  const builtInCell = useCellStore((s) => ranInChosenCell(run.log.cell, null, s.list));
   const meta = scenarioMeta(scenarios, run, activeScenario);
   const sum = run.log.summary;
   const pose = run.pose_reach;
@@ -737,7 +739,7 @@ function GoalCard({ run }: { run: ShownRun }) {
 
         {!streaming && !ok && meta?.known_failure && (
           <p className="border-l-2 border-line pl-2 text-[11px] text-fg">
-            {run.changes?.length ? meta.known_failure.changed : meta.known_failure.as_is}
+            {failureText(meta.known_failure, { changed: !!run.changes?.length, saved, builtInCell })}
           </p>
         )}
         {!!run.changes?.length && (
