@@ -9,7 +9,7 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 use vg_server::{AppState, LINK_POSE_STRIDE, build_router};
-use vg_sim::{BUILT_IN_ROBOT_JSON, CalibrationMismatch, Workcell};
+use vg_sim::{BUILT_IN_ROBOT_JSON, Cell, Workcell};
 
 /// A scratch `assets/robots`-like directory, removed on drop.
 struct ScratchAssets(PathBuf);
@@ -343,7 +343,7 @@ fn assert_link_frames_match_kinematics(run: &Value, cell: &Workcell, step: usize
 #[tokio::test]
 async fn run_response_bakes_link_poses_that_match_the_kinematic_model() {
     let app = build_router(AppState::new(), None);
-    let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+    let cell = Workcell::nominal(Cell::built_in()).unwrap();
 
     let run = post(
         &app,
@@ -368,7 +368,7 @@ async fn run_response_bakes_link_poses_that_match_the_kinematic_model() {
 #[tokio::test]
 async fn pose_reach_run_and_law_comparison_carry_link_poses() {
     let app = build_router(AppState::new(), None);
-    let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+    let cell = Workcell::nominal(Cell::built_in()).unwrap();
 
     let run = post(
         &app,

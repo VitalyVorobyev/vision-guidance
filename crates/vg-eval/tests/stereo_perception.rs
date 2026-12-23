@@ -7,9 +7,8 @@ use vg_core::{DeterministicRng, ObservationStatus, StereoEyeMode};
 use vg_perception::{
     PartModel, StereoEdgeConfig, StereoEdgeTracker, StereoPartPoseConfig, measure_stereo_part_pose,
 };
-use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
-    CalibrationMismatch, GlareSpot, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell,
+    Cell, GlareSpot, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell,
     render_planar_image,
 };
 use vision_metrology::Point2f;
@@ -33,8 +32,8 @@ fn planar_kidney_model() -> PartModel {
 
 #[test]
 fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption() {
-    let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
-    let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+    let cell = Workcell::nominal(Cell::built_in()).unwrap();
+    let poses = cell.resolve_true_poses(cell.home_q());
     let model = planar_kidney_model();
     let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
 
@@ -135,7 +134,7 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
     let eih_rig_true = truth.stereo_eih.as_ref().unwrap();
     let eih_rig_assumed = assumed.stereo_eih.as_ref().unwrap();
     let (assumed_eih_l, _) = cell
-        .assumed_world_se3_cam_eih_stereo(&DEFAULT_INITIAL_Q)
+        .assumed_world_se3_cam_eih_stereo(cell.home_q())
         .unwrap();
     let cache_eih_l =
         RayCache::build(&eih_rig_true.left.params, eih_rig_true.left.resolution).unwrap();
@@ -180,14 +179,14 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
 
 #[test]
 fn stereo_edge_tracker_falls_back_to_clean_eye_under_directional_glare() {
-    let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
-    let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+    let cell = Workcell::nominal(Cell::built_in()).unwrap();
+    let poses = cell.resolve_true_poses(cell.home_q());
     let truth = cell.true_calibration().inner();
     let assumed = cell.assumed_calibration().inner();
     let eih_true = truth.stereo_eih.as_ref().unwrap();
     let eih_assumed = assumed.stereo_eih.as_ref().unwrap();
     let (assumed_eih_l, _) = cell
-        .assumed_world_se3_cam_eih_stereo(&DEFAULT_INITIAL_Q)
+        .assumed_world_se3_cam_eih_stereo(cell.home_q())
         .unwrap();
 
     // On `Plate(90, 70)`, `s = 0` starts at the `+X` boundary (`x_obj = +45 mm, y_obj = 0`).

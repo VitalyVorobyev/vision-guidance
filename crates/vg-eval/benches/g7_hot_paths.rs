@@ -2,7 +2,7 @@
 //! the G7 wrist-camera resolution (640 × 480, 2 × 2 supersampling, cast shadows), one
 //! frame-to-frame edge-tracker solve, and one cold-start detection. One more render case
 //! measures the robot occluders: the external overhead camera (640 × 480) over the dome, with
-//! and without the UR5e arm and a held plate in the default posture. The photometric cases
+//! and without the robot arm and a held plate in the home pose. The photometric cases
 //! (`photometric_*`) render the housing as in `g7_housing_turntable_photometric` (machined
 //! aluminium, 0.4 ms, focus 0.45 m, EMVA 1288 noise) and the overhead dome scene with and
 //! without the arm under the photometric model.
@@ -21,7 +21,6 @@ use vg_core::{
     AssumedCalibration, CameraCalibration, DeterministicRng, ObjectModel, WorkpieceAssetId,
 };
 use vg_perception::{ObjectTrackerConfig, SupportPlaneHint, detect_object_pose, track_object_pose};
-use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
     HeldPlateSpec, MeshInstance, MeshRenderConfig, MeshScene, OccluderSurface, PhotometricConfig,
     PhotometricMaterialPreset, PlatformSpec, RayCache, RobotOccluders, Workcell,
@@ -40,7 +39,7 @@ struct Rig {
 
 fn rig() -> Rig {
     let params = default_camera_params(1040.0, [W, H]);
-    let wc = Workcell::new(&Default::default()).expect("default workcell");
+    let wc = Workcell::nominal(vg_sim::Cell::built_in()).expect("default workcell");
     let mut assumed = wc.assumed_calibration().inner().clone();
     assumed.eye_in_hand = CameraCalibration {
         params: params.clone(),
@@ -147,10 +146,10 @@ fn bench_render(c: &mut Criterion) {
 /// The external overhead camera with the arm in its default posture (wrist down, 0.39 m over
 /// the table centre) holding a 120 × 90 × 6 mm plate over the dome, with and without the arm.
 fn bench_render_arm(c: &mut Criterion) {
-    let wc = Workcell::new(&Default::default()).expect("default workcell");
+    let wc = Workcell::nominal(vg_sim::Cell::built_in()).expect("default workcell");
     let ext = &wc.true_calibration().inner().external;
     let cache = RayCache::build(&ext.params, ext.resolution).expect("ray cache");
-    let cam = wc.resolve_true_poses(&DEFAULT_INITIAL_Q).world_se3_cam_ext;
+    let cam = wc.resolve_true_poses(wc.home_q()).world_se3_cam_ext;
     let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
     let obj = *wc.render_context().world_se3_table()
         * Isometry3::from_parts(
@@ -167,7 +166,7 @@ fn bench_render_arm(c: &mut Criterion) {
     for (arm, name) in [(false, "overhead_dome"), (true, "overhead_dome_arm")] {
         let sc = MeshScene {
             robot: if arm {
-                robot_occluders(&wc, &DEFAULT_INITIAL_Q, Some(&plate))
+                robot_occluders(&wc, wc.home_q(), Some(&plate))
             } else {
                 RobotOccluders::default()
             },
@@ -248,7 +247,7 @@ fn bench_render_photometric(c: &mut Criterion) {
     let wc = &rig.wc;
     let ext = &wc.true_calibration().inner().external;
     let cache = RayCache::build(&ext.params, ext.resolution).expect("ray cache");
-    let cam = wc.resolve_true_poses(&DEFAULT_INITIAL_Q).world_se3_cam_ext;
+    let cam = wc.resolve_true_poses(wc.home_q()).world_se3_cam_ext;
     let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
     let obj = *wc.render_context().world_se3_table()
         * Isometry3::from_parts(
@@ -263,7 +262,7 @@ fn bench_render_photometric(c: &mut Criterion) {
     for (arm, name) in [(false, "overhead_dome"), (true, "overhead_dome_arm")] {
         let sc = MeshScene {
             robot: if arm {
-                robot_occluders(wc, &DEFAULT_INITIAL_Q, Some(&plate))
+                robot_occluders(wc, wc.home_q(), Some(&plate))
             } else {
                 RobotOccluders::default()
             },

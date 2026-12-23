@@ -24,7 +24,8 @@ use vg_core::{
 };
 use vg_perception::ObjectTrackerConfig;
 use vg_sim::{
-    HeldPlateSpec, MeshRenderConfig, Motion6Dof, ObjectMotion, PlatformSpec, RayCache, look_at,
+    Cell, HeldPlateSpec, MeshRenderConfig, Motion6Dof, ObjectMotion, PlatformSpec, RayCache,
+    look_at,
 };
 
 use crate::frame_sink::RunOptions;
@@ -38,6 +39,7 @@ use crate::static_camera::{
     ObjectFrameError, OcclusionScore, StaticCameraSpec, StaticColdStart, StaticGuideReport,
 };
 use crate::wall_clock::WallClock;
+use crate::workcell::scenario_workcell;
 
 mod build;
 mod gates;
@@ -49,7 +51,7 @@ mod survey;
 
 pub use setup::{
     nominal_station, object_follow_model, object_follow_start_q, object_follow_true_pose,
-    object_follow_workcell, render_object_follow_view, render_object_follow_view_with_robot,
+    render_object_follow_view, render_object_follow_view_with_robot,
 };
 
 /// Desired camera pose relative to the object: looking at the model centre from `standoff_m`
@@ -355,20 +357,21 @@ pub struct ObjectFollowOutcome {
     pub report: ObjectFollowReport,
 }
 
-/// Run one object-follow scenario. `cfg.object_follow` must be set.
+/// Run one object-follow scenario in the built-in cell. `cfg.object_follow` must be set.
 ///
 /// # Errors
 /// Invalid configuration, start pose out of reach, or a perception setup error.
 pub fn run_object_follow(cfg: &ScenarioConfig) -> Result<ObjectFollowOutcome> {
-    run_object_follow_with(cfg, RunOptions::default())
+    run_object_follow_with(Cell::built_in(), cfg, RunOptions::default())
 }
 
-/// Same as [`run_object_follow`] with [`RunOptions`] (e.g. a passive frame sink for every
+/// Same as [`run_object_follow`] in `cell` and with [`RunOptions`] (e.g. a passive frame sink for every
 /// wrist image the tracker processes, or a [`WorkpieceLibrary`] with local workpieces).
 ///
 /// # Errors
 /// As [`run_object_follow`], plus an unknown or unreadable workpiece.
 pub fn run_object_follow_with(
+    cell: &Cell,
     cfg: &ScenarioConfig,
     opts: RunOptions<'_>,
 ) -> Result<ObjectFollowOutcome> {
@@ -396,7 +399,7 @@ pub fn run_object_follow_with(
         .validate(&spec.platform)
         .map_err(|e| anyhow::anyhow!("object motion: {e}"))?;
     let run_clock = WallClock::start();
-    let cell = object_follow_workcell(cfg)?;
+    let cell = scenario_workcell(cell, cfg)?;
     let layout = object_scene_layout(cfg)?;
     let distractors = match &layout {
         Some(l) => placed_distractors(cfg, &cell, workpieces, l)?,

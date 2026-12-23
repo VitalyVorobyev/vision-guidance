@@ -16,10 +16,10 @@ use vg_perception::{
     LaserSeamTracker, LaserSeamTrackerConfig, check_overhead_stripe_consistency,
     localize_surface_from_overhead, localize_surface_from_stereo_overhead,
 };
-use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
+use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
-    Surface3D, Workcell, render_laser_stripe_image_with_hazards, render_surface_overhead_image,
-    render_surface_stereo_view,
+    Cell, Surface3D, Workcell, render_laser_stripe_image_with_hazards,
+    render_surface_overhead_image, render_surface_stereo_view,
 };
 use vision_metrology::Image;
 
@@ -32,6 +32,7 @@ use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
 };
 use crate::wall_clock::WallClock;
+use crate::workcell::scenario_workcell;
 
 /// Construct the [`Surface3D`] for an E5 scenario: honors an explicit `cfg.surface_3d`
 /// override when provided, otherwise constructs the preset surface anchored on the worktable.
@@ -167,25 +168,22 @@ pub struct E5RunDiagnostics {
     pub surface_pos_3d_rms_mm: f64,
 }
 
-/// Run an E5 3D laser-stripe surface following scenario deterministically and return the
-/// log with the laser diagnostics (`normal_flip_count`, `grazing_rejected`, ...).
+/// Run an E5 3D laser-stripe surface following scenario deterministically in the built-in cell
+/// and return the log with the laser diagnostics (`normal_flip_count`, `grazing_rejected`, ...).
 pub fn run_laser_scenario(cfg: &ScenarioConfig) -> Result<E5RunDiagnostics> {
-    run_laser_scenario_with(cfg, RunOptions::default())
+    run_laser_scenario_with(Cell::built_in(), cfg, RunOptions::default())
 }
 
-/// Same as [`run_laser_scenario`] with [`RunOptions`] (e.g. a passive frame sink for every
+/// Same as [`run_laser_scenario`] in `cell` and with [`RunOptions`] (e.g. a passive frame sink for every
 /// laser-stripe image fed to the tracker).
 pub fn run_laser_scenario_with(
+    cell: &Cell,
     cfg: &ScenarioConfig,
     opts: RunOptions<'_>,
 ) -> Result<E5RunDiagnostics> {
     let frame_sink = opts.frame_sink;
     let run_clock = WallClock::start();
-    let cell = Workcell::new_with_calibration(
-        &cfg.calibration_mismatch,
-        &cfg.laser_mismatch,
-        &cfg.stereo_mismatch,
-    )?;
+    let cell = scenario_workcell(cell, cfg)?;
     let rng = DeterministicRng::new(cfg.seed);
     let (mut mode, q0) = LaserMode::new(cfg, &cell)?;
     let mut kernel = LoopKernel::new(cfg, &cell, rng, q0, run_clock);
@@ -263,7 +261,7 @@ impl LaserMode {
                 .inner()
                 .eye_in_hand
                 .parent_se3_camera,
-            &DEFAULT_INITIAL_Q,
+            cell.home_q(),
             "IK failed for E5 initial 3D surface pose",
         )?;
 

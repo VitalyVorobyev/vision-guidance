@@ -12,7 +12,7 @@ pub struct E2SuiteArgs {
 }
 
 pub fn run(args: E2SuiteArgs) -> Result<()> {
-    let report = run_e2_contour_suite(args.seed)?;
+    let report = run_e2_contour_suite(vg_sim::Cell::built_in(), args.seed)?;
     println!(
         "E2 Unknown Contour Suite (seed={}, success={})",
         report.seed, report.success

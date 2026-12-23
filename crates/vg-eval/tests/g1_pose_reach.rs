@@ -12,8 +12,8 @@ use vg_eval::{
 };
 use vg_perception::measure_part_pose;
 use vg_sim::{
-    CalibrationMismatch, RayCache, RenderConfig, SceneShapeSpec, Workcell,
-    project_target_points_with_calib, render_planar_image,
+    Cell, RayCache, RenderConfig, SceneShapeSpec, Workcell, project_target_points_with_calib,
+    render_planar_image,
 };
 
 fn run(id: ScenarioId, law: GuidanceLawKind, use_estimator: bool) -> PoseReachOutcome {
@@ -226,7 +226,7 @@ fn g1_same_seed_reproduces_exactly_and_all_laws_share_the_draw() {
 #[test]
 fn g1_tier_b_part_pose_measurement_is_within_tolerance_across_the_pose_box() {
     let spec = PoseReachSpec::default();
-    let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+    let cell = Workcell::nominal(Cell::built_in()).unwrap();
     let eih = &cell.true_calibration().inner().eye_in_hand;
     let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
     let cam_model = CalibrationBridge::to_calib_camera(&eih.params).unwrap();

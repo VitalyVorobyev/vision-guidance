@@ -140,6 +140,7 @@ pub fn run_export(args: G7SceneExportArgs) -> Result<()> {
         }
     }
     let index = write_survey_scenes(
+        vg_sim::Cell::built_in(),
         &args.out,
         &args.study,
         &base,
@@ -163,6 +164,7 @@ pub fn run_export(args: G7SceneExportArgs) -> Result<()> {
             _ => SimulatedProposals::default(),
         };
         let file = simulated_proposal_file(
+            vg_sim::Cell::built_in(),
             &args.study,
             &base,
             args.base_seed,

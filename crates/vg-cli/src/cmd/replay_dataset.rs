@@ -23,10 +23,10 @@ pub struct ReplayDatasetArgs {
 }
 
 pub fn run(args: ReplayDatasetArgs) -> Result<()> {
-    let log = run_replay_dataset(&args.manifest)?;
+    let log = run_replay_dataset(vg_sim::Cell::built_in(), &args.manifest)?;
     print_summary(&log);
     if let Some(base_manifest) = &args.compare {
-        let base_log = run_replay_dataset(base_manifest)?;
+        let base_log = run_replay_dataset(vg_sim::Cell::built_in(), base_manifest)?;
         println!("--- Baseline ({}) ---", base_manifest.display());
         print_summary(&base_log);
         let cmp = compare_replay_logs(&base_log, &log);

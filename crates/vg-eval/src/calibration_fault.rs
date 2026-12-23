@@ -158,7 +158,7 @@ mod tests {
     /// calibration.
     fn stripe_px(truth: impl Fn(&CalibrationSet) -> CalibrationSet) -> f64 {
         let cfg = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog);
-        let cell = Workcell::new(&Default::default()).unwrap();
+        let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
         let base = cell.assumed_calibration().inner();
         let surface = surface_for_scenario(&cfg, cell.table_centre_world_m());
         let cam = initial_wrist_camera_pose(&cfg, &surface);
@@ -205,7 +205,7 @@ mod tests {
 
     /// Shift in the right eye for a rig that is off by `error`.
     fn shift_px(error: StereoCalibrationMismatch) -> f64 {
-        let cell = Workcell::new(&Default::default()).unwrap();
+        let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
         let base = cell.assumed_calibration().inner();
         let points = (-5..=5).map(|i| Point3::new(0.01 * f64::from(i), 0.01, 0.35));
         right_eye_shift_px(&error.apply_to_true(base), base, points).unwrap()
@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn a_point_that_only_one_rig_can_project_is_a_fault() {
-        let cell = Workcell::new(&Default::default()).unwrap();
+        let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
         let base = cell.assumed_calibration().inner();
         let mut truth = base.clone();
         let rig = truth.stereo_eih.as_mut().unwrap();

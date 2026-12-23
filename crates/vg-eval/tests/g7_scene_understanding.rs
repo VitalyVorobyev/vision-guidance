@@ -10,8 +10,7 @@ use vg_eval::object_scene::{
     survey_frame_proposals, survey_hint, understand_survey_frame,
 };
 use vg_eval::{
-    EihFrameSink, RunOptions, ScenarioConfig, ScenarioId, object_follow_workcell,
-    run_object_follow_with,
+    EihFrameSink, RunOptions, ScenarioConfig, ScenarioId, run_object_follow_with, scenario_workcell,
 };
 use vision_metrology::Image;
 
@@ -89,6 +88,7 @@ fn short_run_surveys_understands_then_tracks() {
     cfg.duration_s = 1.2;
     let mut sink = FirstFrame(RefCell::new(None));
     let out = run_object_follow_with(
+        vg_sim::Cell::built_in(),
         &cfg,
         RunOptions {
             frame_sink: Some(&mut sink),
@@ -97,7 +97,12 @@ fn short_run_surveys_understands_then_tracks() {
     )
     .expect("run");
     // The survey frame is the run's first frame, reproducible without running.
-    let survey = render_survey_frame(&cfg, &WorkpieceLibrary::builtin_only()).unwrap();
+    let survey = render_survey_frame(
+        vg_sim::Cell::built_in(),
+        &cfg,
+        &WorkpieceLibrary::builtin_only(),
+    )
+    .unwrap();
     assert_eq!(sink.0.borrow().as_ref().unwrap(), &survey.image);
 
     // Exactly one step carries the scene record: the survey step.
@@ -142,16 +147,20 @@ fn frozen_replay_matches_the_simulated_source_it_was_written_from() {
     let sim = ProposalSource::Simulated(SimulatedProposals::default());
     for k in 0..2 {
         let cfg = scene_cfg(k);
-        let frame = render_survey_frame(&cfg, &lib).unwrap();
-        let (a, lat) = survey_frame_proposals(&cfg, &lib, &frame, &frozen, 0).unwrap();
-        let (b, _) = survey_frame_proposals(&cfg, &lib, &frame, &sim, 0).unwrap();
+        let frame = render_survey_frame(vg_sim::Cell::built_in(), &cfg, &lib).unwrap();
+        let (a, lat) =
+            survey_frame_proposals(vg_sim::Cell::built_in(), &cfg, &lib, &frame, &frozen, 0)
+                .unwrap();
+        let (b, _) =
+            survey_frame_proposals(vg_sim::Cell::built_in(), &cfg, &lib, &frame, &sim, 0).unwrap();
         assert_eq!(a, b, "scene {k}");
         assert!((lat - SimulatedProposals::default().latency_s).abs() < 1e-9);
     }
     // A frame the file has no entry for gets no proposals (and so cannot be found).
     let cfg = scene_cfg(7);
-    let frame = render_survey_frame(&cfg, &lib).unwrap();
-    let (none, _) = survey_frame_proposals(&cfg, &lib, &frame, &frozen, 0).unwrap();
+    let frame = render_survey_frame(vg_sim::Cell::built_in(), &cfg, &lib).unwrap();
+    let (none, _) =
+        survey_frame_proposals(vg_sim::Cell::built_in(), &cfg, &lib, &frame, &frozen, 0).unwrap();
     assert_eq!(none, Some(Vec::new()));
 }
 
@@ -162,8 +171,8 @@ fn a_proposal_only_narrows_the_search_and_never_becomes_a_pose() {
     let spec = cfg.object_follow.as_ref().unwrap();
     let scene = spec.scene.as_ref().unwrap();
     let model = lib.model(&spec.asset).unwrap();
-    let cell = object_follow_workcell(&cfg).unwrap();
-    let frame = render_survey_frame(&cfg, &lib).unwrap();
+    let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
+    let frame = render_survey_frame(vg_sim::Cell::built_in(), &cfg, &lib).unwrap();
     let hint = survey_hint(&cfg, cell.assumed_calibration()).unwrap();
     let understand = |p: &[ObjectProposal]| {
         understand_survey_frame(
@@ -229,6 +238,7 @@ fn survey_export_is_truth_free() {
     let dir = std::env::temp_dir().join(format!("vg_survey_export_{}", std::process::id()));
     let base = ScenarioConfig::preset(ScenarioId::G7ClutterClassical);
     let index = vg_eval::object_scene::write_survey_scenes(
+        vg_sim::Cell::built_in(),
         &dir,
         "t",
         &base,
@@ -301,8 +311,9 @@ fn learned_showcase_replays_real_model_proposals_for_its_survey_frame() {
     assert_eq!(file.scenes.len(), 1);
     assert!(file.provider.contains("dinov3"), "{}", file.provider);
     assert!(file.license.contains("DINOv3 License"), "{}", file.license);
-    let frame = render_survey_frame(&cfg, &lib).unwrap();
-    let (proposals, latency_s) = survey_frame_proposals(&cfg, &lib, &frame, &source, 0).unwrap();
+    let frame = render_survey_frame(vg_sim::Cell::built_in(), &cfg, &lib).unwrap();
+    let (proposals, latency_s) =
+        survey_frame_proposals(vg_sim::Cell::built_in(), &cfg, &lib, &frame, &source, 0).unwrap();
     let proposals = proposals.expect("frozen proposals");
     assert!(latency_s > 0.5, "measured proposer time: {latency_s}");
     let targets = proposals

@@ -18,13 +18,13 @@ pub struct E2HybridArgs {
 
 pub fn run(args: E2HybridArgs) -> Result<()> {
     if let Some(dir) = args.write_assets {
-        generate_frozen_prior_assets(&dir)?;
+        generate_frozen_prior_assets(vg_sim::Cell::built_in(), &dir)?;
         println!(
             "generated frozen simulated-prior JSON fixtures in {}",
             dir.display()
         );
     }
-    let report = run_e2_hybrid_ablation(args.seed)?;
+    let report = run_e2_hybrid_ablation(vg_sim::Cell::built_in(), args.seed)?;
     println!(
         "E2 Coarse-Prior-to-Subpixel Ablation, simulated prior (seed={}, improvement={:.2}x, success={})",
         report.seed, report.hybrid_vs_coarse_improvement_factor, report.success

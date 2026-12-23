@@ -116,7 +116,7 @@ fn g2_stereo_watchdog_stops_robot_on_a_large_rig_error() {
 
 #[test]
 fn g3_ceiling_stereo_guides_overhead_laser_lock_on_elevated_panel() {
-    let table = Workcell::new(&Default::default())
+    let table = Workcell::nominal(vg_sim::Cell::built_in())
         .expect("nominal workcell")
         .table_centre_world_m();
     let mut cfg = ScenarioConfig::preset(ScenarioId::E5OverheadGuidedLaserLock);

@@ -49,8 +49,12 @@ fn local_copy_of_the_dome_follows_exactly_like_the_dome() {
     let json = serde_json::to_value(&cfg).unwrap();
     assert_eq!(json["object_follow"]["asset"], SLUG);
 
-    let local = run_object_follow_with(&cfg, RunOptions::default().with_workpieces(&library))
-        .expect("local run");
+    let local = run_object_follow_with(
+        vg_sim::Cell::built_in(),
+        &cfg,
+        RunOptions::default().with_workpieces(&library),
+    )
+    .expect("local run");
     assert_eq!(local.report.asset.slug(), SLUG);
     assert!(!local.report.asset.is_builtin());
 
@@ -58,14 +62,24 @@ fn local_copy_of_the_dome_follows_exactly_like_the_dome() {
     let builtin_cfg = overrides(None)
         .build(ScenarioId::G7DomeConveyorWobble)
         .unwrap();
-    let builtin = run_object_follow_with(&builtin_cfg, RunOptions::default()).unwrap();
+    let builtin = run_object_follow_with(
+        vg_sim::Cell::built_in(),
+        &builtin_cfg,
+        RunOptions::default(),
+    )
+    .unwrap();
     assert_eq!(builtin.report.asset, WorkpieceAssetId::DomeFixture);
     assert_eq!(local.report.lock_time_s, builtin.report.lock_time_s);
     assert_eq!(local.report.follow_pos_mm, builtin.report.follow_pos_mm);
     assert_eq!(local.report.frames, builtin.report.frames);
 
     // The generic entry point takes the same library.
-    let log = run_scenario_with(&cfg, RunOptions::default().with_workpieces(&library)).unwrap();
+    let log = run_scenario_with(
+        vg_sim::Cell::built_in(),
+        &cfg,
+        RunOptions::default().with_workpieces(&library),
+    )
+    .unwrap();
     assert_eq!(log.steps.len(), local.log.steps.len());
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -76,7 +90,8 @@ fn unknown_local_slug_is_a_configuration_error() {
         .build(ScenarioId::G7DomeConveyorWobble)
         .unwrap();
     // Built-ins only (the default options).
-    let Err(err) = run_object_follow_with(&cfg, RunOptions::default()) else {
+    let Err(err) = run_object_follow_with(vg_sim::Cell::built_in(), &cfg, RunOptions::default())
+    else {
         panic!("no local directory, yet the run succeeded");
     };
     assert!(
@@ -88,7 +103,11 @@ fn unknown_local_slug_is_a_configuration_error() {
     let root = local_dir("missing");
     std::fs::remove_dir_all(root.join(SLUG)).unwrap();
     let library = WorkpieceLibrary::with_local_dir(&root);
-    let Err(err) = run_scenario_with(&cfg, RunOptions::default().with_workpieces(&library)) else {
+    let Err(err) = run_scenario_with(
+        vg_sim::Cell::built_in(),
+        &cfg,
+        RunOptions::default().with_workpieces(&library),
+    ) else {
         panic!("slug not in the directory, yet the run succeeded");
     };
     let msg = err.to_string();

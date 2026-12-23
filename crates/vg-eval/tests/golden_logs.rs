@@ -34,7 +34,7 @@ fn hash_all() -> PlatformHashes {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&id) = ids.get(i) else { break };
-                    let h = ScenarioRun::run(&ScenarioConfig::preset(id))
+                    let h = ScenarioRun::run(vg_sim::Cell::built_in(), &ScenarioConfig::preset(id))
                         .and_then(|run| run.golden_hash())
                         .expect("preset runs");
                     out.lock().unwrap().insert(id.slug().to_owned(), h);

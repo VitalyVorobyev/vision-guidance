@@ -10,7 +10,7 @@ use vg_core::{
 };
 use vg_eval::{
     ObjectFollowReport, ScenarioConfig, ScenarioId, StaticCameraSpec, StaticGuideReport,
-    object_follow_workcell, predicted_occluders, run_object_follow, true_occluders,
+    predicted_occluders, run_object_follow, scenario_workcell, true_occluders,
 };
 use vg_perception::{
     OcclusionMask, SupportPlaneHint, detect_object_pose_in, detect_object_pose_masked_in,
@@ -38,7 +38,7 @@ fn masked_tracker_drops_samples_behind_an_occluder_and_reports_blindness() {
         .as_ref()
         .and_then(|s| s.static_camera.clone())
         .unwrap();
-    let cell = object_follow_workcell(&cfg).unwrap();
+    let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
     let cal = cell.true_calibration().inner().external.clone();
     let world_se3_cam = cal.parent_se3_camera;
     let cache = RayCache::build(&cal.params, cal.resolution).unwrap();
@@ -141,14 +141,14 @@ fn predicted_occluders_follow_the_measured_joints() {
         .and_then(|s| s.static_camera.clone())
         .unwrap();
     let plate = spec.plate();
-    let cell = object_follow_workcell(&cfg).unwrap();
+    let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
     let cam = cell
         .assumed_calibration()
         .inner()
         .external
         .parent_se3_camera;
     let true_cam = cell.true_calibration().inner().external.parent_se3_camera;
-    let q = spec.start_joints();
+    let q = spec.start_joints(&cell).unwrap();
     let q_true: Vec<f64> = q
         .iter()
         .zip(&cfg.actuator.joint_bias_rad)
@@ -218,7 +218,7 @@ fn masked_detection_ignores_a_plate_over_the_part() {
         .as_ref()
         .and_then(|s| s.static_camera.clone())
         .unwrap();
-    let cell = object_follow_workcell(&cfg).unwrap();
+    let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
     let cal = cell.true_calibration().inner().external.clone();
     let world_se3_cam = cal.parent_se3_camera;
     let cache = RayCache::build(&cal.params, cal.resolution).unwrap();

@@ -1,69 +1,57 @@
 //! Robot manifest and link-mesh assets.
 
+use std::path::{Path as FsPath, PathBuf};
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use vg_sim::{BUILT_IN_ROBOT_JSON, UR5E_ROBOT_ID};
+use vg_sim::{BUILT_IN_ROBOT_JSON, Cell};
 
 use crate::error::ApiError;
 use crate::state::AppState;
 use crate::wire::{RobotInfo, RobotVisualInfo};
 use crate::{ROBOT_ASSETS_URL, ROBOT_MESH_SETUP_COMMAND};
 
-/// `(link, manifest-relative mesh path)` of every visual in the bundled manifest.
-pub(crate) fn manifest_visuals(manifest: &serde_json::Value) -> Vec<(String, String)> {
-    manifest["visuals"]
-        .as_array()
-        .map(|visuals| {
-            visuals
-                .iter()
-                .filter_map(|v| {
-                    Some((
-                        v["link"].as_str()?.to_owned(),
-                        v["mesh"].as_str()?.to_owned(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-pub(crate) fn robot_manifest() -> Result<serde_json::Value, ApiError> {
-    serde_json::from_str(BUILT_IN_ROBOT_JSON).map_err(ApiError::internal)
+/// Folder of the robot's meshes within the server's robot assets: the folder that holds the
+/// manifest named by the cell file.
+fn robot_dir(assets: &FsPath, cell: &Cell) -> PathBuf {
+    let manifest = FsPath::new(&cell.spec().scene.robots[0].manifest);
+    let folder = manifest.parent().and_then(FsPath::file_name);
+    assets.join(folder.unwrap_or_default())
 }
 
 pub(crate) async fn robot_info_handler(
     State(state): State<AppState>,
 ) -> Result<Response, ApiError> {
-    let manifest = robot_manifest()?;
-    let robot_dir = state.robot_assets_dir.join(UR5E_ROBOT_ID);
+    let cell = Cell::built_in();
+    let manifest = cell.robot_manifest();
+    let robot_dir = robot_dir(&state.robot_assets_dir, cell);
     let mut visuals = Vec::new();
-    for (link, mesh) in manifest_visuals(&manifest) {
-        let bytes = tokio::fs::metadata(robot_dir.join(&mesh))
+    for visual in &manifest.visuals {
+        let bytes = tokio::fs::metadata(robot_dir.join(&visual.mesh))
             .await
             .ok()
             .filter(std::fs::Metadata::is_file)
             .map_or(0, |m| m.len());
         visuals.push(RobotVisualInfo {
-            link,
-            mesh,
+            link: visual.link.clone(),
+            mesh: visual.mesh.clone(),
             available: bytes > 0,
             bytes,
         });
     }
-    let text = |key: &str| manifest[key].as_str().unwrap_or_default().to_owned();
     let info = RobotInfo {
-        id: UR5E_ROBOT_ID.to_owned(),
-        name: text("name"),
-        base_link: text("base_link"),
-        tcp_link: text("tcp_link"),
+        id: cell.spec().roles.robot.clone(),
+        name: manifest.name.clone(),
+        base_link: manifest.base_link.clone(),
+        tcp_link: manifest.tcp_link.clone(),
         assets_url: ROBOT_ASSETS_URL.to_owned(),
         meshes_available: !visuals.is_empty() && visuals.iter().all(|v| v.available),
         visuals,
         setup_command: ROBOT_MESH_SETUP_COMMAND.to_owned(),
-        license: manifest["license"].clone(),
-        source: manifest["source"].clone(),
+        license: serde_json::to_value(&manifest.license).map_err(ApiError::internal)?,
+        source: serde_json::to_value(&manifest.source).map_err(ApiError::internal)?,
     };
     // Availability changes when the meshes are provisioned: never cache it.
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(info)).into_response())
@@ -87,19 +75,17 @@ pub(crate) async fn robot_asset_handler(
         )
             .into_response());
     }
-    let manifest = robot_manifest()?;
+    let cell = Cell::built_in();
+    let mut visuals = cell.robot_manifest().visuals.iter();
     let (relative, content_type) = if path == "LICENSE" {
         ("LICENSE".to_owned(), "text/plain; charset=utf-8")
-    } else if let Some((_, mesh)) = manifest_visuals(&manifest)
-        .into_iter()
-        .find(|(_, mesh)| *mesh == path)
-    {
-        (mesh, "model/gltf-binary")
+    } else if let Some(visual) = visuals.find(|v| v.mesh == path) {
+        (visual.mesh.clone(), "model/gltf-binary")
     } else {
         return Err(ApiError::not_found(format!("no robot asset `{path}`")));
     };
 
-    let file = state.robot_assets_dir.join(UR5E_ROBOT_ID).join(&relative);
+    let file = robot_dir(&state.robot_assets_dir, cell).join(&relative);
     let missing = || {
         ApiError::not_found(format!(
             "robot asset `{relative}` is not on this server; run `{ROBOT_MESH_SETUP_COMMAND}`"

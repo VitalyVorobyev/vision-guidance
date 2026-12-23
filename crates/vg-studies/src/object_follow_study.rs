@@ -12,8 +12,8 @@ use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::{DeterministicRng, WorkpieceLibrary, WorkpieceRef};
 use vg_eval::{
-    ScenarioConfig, ScenarioId, object_follow_true_pose, object_follow_workcell,
-    render_object_follow_view, wilson_interval_95, wilson_lower_95_one_sided,
+    ScenarioConfig, ScenarioId, object_follow_true_pose, render_object_follow_view,
+    scenario_workcell, wilson_interval_95, wilson_lower_95_one_sided,
 };
 use vg_perception::{SupportPlaneHint, detect_object_pose};
 use vg_sim::{ObjectMotion, RayCache};
@@ -129,7 +129,7 @@ pub fn run_cold_start_study(
         bail!("object following needs a rigid6_dof object motion");
     };
     let model = &*workpieces.model(&spec.asset)?;
-    let cell = object_follow_workcell(&cfg)?;
+    let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg)?;
     let eih = cell.true_calibration().inner().eye_in_hand.clone();
     let cache = RayCache::build(&eih.params, eih.resolution)?;
 

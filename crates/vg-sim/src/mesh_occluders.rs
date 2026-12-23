@@ -466,7 +466,6 @@ fn segment_hits_box(p0: &Vector3<f64>, p1: &Vector3<f64>, h: &Vector3<f64>) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workcell::DEFAULT_INITIAL_Q;
     use nalgebra::{Translation3, UnitQuaternion};
 
     fn capsule() -> ArmCapsule {
@@ -603,15 +602,15 @@ mod tests {
 
     #[test]
     fn workcell_occluders_end_at_the_flange_and_carry_the_plate() {
-        let cell = Workcell::new(&Default::default()).unwrap();
+        let cell = Workcell::nominal(crate::Cell::built_in()).unwrap();
         let plate = HeldPlateSpec {
             half_extents_m: [0.06, 0.045, 0.003],
             tool0_se3_plate: Isometry3::translation(0.0, 0.0, 0.003),
             surface: OccluderSurface::TARGET_PLATE,
         };
-        let occ = robot_occluders(&cell, &DEFAULT_INITIAL_Q, Some(&plate));
+        let occ = robot_occluders(&cell, cell.home_q(), Some(&plate));
         assert_eq!(occ.capsules.len(), 4);
-        let tool0 = cell.resolve_true_poses(&DEFAULT_INITIAL_Q).world_se3_tcp;
+        let tool0 = cell.resolve_true_poses(cell.home_q()).world_se3_tcp;
         let ee = occ
             .capsules
             .iter()

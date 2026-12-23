@@ -21,6 +21,7 @@ mod seam_travel;
 mod sim_loop;
 pub mod static_camera;
 mod wall_clock;
+mod workcell;
 
 pub use frame_sink::{CapturedEihFrame, EihFrameSink, RunCancelled, RunOptions, StepSink};
 pub use hybrid_eval::{
@@ -43,8 +44,8 @@ pub use metrics::{
 };
 pub use object_follow::{
     ObjectFollowOutcome, ObjectFollowReport, ObjectFollowSpec, object_follow_model,
-    object_follow_true_pose, object_follow_workcell, render_object_follow_view,
-    render_object_follow_view_with_robot, run_object_follow, run_object_follow_with,
+    object_follow_true_pose, render_object_follow_view, render_object_follow_view_with_robot,
+    run_object_follow, run_object_follow_with,
 };
 pub use pose_reach::{
     DetectionStats, LawSummary, LawVariant, MonteCarloReport, PartDetection, PartPoseBox, PartSpec,
@@ -74,7 +75,8 @@ pub use scenarios::{
     ScenarioId, ScenarioOverrides, ScenarioSpec, ShapePreset, guidance_law_catalog, list_scenarios,
 };
 pub use static_camera::{
-    G8_PARKED_Q, HeldToolSpec, MaskAtEstimate, ObjectFrameError, OcclusionMaskSpec, OcclusionScore,
-    PoseMmDeg, StaticCameraSpec, StaticColdStart, StaticGates, StaticGuideReport,
-    object_frame_error, predicted_occluders, score_occlusion, true_occluders,
+    HeldToolSpec, MaskAtEstimate, ObjectFrameError, OcclusionMaskSpec, OcclusionScore, PoseMmDeg,
+    StaticCameraSpec, StaticColdStart, StaticGates, StaticGuideReport, object_frame_error,
+    predicted_occluders, score_occlusion, true_occluders,
 };
+pub use workcell::scenario_workcell;

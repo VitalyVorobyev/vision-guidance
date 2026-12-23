@@ -418,8 +418,8 @@ pub fn observe_local_edge_mode_a(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::disturbance::CalibrationMismatch;
-    use crate::workcell::{DEFAULT_INITIAL_Q, Workcell};
+    use crate::cell::Cell;
+    use crate::workcell::Workcell;
 
     #[test]
     fn observation_queue_respects_delay_and_dropout_windows() {
@@ -470,8 +470,8 @@ mod tests {
 
     #[test]
     fn mode_a_local_edge_observation_reconstructs_zero_error_when_aligned() {
-        let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let mut rng = DeterministicRng::new(1);
         let (status, _, obs) = observe_local_edge_mode_a(
             cell.true_calibration(),

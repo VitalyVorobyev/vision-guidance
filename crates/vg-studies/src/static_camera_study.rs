@@ -244,7 +244,7 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
         .and_then(|s| s.static_camera.as_ref())
         .with_context(|| format!("`{}` is not a static-camera scenario", base.id.slug()))?
         .clone();
-    let n_joints = sc.start_joints().len();
+    let n_joints = vg_sim::Cell::built_in().robot().dof();
     let mut trials = Vec::with_capacity(config.trials);
     for k in 0..config.trials {
         let seed = config.base_seed + k as u64;
@@ -264,7 +264,7 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
         }
         let mut cfg = base.clone();
         if let Some(b) = config.joint_bias_mrad {
-            // One bias per joint of the robot the scenario starts (its start joint vector).
+            // One bias per joint of the robot.
             cfg.actuator.joint_bias_rad = (0..n_joints)
                 .map(|_| {
                     let sign = if rng.uniform_range(0.0, 1.0) < 0.5 {

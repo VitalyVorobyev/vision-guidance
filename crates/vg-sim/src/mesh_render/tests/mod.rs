@@ -47,7 +47,7 @@ pub(super) fn g7_camera() -> CameraParams {
 }
 
 pub(super) fn cell() -> Workcell {
-    Workcell::new(&Default::default()).unwrap()
+    Workcell::nominal(crate::Cell::built_in()).unwrap()
 }
 
 /// `table_se3_object` of an object resting on a platform 40 mm above the work plane,

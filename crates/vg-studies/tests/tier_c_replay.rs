@@ -30,7 +30,8 @@ fn tier_c_blender_cycles_fixture_replays_and_compares_with_tier_b() {
     assert_eq!(prov.renderer, "blender_cycles");
     assert_eq!(prov.samples_per_pixel, Some(64));
 
-    let tier_c_log = run_replay_dataset(&manifest_path).expect("replay Tier C Cycles fixture");
+    let tier_c_log = run_replay_dataset(vg_sim::Cell::built_in(), &manifest_path)
+        .expect("replay Tier C Cycles fixture");
     assert_eq!(tier_c_log.fidelity, FidelityTier::PhysicallyRendered);
     assert_eq!(tier_c_log.steps.len(), 15);
     assert!(
@@ -56,9 +57,13 @@ fn tier_c_blender_cycles_fixture_replays_and_compares_with_tier_b() {
     let exported = export_blender_trajectory(&tmp_dir, &cfg, 15)
         .expect("export matched Tier B comparison datasets");
     let tier_b_lit_log =
-        run_replay_dataset(&exported.tier_b_lit_manifest).expect("replay Tier B Lit");
-    let tier_b_photo_log = run_replay_dataset(&exported.tier_b_photometric_manifest)
-        .expect("replay Tier B Photometric");
+        run_replay_dataset(vg_sim::Cell::built_in(), &exported.tier_b_lit_manifest)
+            .expect("replay Tier B Lit");
+    let tier_b_photo_log = run_replay_dataset(
+        vg_sim::Cell::built_in(),
+        &exported.tier_b_photometric_manifest,
+    )
+    .expect("replay Tier B Photometric");
 
     let cmp_lit = compare_replay_logs(&tier_b_lit_log, &tier_c_log);
     let cmp_photo = compare_replay_logs(&tier_b_photo_log, &tier_c_log);

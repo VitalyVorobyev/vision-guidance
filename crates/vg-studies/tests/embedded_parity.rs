@@ -15,8 +15,10 @@ fn replay_synthetic_dataset(tag: &str) -> vg_core::ExperimentLog {
     let mut src_cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
     src_cfg.duration_s = 1.2;
     let manifest_path =
-        write_synthetic_replay_dataset(&tmp, &src_cfg, 15).expect("write replay dataset");
-    let log = run_replay_dataset(&manifest_path).expect("run replay dataset");
+        write_synthetic_replay_dataset(vg_sim::Cell::built_in(), &tmp, &src_cfg, 15)
+            .expect("write replay dataset");
+    let log =
+        run_replay_dataset(vg_sim::Cell::built_in(), &manifest_path).expect("run replay dataset");
     let _ = std::fs::remove_dir_all(&tmp);
     log
 }

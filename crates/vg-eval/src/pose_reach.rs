@@ -40,9 +40,9 @@ use vg_perception::{
     PartModel, PartPoseConfig, PerceptionError, StereoCalibrationWatchdog, StereoPartPoseConfig,
     StereoPartPoseMeasurement, StereoWatchdogConfig, measure_part_pose, measure_stereo_part_pose,
 };
-use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
+use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
-    PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell, observe_point_set_mode_a,
+    Cell, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell, observe_point_set_mode_a,
     project_target_points_with_calib, render_planar_image,
 };
 
@@ -53,6 +53,7 @@ use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, base_summary, run_loop,
 };
 use crate::wall_clock::WallClock;
+use crate::workcell::scenario_workcell;
 
 /// Nominal geometry of the L-bracket part (origin at the centre of its bounding box).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -381,7 +382,7 @@ pub fn sample_draw(spec: &PoseReachSpec, seed: u64, cell: &Workcell) -> Result<P
         let base_se3_tool0 = world_se3_cam * eih.parent_se3_camera.inverse();
         let Ok(sol) = cell
             .robot()
-            .ik(&base_se3_tool0, &DEFAULT_INITIAL_Q, &IkOptions::default())
+            .ik(&base_se3_tool0, cell.home_q(), &IkOptions::default())
         else {
             continue;
         };
@@ -713,14 +714,18 @@ fn goal_polyline(goal: &[[f64; 2]]) -> OverlayPolyline2D {
     }
 }
 
-/// Run one pose-reach scenario. `cfg.pose_reach` must be set.
+/// Run one pose-reach scenario in the built-in cell. `cfg.pose_reach` must be set.
 pub fn run_pose_reach(cfg: &ScenarioConfig) -> Result<PoseReachOutcome> {
-    run_pose_reach_with(cfg, RunOptions::default())
+    run_pose_reach_with(Cell::built_in(), cfg, RunOptions::default())
 }
 
-/// Same as [`run_pose_reach`] with [`RunOptions`] (e.g. a passive frame sink for every
+/// Same as [`run_pose_reach`] in `cell` and with [`RunOptions`] (e.g. a passive frame sink for every
 /// tier B image fed to perception).
-pub fn run_pose_reach_with(cfg: &ScenarioConfig, opts: RunOptions<'_>) -> Result<PoseReachOutcome> {
+pub fn run_pose_reach_with(
+    cell: &Cell,
+    cfg: &ScenarioConfig,
+    opts: RunOptions<'_>,
+) -> Result<PoseReachOutcome> {
     let frame_sink = opts.frame_sink;
     let wants_images = frame_sink.is_some() || opts.step_sink.is_some();
     let spec = cfg
@@ -728,11 +733,7 @@ pub fn run_pose_reach_with(cfg: &ScenarioConfig, opts: RunOptions<'_>) -> Result
         .as_ref()
         .context("scenario has no pose-reach specification")?;
     let run_clock = WallClock::start();
-    let cell = Workcell::new_with_calibration(
-        &cfg.calibration_mismatch,
-        &cfg.laser_mismatch,
-        &cfg.stereo_mismatch,
-    )?;
+    let cell = scenario_workcell(cell, cfg)?;
     let draw = sample_draw(spec, cfg.seed, &cell)?;
     // Sensor/actuator noise stream: independent of the draw and of the law.
     let rng = DeterministicRng::new(cfg.seed).fork(0x5E50_0002);

@@ -11,17 +11,16 @@ use nalgebra::{Isometry3, Point3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::mm_to_m;
 use vg_core::{CalibrationBridge, DeterministicRng, FidelityTier};
-use vg_sim::workcell::{FLOOR_Z_WORLD_M, PEDESTAL_SIZE_M};
 use vg_sim::{
-    CellAppearance, LinkPose, PhotometricConfig, PhotometricLightRig, PhotometricMaterialPreset,
-    PhotometricPolarization, RayCache, Shading, ShapeOutline, Workcell, arm_capsules_for,
+    LinkPose, PhotometricConfig, PhotometricLightRig, PhotometricMaterialPreset,
+    PhotometricPolarization, RayCache, Shading, ShapeOutline, arm_capsules_for,
     render_planar_image_with_occluders,
 };
 
-use vg_eval::run_scenario;
 use vg_eval::scene_shape_for_config;
 use vg_eval::{AcceptanceGate, ScenarioConfig};
 use vg_eval::{ReplayDatasetManifest, ReplayDatasetProvenance, ReplayFrameEntry, save_gray_png};
+use vg_eval::{run_scenario, scenario_workcell};
 
 /// Radial & tangential Brown-Conrady 5-parameter camera distortion coefficients.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -121,11 +120,7 @@ pub fn export_blender_trajectory(
         .with_context(|| format!("failed to create export dir {}", out_dir.display()))?;
 
     let log = run_scenario(cfg)?;
-    let cell = Workcell::new_with_calibration(
-        &cfg.calibration_mismatch,
-        &cfg.laser_mismatch,
-        &cfg.stereo_mismatch,
-    )?;
+    let cell = scenario_workcell(vg_sim::Cell::built_in(), cfg)?;
     let true_cal = cell.true_calibration().inner();
     let eih = &true_cal.eye_in_hand;
     let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
@@ -173,12 +168,12 @@ pub fn export_blender_trajectory(
         .filter_map(|&i| pts_mm.get(i).copied())
         .collect();
 
-    let appearance = CellAppearance::default();
+    let (spec, appearance) = (cell.cell().spec(), cell.appearance());
     let cell_spec = BlenderCellSpec {
         world_se3_table: true_cal.world_se3_table,
         table_size_m: cell.render_context().table_size_m(),
-        floor_z_world_m: FLOOR_Z_WORLD_M,
-        pedestal_size_m: PEDESTAL_SIZE_M,
+        floor_z_world_m: spec.floor_z_m,
+        pedestal_size_m: spec.pedestal_size_m,
         part_thickness_m: cell.render_context().thickness_m(),
         light_table_se3_panel: appearance.light.table_se3_light,
         light_size_m: appearance.light.size_m,

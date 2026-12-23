@@ -17,8 +17,10 @@ fn replay_synthetic_dataset(tag: &str) -> vg_core::ExperimentLog {
     let mut src_cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
     src_cfg.duration_s = 1.2;
     let manifest_path =
-        write_synthetic_replay_dataset(&tmp, &src_cfg, 15).expect("write replay dataset");
-    let log = run_replay_dataset(&manifest_path).expect("run replay dataset");
+        write_synthetic_replay_dataset(vg_sim::Cell::built_in(), &tmp, &src_cfg, 15)
+            .expect("write replay dataset");
+    let log =
+        run_replay_dataset(vg_sim::Cell::built_in(), &manifest_path).expect("run replay dataset");
     let _ = std::fs::remove_dir_all(&tmp);
     log
 }
@@ -94,7 +96,7 @@ fn replay_without_truth(seen: usize, gate: AcceptanceGate) -> serde_json::Value 
     }
     let path = tmp.join("manifest.json");
     std::fs::write(&path, serde_json::to_string(&manifest).unwrap()).unwrap();
-    let log = run_replay_dataset(&path).unwrap();
+    let log = run_replay_dataset(vg_sim::Cell::built_in(), &path).unwrap();
     std::fs::remove_dir_all(&tmp).unwrap();
     serde_json::to_value(&log).unwrap()
 }

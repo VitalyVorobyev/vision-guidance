@@ -9,7 +9,12 @@ fn assert_sink_is_passive(id: ScenarioId, duration_s: f64) -> Vec<CapturedEihFra
 
     let plain = run_scenario(&cfg).unwrap();
     let mut frames: Vec<CapturedEihFrame> = Vec::new();
-    let observed = run_scenario_with(&cfg, RunOptions::with_frame_sink(&mut frames)).unwrap();
+    let observed = run_scenario_with(
+        vg_sim::Cell::built_in(),
+        &cfg,
+        RunOptions::with_frame_sink(&mut frames),
+    )
+    .unwrap();
 
     assert_eq!(plain.steps.len(), observed.steps.len());
     for (a, b) in plain.steps.iter().zip(&observed.steps) {
@@ -58,7 +63,12 @@ fn analytical_and_open_loop_runs_never_call_the_sink() {
         let mut cfg = ScenarioConfig::preset(id);
         cfg.duration_s = 0.5;
         let mut frames: Vec<CapturedEihFrame> = Vec::new();
-        run_scenario_with(&cfg, RunOptions::with_frame_sink(&mut frames)).unwrap();
+        run_scenario_with(
+            vg_sim::Cell::built_in(),
+            &cfg,
+            RunOptions::with_frame_sink(&mut frames),
+        )
+        .unwrap();
         assert!(frames.is_empty(), "{id:?} unexpectedly captured frames");
     }
 }

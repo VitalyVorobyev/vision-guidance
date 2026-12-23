@@ -145,7 +145,7 @@ export function poseReachTrial(options?: PoseReachOptions): PoseReachTrial;
 export function poseReachDefaults(): Required<PoseReachOptions>;
 /** The four guidance laws with their labels and descriptions. */
 export function guidanceLaws(): LawInfo[];
-/** Resolve one twist with `DlsVelocityResolver::resolve` along a joint sweep of the UR5e. */
+/** Resolve one twist with `DlsVelocityResolver::resolve` along a joint sweep of the built-in robot. */
 export function dlsSweep(options?: DlsSweepOptions): DlsSweep;
 /** Default schedule parameters, reference posture and joint names. */
 export function dlsDefaults(): DlsDefaults;

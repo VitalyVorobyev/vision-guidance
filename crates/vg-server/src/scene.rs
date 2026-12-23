@@ -6,7 +6,7 @@ use vg_core::frames::m_to_mm;
 use vg_core::{CalibrationBridge, DeterministicRng, StereoRigMode, WorkpieceLibrary};
 use vg_eval::{ScenarioConfig, resolve_initial_scene};
 use vg_sim::{
-    RayCache, SceneShapeSpec, Shading, Surface3D, UR5E_ROBOT_ID, Workcell, arm_capsules_for,
+    RayCache, SceneShapeSpec, Shading, Surface3D, Workcell, arm_capsules_for,
     render_laser_stripe_image_with_hazards, render_planar_image_with_occluders,
     render_surface_overhead_image,
 };
@@ -20,16 +20,13 @@ use crate::wire::{
     SurfaceMeshWire, TableWire, WORKPIECE_ASSETS_URL, WorkpieceWire,
 };
 
-pub(crate) const UR5E_CHAIN_LINKS: [&str; 8] = [
-    "base_link_inertia",
-    "shoulder_link",
-    "upper_arm_link",
-    "forearm_link",
-    "wrist_1_link",
-    "wrist_2_link",
-    "wrist_3_link",
-    "tool0",
-];
+/// Links of the drawn arm chain: every link with a mesh, in the order of the robot's manifest,
+/// and the tool link.
+fn chain_links(cell: &Workcell) -> impl Iterator<Item = &str> {
+    let manifest = cell.cell().robot_manifest();
+    let drawn = manifest.visuals.iter().map(|v| v.link.as_str());
+    drawn.chain([manifest.tcp_link.as_str()])
+}
 
 /// Brush texture served at `/api/cell/textures/part.png`: texels and texel size.
 pub(crate) const PART_TEXTURE_PX: usize = 512;
@@ -79,7 +76,7 @@ pub(crate) fn cell_wire_from_cell(cell: &Workcell, cfg: &ScenarioConfig) -> Cell
             texture_size_m: PART_TEXTURE_PX as f64 * PART_TEXTURE_TEXEL_MM / 1000.0,
         },
         pedestal: PedestalWire {
-            size_m: vg_sim::PEDESTAL_SIZE_M,
+            size_m: cell.cell().spec().pedestal_size_m,
         },
     }
 }
@@ -152,13 +149,14 @@ where
     I: IntoIterator<Item = &'a [f64]>,
 {
     let robot = cell.robot();
+    let robot_id = &cell.cell().spec().roles.robot;
     let mut frames = Vec::with_capacity(robot.links().len() + 1);
     frames.push("world".to_owned());
     frames.extend(
         robot
             .links()
             .iter()
-            .map(|link| format!("{UR5E_ROBOT_ID}/{link}")),
+            .map(|link| format!("{robot_id}/{link}")),
     );
     let samples = joint_states
         .into_iter()
@@ -177,7 +175,7 @@ where
         })
         .collect();
     LinkFrames {
-        robot_id: UR5E_ROBOT_ID.to_owned(),
+        robot_id: robot_id.clone(),
         dt,
         frames,
         samples,
@@ -296,12 +294,11 @@ pub(crate) fn bake_link_frames(cached: &CachedRun) -> LinkFrames {
     pack_link_frames(&cached.cell, dt, qs.iter().map(Vec::as_slice))
 }
 
-/// World positions of the drawn arm chain (`UR5E_CHAIN_LINKS`) at encoder angles `q`.
+/// World positions of the drawn arm chain ([`chain_links`]) at encoder angles `q`.
 pub(crate) fn link_keyframe(cached: &CachedRun, q: &[f64]) -> Vec<[f32; 3]> {
     let q = display_joint_positions(cached, q);
     let poses = cached.cell.robot().link_poses(&q);
-    UR5E_CHAIN_LINKS
-        .iter()
+    chain_links(&cached.cell)
         .filter_map(|name| cached.cell.robot().link_index(name))
         .map(|idx| {
             let t = poses[idx].translation.vector;
@@ -382,7 +379,7 @@ pub(crate) fn object_asset_wire(
         spec.goal.object_se3_cam(&model),
     );
     if spec.scene.is_some() {
-        let cell = vg_eval::object_follow_workcell(cfg).ok()?;
+        let cell = vg_eval::scenario_workcell(vg_sim::Cell::built_in(), cfg).ok()?;
         wire.extra_instances = vg_eval::object_scene::scene_instances_for_display(cfg, &cell)
             .ok()?
             .into_iter()
@@ -404,16 +401,8 @@ pub(crate) fn build_preview_scene(
     cfg: &ScenarioConfig,
     workpieces: &WorkpieceLibrary,
 ) -> Result<PreviewSceneResponse, ApiError> {
-    let cell = if cfg.object_follow.is_some() {
-        vg_eval::object_follow_workcell(cfg).map_err(ApiError::internal)?
-    } else {
-        Workcell::new_with_calibration(
-            &cfg.calibration_mismatch,
-            &cfg.laser_mismatch,
-            &cfg.stereo_mismatch,
-        )
-        .map_err(ApiError::internal)?
-    };
+    let cell =
+        vg_eval::scenario_workcell(vg_sim::Cell::built_in(), cfg).map_err(ApiError::internal)?;
     let stereo_rig = stereo_rig_wire(&cell, cfg.stereo_rig);
     let true_cal = cell.true_calibration().inner();
     let scene_shape = scene_shape_for_cfg(cfg);
@@ -573,13 +562,14 @@ pub(crate) fn build_preview_scene(
 mod tests {
     use std::path::Path;
 
-    use serde_json::Value;
+    use serde_json::{Value, json};
     use vg_eval::ScenarioId;
     use vg_sim::{Cell, CellDeviations};
 
     use super::*;
 
-    /// The 3D view shows the user's cell: table, floor and light from its file.
+    /// The 3D view shows the user's cell: table, floor, light and pedestal from its file, and the
+    /// links of its robot under the id it has there.
     #[test]
     fn the_cell_view_shows_the_values_of_the_cell_file() {
         let path = concat!(
@@ -594,6 +584,10 @@ mod tests {
         let wire = serde_json::to_value(cell_wire_from_cell(&cell, &cfg)).unwrap();
 
         assert_eq!(wire["floor_z_m"], document["floor_z_m"]);
+        assert_eq!(wire["pedestal"]["size_m"], document["pedestal_size_m"]);
+        let links = pack_link_frames(&cell, 0.01, [cell.home_q()]);
+        assert_eq!(json!(links.robot_id), document["roles"]["robot"]);
+        assert!(links.frames.contains(&"arm-7/tool0".to_owned()));
         assert_eq!(wire["table"]["size_m"], document["table_size_m"]);
         let light = &document["appearance"]["light"];
         assert_eq!(wire["light"]["size_m"], light["size_m"]);
@@ -608,5 +602,25 @@ mod tests {
             serde_json::from_value(wire["light"]["world_se3_light"]["translation"].clone())
                 .unwrap();
         assert!((expected - nalgebra::Point3::from(shown)).norm() < 1e-12);
+    }
+
+    /// The fallback arm of the Studio joins the origins of these links.
+    #[test]
+    fn the_drawn_chain_ends_at_the_tool_link() {
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let links: Vec<&str> = chain_links(&cell).collect();
+        assert_eq!(
+            links,
+            [
+                "base_link_inertia",
+                "shoulder_link",
+                "upper_arm_link",
+                "forearm_link",
+                "wrist_1_link",
+                "wrist_2_link",
+                "wrist_3_link",
+                "tool0",
+            ]
+        );
     }
 }

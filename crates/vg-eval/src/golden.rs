@@ -15,12 +15,14 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use vg_core::ExperimentLog;
+use vg_core::{ExperimentLog, fnv1a64};
+use vg_sim::Cell;
 
-use crate::laser_runner::{E5RunDiagnostics, run_laser_scenario};
-use crate::object_follow::{ObjectFollowOutcome, run_object_follow};
-use crate::pose_reach::{PoseReachOutcome, run_pose_reach};
-use crate::runner::{RunnerKind, run_scenario, runner_kind};
+use crate::frame_sink::RunOptions;
+use crate::laser_runner::{E5RunDiagnostics, run_laser_scenario_with};
+use crate::object_follow::{ObjectFollowOutcome, run_object_follow_with};
+use crate::pose_reach::{PoseReachOutcome, run_pose_reach_with};
+use crate::runner::{RunnerKind, run_scenario_with, runner_kind};
 use crate::scenarios::ScenarioConfig;
 
 const WALL_KEYS: [&str; 3] = ["wall_step_ms", "total_wall_time_ms", "wall_time_ms"];
@@ -41,16 +43,23 @@ pub enum ScenarioRun {
 }
 
 impl ScenarioRun {
-    /// Run `cfg` with the runner it selects.
+    /// Run `cfg` in `cell` with the runner it selects.
     ///
     /// # Errors
     /// Returns an error if the scenario cannot run (as opposed to failing its gate).
-    pub fn run(cfg: &ScenarioConfig) -> Result<Self> {
+    pub fn run(cell: &Cell, cfg: &ScenarioConfig) -> Result<Self> {
+        let opts = RunOptions::default();
         Ok(match runner_kind(cfg) {
-            RunnerKind::PoseReach => Self::PoseReach(Box::new(run_pose_reach(cfg)?)),
-            RunnerKind::ObjectFollow => Self::ObjectFollow(Box::new(run_object_follow(cfg)?)),
-            RunnerKind::Laser => Self::Laser(Box::new(run_laser_scenario(cfg)?)),
-            RunnerKind::Image | RunnerKind::Analytical => Self::Log(Box::new(run_scenario(cfg)?)),
+            RunnerKind::PoseReach => {
+                Self::PoseReach(Box::new(run_pose_reach_with(cell, cfg, opts)?))
+            }
+            RunnerKind::ObjectFollow => {
+                Self::ObjectFollow(Box::new(run_object_follow_with(cell, cfg, opts)?))
+            }
+            RunnerKind::Laser => Self::Laser(Box::new(run_laser_scenario_with(cell, cfg, opts)?)),
+            RunnerKind::Image | RunnerKind::Analytical => {
+                Self::Log(Box::new(run_scenario_with(cell, cfg, opts)?))
+            }
         })
     }
 
@@ -104,15 +113,6 @@ fn scrub(v: &mut Value) {
         Value::Array(items) => items.iter_mut().for_each(scrub),
         _ => {}
     }
-}
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
 }
 
 fn canonical<T: Serialize>(x: &T) -> Result<String> {

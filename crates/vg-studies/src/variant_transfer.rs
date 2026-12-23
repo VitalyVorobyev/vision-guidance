@@ -476,7 +476,7 @@ impl L4CameraContext {
     }
 
     fn new() -> Result<Self> {
-        let cell = Workcell::new(&Default::default())?;
+        let cell = Workcell::nominal(vg_sim::Cell::built_in())?;
         let base_cal = cell.assumed_calibration().inner().clone();
         let ext_res = [320_u32, 240_u32];
         let ext_params = default_camera_params(475.0, ext_res);
@@ -637,7 +637,7 @@ pub struct L4GroundTruthFile {
 pub fn write_l4_variant_spec(out_dir: &Path) -> Result<()> {
     std::fs::create_dir_all(out_dir.join("frames"))?;
     let ctx = L4CameraContext::new()?;
-    let cell = Workcell::new(&Default::default())?;
+    let cell = Workcell::nominal(vg_sim::Cell::built_in())?;
     let appearance = cell.render_context().appearance();
     let (ref_spec, variants) = l4_reference_and_variants();
 
@@ -1594,7 +1594,7 @@ pub fn build_g6_run_config_for_l4_scene(
         .with_context(|| format!("missing spec for `{scene_id}`"))?;
 
     // Lift transferred table keypoints into the 640x480 external camera frame for `InlinePrior`.
-    let cell = Workcell::new(&Default::default())?;
+    let cell = Workcell::nominal(vg_sim::Cell::built_in())?;
     let cal_set = cell.assumed_calibration().inner();
     let vm_ext = CalibrationBridge::to_vm_camera(&cal_set.external.params)?;
     let vm_pose_ext = CalibrationBridge::world_poses_to_vm_pose3(

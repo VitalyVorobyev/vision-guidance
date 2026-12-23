@@ -210,13 +210,14 @@ impl KinematicActuator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workcell::{DEFAULT_INITIAL_Q, Workcell};
+    use crate::cell::Cell;
+    use crate::workcell::Workcell;
 
     #[test]
     fn actuator_respects_velocity_and_accel_limits() {
-        let cell = Workcell::new(&Default::default()).unwrap();
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let limits = ActuatorLimits::default();
-        let q = DEFAULT_INITIAL_Q.to_vec();
+        let q = cell.home_q().to_vec();
         let q_dot = vec![0.0; 6];
         let cmd = vec![100.0, -100.0, 0.0, 0.0, 0.0, 0.0];
         let step = KinematicActuator::step(cell.robot(), &limits, &q, &q_dot, &cmd, 0.01);
@@ -228,7 +229,7 @@ mod tests {
 
     #[test]
     fn stateful_actuator_applies_delay_lag_and_hidden_bias() {
-        let cell = Workcell::new(&Default::default()).unwrap();
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let limits = ActuatorLimits {
             tau_servo_s: 0.04,
             command_delay_steps: 2,
@@ -238,7 +239,7 @@ mod tests {
         };
         let mut state = ActuatorState::new(6);
         let mut rng = DeterministicRng::new(5);
-        let q = DEFAULT_INITIAL_Q.to_vec();
+        let q = cell.home_q().to_vec();
         let q_dot = vec![0.0; 6];
         let cmd = vec![0.5, 0.0, 0.0, 0.0, 0.0, 0.0];
 

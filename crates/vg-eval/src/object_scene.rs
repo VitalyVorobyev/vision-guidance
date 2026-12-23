@@ -38,15 +38,16 @@ use vg_perception::{
     understand_without_proposals,
 };
 use vg_sim::{
-    MeshInstance, MeshRenderConfig, MeshScene, ObjectMotion, PipelineLatencyModel, RayCache,
+    Cell, MeshInstance, MeshRenderConfig, MeshScene, ObjectMotion, PipelineLatencyModel, RayCache,
     StripeMarking, TimingPerturbations, Workcell, look_at, render_mesh_scene,
 };
 use vision_metrology::Image;
 
-use crate::object_follow::{ObjectFollowSpec, object_follow_workcell};
+use crate::object_follow::ObjectFollowSpec;
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{apply_joint_bias, solve_camera_ik};
 use crate::wall_clock::WallClock;
+use crate::workcell::scenario_workcell;
 
 /// Provider string of simulated (truth-derived) proposals. No model is involved (ADR 0008
 /// rule 4).
@@ -740,7 +741,7 @@ pub fn survey_start_q(cfg: &ScenarioConfig, cell: &Workcell) -> Result<Vec<f64>>
             .inner()
             .eye_in_hand
             .parent_se3_camera,
-        &vg_sim::workcell::DEFAULT_INITIAL_Q,
+        cell.home_q(),
         "survey pose out of reach (lower survey_height_m)",
     )
 }
@@ -798,6 +799,7 @@ pub struct SurveyFrame {
 /// # Errors
 /// `cfg` is not a cluttered object-follow scenario, or rendering fails.
 pub fn render_survey_frame(
+    cell: &Cell,
     cfg: &ScenarioConfig,
     workpieces: &WorkpieceLibrary,
 ) -> Result<SurveyFrame> {
@@ -806,7 +808,7 @@ pub fn render_survey_frame(
         .as_ref()
         .context("scenario has no object-follow specification")?;
     let layout = object_scene_layout(cfg)?.context("scenario has no scene specification")?;
-    let cell = object_follow_workcell(cfg)?;
+    let cell = scenario_workcell(cell, cfg)?;
     let model = workpieces.model(&spec.asset)?;
     let distractors = placed_distractors(cfg, &cell, workpieces, &layout)?;
     let q0 = survey_start_q(cfg, &cell)?;
@@ -960,6 +962,7 @@ pub fn teach_appearance(
 /// # Errors
 /// `cfg` is not a cluttered scenario, or a frozen file cannot be read.
 pub fn survey_frame_proposals(
+    cell: &Cell,
     cfg: &ScenarioConfig,
     workpieces: &WorkpieceLibrary,
     frame: &SurveyFrame,
@@ -971,7 +974,7 @@ pub fn survey_frame_proposals(
         .as_ref()
         .context("scenario has no object-follow specification")?;
     let layout = object_scene_layout(cfg)?.context("scenario has no scene specification")?;
-    let cell = object_follow_workcell(cfg)?;
+    let cell = scenario_workcell(cell, cfg)?;
     let model = workpieces.model(&spec.asset)?;
     let distractors = placed_distractors(cfg, &cell, workpieces, &layout)?;
     let instances = scene_instances(&model, frame.true_world_se3_object, &distractors);
@@ -1524,6 +1527,7 @@ pub fn scene_set_config(base: &ScenarioConfig, base_seed: u64, k: usize) -> Scen
 /// # Errors
 /// `base` is not a cluttered object-follow scenario, rendering or writing fails.
 pub fn write_survey_scenes(
+    cell: &Cell,
     out_dir: &Path,
     study: &str,
     base: &ScenarioConfig,
@@ -1544,7 +1548,7 @@ pub fn write_survey_scenes(
     let target_model = workpieces.model(&spec.asset)?;
     let teach = render_teach_frame(
         base,
-        &object_follow_workcell(base)?,
+        &scenario_workcell(cell, base)?,
         &target_model,
         &scene.appearance.unwrap_or_default(),
     )?;
@@ -1560,7 +1564,7 @@ pub fn write_survey_scenes(
     let mut scenes = Vec::with_capacity(n);
     for k in 0..n {
         let cfg = scene_set_config(base, base_seed, k);
-        let frame = render_survey_frame(&cfg, workpieces)?;
+        let frame = render_survey_frame(cell, &cfg, workpieces)?;
         let id = format!("{study}_{k:03}");
         let image = format!("scenes/{id}.png");
         crate::replay_dataset::save_gray_png(&out_dir.join(&image), &frame.image)?;
@@ -1597,6 +1601,7 @@ pub fn write_survey_scenes(
 /// # Errors
 /// As [`write_survey_scenes`].
 pub fn simulated_proposal_file(
+    cell: &Cell,
     study: &str,
     base: &ScenarioConfig,
     base_seed: u64,
@@ -1607,8 +1612,9 @@ pub fn simulated_proposal_file(
     let mut scenes = Vec::with_capacity(n);
     for k in 0..n {
         let cfg = scene_set_config(base, base_seed, k);
-        let frame = render_survey_frame(&cfg, workpieces)?;
+        let frame = render_survey_frame(cell, &cfg, workpieces)?;
         let (proposals, _) = survey_frame_proposals(
+            cell,
             &cfg,
             workpieces,
             &frame,

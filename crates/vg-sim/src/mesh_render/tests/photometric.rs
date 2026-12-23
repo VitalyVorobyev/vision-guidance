@@ -539,7 +539,7 @@ fn photometric_shadows_hold_with_more_samples_than_shadow_lights() {
     let ctx = CellRenderContext::new(
         *base.world_se3_table(),
         base.table_size_m(),
-        crate::workcell::FLOOR_Z_WORLD_M,
+        wc.cell().spec().floor_z_m,
         appearance,
     );
     let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();

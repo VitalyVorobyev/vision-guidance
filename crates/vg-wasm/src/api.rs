@@ -13,8 +13,7 @@ use vg_eval::{
     PoseReachDraw, PoseReachMetrics, PoseReachOutcome, PoseTolerance, ScenarioConfig, ScenarioId,
     ScenarioOverrides, StartPoseBox, guidance_law_catalog, run_pose_reach,
 };
-use vg_sim::workcell::DEFAULT_INITIAL_Q;
-use vg_sim::{CalibrationMismatch, Workcell};
+use vg_sim::{Cell, Workcell};
 
 /// Slug of the scenario every pose-reach demo run starts from.
 pub const POSE_REACH_BASE_SCENARIO: &str = "g1_pose_reach_reference";
@@ -296,7 +295,7 @@ pub fn guidance_laws() -> Vec<LawInfo> {
         .collect()
 }
 
-/// A joint sweep of the UR5e with one Cartesian velocity request resolved at every sample.
+/// A joint sweep of the built-in cell's robot with one Cartesian velocity request resolved at every sample.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DlsSweepOptions {
@@ -321,10 +320,11 @@ pub struct DlsSweepOptions {
 impl Default for DlsSweepOptions {
     fn default() -> Self {
         let cfg = DlsConfig::default();
-        let mut q_end = DEFAULT_INITIAL_Q;
+        let q_start = arr6(Cell::built_in().home_q());
+        let mut q_end = q_start;
         q_end[2] = 0.0;
         Self {
-            q_start: DEFAULT_INITIAL_Q,
+            q_start,
             q_end,
             samples: 200,
             twist: [0.0, 0.0, 0.05, 0.0, 0.0, 0.0],
@@ -394,7 +394,7 @@ pub fn dls_sweep(opts: &DlsSweepOptions) -> Result<DlsSweep, String> {
     if opts.lambda_min < 0.0 || opts.lambda_max < 0.0 || opts.velocity_scale <= 0.0 {
         return Err("damping must not be negative and velocity_scale must be positive".to_owned());
     }
-    let cell = Workcell::new(&CalibrationMismatch::default()).map_err(|e| e.to_string())?;
+    let cell = Workcell::nominal(Cell::built_in()).map_err(|e| e.to_string())?;
     let model = cell.robot();
     if model.dof() != 6 {
         return Err(format!("expected a 6-joint arm, got {}", model.dof()));
@@ -470,7 +470,7 @@ pub fn dls_sweep(opts: &DlsSweepOptions) -> Result<DlsSweep, String> {
 pub struct DlsDefaults {
     /// `DlsSweepOptions::default()`.
     pub options: DlsSweepOptions,
-    /// The reference posture `DEFAULT_INITIAL_Q` (rad).
+    /// The robot's home pose in the built-in cell (rad).
     pub reference_q: [f64; 6],
     /// Names of the six active joints.
     pub joint_names: Vec<String>,
@@ -478,10 +478,10 @@ pub struct DlsDefaults {
 
 /// Defaults for the chapter 3 demo.
 pub fn dls_defaults() -> Result<DlsDefaults, String> {
-    let cell = Workcell::new(&CalibrationMismatch::default()).map_err(|e| e.to_string())?;
+    let cell = Workcell::nominal(Cell::built_in()).map_err(|e| e.to_string())?;
     Ok(DlsDefaults {
         options: DlsSweepOptions::default(),
-        reference_q: DEFAULT_INITIAL_Q,
+        reference_q: arr6(cell.home_q()),
         joint_names: cell
             .robot()
             .active_joints()

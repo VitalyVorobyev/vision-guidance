@@ -6,7 +6,7 @@ use vg_perception::PriorProposal;
 
 #[test]
 fn e2_hybrid_subpixel_beats_coarse_mask_and_supports_frozen_json() {
-    let report = run_e2_hybrid_ablation(203).expect("e2 hybrid ablation");
+    let report = run_e2_hybrid_ablation(vg_sim::Cell::built_in(), 203).expect("e2 hybrid ablation");
     assert!(
         report.success,
         "E2 hybrid ablation failed: improvement={:.2}x cases={:?}",
@@ -115,7 +115,7 @@ fn e6_prior_guided_acquisition_handles_moved_and_scaled_part() {
 fn bundled_frozen_priors_match_the_generator_output() {
     let tmp = std::env::temp_dir().join("vg_frozen_prior_regen_test");
     let _ = std::fs::remove_dir_all(&tmp);
-    generate_frozen_prior_assets(&tmp).expect("generate priors");
+    generate_frozen_prior_assets(vg_sim::Cell::built_in(), &tmp).expect("generate priors");
     let load = |path: std::path::PathBuf| -> PriorProposal {
         serde_json::from_str(&std::fs::read_to_string(&path).expect("read prior"))
             .expect("parse prior")
