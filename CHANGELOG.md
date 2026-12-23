@@ -10,6 +10,8 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Changed (critical review, 2026-12)
 
+- **Stereo pitch check (`H81`).** The old stereo watchdog measured nothing and took a covered eye for a calibration fault. The new check measures the pitch error of the wrist pair from about 0.05° and answers "in order", "fault" or "not checked"; a fault stops the contour follower. It cannot see vergence, baseline or roll errors, and under strong glare it says "not checked". The log event is `stereo_pitch_fault`; older logs still open.
+- **One eye alone gives no height (`H81`).** Without glare the contour follower then stops after 0.5 s; under glare it goes on for at most 57 mm after the last measured height.
 - **Smaller browser demos (`C38`).** The WebAssembly module of the book's demos has 1.49 MB instead of 1.79 MB (557 kB compressed). It no longer contains the renderer and the image processing, which no demo runs, and the build fails above 1.6 MB. New `vg_eval::run_pose_reach_analytical`, which refuses scenarios that are not tier A.
 - **Any robot in a cell file (`F54`, step 2).** `vg-cli run <scenario> --cell <file>` runs a scenario in another cell: robot, home position, arm capsules, pedestal, tool link and names come from the file. A run says which values of the file it does not use, and refuses a start pose at or beyond a joint limit. `export-config` takes `--cell`. Only the UR5e has been measured so far, and the Studio draws the built-in cell only.
 - **Run logs name their cell** and a hash of its content. The hash does not depend on folder, layout or number format. Older logs still open.
