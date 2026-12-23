@@ -35,16 +35,16 @@ where $\mathbf{A}_i$ is the fixed joint origin and $\operatorname{Rot}(\mathbf{a
 is the rotation by $q$ about the axis $\mathbf{a}$.
 
 The project does not implement this itself. It uses `etendue_kinematics::RobotModel`,
-loaded from the URDF and manifest in `assets/robots/ur5e/` (`Workcell::new_with_laser`
-in `crates/vg-sim/src/workcell.rs`). `RobotModel::tcp_pose(q)` returns
+loaded from the URDF and manifest that the [cell file](cell-file.md) names (`Cell::load`
+in `crates/vg-sim/src/cell/mod.rs`); for the built-in cell they are in `assets/robots/ur5e/`. `RobotModel::tcp_pose(q)` returns
 ${}^{b}\mathbf{T}_{e}$, and the camera pose follows by one multiplication with the
 hand-eye transform (chapter 2).
 
-The cell is built around one reference posture,
+The built-in cell has one reference posture, `initial_q` in the cell file,
 
-```rust
-pub const DEFAULT_INITIAL_Q: [f64; 6] = [0.0, -FRAC_PI_2, FRAC_PI_2, -FRAC_PI_2, -FRAC_PI_2, 0.0];
-```
+$$
+\mathbf{q}_0 = \left(0,\; -\tfrac{\pi}{2},\; \tfrac{\pi}{2},\; -\tfrac{\pi}{2},\; -\tfrac{\pi}{2},\; 0\right),
+$$
 
 in which the upper arm points up, the elbow is bent by 90° and the flange points
 straight down. The table is placed 0.39 m below the flange in this posture, which puts

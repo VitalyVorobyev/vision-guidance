@@ -35,15 +35,17 @@ The task is not explicit either. `runner_kind` infers it from a scenario ID, fro
    - without a wrist camera or an external camera, which `CalibrationSet` holds in every case;
    - with `null` for an uncertainty that perception computes with, or with different focal or principal point uncertainties for the two cameras, for which `CalibrationSet` has one value;
    - with a laser in the scene, until something draws it;
-   - with another value than the built-in cell in a field that nothing reads yet: the robot, home position, arm capsules and pedestal (until step 2), the external camera's position and rotation uncertainty (until step 3), and the uncertainties of the robot and the laser plane, for which it accepts only `null`. Another robot is reported once, without the values that follow from it.
+   - with another value than the built-in cell in a field that nothing reads yet: the external camera's position and rotation uncertainty (until step 3), and the uncertainties of the robot and the laser plane, for which it accepts only `null`.
 
    A deviation is refused in the same way when the cell lacks what it moves: a laser deviation without a laser plane, a stereo deviation without that pair. So is one that puts the right eye of a pair on the other side of the left one.
 
    The built-in cell states 0.3 mm and 0.02 deg for the external camera, the default of the static-camera scenarios, and `null` for the robot and the laser plane, whose uncertainties nobody has measured or modelled.
 4. **An explicit `task` in the scenario**: planar contour, seam, pose reach or part following. `id` becomes a free label. Behaviour now tied to an ID (open-loop E1, the E2 suite, the E5 surfaces) becomes a field. The registry stays as the list of shipped presets.
 5. **Files are found relative to the cell file.** Shipped cells are also embedded, because the browser build has no file system. The server reads cells only from one folder chosen at start and refuses paths that leave it.
-6. **The built-in cell becomes `assets/cells/ur5e-bench.json`** and is loaded like any other. `Workcell::from_cell` takes a cell and the deviations. The `Workcell::new*` constructors call it with the built-in cell and go away in step 2, except what `force_grazing_incidence` needs (7).
+6. **The built-in cell becomes `assets/cells/ur5e-bench.json`** and is loaded like any other. `Workcell::from_cell` takes a cell and the deviations. Every runner takes the cell as an argument; the presets, studies and the Studio pass the built-in one. `crates/vg-sim/src/cell/built_in.rs` is the only file of the program that names the robot, and CI searches the rest for its name, links and joints (`scripts/check_robot_names.py`).
 7. **`force_grazing_incidence` is not a deviation.** It changes the laser plane that guidance is given as well as the true one, so it describes another cell. `Workcell::from_cell` rejects it. Step 3 replaces it by a cell file; until then one constructor for it remains.
+
+8. **The run log names its cell**: `ExperimentLog.cell` holds the name and a hash of the cell's content, its robot's manifest and URDF. With the configuration and the seed it says what a run depends on. Golden hashes leave the field out, like the configuration and the version strings: they compare results, not inputs.
 
 ## Steps
 
@@ -52,16 +54,18 @@ Each step is one pull request.
 | Step | Change | Check |
 |---|---|---|
 | 1 | Cell type, loader, validation, the built-in cell as a file, written from the assumed calibration | A test with every deviation set shows that neither the cell nor the assumed calibration changes. Another compares every calibration and frame with the constants before they are deleted. Regression and golden hashes unchanged. |
-| 2 | Replace the remaining constants: capsules, link list, home pose, pedestal and table size; `Workcell::new*` removed | Hashes unchanged; no robot name in non-test code outside the assets |
+| 2 (done) | Replace the remaining constants: capsules, link list, home pose, pedestal and table size; `Workcell::new*` removed; `vg-cli run --cell` | Hashes unchanged; no robot name in non-test code outside the assets; the UR5e with other names, link order and folder gives the same log hashes for all presets |
 | 3 | `task` field; ID-dependent behaviour becomes fields; the external camera's uncertainty is read from the cell and not from the scenario; `force_grazing_incidence` becomes a cell; unknown scenario fields rejected | Hashes unchanged apart from the renamed configuration fields, shown by comparing the logs without the configuration |
 | 4 | ABB IRB 1200 cell with different cameras | Pose reach, contour and part following pass gates written down before the first run |
+
+**The singularity threshold in step 4**, fixed before the first run with another robot. `manipulability_threshold` is 0.015 for the UR5e, whose manipulability at the home position is 0.0820. The value depends on the size of the arm, so another robot gets the same fraction, 0.015 / 0.0820 = 0.18, of the manipulability at its own home position. The fraction is not changed to make a run pass.
 
 ## Consequences
 
 - The scene format has one owner, `etendue`. A change there needs a new `vg-cell` version only if it breaks existing files.
 - Poses are written as translation and quaternion, which is poor for hand editing. The Editor shows millimetres and degrees.
 - **Last digit on Linux.** The table position is the same on macOS and Linux, because its forward kinematics uses the Rust `libm`. The one stored number that the two systems compute differently is the rotation of the ceiling stereo pair, in its last digit, and one file cannot match both. Measured on macOS with the digits of Linux: no preset changes its golden hash. Contour following (E4) with only the ceiling pair, which is not a preset, moves by up to 1.4 µm, and by up to 2.8 µm with calibration errors, because the rendered image amplifies the difference; its joints move by up to 4.7e-5 rad.
-- **Not checked.** Controllers and the resolver use the robot model's joint count, but only a six-joint arm has run. Other joint counts are out of scope here.
+- **Not checked.** Controllers and the resolver use the robot model's joint count, but only the UR5e has run. Other joint counts are out of scope here.
 
 ## Alternatives
 

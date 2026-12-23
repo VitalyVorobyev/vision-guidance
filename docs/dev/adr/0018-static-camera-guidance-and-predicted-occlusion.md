@@ -39,7 +39,7 @@ differs: render, perceive, capture, score. No parallel runner.
 ### 2. Frames and the static camera
 
 - The camera is placed by azimuth, elevation and range about an aim point on the table
-  (`look_at`), in the **assumed** table frame. `Workcell::new_with_external` installs it as
+  (`look_at`), in the **assumed** table frame. `Cell::with_external_camera` installs it as
   the cell's external camera before the true and assumed calibration sets and the frame graph
   are built.
 - An eye-to-hand error is `CalibrationMismatch.ext_d_mm` / `ext_drot_deg`: the true camera

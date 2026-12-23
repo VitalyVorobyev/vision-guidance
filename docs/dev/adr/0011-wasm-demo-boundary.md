@@ -33,7 +33,7 @@ panics on that target, and the runners use it for the wall-clock fields of the l
    | `poseReachTrial(options)` | the same run, outcome only | chapter 5, "run N random starts" (seeds `1000 + k`, as `vg-cli pose-reach-mc`) |
    | `poseReachDefaults()`, `guidanceLaws()` | the preset's values; `GuidanceLawKind` labels and descriptions | controls |
    | `dlsSweep(options)` | `DlsVelocityResolver::resolve`, `DlsConfig::damping`, `RobotModel::{manipulability, tcp_jacobian}`, `Workcell::link_poses_world` along a joint sweep | chapter 3 |
-   | `dlsDefaults()` | `DlsConfig::default()`, `DEFAULT_INITIAL_Q`, joint names | controls |
+   | `dlsDefaults()` | `DlsConfig::default()`, the built-in cell's home position, joint names | controls |
    | `parityCases()` | the fixed case list of the parity check | CI only |
 
    Only tier A (analytical observations) is exposed. Tier B rendering and perception compile
