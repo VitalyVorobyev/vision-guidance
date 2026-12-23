@@ -752,7 +752,10 @@ fn one_run_of_each_kind() -> Vec<(ScenarioConfig, &'static str)> {
     // Rendering is slow, so these runs end soon after every value has had its effect.
     let seconds = |id, fidelity| match (id, fidelity) {
         (ScenarioId::E4EyeInHandContourFollow, _) => 0.3,
-        (ScenarioId::E5TiltedPlaneLaser | ScenarioId::E5OverheadGuidedLaserLock, _) => 0.3,
+        // Until the direction of the seam is known. Only then the groove has a seam point, whose
+        // sigma contains the uncertainty of the wrist camera's mount.
+        (ScenarioId::E5TiltedPlaneLaser, _) => 0.5,
+        (ScenarioId::E5OverheadGuidedLaserLock, _) => 0.7,
         (_, SyntheticImage) => 0.12,
         _ => 0.3,
     };

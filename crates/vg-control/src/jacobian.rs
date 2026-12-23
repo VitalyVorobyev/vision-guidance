@@ -1,6 +1,6 @@
 //! Adaptive damped-least-squares Jacobian velocity resolution and twist adjoints.
 
-use etendue_kinematics::RobotModel;
+use etendue_kinematics::{ActiveJoint, RobotModel};
 use nalgebra::{Isometry3, Matrix6, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
 use vg_core::{ControllerStatus, RobotCommand};
@@ -83,23 +83,18 @@ const JOINT_ACCELERATION_SHARE: f64 = 0.5;
 /// Rated acceleration of every joint (rad/s²) from the robot manifest. A joint without a positive
 /// one is refused, because no limit could be derived for it.
 pub(crate) fn rated_accelerations(model: &RobotModel) -> Result<Vec<f64>> {
-    let rated = |(i, a): (usize, f64)| {
-        if a.is_finite() && a > 0.0 {
-            Ok(a)
+    let rated = |j: &ActiveJoint| {
+        if j.max_acceleration.is_finite() && j.max_acceleration > 0.0 {
+            Ok(j.max_acceleration)
         } else {
             Err(ControlError::InvalidInput(format!(
-                "the robot file states no acceleration for joint {}",
-                i + 1
+                "the robot file gives `max_acceleration` = {} for joint `{}`; the seam follower \
+                 needs the rated value in rad/s²",
+                j.max_acceleration, j.name
             )))
         }
     };
-    let joints = model.active_joints();
-    joints
-        .iter()
-        .map(|j| j.max_acceleration)
-        .enumerate()
-        .map(rated)
-        .collect()
+    model.active_joints().iter().map(rated).collect()
 }
 
 /// Bring `joint_vel` (rad/s) so close to the command before it, `last`, that every joint can follow
@@ -316,35 +311,25 @@ pub(crate) mod tests {
         RobotModel::from_urdf_str(urdf, &manifest).unwrap()
     }
 
-    /// The arm of `urdf` and `manifest`, with other accelerations (rad/s²) for its first joints.
-    fn arm(urdf: &str, manifest: &str, accelerations: &[f64]) -> RobotModel {
-        let mut manifest: RobotManifest = serde_json::from_str(manifest).unwrap();
+    /// The UR5e with other accelerations (rad/s²) for its first joints.
+    fn ur5e_with(accelerations: &[f64]) -> RobotModel {
+        let mut manifest: RobotManifest =
+            serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
         for (joint, a) in manifest.joints.iter_mut().zip(accelerations) {
             joint.max_acceleration = *a;
         }
+        let urdf = include_str!("../../../assets/robots/ur5e/robot.urdf");
         RobotModel::from_urdf_str(urdf, &manifest).unwrap()
     }
 
     #[test]
     fn all_joints_get_the_same_share_of_their_change() {
-        let ur5e = (
-            include_str!("../../../assets/robots/ur5e/robot.urdf"),
-            include_str!("../../../assets/robots/ur5e/robot.json"),
-        );
-        let abb = (
-            include_str!("../../../assets/robots/abb_irb1200_5_90/robot.urdf"),
-            include_str!("../../../assets/robots/abb_irb1200_5_90/robot.json"),
-        );
         let last = [0.1, 0.0, -0.2, 0.0, 0.0, 0.0];
         let wanted = [0.1, 0.5, -0.3, 0.05, 0.0, -0.25];
-        // Both files state 5 rad/s² for every joint. Half of it for 10 ms is 0.025 rad/s, 0.05 of
-        // the change of joint 2. With 40 rad/s² for joints 1 to 5, joint 6 decides: 0.1 of its change.
-        for (files, accelerations, share) in [
-            (ur5e, &[][..], 0.05),
-            (abb, &[], 0.05),
-            (abb, &[40.0; 5], 0.1),
-        ] {
-            let model = arm(files.0, files.1, accelerations);
+        // The file states 5 rad/s² for every joint. Half of it for 10 ms is 0.025 rad/s, 0.05 of the
+        // change of joint 2. With 40 rad/s² for joints 1 to 5, joint 6 decides: 0.1 of its change.
+        for (accelerations, share) in [(&[][..], 0.05), (&[40.0; 5], 0.1)] {
+            let model = ur5e_with(accelerations);
             let mut limited = wanted;
             limit_joint_change(
                 &rated_accelerations(&model).unwrap(),
@@ -396,12 +381,13 @@ pub(crate) mod tests {
             serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
         for a in [0.0, -5.0, f64::NAN, f64::INFINITY] {
             manifest.joints[2].max_acceleration = a;
-            // The file is refused already when it is loaded, or at the latest by the limit.
             let urdf = include_str!("../../../assets/robots/ur5e/robot.urdf");
-            if let Ok(model) = RobotModel::from_urdf_str(urdf, &manifest) {
-                let refused = rated_accelerations(&model).unwrap_err().to_string();
-                assert!(refused.contains("joint 3"), "{refused}");
-            }
+            let model = RobotModel::from_urdf_str(urdf, &manifest).unwrap();
+            let refused = rated_accelerations(&model).unwrap_err().to_string();
+            assert!(
+                refused.contains("`elbow_joint`") && refused.contains("`max_acceleration`"),
+                "{refused}"
+            );
         }
     }
 

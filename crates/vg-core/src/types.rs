@@ -400,7 +400,9 @@ pub struct SeamDirection {
     /// Unit direction of travel in the world frame.
     pub direction_world: [f64; 3],
     /// 1-sigma angle error (deg), to the side or in height, whichever is larger: the scatter of the
-    /// points that it was fitted to and the unknown curvature of the seam. It does not contain an error of the calibration or a moving part.
+    /// points that it was fitted to and the unknown curvature of the seam. An error of the calibration
+    /// (camera mount, laser plane) and a moving part are not in it: they shift neighbouring points
+    /// alike, so the scatter does not show them.
     pub sigma_deg: f64,
     /// Profiles that it was fitted to.
     pub samples: usize,

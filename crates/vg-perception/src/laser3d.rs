@@ -1477,6 +1477,11 @@ mod tests {
         // A line along the seam never meets it.
         let (o, x, z) = (Vector3::zeros(), Vector3::x(), Vector3::z());
         assert!(seam_point_beside(&o, &z, &x, &x).is_none());
+        for (angle_deg, found) in [(31.0_f64, true), (29.0, false)] {
+            let (sin, cos) = angle_deg.to_radians().sin_cos();
+            let line = Vector3::new(cos, sin, 0.0);
+            assert_eq!(seam_point_beside(&o, &z, &line, &x).is_some(), found);
+        }
     }
 
     #[test]
@@ -1502,14 +1507,18 @@ mod tests {
         let seam = with.seam.expect("a seam point");
         assert_eq!(seam.basis, SeamPointBasis::WithDirection);
         assert!((seam.point_world_m[1] - with.lit_point_world_m[1]).abs() < 0.01e-3);
-        // 10 degrees (1 sigma) turn the 2.45 mm between the lit bottom and the place beside it.
+        // 10 degrees (1 sigma) turn the 4.3 mm from the lit bottom to the place beside it.
         let unsure = measure(Some(&SeamDirection {
             sigma_deg: 10.0,
             ..ALONG_X
         }));
         let sigma_mm = |o: &LocalSurfaceSeamObservation| o.seam.expect("a point").pos_sigma_mm[0];
+        let [lit, surface] =
+            [unsure.lit_point_world_m, unsure.surface_point_world_m].map(Vector3::from);
+        let turned_mm = m_to_mm((surface - lit).norm()) * 10.0_f64.to_radians();
+        let expected_mm = unsure.surface_sigma_mm[0].hypot(turned_mm);
+        assert!((sigma_mm(&unsure) - expected_mm).abs() < 1e-9);
         assert!(sigma_mm(&unsure) > sigma_mm(&with));
-        assert!(sigma_mm(&unsure) > 2.45 * 10.0_f64.to_radians());
         assert_eq!(unsure.surface_sigma_mm, without.surface_sigma_mm);
     }
 

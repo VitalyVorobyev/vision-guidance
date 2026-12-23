@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use vg_core::StepRecord;
 use vg_eval::{
     RunOptions, ScenarioConfig, ScenarioId, camera_mount_notes, preset_in, run_scenario_with,
 };
@@ -54,6 +55,26 @@ fn the_irb1200_passes_pose_reach_contour_and_part_following() {
             summary.failure_reasons
         );
     }
+}
+
+/// While it tracks a seam, no joint of the ABB is asked for more than half of the acceleration
+/// that its robot file states (5 rad/s² for every joint).
+#[test]
+#[ignore = "needs scripts/fetch_robot.py abb_irb1200_5_90; use --release"]
+fn a_seam_run_of_the_irb1200_respects_its_joint_accelerations() {
+    let cfg = ScenarioConfig::preset(ScenarioId::E5OverheadGuidedLaserLock);
+    let log = run_scenario_with(&irb1200(), &cfg, RunOptions::default()).expect("runs");
+    let following = |s: &StepRecord| s.command.status.is_following();
+    let mut largest = 0.0_f64;
+    for pair in log.steps.windows(2).filter(|p| p.iter().all(following)) {
+        let dt_s = pair[1].sim_time_s - pair[0].sim_time_s;
+        let [before, now] = [&pair[0], &pair[1]].map(|s| &s.command.joint_vel_rad_s);
+        for (a, b) in before.iter().zip(now) {
+            largest = largest.max((b - a).abs() / dt_s);
+        }
+    }
+    assert!((0.1..=2.5 + 1e-6).contains(&largest), "{largest} rad/s²");
+    assert!(log.summary.success, "{:?}", log.summary.failure_reasons);
 }
 
 /// The cell in `file` without its tool, written to a folder of its own.
