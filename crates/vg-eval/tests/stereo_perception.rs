@@ -3,16 +3,17 @@
 
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use vg_core::frames::m_to_mm;
-use vg_core::{DeterministicRng, ObservationStatus, StereoEyeMode};
+use vg_core::{DeterministicRng, ObservationStatus, StereoEyeMode, StereoPitchVerdict};
 use vg_perception::{
-    PartModel, StereoEdgeConfig, StereoEdgeTracker, StereoPartPoseConfig, measure_stereo_part_pose,
+    PartModel, StereoEdgeConfig, StereoEdgeTrackOutcome, StereoEdgeTracker, StereoPartPoseConfig,
+    measure_stereo_part_pose,
 };
 use vg_sim::{
     Cell, GlareSpot, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell,
     render_planar_image,
 };
-use vision_metrology::Point2f;
 use vision_metrology::curve::Curve;
+use vision_metrology::{Image, Point2f};
 
 fn planar_kidney_model() -> PartModel {
     let shape = PlanarShape::default_kidney();
@@ -177,86 +178,109 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
     );
 }
 
+/// The start of a plate's outline under the wrist pair, seen by both eyes.
+struct PlateUnderPair {
+    cell: Workcell,
+    plate: PlanarShape,
+    prior_curve: Curve,
+    world_se3_obj: Isometry3<f64>,
+}
+
+impl PlateUnderPair {
+    fn new() -> Self {
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
+        // On `Plate(90, 70)`, `s = 0` starts at the `+X` boundary (`x_obj = +45 mm, y_obj = 0`).
+        // Shift the plate so `[+45, 0]` sits directly under the Left eye in the table plane.
+        let plate = PlanarShape::Plate {
+            width_mm: 90.0,
+            height_mm: 70.0,
+            corner_radius_mm: 2.0,
+        };
+        let prior_curve = Curve::closed(
+            plate
+                .outline_mm(1.5)
+                .outer
+                .into_iter()
+                .map(|p| Point2f::new(p[0] as f32, p[1] as f32))
+                .collect(),
+        )
+        .unwrap();
+        let cam_l_in_table = poses.world_se3_table.inverse()
+            * Point3::from(poses.world_se3_cam_eih_stereo.unwrap().0.translation.vector);
+        let world_se3_obj = poses.world_se3_table
+            * Isometry3::translation(cam_l_in_table.x - 0.045, cam_l_in_table.y, 0.0);
+        Self {
+            cell,
+            plate,
+            prior_curve,
+            world_se3_obj,
+        }
+    }
+
+    fn render(&self, glare_spots: Vec<GlareSpot>, seed: u64) -> [Image<u8>; 2] {
+        let poses = self.cell.resolve_true_poses(self.cell.home_q());
+        let rig = self.cell.true_calibration().inner().stereo_eih.as_ref();
+        let render_cfg = RenderConfig {
+            noise_std_dn: 1.5,
+            glare_spots,
+            ..RenderConfig::default()
+        };
+        let (pose_l, pose_r) = poses.world_se3_cam_eih_stereo.unwrap();
+        let shape = SceneShapeSpec::single(self.plate.clone());
+        let mut rng = DeterministicRng::new(seed);
+        [(&rig.unwrap().left, pose_l), (&rig.unwrap().right, pose_r)].map(|(cam, pose)| {
+            render_planar_image(
+                &RayCache::build(&cam.params, cam.resolution).unwrap(),
+                self.cell.render_context(),
+                &pose,
+                &self.world_se3_obj,
+                &shape,
+                &render_cfg,
+                &mut rng,
+            )
+        })
+    }
+
+    fn track(
+        &self,
+        tracker: &mut StereoEdgeTracker,
+        [left, right]: [&Image<u8>; 2],
+    ) -> StereoEdgeTrackOutcome {
+        let assumed = self.cell.assumed_calibration().inner();
+        let (assumed_left, _) = self
+            .cell
+            .assumed_world_se3_cam_eih_stereo(self.cell.home_q())
+            .unwrap();
+        tracker
+            .track(
+                left,
+                right,
+                assumed.stereo_eih.as_ref().unwrap(),
+                &assumed_left,
+                &assumed.world_se3_table,
+                &self.prior_curve,
+                0.0,
+                &assumed.uncertainty,
+            )
+            .expect("stereo edge tracking")
+    }
+}
+
 #[test]
 fn stereo_edge_tracker_falls_back_to_clean_eye_under_directional_glare() {
-    let cell = Workcell::nominal(Cell::built_in()).unwrap();
-    let poses = cell.resolve_true_poses(cell.home_q());
-    let truth = cell.true_calibration().inner();
-    let assumed = cell.assumed_calibration().inner();
-    let eih_true = truth.stereo_eih.as_ref().unwrap();
-    let eih_assumed = assumed.stereo_eih.as_ref().unwrap();
-    let (assumed_eih_l, _) = cell
-        .assumed_world_se3_cam_eih_stereo(cell.home_q())
-        .unwrap();
-
-    // On `Plate(90, 70)`, `s = 0` starts at the `+X` boundary (`x_obj = +45 mm, y_obj = 0`).
-    // Shift the plate so `[+45, 0]` sits directly under the Left eye in the table plane,
-    // with directional glare coaxial to Left while Right is 80 mm (12.9 deg) off-lobe.
-    let plate = PlanarShape::Plate {
-        width_mm: 90.0,
-        height_mm: 70.0,
-        corner_radius_mm: 2.0,
+    let scene = PlateUnderPair::new();
+    // Directional glare coaxial to Left while Right is 80 mm (12.9 deg) off-lobe.
+    let glare = GlareSpot {
+        center_obj_mm: [45.0, 0.0],
+        radius_mm: 32.0,
+        peak_dn: 260.0,
+        specular_lobe_rad: Some(0.075),
     };
-    let shape = SceneShapeSpec::single(plate.clone());
-    let prior_curve = Curve::closed(
-        plate
-            .outline_mm(1.5)
-            .outer
-            .into_iter()
-            .map(|p| Point2f::new(p[0] as f32, p[1] as f32))
-            .collect(),
-    )
-    .unwrap();
-    let cam_l_in_table = poses.world_se3_table.inverse()
-        * Point3::from(poses.world_se3_cam_eih_stereo.unwrap().0.translation.vector);
-    let world_se3_obj = poses.world_se3_table
-        * Isometry3::translation(cam_l_in_table.x - 0.045, cam_l_in_table.y, 0.0);
-
-    let cache_l = RayCache::build(&eih_true.left.params, eih_true.left.resolution).unwrap();
-    let cache_r = RayCache::build(&eih_true.right.params, eih_true.right.resolution).unwrap();
-    let render_cfg = RenderConfig {
-        noise_std_dn: 1.5,
-        glare_spots: vec![GlareSpot {
-            center_obj_mm: [45.0, 0.0],
-            radius_mm: 32.0,
-            peak_dn: 260.0,
-            specular_lobe_rad: Some(0.075),
-        }],
-        ..RenderConfig::default()
-    };
-    let mut rng = DeterministicRng::new(71);
-    let img_l = render_planar_image(
-        &cache_l,
-        cell.render_context(),
-        &poses.world_se3_cam_eih_stereo.unwrap().0,
-        &world_se3_obj,
-        &shape,
-        &render_cfg,
-        &mut rng,
-    );
-    let img_r = render_planar_image(
-        &cache_r,
-        cell.render_context(),
-        &poses.world_se3_cam_eih_stereo.unwrap().1,
-        &world_se3_obj,
-        &shape,
-        &render_cfg,
-        &mut rng,
-    );
-
-    let mut tracker = StereoEdgeTracker::new(StereoEdgeConfig::default(), Some(world_se3_obj));
-    let out = tracker
-        .track(
-            &img_l,
-            &img_r,
-            eih_assumed,
-            &assumed_eih_l,
-            &assumed.world_se3_table,
-            &prior_curve,
-            0.0,
-            &assumed.uncertainty,
-        )
-        .expect("stereo edge tracking");
+    let [img_l, img_r] = scene.render(vec![glare], 71);
+    let mut tracker =
+        StereoEdgeTracker::new(StereoEdgeConfig::default(), Some(scene.world_se3_obj));
+    let out = scene.track(&mut tracker, [&img_l, &img_r]);
     assert_eq!(out.status, ObservationStatus::Valid);
     assert_eq!(
         out.diagnostics.eye_mode,
@@ -264,10 +288,41 @@ fn stereo_edge_tracker_falls_back_to_clean_eye_under_directional_glare() {
         "expected clean Right eye fallback under coaxial Left glare"
     );
     let obs = out.observation.expect("valid fallback observation");
-    let p_obj_m = world_se3_obj.inverse() * Point3::from_slice(&obs.edge_point_world_m);
-    let edge_err_mm = plate.sdf_mm([m_to_mm(p_obj_m.x), m_to_mm(p_obj_m.y)]).abs();
+    let p_obj_m = scene.world_se3_obj.inverse() * Point3::from_slice(&obs.edge_point_world_m);
+    let edge_err_mm = scene
+        .plate
+        .sdf_mm([m_to_mm(p_obj_m.x), m_to_mm(p_obj_m.y)])
+        .abs();
     assert!(
         edge_err_mm < 0.35,
         "right-eye fallback boundary SDF error {edge_err_mm:.3} mm >= 0.35 mm"
     );
+}
+
+/// Something covers one eye. The other one alone does not know the height, so there is no
+/// measurement, and a covered eye is no evidence of a wrong calibration.
+#[test]
+fn a_covered_eye_is_no_measurement_and_no_rig_fault() {
+    let scene = PlateUnderPair::new();
+    for seed in 0..20 {
+        let [img_l, img_r] = scene.render(Vec::new(), seed);
+        let flat = Image::from_vec(
+            img_l.width(),
+            img_l.height(),
+            vec![60; img_l.width() * img_l.height()],
+        )
+        .unwrap();
+        for covered in [[&img_l, &flat], [&flat, &img_r]] {
+            let mut tracker =
+                StereoEdgeTracker::new(StereoEdgeConfig::default(), Some(scene.world_se3_obj));
+            let seen = scene.track(&mut tracker, [&img_l, &img_r]);
+            assert_eq!(seen.diagnostics.pitch_check, StereoPitchVerdict::InOrder);
+            for _ in 0..5 {
+                let out = scene.track(&mut tracker, covered);
+                assert!(!out.status.is_usable(), "seed {seed}");
+                assert_eq!(out.diagnostics.pitch_check, StereoPitchVerdict::NotChecked);
+                assert!(!out.diagnostics.pitch_fault, "seed {seed}");
+            }
+        }
+    }
 }

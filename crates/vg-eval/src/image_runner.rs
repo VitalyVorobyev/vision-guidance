@@ -1,7 +1,6 @@
 //! Image-driven tier B experiment runners for E1 (external LSD),
 //! E2 (unknown contour extraction & topology), and E4 (eye-in-hand contour following).
 
-use std::collections::VecDeque;
 use std::rc::Rc;
 
 use anyhow::{Context, Result};
@@ -14,14 +13,14 @@ use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
     CameraId, ControllerStatus, DeterministicRng, ExperimentLog, LocalEdgeObservation,
     ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RecoveryEventKind,
-    RobotCommand, StepRecord, StereoRigMode, TaskError,
+    RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
 };
 use vg_perception::{
     ContourDiagnostics, ContourExtractConfig, GlobalContourModel, GlobalPoseProposal,
     GlobalVerifyOutcome, LocalTrackerConfig, PartPoseConfig, ReacquireConfig, StereoEdgeConfig,
-    StereoEdgeTracker, StereoPartPoseConfig, StereoWatchdogConfig, acquire_stereo_contour,
-    build_global_contour_model, extract_line_lsd, extract_unknown_contour, find_global_proposal,
-    shift_curve_table_mm, track_hierarchical_edge, track_local_edge, verify_global_proposal,
+    StereoEdgeTracker, StereoPartPoseConfig, acquire_stereo_contour, build_global_contour_model,
+    extract_line_lsd, extract_unknown_contour, find_global_proposal, shift_curve_table_mm,
+    track_hierarchical_edge, track_local_edge, verify_global_proposal,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
@@ -31,7 +30,7 @@ use vg_sim::{
 use vision_metrology::curve::Curve;
 use vision_metrology::{Image, Point2f};
 
-use crate::calibration_fault::{fail_on, false_alarm, right_eye_shift_px};
+use crate::calibration_fault::{fail_on, false_alarm, right_eye_shift_across_px};
 use crate::contour_travel::ContourTravel;
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
@@ -643,11 +642,11 @@ struct ImageMode {
     latest_eih_frame: Option<EihFrame>,
     last_eih_usable: bool,
     stop_event_emitted: bool,
-    wd_fault_emitted: bool,
-    /// Why the fault that the stereo watchdog reported does not exist.
+    pitch_fault_emitted: bool,
+    /// Why the pitch fault that was reported does not exist.
     false_alarm: Option<String>,
-    /// The part in the true left eye over the frames of the stereo watchdog's window.
-    stereo_views: VecDeque<Isometry3<f64>>,
+    /// The part in the true left eye for the image pairs that count towards a pitch fault.
+    stereo_views: Vec<Isometry3<f64>>,
     reacq_cfg: ReacquireConfig,
     stereo_edge_tracker: Option<StereoEdgeTracker>,
     hint_s_mm: f64,
@@ -663,6 +662,7 @@ struct ImageMode {
     cam_vel_world: [f64; 3],
     step_overlay: Option<OverlaySnapshot2D>,
     recovery_event: Option<RecoveryEvent>,
+    step_stereo: StereoStepExt,
 }
 
 impl ImageMode {
@@ -790,9 +790,9 @@ impl ImageMode {
             latest_eih_frame: None,
             last_eih_usable: true,
             stop_event_emitted: false,
-            wd_fault_emitted: false,
+            pitch_fault_emitted: false,
             false_alarm: None,
-            stereo_views: VecDeque::new(),
+            stereo_views: Vec::new(),
             reacq_cfg: ReacquireConfig::default(),
             stereo_edge_tracker,
             hint_s_mm: 0.0,
@@ -805,6 +805,7 @@ impl ImageMode {
             cam_vel_world: [0.0; 3],
             step_overlay: None,
             recovery_event: None,
+            step_stereo: StereoStepExt::default(),
         };
         Ok((mode, q0))
     }
@@ -902,7 +903,7 @@ impl ImageMode {
     }
 
     /// Stereo tracking stage: render the wrist pair, track the edge with the stereo
-    /// tracker, apply the epipolar watchdog, and enqueue the observation.
+    /// tracker, apply the pitch check of the pair, and enqueue the observation.
     fn track_stereo(
         &mut self,
         k: &mut LoopKernel<'_>,
@@ -937,12 +938,6 @@ impl ImageMode {
             sink.on_eih_frame(s.step_idx, s.t_sim, &eih_l);
         }
         self.latest_eih_frame = Some(EihFrame::new(s, &eih_l));
-        self.stereo_views
-            .push_back(true_left.inverse() * render.true_world_se3_obj);
-        if self.stereo_views.len() > StereoWatchdogConfig::default().window_size {
-            self.stereo_views.pop_front();
-        }
-
         let st_outcome = st_tracker.track(
             &eih_l,
             &eih_r,
@@ -965,31 +960,43 @@ impl ImageMode {
             self.contour_ctrl.explain_ambiguity(why);
         }
 
-        if st_outcome.diagnostics.watchdog_fault {
+        match st_outcome.diagnostics.pitch_check {
+            StereoPitchVerdict::Fault => self
+                .stereo_views
+                .push(true_left.inverse() * render.true_world_se3_obj),
+            StereoPitchVerdict::InOrder => self.stereo_views.clear(),
+            StereoPitchVerdict::NotChecked => {}
+        }
+        self.step_stereo = StereoStepExt {
+            stereo_pitch_check: Some(st_outcome.diagnostics.pitch_check),
+            stereo_pitch_residual_px: st_outcome.diagnostics.pitch_residual_px,
+        };
+        if st_outcome.diagnostics.pitch_fault {
             self.last_eih_usable = false;
-            let fault_detail = format!(
-                "Stereo epipolar watchdog tripped (median_err={:.2} px)",
-                st_outcome.diagnostics.median_epipolar_err_px
-            );
-            self.contour_ctrl.latch_stop(fault_detail.clone());
-            if !self.wd_fault_emitted {
-                self.wd_fault_emitted = true;
+            if !self.pitch_fault_emitted {
+                self.pitch_fault_emitted = true;
+                let limit_px = st_tracker.pitch_monitor().limit_px();
+                let detail = format!(
+                    "stereo pitch check: the eyes' edges differ by {:.2} px as after a pitch error \
+                     between the two cameras, limit {limit_px:.2} px",
+                    st_outcome.diagnostics.pitch_residual_px.unwrap_or(f64::NAN),
+                );
+                self.contour_ctrl.latch_stop(detail.clone());
                 let outline = self.scene_shape.primary.outline_mm(0.1);
                 let points = outline.outer.iter().chain(outline.holes.iter().flatten());
                 let seen = self.stereo_views.iter().flat_map(|left_se3_obj| {
                     let at = |p: &[f64; 2]| Point3::new(mm_to_m(p[0]), mm_to_m(p[1]), 0.0);
                     points.clone().map(move |p| left_se3_obj * at(p))
                 });
-                let noise_free_px = right_eye_shift_px(
+                let noise_free_px = right_eye_shift_across_px(
                     cell.true_calibration().inner(),
                     cell.assumed_calibration().inner(),
                     seen,
                 );
-                let limit_px = StereoWatchdogConfig::default().epipolar_threshold_px;
                 self.false_alarm = false_alarm(noise_free_px, limit_px);
                 self.recovery_event = Some(RecoveryEvent {
-                    kind: RecoveryEventKind::CrossSensorCalibrationFault,
-                    detail: fault_detail,
+                    kind: RecoveryEventKind::StereoPitchFault,
+                    detail,
                 });
             }
             k.push(
@@ -1463,6 +1470,7 @@ impl LoopMode for ImageMode {
             nees,
             recovery_event: self.recovery_event.take(),
             overlay: self.step_overlay.take(),
+            stereo: std::mem::take(&mut self.step_stereo),
             ..StepExtras::new(observation, error)
         })
     }

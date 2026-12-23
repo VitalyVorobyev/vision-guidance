@@ -442,6 +442,7 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
                 cross_sensor_residual_px: None,
                 cross_sensor_unevaluated: false,
                 normal_err_deg: None,
+                stereo: vg_core::StereoStepExt::default(),
                 object_pose: None,
             },
         ));

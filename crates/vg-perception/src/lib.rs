@@ -59,8 +59,8 @@ pub use scene_understanding::{
     SceneUnderstanding, understand_with_proposals, understand_without_proposals,
 };
 pub use stereo::{
-    CalibratedStereoPair, StereoCalibrationWatchdog, StereoContourAcquisition, StereoEdgeConfig,
-    StereoEdgeTrackOutcome, StereoEdgeTracker, StereoOverheadSeamPrior, StereoPartPoseConfig,
-    StereoPartPoseMeasurement, StereoWatchdogConfig, acquire_stereo_contour,
+    CalibratedStereoPair, StereoContourAcquisition, StereoEdgeConfig, StereoEdgeTrackOutcome,
+    StereoEdgeTracker, StereoOverheadSeamPrior, StereoPartPoseConfig, StereoPartPoseMeasurement,
+    StereoPitchCheckConfig, StereoPitchMonitor, StereoPitchReading, acquire_stereo_contour,
     localize_surface_from_stereo_overhead, measure_stereo_part_pose, triangulate_pixel_pair,
 };

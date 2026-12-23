@@ -34,7 +34,8 @@ use vg_control::MAX_CAPTURE_LEAD_S;
 use vg_core::{
     CalibrationSet, CameraId, CellId, DeterministicRng, ExperimentLog, FidelityTier, LaserStepExt,
     NeesScale, ObservationEnvelope, ObservationStatus, ObservationSummary, OverlaySnapshot2D,
-    RecoveryEvent, RobotCommand, RunSummary, StageWallMs, StepRecord, TaskError, TimingStepExt,
+    RecoveryEvent, RobotCommand, RunSummary, StageWallMs, StepRecord, StereoStepExt, TaskError,
+    TimingStepExt,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{ActuatorLimits, ActuatorState, ObservationQueue, TimingPerturbations, Workcell};
@@ -530,6 +531,8 @@ pub(crate) struct StepExtras {
     pub cross_sensor_unevaluated: bool,
     /// Angle between the tool axis and the true surface normal (deg).
     pub normal_err_deg: Option<f64>,
+    /// Pitch check of the stereo pair.
+    pub stereo: StereoStepExt,
     /// G7 object-follow record.
     pub object_pose: Option<vg_core::ObjectPoseStep>,
 }
@@ -551,6 +554,10 @@ impl StepExtras {
             cross_sensor_residual_px: None,
             cross_sensor_unevaluated: false,
             normal_err_deg: None,
+            stereo: StereoStepExt {
+                stereo_pitch_check: None,
+                stereo_pitch_residual_px: None,
+            },
             object_pose: None,
         }
     }
@@ -629,6 +636,7 @@ pub(crate) fn assemble_step_record(c: StepCommon, e: StepExtras) -> StepRecord {
             cross_sensor_unevaluated: e.cross_sensor_unevaluated,
             normal_err_deg: e.normal_err_deg,
         },
+        stereo: e.stereo,
         object_pose: e.object_pose,
         timing: TimingStepExt {
             stage_wall_ms: c.stage_wall_ms,

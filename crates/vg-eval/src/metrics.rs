@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use vg_core::{
-    ControllerStatus, ExperimentLog, LaserSummaryExt, NeesScale, RunSummary, StageWallMs,
-    StepRecord, TimingSummaryExt,
+    ControllerStatus, ExperimentLog, LaserSummaryExt, NeesScale, RecoveryEventKind, RunSummary,
+    StageWallMs, StepRecord, StereoPitchVerdict, StereoSummaryExt, TimingSummaryExt,
 };
 
 use crate::scenarios::AcceptanceGate;
@@ -299,7 +299,8 @@ pub fn summarize_run(
                 | vg_core::RecoveryEventKind::SafeStopLatched
                 | vg_core::RecoveryEventKind::SeamLocked
                 | vg_core::RecoveryEventKind::OverheadCoarseLocalized
-                | vg_core::RecoveryEventKind::CrossSensorCalibrationFault => {}
+                | vg_core::RecoveryEventKind::CrossSensorCalibrationFault
+                | vg_core::RecoveryEventKind::StereoPitchFault => {}
             }
         }
         if matches!(
@@ -483,9 +484,13 @@ pub fn summarize_run(
     }
     if gate.expect_calibration_fault
         && !steps.iter().any(|s| {
-            s.recovery_event
-                .as_ref()
-                .is_some_and(|e| e.kind == vg_core::RecoveryEventKind::CrossSensorCalibrationFault)
+            s.recovery_event.as_ref().is_some_and(|e| {
+                matches!(
+                    e.kind,
+                    RecoveryEventKind::CrossSensorCalibrationFault
+                        | RecoveryEventKind::StereoPitchFault
+                )
+            })
         })
     {
         failure_reasons.push("no watchdog reported a calibration fault".to_owned());
@@ -581,9 +586,48 @@ pub fn summarize_run(
             cross_sensor_evaluated_frac,
             normal_rms_deg,
         },
+        stereo: stereo_summary(steps),
         timing: stage_wall_summary(steps),
         success: failure_reasons.is_empty(),
         failure_reasons,
+    }
+}
+
+/// Pitch check of the stereo pair over a run; empty without a pair.
+fn stereo_summary(steps: &[StepRecord]) -> StereoSummaryExt {
+    let pairs = || {
+        steps
+            .iter()
+            .filter_map(|s| Some((s.sim_time_s, s.stereo.stereo_pitch_check?)))
+    };
+    let (Some((start_s, _)), Some((end_s, _))) = (pairs().next(), pairs().next_back()) else {
+        return StereoSummaryExt::default();
+    };
+    let checked: Vec<f64> = pairs()
+        .filter(|(_, v)| *v != StereoPitchVerdict::NotChecked)
+        .map(|(t, _)| t)
+        .collect();
+    let times: Vec<f64> = std::iter::once(start_s)
+        .chain(checked.iter().copied())
+        .chain([end_s])
+        .collect();
+    let unchecked_s = times.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
+    let fault = steps.iter().any(|s| {
+        s.recovery_event
+            .as_ref()
+            .is_some_and(|e| e.kind == RecoveryEventKind::StereoPitchFault)
+    });
+    let verdict = if fault {
+        StereoPitchVerdict::Fault
+    } else if !checked.is_empty() && unchecked_s <= StereoSummaryExt::MAX_UNCHECKED_S + 1e-9 {
+        StereoPitchVerdict::InOrder
+    } else {
+        StereoPitchVerdict::NotChecked
+    };
+    StereoSummaryExt {
+        stereo_pitch_check: Some(verdict),
+        stereo_pitch_checked_frac: Some(checked.len() as f64 / pairs().count() as f64),
+        stereo_pitch_unchecked_s: Some(unchecked_s),
     }
 }
 
@@ -753,6 +797,7 @@ mod tests {
             recovery_event: None,
             overlay: None,
             laser: LaserStepExt::default(),
+            stereo: vg_core::StereoStepExt::default(),
             object_pose: None,
             timing: TimingStepExt::default(),
         }
@@ -1028,6 +1073,48 @@ mod tests {
         assert_eq!(run(0, 10), (Some(0.0), false));
         // Without a single reading there is nothing to pass on.
         assert_eq!(run(0, 0), (None, false));
+    }
+
+    /// A run counts as checked only if no more than 0.5 s passed without a judgement, at the
+    /// start and the end too. Steps are 10 ms apart.
+    #[test]
+    fn a_stereo_run_with_a_long_unchecked_time_is_not_in_order() {
+        use StereoPitchVerdict::{InOrder, NotChecked};
+        let run = |verdicts: Vec<Option<StereoPitchVerdict>>| {
+            let steps: Vec<StepRecord> = verdicts
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let mut s = dummy_step(
+                        i,
+                        Some(i as u64),
+                        ControllerStatus::Tracking,
+                        ObservationStatus::Valid,
+                        [0.1, 0.3],
+                        [0.1, 0.5],
+                    );
+                    s.sim_time_s = 0.01 * i as f64;
+                    s.stereo.stereo_pitch_check = v;
+                    s
+                })
+                .collect();
+            summarize_run(&steps, 1.0, &AcceptanceGate::NONE).stereo
+        };
+        let gap = |n: usize| {
+            let mut v = vec![Some(InOrder)];
+            v.extend(vec![Some(NotChecked); n]);
+            v.push(Some(InOrder));
+            v
+        };
+        assert_eq!(run(gap(49)).stereo_pitch_check, Some(InOrder));
+        assert_eq!(run(gap(50)).stereo_pitch_check, Some(NotChecked));
+        assert!((run(gap(50)).stereo_pitch_unchecked_s.unwrap() - 0.51).abs() < 1e-9);
+        let late = [vec![Some(NotChecked); 60], vec![Some(InOrder)]].concat();
+        assert_eq!(run(late).stereo_pitch_check, Some(NotChecked));
+        let never = run(vec![Some(NotChecked); 10]);
+        assert_eq!(never.stereo_pitch_check, Some(NotChecked));
+        assert_eq!(never.stereo_pitch_checked_frac, Some(0.0));
+        assert_eq!(run(vec![None; 10]), StereoSummaryExt::default());
     }
 
     #[test]

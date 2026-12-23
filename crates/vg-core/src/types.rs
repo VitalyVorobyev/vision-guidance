@@ -111,6 +111,20 @@ pub enum StereoEyeMode {
     RightOnly,
 }
 
+/// What the pitch check of a stereo pair says about one image pair: is one camera turned about
+/// the baseline? It says nothing about vergence, baseline and roll (ADR 0013).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StereoPitchVerdict {
+    /// The pair could not show a pitch error: no judgement, and no evidence of a good rig.
+    #[default]
+    NotChecked,
+    /// The pair would have shown a pitch error that matters, and did not.
+    InOrder,
+    /// The two edges differ as after a pitch error.
+    Fault,
+}
+
 /// Explicit validity status of an observation envelope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -461,10 +475,6 @@ pub struct StereoDiagnostics {
     pub eye_mode: StereoEyeMode,
     /// Count of matched 3D stereo correspondences used this frame.
     pub valid_matches: usize,
-    /// Median epipolar residual across valid matches (pixels).
-    pub median_epipolar_err_px: f64,
-    /// Maximum epipolar residual across valid matches (pixels).
-    pub max_epipolar_err_px: f64,
     /// Local 3D plane orthogonal RMS when plane fitting ran (mm).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane_rms_mm: Option<f64>,
@@ -472,8 +482,16 @@ pub struct StereoDiagnostics {
     /// triangulated and it is therefore unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos_sigma_mm: Option<[f64; 3]>,
-    /// Whether the rolling epipolar calibration watchdog is currently faulted.
-    pub watchdog_fault: bool,
+    /// Pitch check of this image pair.
+    #[serde(default)]
+    pub pitch_check: StereoPitchVerdict,
+    /// Difference between the two eyes' edges that a pitch error explains, rms (px); `None`
+    /// without a reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_residual_px: Option<f64>,
+    /// The pitch check has latched a fault.
+    #[serde(default)]
+    pub pitch_fault: bool,
 }
 
 /// Local planar or 3D-plane edge observation (in **metres**, world frame).
@@ -749,8 +767,11 @@ pub enum RecoveryEventKind {
     SeamLocked,
     /// Overhead external camera localized a shifted workpiece to guide coarse approach.
     OverheadCoarseLocalized,
-    /// Cross-sensor watchdog detected inconsistent wrist-laser vs overhead-stripe geometry.
+    /// Cross-sensor watchdog detected inconsistent wrist-laser vs overhead-stripe geometry. Logs
+    /// from before [`Self::StereoPitchFault`] also use it for the wrist stereo pair.
     CrossSensorCalibrationFault,
+    /// The pitch check of the wrist stereo pair found one camera turned about the baseline.
+    StereoPitchFault,
 }
 
 /// Recovery or verification event recorded at a simulation step.
@@ -1052,6 +1073,9 @@ pub struct StepRecord {
     /// field or extension after this one so existing logs keep their key order.
     #[serde(flatten)]
     pub laser: LaserStepExt,
+    /// Wrist and ceiling stereo pair, flattened (omitted without one).
+    #[serde(flatten)]
+    pub stereo: StereoStepExt,
     /// G7 object-follow record (estimate side plus truth scoring); omitted on other runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_pose: Option<ObjectPoseStep>,
@@ -1162,6 +1186,18 @@ pub struct LaserStepExt {
     pub normal_err_deg: Option<f64>,
 }
 
+/// Stereo fields of a [`StepRecord`], serialized flat into the step object.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StereoStepExt {
+    /// Pitch check of the image pair taken at this step. Absent without a pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereo_pitch_check: Option<StereoPitchVerdict>,
+    /// Difference between the two eyes' edges that a pitch error explains, rms (px). Absent
+    /// without a reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereo_pitch_residual_px: Option<f64>,
+}
+
 /// Aggregated metrics across a complete experiment run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RunSummary {
@@ -1268,6 +1304,9 @@ pub struct RunSummary {
     /// runs).
     #[serde(flatten)]
     pub laser: LaserSummaryExt,
+    /// Stereo summary fields, flattened (omitted without a stereo pair).
+    #[serde(flatten)]
+    pub stereo: StereoSummaryExt,
     /// Per-stage wall-time percentiles, flattened (omitted when not measured).
     #[serde(flatten)]
     pub timing: TimingSummaryExt,
@@ -1293,6 +1332,28 @@ pub struct LaserSummaryExt {
     /// error metrics (deg).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal_rms_deg: Option<f64>,
+}
+
+/// Stereo fields of a [`RunSummary`], serialized flat into the summary object. In a contour run
+/// they are about the wrist pair; the ceiling pair that finds the contour has no pitch check.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StereoSummaryExt {
+    /// Pitch check of the whole run. `in_order` only if no time without a judgement was longer
+    /// than [`Self::MAX_UNCHECKED_S`]. Absent without a stereo pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereo_pitch_check: Option<StereoPitchVerdict>,
+    /// Share of the image pairs that the pitch check could judge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereo_pitch_checked_frac: Option<f64>,
+    /// Longest time without a judgement (s).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereo_pitch_unchecked_s: Option<f64>,
+}
+
+impl StereoSummaryExt {
+    /// Longest time without a judgement at which a run still counts as checked (s): the time
+    /// after which the controller also stops for a missing observation.
+    pub const MAX_UNCHECKED_S: f64 = 0.5;
 }
 
 /// Complete, replayable experiment log emitted by `vg-eval`.
@@ -1430,6 +1491,7 @@ mod tests {
                     cross_sensor_unevaluated: true,
                     normal_err_deg: Some(0.25),
                 },
+                stereo: StereoStepExt::default(),
                 object_pose: None,
                 timing: TimingStepExt::default(),
             }],
@@ -1475,6 +1537,7 @@ mod tests {
                     cross_sensor_evaluated_frac: Some(0.5),
                     normal_rms_deg: Some(0.35),
                 },
+                stereo: StereoSummaryExt::default(),
                 timing: TimingSummaryExt::default(),
                 success: true,
                 failure_reasons: vec![],
@@ -1543,6 +1606,34 @@ mod tests {
         assert_eq!(back, t);
         let sum = back.stage_wall_ms.unwrap().sum_ms();
         assert!((sum - 1.75).abs() < 1e-12);
+    }
+
+    /// A log from before the pitch check: another name of the event, and the residual fields of
+    /// the check it replaced.
+    #[test]
+    fn a_stereo_log_from_before_the_pitch_check_still_opens() {
+        let event: RecoveryEvent = serde_json::from_value(serde_json::json!({
+            "kind": "cross_sensor_calibration_fault",
+            "detail": "Stereo epipolar watchdog tripped (median_err=5.60 px)"
+        }))
+        .unwrap();
+        assert_eq!(event.kind, RecoveryEventKind::CrossSensorCalibrationFault);
+        let old: StereoDiagnostics = serde_json::from_value(serde_json::json!({
+            "eye_mode": "binocular",
+            "valid_matches": 12,
+            "median_epipolar_err_px": 0.0,
+            "max_epipolar_err_px": 0.0,
+            "watchdog_fault": true
+        }))
+        .unwrap();
+        // The old check could not see a pitch error, so its verdict is not carried over.
+        assert_eq!(old.valid_matches, 12);
+        assert_eq!(old.pitch_check, StereoPitchVerdict::NotChecked);
+        assert!(!old.pitch_fault);
+        assert_eq!(
+            serde_json::to_value(RecoveryEventKind::StereoPitchFault).unwrap(),
+            "stereo_pitch_fault"
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Plain-text run summaries printed by `run`, `compare`, `replay` and `replay-dataset`.
 
-use vg_core::ExperimentLog;
+use vg_core::{ExperimentLog, StereoPitchVerdict};
 use vg_eval::PoseReachReport;
 
 /// Pose-reach outcome lines under a run summary.
@@ -77,6 +77,18 @@ pub fn print_summary(log: &ExperimentLog) {
         println!(
             "  normal error: rms={}",
             measured(s.laser.normal_rms_deg, 4, "deg")
+        );
+    }
+    if let Some(check) = s.stereo.stereo_pitch_check {
+        let text = match check {
+            StereoPitchVerdict::NotChecked => "not checked throughout",
+            StereoPitchVerdict::InOrder => "in order",
+            StereoPitchVerdict::Fault => "FAULT",
+        };
+        println!(
+            "  stereo pitch check: {text} | judged {:.0}% of the image pairs, longest time without {:.2}s",
+            100.0 * s.stereo.stereo_pitch_checked_frac.unwrap_or(0.0),
+            s.stereo.stereo_pitch_unchecked_s.unwrap_or(0.0)
         );
     }
     println!(

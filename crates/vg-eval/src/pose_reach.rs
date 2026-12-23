@@ -33,12 +33,12 @@ use vg_core::stats::percentile_nearest_rank;
 use vg_core::{
     AssumedCalibration, CalibrationBridge, ControllerStatus, DeterministicRng, ExperimentLog,
     FidelityTier, ObservationEnvelope, ObservationStatus, OverlayPoint2D, OverlayPolyline2D,
-    OverlaySnapshot2D, PointSetObservation, Pose2D, RobotCommand, StepRecord, StereoRigMode,
-    TaskError,
+    OverlaySnapshot2D, PointSetObservation, Pose2D, RobotCommand, StepRecord, StereoPitchVerdict,
+    StereoRigMode, StereoStepExt, TaskError,
 };
 use vg_perception::{
-    PartModel, PartPoseConfig, PerceptionError, StereoCalibrationWatchdog, StereoPartPoseConfig,
-    StereoPartPoseMeasurement, StereoWatchdogConfig, measure_part_pose, measure_stereo_part_pose,
+    PartModel, PartPoseConfig, PerceptionError, StereoPartPoseConfig, StereoPartPoseMeasurement,
+    measure_part_pose, measure_stereo_part_pose,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
@@ -623,7 +623,6 @@ fn project_measured_part_into_eih(
 #[allow(clippy::too_many_arguments)]
 fn measure_stereo_observation(
     m: &StereoPartPoseMeasurement,
-    watchdog: &mut StereoCalibrationWatchdog,
     assumed: &AssumedCalibration,
     assumed_cam_now: &Isometry3<f64>,
     task: &PoseReachTask,
@@ -636,10 +635,6 @@ fn measure_stereo_observation(
     Option<PointSetObservation>,
     Option<OverlaySnapshot2D>,
 )> {
-    watchdog.update(m.diagnostics.median_epipolar_err_px);
-    if watchdog.is_faulted() {
-        return Ok((ObservationStatus::Lost, 0.0, None, None));
-    }
     let Some(projected) = project_measured_part_into_eih(
         assumed,
         assumed_cam_now,
@@ -789,8 +784,6 @@ struct PoseReachMode<'a, const IMAGE: bool> {
     sink_rng: DeterministicRng,
     wrist_caches: Option<(RayCache, RayCache)>,
     ceil_caches: Option<(RayCache, RayCache)>,
-    wrist_watchdog: StereoCalibrationWatchdog,
-    ceil_watchdog: StereoCalibrationWatchdog,
     scene: SceneShapeSpec,
     part_model: PartModel,
     task: PoseReachTask,
@@ -810,6 +803,7 @@ struct PoseReachMode<'a, const IMAGE: bool> {
     // Per-step state.
     desired_true_cam: Isometry3<f64>,
     overlay: Option<OverlaySnapshot2D>,
+    step_stereo: StereoStepExt,
     predicted: Option<ObservationEnvelope<PointSetObservation>>,
 }
 
@@ -907,8 +901,6 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
             sink_rng: DeterministicRng::new(cfg.seed).fork(0x5E50_0003),
             wrist_caches,
             ceil_caches,
-            wrist_watchdog: StereoCalibrationWatchdog::new(StereoWatchdogConfig::default()),
-            ceil_watchdog: StereoCalibrationWatchdog::new(StereoWatchdogConfig::default()),
             scene: SceneShapeSpec::single(spec.part.shape()),
             part_model: spec.part.model(),
             task,
@@ -929,6 +921,7 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
             true_goal_at_start: None,
             desired_true_cam: Isometry3::identity(),
             overlay: None,
+            step_stereo: StereoStepExt::default(),
             predicted: None,
         })
     }
@@ -1005,24 +998,19 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
         ))
     }
 
-    /// Stereo measurement through the wrist or ceiling watchdog; sets the step overlay.
+    /// Stereo measurement of the wrist or ceiling pair; sets the step overlay. The pitch of the
+    /// pair is not checked on this path.
     fn stereo_observation(
         &mut self,
         k: &LoopKernel<'_>,
         s: &StepCtx,
         meas: std::result::Result<StereoPartPoseMeasurement, PerceptionError>,
-        ceiling: bool,
     ) -> Result<PartObservation> {
+        self.step_stereo.stereo_pitch_check = Some(StereoPitchVerdict::NotChecked);
         match meas {
             Ok(m) => {
-                let watchdog = if ceiling {
-                    &mut self.ceil_watchdog
-                } else {
-                    &mut self.wrist_watchdog
-                };
                 let (st, qv, obs, ov) = measure_stereo_observation(
                     &m,
-                    watchdog,
                     k.cell.assumed_calibration(),
                     &s.assumed_cam_cap,
                     &self.task,
@@ -1122,7 +1110,7 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
                 if let Some(sink) = sink {
                     sink.on_eih_frame(s.step_idx, t_sim, &img_l);
                 }
-                self.stereo_observation(k, s, meas, false)
+                self.stereo_observation(k, s, meas)
             }
             StereoRigMode::CeilingStereo => {
                 let (meas, _) = self.sample_stereo(k, s, &render_cfg, true)?;
@@ -1140,7 +1128,7 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
                     );
                     sink.on_eih_frame(s.step_idx, t_sim, &eih_vis);
                 }
-                self.stereo_observation(k, s, meas, true)
+                self.stereo_observation(k, s, meas)
             }
             StereoRigMode::DualStereo => {
                 let (w_meas, img_wl) = self.sample_stereo(k, s, &render_cfg, false)?;
@@ -1148,10 +1136,10 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
                     sink.on_eih_frame(s.step_idx, t_sim, &img_wl);
                 }
                 if let Ok(m) = w_meas {
-                    self.stereo_observation(k, s, Ok(m), false)
+                    self.stereo_observation(k, s, Ok(m))
                 } else {
                     let (c_meas, _) = self.sample_stereo(k, s, &render_cfg, true)?;
-                    self.stereo_observation(k, s, c_meas, true)
+                    self.stereo_observation(k, s, c_meas)
                 }
             }
         }
@@ -1292,6 +1280,7 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
         }
         Ok(StepExtras {
             overlay: self.overlay.take(),
+            stereo: std::mem::take(&mut self.step_stereo),
             ..StepExtras::new(observation, error)
         })
     }

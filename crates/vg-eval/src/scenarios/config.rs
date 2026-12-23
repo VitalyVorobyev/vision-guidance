@@ -158,9 +158,9 @@ pub struct AcceptanceGate {
     /// watchdog that sees no stripe cannot pass as a healthy one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_watchdog_evaluated_frac: Option<f64>,
-    /// Require a calibration watchdog to report a fault. Lost observations stop the robot too, so
-    /// a stop alone does not show that the watchdog found the fault. A report of a fault that
-    /// does not exist fails every run, with or without this gate.
+    /// Require the laser watchdog or the stereo pitch check to report a calibration fault. Lost
+    /// observations stop the robot too, so a stop alone does not show that the fault was found. A
+    /// report of a fault that does not exist fails every run, with or without this gate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub expect_calibration_fault: bool,
 }

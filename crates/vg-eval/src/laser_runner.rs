@@ -10,7 +10,7 @@ use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
     DeterministicRng, ExperimentLog, LocalSurfaceSeamObservation, ObservationSummary,
     OverlaySnapshot2D, Pose2D, RecoveryEvent, RecoveryEventKind, RobotCommand, StepRecord,
-    StereoRigMode, TaskError,
+    StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
 };
 use vg_perception::{
     LaserSeamTracker, LaserSeamTrackerConfig, check_overhead_stripe_consistency,
@@ -228,6 +228,7 @@ struct LaserMode {
     step_watchdog_residual: Option<f64>,
     step_watchdog_blind: bool,
     step_recovery_event: Option<RecoveryEvent>,
+    step_stereo: StereoStepExt,
     commanded_feed_mm_s: Option<f64>,
 }
 
@@ -303,6 +304,7 @@ impl LaserMode {
             step_watchdog_residual: None,
             step_watchdog_blind: false,
             step_recovery_event: None,
+            step_stereo: StereoStepExt::default(),
             commanded_feed_mm_s: None,
         };
         Ok((mode, q0))
@@ -316,10 +318,11 @@ impl LaserMode {
         let cell = k.cell;
         let true_poses_0 = cell.resolve_true_poses(&k.true_q);
         let delta_0_inv = self.surface_delta_inv;
-        let localized: Option<OverheadSeam> = if matches!(
+        let ceiling_pair = matches!(
             cfg.stereo_rig,
             StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
-        ) {
+        );
+        let localized: Option<OverheadSeam> = if ceiling_pair {
             let true_stereo_ext = cell
                 .true_calibration()
                 .inner()
@@ -418,6 +421,9 @@ impl LaserMode {
             self.controller.set_approach_target(tgt_cam);
             self.planned_path_world_m.push(start_w);
             self.planned_path_world_m.push(end_w);
+            // The ceiling pair has no pitch check.
+            self.step_stereo.stereo_pitch_check =
+                ceiling_pair.then_some(StereoPitchVerdict::NotChecked);
             self.step_recovery_event = Some(RecoveryEvent {
                 kind: RecoveryEventKind::OverheadCoarseLocalized,
                 detail,
@@ -779,6 +785,7 @@ impl LoopMode for LaserMode {
             cross_sensor_residual_px: self.step_watchdog_residual.take(),
             cross_sensor_unevaluated: std::mem::take(&mut self.step_watchdog_blind),
             normal_err_deg: Some(normal_err_deg),
+            stereo: std::mem::take(&mut self.step_stereo),
             ..StepExtras::new(observation, error)
         })
     }

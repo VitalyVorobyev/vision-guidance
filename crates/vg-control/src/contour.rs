@@ -480,8 +480,8 @@ mod tests {
         let moving = ctrl.step(0.01, &robot, &q, &assumed, Some(&env)).unwrap();
         assert_eq!(moving.status, ControllerStatus::LimitSaturated);
 
-        // The stereo watchdog latches a stop and reports the frame as lost.
-        ctrl.latch_stop("epipolar fault".to_owned());
+        // The stereo pitch check latches a stop and reports the frame as lost.
+        ctrl.latch_stop("pitch fault".to_owned());
         let lost = ObservationEnvelope {
             seq: 2,
             status: ObservationStatus::Lost,
