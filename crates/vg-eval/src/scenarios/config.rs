@@ -144,7 +144,8 @@ pub struct AcceptanceGate {
     /// laser surface following.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_normal_rms_deg: Option<f64>,
-    /// Maximum acceptable stand-off RMS (mm) for 3D laser surface following.
+    /// Maximum acceptable stand-off RMS (mm). A contour run with a stereo rig gets one when it
+    /// starts, see [`ScenarioConfig::with_stereo_height_limit`].
     #[serde(default)]
     pub max_standoff_rms_mm: Option<f64>,
     /// Require the controller to enter `Stopped` before the run ends (loss-safety test).
@@ -224,6 +225,28 @@ impl Default for AcceptanceGate {
             max_yaw_rms_deg: Some(3.0),
             ..Self::NONE
         }
+    }
+}
+
+/// Largest stand-off limit of a contour run with a stereo rig (mm), as for the laser seams.
+const MAX_STEREO_STANDOFF_RMS_MM: f64 = 1.0;
+
+impl ScenarioConfig {
+    /// The configuration that a run is scored and logged with. A stereo rig measures the height of
+    /// the part, so a contour run that uses one must also keep it: a gate that limits the
+    /// cross-track error and not the stand-off gets the same limit for both, at most 1 mm.
+    #[must_use]
+    pub fn with_stereo_height_limit(mut self) -> Self {
+        if self.stereo_rig != StereoRigMode::Mono
+            && crate::runner::runner_kind(&self) == crate::runner::RunnerKind::Image
+            && self.gate.max_standoff_rms_mm.is_none()
+        {
+            self.gate.max_standoff_rms_mm = self
+                .gate
+                .max_cross_track_rms_mm
+                .map(|mm| mm.min(MAX_STEREO_STANDOFF_RMS_MM));
+        }
+        self
     }
 }
 

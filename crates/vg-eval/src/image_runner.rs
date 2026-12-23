@@ -1256,10 +1256,9 @@ impl ImageMode {
         let cfg = k.cfg;
         let poses = &s.poses;
         let true_world_se3_obj = &s.true_world_se3_object;
-        let cam_in_obj =
-            true_world_se3_obj.inverse() * Point3::from(poses.world_se3_cam_eih.translation.vector);
         let eval_pose_obj = true_world_se3_obj.inverse() * poses.world_se3_tcp;
-        let standoff_mm = m_to_mm(cam_in_obj.z - cfg.contour.desired_standoff_m);
+        let standoff_mm =
+            crate::runner::tool_height_error_mm(k.cell, cfg, eval_pose_obj.translation.vector.z);
         let tcp_xy_mm = [
             m_to_mm(eval_pose_obj.translation.vector.x),
             m_to_mm(eval_pose_obj.translation.vector.y),

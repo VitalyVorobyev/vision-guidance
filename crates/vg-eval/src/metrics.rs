@@ -544,6 +544,7 @@ pub fn summarize_run(
         yaw_p95_deg,
         yaw_max_deg,
         standoff_rms_mm,
+        final_standoff_mm: steps.last().and_then(|s| s.error.standoff_mm),
         settling_time_s,
         overshoot_mm,
         saturation_fraction,
