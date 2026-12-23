@@ -82,6 +82,12 @@ pub(crate) async fn pose_reach_monte_carlo_handler(
     state
         .cells
         .require_built_in(req.run.cell.as_ref(), "A Monte Carlo study")?;
+    if req.run.seed.is_some() {
+        return Err(ApiError::bad_request(
+            "`seed` has no effect in a Monte Carlo study: trial k has the seed `base_seed` + k. \
+             Leave out `seed` and set `base_seed`",
+        ));
+    }
     let cfg = build_config_from_request(&req.run)?;
     if cfg.pose_reach.is_none() {
         return Err(ApiError::bad_request(format!(
