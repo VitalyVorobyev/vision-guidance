@@ -156,11 +156,11 @@ What the check compares, its limit and what it cannot see: [ADR 0013](../adr/001
 | `e4_photometric_metallic_glare` | 0 % | 4.45 | not checked | the edge is never found |
 | part pose (G1), seam search with the ceiling pair (E5) | 0 % | whole run | not checked | no check exists |
 
-With `dual_stereo` the shares are the same within two percentage points. The kidney's edge shows a pitch error everywhere on the path; an edge across the baseline is covered by a unit test. The advantage of two cameras under glare (above) is therefore measured with a rig that nothing checks during the run.
+With `dual_stereo` the shares are the same within two percentage points. The kidney's edge shows a pitch error everywhere on the path; straight edges, which hide it from 0.5° off the baseline on, are covered by unit tests. The advantage of two cameras under glare (above) is therefore measured with a rig that nothing checks during the run.
 
 - **Correct rig:** residual at most 0.046 px on these presets, limit 0.345 px. The first 0.5 s are in order in 20 of 20 noise seeds.
 - **Pitch errors of 0.1°, 0.5° and 1.0°**, both signs: reported in 20 of 20 noise seeds each, on the third image pair, 0.10 s after the first.
-- **Large errors** (2.5° and 15° of pitch, 5° of vergence): only one eye sees the edge, and the robot stops after 0.5 s without a height.
+- **Large errors** (2.5° and 15° of pitch, 5° of vergence): only one eye sees the edge. Without glare the robot stops after 0.50 s. On `e4_specular_glare` glare explains the missing eye, so it goes on with one: it stops at 2.92 s with 2.5° of pitch and at 2.87 s with 5° of vergence, and at 0.50 s with 15° of pitch (one run each). The pitch check of these glare runs says `not_checked`.
 - **Way until the stop:** with 0.3° the tool has moved 1.9 mm at that moment, nearly all of it along the path, and is 0.3 mm away from where it would be with a correct rig (three seeds, from standstill). At the full 40 mm/s, three image pairs are 4 mm.
 - **No preset and no study changes its result.** On `stereo-glare` with 30 new scenes (base seed 45000) both eyes saw the edge in all 2,280 image pairs, so the limit of 57 mm for one eye is reached in no run; only unit tests cover it.
 
