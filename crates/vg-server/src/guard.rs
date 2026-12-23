@@ -188,7 +188,9 @@ impl JobGate {
 
     /// Run `job` on a blocking thread once a place is free. The place is held until the job
     /// itself ends. When the client goes away, the server drops this future, and that sets the
-    /// flag that `job` got: a job that takes long must stop on it.
+    /// flag that `job` got: a job that takes long must stop on it. A run looks at it between two
+    /// steps, so its place is free after its set-up or its current step. With the static camera
+    /// that can take some seconds.
     pub(crate) async fn run<T, F>(&self, job: F) -> Result<T, ApiError>
     where
         T: Send + 'static,
