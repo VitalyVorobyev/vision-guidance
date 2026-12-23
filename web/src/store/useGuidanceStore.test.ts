@@ -146,6 +146,7 @@ describe("failures are kept for the place that caused them", () => {
     await useGuidanceStore.getState().runLatencySweep();
     const s = useGuidanceStore.getState();
     expect(s).toMatchObject({ compareError: ["no"], compareData: null, sweepError: ["busy"], sweepData: [], error: null });
+    expect(s.sweepScenario).toBe(s.activeScenario);
   });
 
   it("shows the comparison picked last, whichever answers first", async () => {

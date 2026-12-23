@@ -171,6 +171,8 @@ interface GuidanceState {
   runCompare: (preset?: ComparePresetId) => Promise<void>;
 
   sweepData: SweepPoint[];
+  /** The scenario that the last sweep was made for; the chosen one may be another by now. */
+  sweepScenario: string | null;
   loadingSweep: boolean;
   /** Why the last sweep failed. */
   sweepError: string[] | null;
@@ -996,6 +998,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   },
 
   sweepData: [],
+  sweepScenario: null,
   loadingSweep: false,
   sweepError: null,
   runLatencySweep: async () => {
@@ -1003,9 +1006,14 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     set({ loadingSweep: true, sweepError: null });
     try {
       const pts = await api.sweep(s.activeScenario, [0, 20, 40, 60, 80, 100, 120], s.seed);
-      set({ sweepData: pts, loadingSweep: false });
+      set({ sweepData: pts, sweepScenario: s.activeScenario, loadingSweep: false });
     } catch (err) {
-      set({ sweepData: [], loadingSweep: false, sweepError: errorMessages(err) });
+      set({
+        sweepData: [],
+        sweepScenario: s.activeScenario,
+        loadingSweep: false,
+        sweepError: errorMessages(err),
+      });
     }
   },
 
