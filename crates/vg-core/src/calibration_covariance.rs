@@ -491,17 +491,22 @@ impl RobotUncertainty {
     }
 
     /// Check in a simulation that a robot stated without error has none. `joint_error_rad`
-    /// holds one simulated constant error per joint of the robot.
+    /// holds one simulated constant error per joint of the robot, `joint_noise_rad` the sigma of
+    /// the simulated joint noise.
     ///
     /// # Errors
+    /// A joint noise of zero and a simulated one.
     /// A joint with a sigma of zero and a simulated error, a flange with a sigma of zero on any
     /// axis and any simulated error, or sigmas for another number of joints.
-    pub fn check_exact_against(&self, joint_error_rad: &[f64]) -> Result<()> {
+    pub fn check_exact_against(&self, joint_error_rad: &[f64], joint_noise_rad: f64) -> Result<()> {
         let wrong = |what: String| {
             Err(bad(format!(
                 "{what} counts as exact but the simulated robot has an error"
             )))
         };
+        if self.joint_noise_sigma_rad() == Some(0.0) && joint_noise_rad != 0.0 {
+            return wrong("the joint noise".to_owned());
+        }
         match self.systematic() {
             Some(RobotError::Joints { sigma_rad }) => {
                 if sigma_rad.len() != joint_error_rad.len() {
@@ -1199,21 +1204,64 @@ mod tests {
         };
         let error_rad = [0.0, 1e-3];
         joints(&[0.0, 1e-3])
-            .check_exact_against(&error_rad)
+            .check_exact_against(&error_rad, 0.0)
             .unwrap();
-        let e = error(joints(&[1e-3, 0.0]).check_exact_against(&error_rad));
+        let e = error(joints(&[1e-3, 0.0]).check_exact_against(&error_rad, 0.0));
         assert!(e.contains("joint 2"), "{e}");
-        joints(&[0.0, 0.0]).check_exact_against(&[0.0; 2]).unwrap();
-        let e = error(joints(&[1e-3; 6]).check_exact_against(&[0.0; 7]));
+        joints(&[0.0, 0.0])
+            .check_exact_against(&[0.0; 2], 0.0)
+            .unwrap();
+        let e = error(joints(&[1e-3; 6]).check_exact_against(&[0.0; 7], 0.0));
         assert!(e.contains("6 joint sigmas for a robot with 7"), "{e}");
 
         let flange = |mm, deg| RobotUncertainty::from_sigmas(mm, deg, 0.0).unwrap();
-        flange(1.0, 0.1).check_exact_against(&error_rad).unwrap();
-        assert!(flange(1.0, 0.0).check_exact_against(&error_rad).is_err());
-        flange(0.0, 0.0).check_exact_against(&[0.0; 2]).unwrap();
-        RobotUncertainty::default()
-            .check_exact_against(&error_rad)
+        flange(1.0, 0.1)
+            .check_exact_against(&error_rad, 0.0)
             .unwrap();
+        assert!(
+            flange(1.0, 0.0)
+                .check_exact_against(&error_rad, 0.0)
+                .is_err()
+        );
+        flange(0.0, 0.0)
+            .check_exact_against(&[0.0; 2], 0.0)
+            .unwrap();
+        RobotUncertainty::default()
+            .check_exact_against(&error_rad, 0.0)
+            .unwrap();
+
+        let noise = |sigma: Option<f64>, simulated: f64| {
+            let robot = RobotUncertainty::new(None, sigma).unwrap();
+            robot.check_exact_against(&[0.0; 2], simulated)
+        };
+        assert!(error(noise(Some(0.0), 1e-4)).contains("joint noise"));
+        noise(Some(0.0), 0.0).unwrap();
+        noise(Some(1e-4), 1e-4).unwrap();
+        noise(None, 1e-4).unwrap();
+    }
+
+    /// The simulation knows whether a zero is right; a user does not. So every result says it.
+    #[test]
+    fn a_robot_sigma_of_zero_is_named_in_the_result() {
+        let named = |error: RobotError| {
+            let mut set = cell(Some(
+                CalibrationCovariance::independent(sigmas("wrist_camera")).unwrap(),
+            ));
+            set.robot_uncertainty = Some(RobotUncertainty::new(Some(error), None).unwrap());
+            let effect = position_effect(Isometry3::identity(), Point3::new(0.0, 0.0, 0.5));
+            let seen = set.covariance_seen_by(Observer::WristCamera, |s| match s {
+                Source::Joints(n) => Jacobian::from_element_generic(Const, Dyn(n), 0.5),
+                other => effect(other),
+            });
+            seen.unwrap().taken_as_exact
+        };
+        let sigma_rad = vec![1e-4, 0.0, 1e-4];
+        assert_eq!(named(RobotError::Joints { sigma_rad }), ["robot.joint2"]);
+        assert_eq!(
+            named(flange_from_sigmas(0.0, 1e-4).unwrap()),
+            ["robot.flange.rx", "robot.flange.ry", "robot.flange.rz"]
+        );
+        assert!(named(flange_from_sigmas(1e-4, 1e-4).unwrap()).is_empty());
     }
 
     /// A statement about a parameter that no camera of the cell has cannot be used, so it must
