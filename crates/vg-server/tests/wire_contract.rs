@@ -421,6 +421,18 @@ async fn a_saved_run_without_its_cell_matches_the_typescript_fixture() {
     check_typed_fixture("savedRun.logOnly.ts", "LoggedRun", &run);
 }
 
+/// The preview of a laser panel that is not at its place on the table.
+#[tokio::test]
+async fn the_place_of_a_panel_matches_the_typescript_fixture() {
+    let app = build_router(AppState::new(), None);
+    let uri = "/api/scenarios/e5_tilted_plane_laser/config";
+    let mut config = request(&app, "GET", uri, None).await;
+    config["surface_3d"]["yaw_deg"] = Value::from(20.0);
+    let body = serde_json::json!({ "config": config });
+    let preview = request(&app, "POST", "/api/preview-scene", Some(body)).await;
+    check_typed_fixture("panelPlace.ts", "PanelPlace", &preview["panel_place"]);
+}
+
 /// The built-in cell, one that can be chosen, one with errors and one that cannot be run.
 #[tokio::test]
 async fn the_cell_list_and_the_robot_match_the_typescript_fixtures() {

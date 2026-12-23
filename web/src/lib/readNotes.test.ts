@@ -31,6 +31,7 @@ describe("what the server did not take as written", () => {
 
   it("does not report what the server leaves out because it is empty", () => {
     expect(readNotes('{"custom_title":null,"calibration_mismatch":{"ext_d_mm":[0,0.0,0]},"render":{"lit_lens_psf":false}}', { calibration_mismatch: {}, render: {} })).toEqual([]);
+    expect(readNotes('{"surface_3d":{"yaw_deg":0.0}}', { surface_3d: {} })).toEqual([]);
     expect(readNotes('{"calibration_mismatch":{"ext_d_mm":[0,1,0]}}', { calibration_mismatch: {} })).toHaveLength(1);
   });
 

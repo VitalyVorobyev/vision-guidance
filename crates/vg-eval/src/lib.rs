@@ -87,4 +87,6 @@ pub use static_camera::{
     predicted_occluders, score_occlusion, true_occluders,
 };
 pub use tip::{PRESET_TOOL_GAP_MM, describe_tool, fit_to_tool, preset_in};
-pub use workcell::{CellNotes, camera_mount_notes, cell_notes, scenario_workcell};
+pub use workcell::{
+    CellNotes, PanelPlace, camera_mount_notes, cell_notes, panel_place, scenario_workcell,
+};
