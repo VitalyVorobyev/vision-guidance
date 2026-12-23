@@ -157,6 +157,13 @@ const SCENARIOS: Record<string, ScenarioConfig> = {
   "contour, constant velocity": moving({ type: "constant_velocity", vx_mm_s: 1, vy_mm_s: 6, omega_deg_s: 1.5 }),
   "contour, sinusoid": moving({ type: "sinusoidal", amp_y_mm: 4, freq_hz: 0.6, start_s: 0.5 }),
   "contour, lit cell": { ...contour, render: { ...contour.render, shading: "lit" } },
+  "contour, has to stop": {
+    ...contour,
+    gate: {
+      ...contour.gate,
+      expect_stopped: "observation_lost",
+    },
+  },
   "contour, no images": { ...contour, fidelity: "analytical" },
   "pose reach": { ...contour, id: "g1_pose_reach_nominal", pose_reach: { law: "pbvs", use_estimator: true } as never },
   "3D part on a platform": platform,
@@ -306,6 +313,23 @@ describe("a number of the form changes its own entry of the configuration and no
       }
     }
   });
+});
+
+it("the reason of the stop is chosen from a list", async () => {
+  const stops = SCENARIOS["contour, has to stop"]!;
+  const choose = async (cause: string) => {
+    await act(async () => reset(stops));
+    const select = page.querySelector<HTMLSelectElement>('[aria-label="Safe stop"]')!;
+    await act(async () => {
+      select.value = cause;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    return current.gate;
+  };
+  await open("task", stops);
+  expect(await choose("observation_lost")).toEqual(stops.gate);
+  expect(await choose("clock_fault")).toEqual({ ...contour.gate, expect_stopped: "clock_fault" });
+  expect(await choose("")).toEqual(contour.gate);
 });
 
 it("the shading of a 3D part is one its renderer has", async () => {

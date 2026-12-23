@@ -667,6 +667,36 @@ impl ControllerStatus {
     }
 }
 
+/// Why a controller latched [`ControllerStatus::Stopped`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopCause {
+    /// No usable observation for too long: lost, too old, too uncertain or of another camera.
+    ObservationLost,
+    /// Two sensors disagree, so a calibration must be wrong.
+    CalibrationFault,
+    /// The target was not found in time.
+    AcquisitionTimeout,
+    /// The control clock or the time stamps of the observations cannot be trusted.
+    ClockFault,
+    /// There is no path to follow.
+    NoPath,
+}
+
+impl StopCause {
+    /// Name for a sentence such as "stopped because of …".
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ObservationLost => "lost observations",
+            Self::CalibrationFault => "a calibration fault",
+            Self::AcquisitionTimeout => "a target that was not found",
+            Self::ClockFault => "a clock fault",
+            Self::NoPath => "a missing path",
+        }
+    }
+}
+
 /// Command emitted by a visual controller at one simulation step.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RobotCommand {
@@ -679,6 +709,9 @@ pub struct RobotCommand {
     /// Human-readable reason when holding, stopped, or saturated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Kind of the reason in every step with status `Stopped`, otherwise absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_cause: Option<StopCause>,
 }
 
 /// Scale of a normalized estimation error squared (NEES): how many degrees of freedom the error
@@ -1503,6 +1536,7 @@ mod tests {
                     tcp_twist_base: [0.0; 6],
                     status: ControllerStatus::Tracking,
                     reason: None,
+                    stop_cause: None,
                 },
                 actuator_saturated: false,
                 manipulability: 0.042,

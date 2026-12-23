@@ -53,7 +53,7 @@ pub use types::{
     PointSetObservation, RecoveryEvent, RecoveryEventKind, RobotCommand, RunSummary, StageWallMs,
     StaticViewStep, StepRecord, StereoDiagnostics, StereoEyeMode, StereoPitchVerdict,
     StereoPlaneEstimate, StereoPoint3D, StereoRigCalibration, StereoRigMode, StereoStepExt,
-    StereoSummaryExt, TaskCovariance2D, TaskError, TimingStepExt, TimingSummaryExt,
+    StereoSummaryExt, StopCause, TaskCovariance2D, TaskError, TimingStepExt, TimingSummaryExt,
     TrueCalibration,
 };
 pub use workpiece::{

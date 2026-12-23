@@ -125,7 +125,6 @@ function sampleConfig(): ScenarioConfig {
       max_final_pos_mm: null,
       max_yaw_rms_deg: 2.5,
       max_standoff_rms_mm: 0.6,
-      expect_stopped: false,
     },
   };
 }

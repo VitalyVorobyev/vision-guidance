@@ -217,11 +217,11 @@ impl LookThenMoveController {
     ) -> Result<RobotCommand> {
         let dof = model.dof();
         if self.goal_world_se3_cam.is_none() {
-            if let Err((status, reason)) =
-                self.safety
-                    .check_with(t_sim, latest_obs, not_the_wrist_camera)
+            if let Err(halt) = self
+                .safety
+                .check_with(t_sim, latest_obs, not_the_wrist_camera)
             {
-                return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+                return Ok(halt.into_command(dof));
             }
             let env = latest_obs.expect("safety verified payload exists");
             let obs = env.payload.as_ref().expect("safety verified payload");

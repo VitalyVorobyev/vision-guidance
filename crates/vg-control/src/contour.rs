@@ -6,13 +6,14 @@ use serde::{Deserialize, Serialize};
 use vg_core::frames::mm_to_m;
 use vg_core::{
     AssumedCalibration, ControllerStatus, LocalEdgeObservation, ObservationEnvelope, RobotCommand,
+    StopCause,
 };
 
 use crate::error::Result;
 use crate::estimator::{EdgeFilterConfig, EdgeStateEstimator};
 use crate::governor::{BoundMpcConfig, BoundMpcGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
-use crate::safety::{SafetyConfig, SafetyMonitor};
+use crate::safety::{Halt, SafetyConfig, SafetyMonitor};
 
 /// Stand-off of the camera in a run that states none (m).
 pub(crate) const DEFAULT_STANDOFF_M: f64 = 0.35;
@@ -136,8 +137,8 @@ impl ContourFollowerController {
     }
 
     /// Explicitly latch a non-recoverable `Stopped` safety state (e.g., cross-sensor epipolar fault).
-    pub fn latch_stop(&mut self, reason: String) {
-        self.safety.latch_stop(reason);
+    pub fn latch_stop(&mut self, cause: StopCause, reason: String) {
+        self.safety.latch_stop(cause, reason);
     }
 
     /// See [`SafetyMonitor::explain_ambiguity`].
@@ -168,8 +169,8 @@ impl ContourFollowerController {
 
         // A latched stop and a clock fault outrank everything, including the delay filter's
         // coasting, which skips `SafetyMonitor::check` while frames are lost.
-        if let Err((status, reason)) = self.safety.check_clock(t_sim, latest_obs) {
-            return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+        if let Err(halt) = self.safety.check_clock(t_sim, latest_obs) {
+            return Ok(halt.into_command(dof));
         }
         let dt_s = self
             .last_t_sim
@@ -190,11 +191,11 @@ impl ContourFollowerController {
             let unfiltered = est.is_none();
             let usable = latest_obs.is_some_and(|e| e.status.is_usable() && e.payload.is_some());
             if (usable || unfiltered)
-                && let Err((status, reason)) = self.safety.check_with(t_sim, latest_obs, |_| {
+                && let Err(halt) = self.safety.check_with(t_sim, latest_obs, |_| {
                     unfiltered.then(|| "delay filter has no estimate".to_owned())
                 })
             {
-                return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+                return Ok(halt.into_command(dof));
             }
             let est = est.expect("the check refuses a step without an estimate");
             self.last_is_predicted = !usable && est.is_predicted;
@@ -206,8 +207,8 @@ impl ContourFollowerController {
             obj_omega_z = est.object_omega_rad_s;
             est.observation
         } else {
-            if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
-                return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+            if let Err(halt) = self.safety.check(t_sim, latest_obs) {
+                return Ok(halt.into_command(dof));
             }
             let env = latest_obs.expect("safety verified payload exists");
             env.payload
@@ -308,11 +309,8 @@ impl OpenLoopPathController {
         assumed: &AssumedCalibration,
     ) -> RobotCommand {
         if self.waypoints_world_m.is_empty() {
-            return DlsVelocityResolver::zero_command(
-                model.dof(),
-                ControllerStatus::Stopped,
-                "open-loop path is empty",
-            );
+            return Halt::stop(StopCause::NoPath, "open-loop path is empty".to_owned())
+                .into_command(model.dof());
         }
 
         let base_se3_tool0 = model.tcp_pose(q);
@@ -494,7 +492,7 @@ mod tests {
         assert_eq!(moving.status, ControllerStatus::LimitSaturated);
 
         // The stereo pitch check latches a stop and reports the frame as lost.
-        ctrl.latch_stop("pitch fault".to_owned());
+        ctrl.latch_stop(StopCause::CalibrationFault, "pitch fault".to_owned());
         let lost = ObservationEnvelope {
             seq: 2,
             status: ObservationStatus::Lost,

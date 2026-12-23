@@ -195,10 +195,12 @@ impl DlsVelocityResolver {
             tcp_twist_base: twist,
             status,
             reason: out_reason,
+            stop_cause: None,
         }
     }
 
-    /// Emit a zero-velocity command with the provided status and reason.
+    /// Emit a zero-velocity command with the provided status and reason. A stop comes from
+    /// [`crate::Halt`], which knows its cause.
     #[must_use]
     pub fn zero_command(
         dof: usize,
@@ -210,6 +212,7 @@ impl DlsVelocityResolver {
             tcp_twist_base: [0.0; 6],
             status,
             reason: Some(reason.into()),
+            stop_cause: None,
         }
     }
 }

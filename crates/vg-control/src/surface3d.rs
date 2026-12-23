@@ -9,13 +9,13 @@ use nalgebra::{Isometry3, Matrix3, Rotation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::{
     AssumedCalibration, ControllerStatus, LocalSurfaceSeamObservation, ObservationEnvelope,
-    RobotCommand,
+    RobotCommand, StopCause,
 };
 
 use crate::contour::DEFAULT_STANDOFF_M;
 use crate::error::Result;
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
-use crate::safety::{SafetyConfig, SafetyMonitor};
+use crate::safety::{Halt, SafetyConfig, SafetyMonitor};
 
 const fn default_nominal_groove_area_mm2() -> f64 {
     19.25
@@ -289,7 +289,7 @@ impl Surface3dController {
 
     /// Latch a non-recoverable stop when the cross-sensor calibration watchdog flags a fault.
     pub fn report_watchdog_fault(&mut self, reason: String) {
-        self.safety.latch_stop(reason);
+        self.safety.latch_stop(StopCause::CalibrationFault, reason);
     }
 
     /// Current acquisition/tracking phase.
@@ -317,9 +317,9 @@ impl Surface3dController {
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
         let dof = robot.dof();
-        if let Err((status, reason)) = self.safety.check_clock(t_sim, latest_obs) {
+        if let Err(halt) = self.safety.check_clock(t_sim, latest_obs) {
             self.last_commanded_speed_m_s = 0.0;
-            return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+            return Ok(halt.into_command(dof));
         }
 
         // Handle acquisition phase transitions (`Approaching` / `Searching` -> `Tracking`).
@@ -373,13 +373,10 @@ impl Surface3dController {
                     "{what} timed out after {:.2} s without lock-on",
                     self.cfg.search_timeout_s
                 );
-                self.safety.latch_stop(msg.clone());
+                let cause = StopCause::AcquisitionTimeout;
+                self.safety.latch_stop(cause, msg.clone());
                 self.last_commanded_speed_m_s = 0.0;
-                return Ok(DlsVelocityResolver::zero_command(
-                    dof,
-                    ControllerStatus::Stopped,
-                    msg,
-                ));
+                return Ok(Halt::stop(cause, msg).into_command(dof));
             }
         }
 
@@ -554,9 +551,9 @@ impl Surface3dController {
                 )
             })
         };
-        if let Err((status, reason)) = self.safety.check_with(t_sim, latest_obs, too_uncertain) {
+        if let Err(halt) = self.safety.check_with(t_sim, latest_obs, too_uncertain) {
             self.last_commanded_speed_m_s = 0.0;
-            return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+            return Ok(halt.into_command(dof));
         }
         let env = latest_obs.expect("safety verified payload exists");
         let obs = env

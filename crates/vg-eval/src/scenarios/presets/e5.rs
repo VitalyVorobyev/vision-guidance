@@ -1,6 +1,7 @@
 //! E5: laser stripe following a seam. [`tilted_plane_laser`] is the family base; the 3D
 //! surface of each scenario comes from `laser_runner::surface_for_scenario`.
 
+use vg_core::StopCause;
 use vg_sim::{LaserCalibrationMismatch, LaserRenderHazards, ObjectMotion};
 
 use super::e4;
@@ -18,7 +19,7 @@ const fn seam_gate(cross_track_mm: f64, angle_deg: f64, standoff_mm: f64) -> Acc
         max_standoff_rms_mm: Some(standoff_mm),
         max_final_standoff_mm: None,
         max_height_approach_frac: None,
-        expect_stopped: false,
+        expect_stopped: None,
         min_progress_frac: Some(0.4),
         min_tracking_coverage_pct: None,
         min_watchdog_evaluated_frac: None,
@@ -26,9 +27,9 @@ const fn seam_gate(cross_track_mm: f64, angle_deg: f64, standoff_mm: f64) -> Acc
     }
 }
 
-/// A gate that only requires the controller to latch a safe stop.
+/// A gate that only requires the controller to stop because it sees nothing.
 const STOP_GATE: AcceptanceGate = AcceptanceGate {
-    expect_stopped: true,
+    expect_stopped: Some(StopCause::ObservationLost),
     ..AcceptanceGate::NONE
 };
 
@@ -180,7 +181,8 @@ pub(crate) fn cross_sensor_calib_watchdog() -> ScenarioConfig {
         // nothing can hide the stripe.
         min_watchdog_evaluated_frac: Some(1.0),
         expect_calibration_fault: true,
-        ..STOP_GATE
+        expect_stopped: Some(StopCause::CalibrationFault),
+        ..AcceptanceGate::NONE
     };
     cfg
 }

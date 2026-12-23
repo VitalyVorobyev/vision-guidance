@@ -92,10 +92,11 @@ if let Some(reason) = unhealthy_reason {
     let lost_dur = t_sim - start;
     if lost_dur >= self.cfg.max_dropout_s - STALE_EPS {
         // ...
-        self.latched_stop_reason = Some(stop_msg.clone());
-        return Err((ControllerStatus::Stopped, stop_msg));
+        let halt = Halt::stop(StopCause::ObservationLost, stop_msg);
+        self.latched = Some(halt.clone());
+        return Err(halt);
     }
-    return Err((ControllerStatus::Hold, reason));
+    return Err(Halt::hold(reason));
 }
 self.has_seen_healthy = true;
 self.in_stale_hold = false;
@@ -115,7 +116,9 @@ Ok(status)
   observation ends only when the age is 0.23 s or less (chapter 8). Then the controller
   tracks again and the clock is cleared.
 - **Stopped.** The clock reached `max_dropout_s` (0.50 s). The stop is *latched*: once
-  set, `check` returns `Stopped` at every later call, whatever arrives.
+  set, `check` returns `Stopped` at every later call, whatever arrives. The command
+  carries the kind of the reason (`StopCause`): lost observations, a calibration fault,
+  a target that was not found, a clock fault or a missing path.
 
 The distinction between the two unhealthy states has a purpose. Short losses are
 normal (a dropped frame, a brief occlusion), and a system that needed an operator after
@@ -225,7 +228,8 @@ vg-cli run e4_occlusion_hold_stop
 The wrist camera image is blanked from 0.8 s to the end of the run. The log shows
 `Hold` from 0.82 s (the first step at which the blank frame has arrived) and `Stopped`
 from 1.32 s, 0.50 s later. `success=true` means here that the gate `expect_stopped`
-was met: the scenario *passes by stopping*. The cross-track RMS of 0.214 mm describes the
+was met: the scenario *passes by stopping*. The gate names the reason, here lost
+observations, and the stop has to come 0.50 s to 0.76 s after the view is covered. The cross-track RMS of 0.214 mm describes the
 0.8 s of motion before the occlusion. (Tier B, seed 403, one run. The tier A
 counterpart `e0_lost_observation_stop` behaves the same.)
 

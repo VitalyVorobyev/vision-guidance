@@ -1,4 +1,4 @@
-use vg_core::FidelityTier;
+use vg_core::{FidelityTier, StopCause};
 use vg_sim::Surface3D;
 
 use super::*;
@@ -508,4 +508,56 @@ fn only_a_laser_configuration_without_a_normal_limit_has_a_note() {
     assert_eq!(cfg.validate(), Ok(()));
     cfg.gate.max_yaw_rms_deg = None;
     assert_eq!(cfg.notes(), Vec::<String>::new());
+}
+
+#[test]
+fn every_preset_that_stops_names_the_reason() {
+    let stops: Vec<_> = SCENARIOS
+        .iter()
+        .map(|spec| (spec.id, ScenarioConfig::preset(spec.id)))
+        .filter(|(_, cfg)| cfg.gate.expect_stopped.is_some())
+        .collect();
+    assert_eq!(stops.len(), 5);
+    for (id, cfg) in stops {
+        let calibration = id == ScenarioId::E5CrossSensorCalibWatchdog;
+        let expected = if calibration {
+            StopCause::CalibrationFault
+        } else {
+            StopCause::ObservationLost
+        };
+        assert_eq!(cfg.gate.expect_stopped, Some(expected), "{}", id.slug());
+    }
+}
+
+/// A short gap before the long one does not cause the stop, and the order in the list is free.
+#[test]
+fn only_a_long_gap_is_the_event_of_a_stop() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E0LostObservationStop);
+    assert_eq!(cfg.observation_ends_s(), Some(0.8));
+    assert_eq!(cfg.gate.expect_stopped, Some(StopCause::ObservationLost));
+    cfg.timing.dropout_windows = vec![(1.7, 2.5), (0.3, 0.5), (1.0, 1.6)];
+    assert_eq!(cfg.observation_ends_s(), Some(1.0));
+    let [from_s, to_s] = cfg.stop_window_s().unwrap();
+    assert!((from_s - 1.5).abs() < 1e-9 && (to_s - 1.76).abs() < 1e-9);
+    cfg.contour.use_delay_filter = true;
+    let filtered_s = cfg.stop_window_s().unwrap()[1];
+    assert!((filtered_s - to_s - cfg.contour.delay_filter.max_predict_s).abs() < 1e-9);
+    cfg.timing.dropout_windows.clear();
+    assert_eq!(cfg.stop_window_s(), None);
+}
+
+/// Files from before the reason was named: `false` still means no stop, `true` accepted every
+/// reason and is refused with the way out.
+#[test]
+fn a_gate_that_accepts_every_stop_is_refused() {
+    let mut json = serde_json::to_value(AcceptanceGate::NONE).unwrap();
+    let mut read = |v: serde_json::Value| {
+        json["expect_stopped"] = v;
+        serde_json::from_value::<AcceptanceGate>(json.clone())
+    };
+    assert_eq!(read(false.into()).unwrap(), AcceptanceGate::NONE);
+    let lost = read("observation_lost".into()).unwrap();
+    assert_eq!(lost.expect_stopped, Some(StopCause::ObservationLost));
+    let error = read(true.into()).unwrap_err().to_string();
+    assert!(error.contains("observation_lost"), "{error}");
 }

@@ -5,10 +5,10 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use vg_core::{
     ControllerStatus, ExperimentLog, LaserSummaryExt, NeesScale, RecoveryEventKind, RunSummary,
-    StageWallMs, StepRecord, StereoPitchVerdict, StereoSummaryExt, TimingSummaryExt,
+    StageWallMs, StepRecord, StereoPitchVerdict, StereoSummaryExt, StopCause, TimingSummaryExt,
 };
 
-use crate::scenarios::AcceptanceGate;
+use crate::scenarios::{AcceptanceGate, ScenarioConfig};
 
 /// Normalized 2-DOF estimation error squared (`0.5 * e^T P^-1 e`) using full 2×2
 /// task covariance `[var_lat_mm2, cov_lat_yaw; cov_lat_yaw, var_yaw_deg2]`.
@@ -74,6 +74,9 @@ pub(crate) fn exceeds(value: f64, max: f64) -> bool {
     value.is_nan() || value > max
 }
 
+/// Smaller than a control step: keeps a rounded time on its side of a limit (s).
+const TIME_EPS_S: f64 = 1e-6;
+
 fn rms(values: &[f64]) -> f64 {
     if values.is_empty() {
         return 0.0;
@@ -100,12 +103,31 @@ fn max_abs(values: &[f64]) -> f64 {
     values.iter().map(|v| v.abs()).fold(0.0, f64::max)
 }
 
-/// Compute independent summary metrics over `steps`.
+/// Compute independent summary metrics over `steps` of a run without a scenario, such as a
+/// replay. The time of a stop is not judged.
 #[must_use]
 pub fn summarize_run(
     steps: &[StepRecord],
     total_wall_time_ms: f64,
     gate: &AcceptanceGate,
+) -> RunSummary {
+    summarize(steps, total_wall_time_ms, gate, None)
+}
+
+/// [`summarize_run`] of a run of `cfg`, whose stop has to follow the event that causes it.
+pub(crate) fn summarize_scenario(
+    steps: &[StepRecord],
+    total_wall_time_ms: f64,
+    cfg: &ScenarioConfig,
+) -> RunSummary {
+    summarize(steps, total_wall_time_ms, &cfg.gate, cfg.stop_window_s())
+}
+
+fn summarize(
+    steps: &[StepRecord],
+    total_wall_time_ms: f64,
+    gate: &AcceptanceGate,
+    stop_window_s: Option<[f64; 2]>,
 ) -> RunSummary {
     let total_steps = steps.len();
     let total_sim_time_s = steps.last().map_or(0.0, |s| s.sim_time_s);
@@ -461,15 +483,15 @@ pub fn summarize_run(
             failure_reasons.push(format!("{name} is not finite"));
         }
     }
-    if is_acquisition_run && lock_idx.is_none() && !gate.expect_stopped {
+    if is_acquisition_run && lock_idx.is_none() && gate.expect_stopped.is_none() {
         failure_reasons.push("never locked onto seam (remained in acquisition)".to_owned());
     }
-    let saw_stopped = steps
+    let stop = steps
         .iter()
-        .any(|s| s.command.status == ControllerStatus::Stopped);
+        .find(|s| s.command.status == ControllerStatus::Stopped);
     // A run that has to stop, and did so while the approach still had time, has no height to judge.
-    let stopped_on_the_way = gate.expect_stopped
-        && saw_stopped
+    let stopped_on_the_way = gate.expect_stopped.is_some()
+        && stop.is_some()
         && matches!(at_height, Some(None))
         && matches!(
             (final_progress_frac, gate.max_height_approach_frac),
@@ -520,9 +542,7 @@ pub fn summarize_run(
             None => failure_reasons.push("the tool was never at height".to_owned()),
         }
     }
-    if gate.expect_stopped && !saw_stopped {
-        failure_reasons.push("expected controller to latch Stopped on observation loss".to_owned());
-    }
+    failure_reasons.extend(stop_failure(stop, gate.expect_stopped, stop_window_s));
     if gate.expect_calibration_fault
         && !steps.iter().any(|s| {
             s.recovery_event.as_ref().is_some_and(|e| {
@@ -535,17 +555,6 @@ pub fn summarize_run(
         })
     {
         failure_reasons.push("no watchdog reported a calibration fault".to_owned());
-    }
-    if !gate.expect_stopped
-        && let Some(s) = steps
-            .iter()
-            .find(|s| s.command.status == ControllerStatus::Stopped)
-    {
-        failure_reasons.push(format!(
-            "controller stopped unexpectedly at {:.2} s ({})",
-            s.sim_time_s,
-            s.command.reason.as_deref().unwrap_or("no reason given")
-        ));
     }
     if let Some(min) = gate.min_progress_frac {
         match final_progress_frac {
@@ -644,6 +653,34 @@ pub fn summarize_run(
         success: failure_reasons.is_empty(),
         failure_reasons,
     }
+}
+
+/// Why the first stop of a run is not the one that the gate expects.
+fn stop_failure(
+    stop: Option<&StepRecord>,
+    expected: Option<StopCause>,
+    window: Option<[f64; 2]>,
+) -> Option<String> {
+    let in_window = |t: f64| window.is_none_or(|[a, b]| t > a - TIME_EPS_S && t < b + TIME_EPS_S);
+    let expected_text = expected.map(|cause| {
+        let when = window.map_or_else(String::new, |[a, b]| format!(" at {a:.2} to {b:.2} s"));
+        format!("a stop because of {}{when}", cause.label())
+    });
+    let Some(s) = stop else {
+        return expected_text.map(|e| format!("controller did not stop; expected {e}"));
+    };
+    if expected.is_some() && s.command.stop_cause == expected && in_window(s.sim_time_s) {
+        return None;
+    }
+    Some(format!(
+        "controller stopped unexpectedly at {:.2} s because of {} ({}){}",
+        s.sim_time_s,
+        s.command
+            .stop_cause
+            .map_or("no named cause", StopCause::label),
+        s.command.reason.as_deref().unwrap_or("no reason given"),
+        expected_text.map_or_else(String::new, |e| format!("; expected {e}"))
+    ))
 }
 
 /// Pitch check of the stereo pair over a run; empty without a pair.
@@ -842,6 +879,8 @@ mod tests {
                 tcp_twist_base: [0.0; 6],
                 status: cmd_status,
                 reason: None,
+                stop_cause: (cmd_status == ControllerStatus::Stopped)
+                    .then_some(StopCause::ObservationLost),
             },
             actuator_saturated: false,
             manipulability: 0.05,
@@ -1099,16 +1138,86 @@ mod tests {
         assert!(!summarize_run(&[], 1.0, &gate).success, "no step must fail");
     }
 
+    fn stop(step: &mut StepRecord, cause: Option<StopCause>) {
+        step.command.status = ControllerStatus::Stopped;
+        step.command.stop_cause = cause;
+    }
+
     #[test]
     fn an_unexpected_stop_fails_and_an_expected_one_passes() {
         let mut steps = tracking_steps(5);
-        steps[4].command.status = ControllerStatus::Stopped;
+        stop(&mut steps[4], Some(StopCause::ObservationLost));
         assert!(!summarize_run(&steps, 1.0, &AcceptanceGate::NONE).success);
         let expect = AcceptanceGate {
-            expect_stopped: true,
+            expect_stopped: Some(StopCause::ObservationLost),
             ..AcceptanceGate::NONE
         };
         assert!(summarize_run(&steps, 1.0, &expect).success);
+        steps[4].command.status = ControllerStatus::Tracking;
+        assert!(!summarize_run(&steps, 1.0, &expect).success, "did not stop");
+    }
+
+    /// Both the stop that came and the expected one are named, also when a stop has no cause or a
+    /// cause that no preset expects.
+    #[test]
+    fn a_stop_for_another_reason_fails() {
+        let gate = AcceptanceGate {
+            expect_stopped: Some(StopCause::ObservationLost),
+            ..AcceptanceGate::NONE
+        };
+        for (cause, named) in [
+            (Some(StopCause::CalibrationFault), "calibration fault"),
+            (Some(StopCause::ClockFault), "clock fault"),
+            (Some(StopCause::AcquisitionTimeout), "not found"),
+            (Some(StopCause::NoPath), "missing path"),
+            (None, "no named cause"),
+        ] {
+            let mut steps = tracking_steps(5);
+            stop(&mut steps[4], cause);
+            let s = summarize_run(&steps, 1.0, &gate);
+            let [reason] = &s.failure_reasons[..] else {
+                panic!("{cause:?}: {:?}", s.failure_reasons)
+            };
+            assert!(reason.contains(named), "{reason}");
+            assert!(reason.contains("expected a stop because of lost observations"));
+        }
+    }
+
+    /// A run of 2 s that loses the view at 0.8 s and stops at `stop_s`.
+    fn run_with_event(stop_s: f64) -> RunSummary {
+        let cfg = ScenarioConfig::preset(crate::ScenarioId::E4OcclusionHoldStop);
+        assert_eq!(cfg.observation_ends_s(), Some(0.8));
+        let mut steps = tracking_steps(200);
+        for (i, s) in steps.iter_mut().enumerate() {
+            let t = i as f64 * 0.01;
+            s.sim_time_s = t;
+            s.error.progress_frac = Some(0.05);
+            if t >= stop_s - 1e-9 {
+                stop(s, Some(StopCause::ObservationLost));
+            }
+        }
+        summarize_scenario(&steps, 1.0, &cfg)
+    }
+
+    /// The stop may come from 0.50 s after the loss (dropout limit) until 0.25 s (age limit) and
+    /// one step later.
+    #[test]
+    fn a_stop_has_to_follow_the_event_in_time() {
+        for (stop_s, passes) in [
+            (0.79, false),
+            (1.29, false),
+            (1.30, true),
+            (1.56, true),
+            (1.57, false),
+        ] {
+            let s = run_with_event(stop_s);
+            assert_eq!(s.success, passes, "{stop_s}: {:?}", s.failure_reasons);
+            if !passes {
+                let reason = &s.failure_reasons[0];
+                assert!(reason.contains(&format!("at {stop_s:.2} s")), "{reason}");
+                assert!(reason.contains("at 1.30 to 1.56 s"), "{reason}");
+            }
+        }
     }
 
     /// A run that has to stop is not judged by a height that it had no time to reach. Every other
@@ -1120,7 +1229,7 @@ mod tests {
                 max_standoff_rms_mm: Some(1.0),
                 max_final_standoff_mm: Some(1.0),
                 max_height_approach_frac: Some(0.1),
-                expect_stopped,
+                expect_stopped: expect_stopped.then_some(StopCause::ObservationLost),
                 ..AcceptanceGate::NONE
             };
             let mut steps = tracking_steps(5);
@@ -1130,7 +1239,7 @@ mod tests {
             }
             steps[3].error.standoff_mm = Some(standoff_mm);
             if stops {
-                steps[4].command.status = ControllerStatus::Stopped;
+                stop(&mut steps[4], Some(StopCause::ObservationLost));
             }
             summarize_run(&steps, 1.0, &gate)
         };
@@ -1302,7 +1411,7 @@ mod tests {
                 detail: "test".to_owned(),
             });
             let gate = AcceptanceGate {
-                expect_stopped: true,
+                expect_stopped: Some(StopCause::ObservationLost),
                 expect_calibration_fault: true,
                 ..AcceptanceGate::NONE
             };

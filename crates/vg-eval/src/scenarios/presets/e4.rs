@@ -2,7 +2,7 @@
 //! preset that E2 (ablation), E3, E5 and E6 derive from.
 
 use vg_control::ContourControlConfig;
-use vg_core::{FidelityTier, Pose2D};
+use vg_core::{FidelityTier, Pose2D, StopCause};
 use vg_sim::{
     ActuatorLimits, BurstDropModel, GlareSpot, ObjectMotion, PhotometricConfig,
     PhotometricLightRig, PhotometricMaterialPreset, PhotometricPolarization, PipelineLatencyModel,
@@ -70,7 +70,7 @@ pub(crate) fn occlusion_hold_stop() -> ScenarioConfig {
         object_motion: ObjectMotion::Static,
         render_occlusion_window: Some((0.8, 2.5)),
         gate: AcceptanceGate {
-            expect_stopped: true,
+            expect_stopped: Some(StopCause::ObservationLost),
             // The run has to lose an edge that it followed. In the 0.8 s before the view is
             // blocked the tool covers 0.052 of the contour; this is about half of it, 10 mm.
             min_progress_frac: Some(0.025),
@@ -141,7 +141,7 @@ pub(crate) fn photometric_metallic_glare() -> ScenarioConfig {
         // The glare hides the edge from the first frame on: the run never tracks, and what it
         // can show is that the controller stops instead of following a false edge.
         gate: AcceptanceGate {
-            expect_stopped: true,
+            expect_stopped: Some(StopCause::ObservationLost),
             ..AcceptanceGate::NONE
         },
         ..eye_in_hand_contour_follow()

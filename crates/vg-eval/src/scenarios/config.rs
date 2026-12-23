@@ -4,17 +4,19 @@
 //! CLI `--config` files all read it. `crates/vg-eval/tests/scenario_json_compat.rs` pins
 //! every preset's serialized form.
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use vg_control::{
     ContourControlConfig, GuidanceLawKind, IbvsConfig, PbvsConfig, Surface3dControlConfig,
 };
 use vg_core::frames::mm_to_m;
-use vg_core::{FidelityTier, Pose2D, StereoRigMode};
+use vg_core::{FidelityTier, Pose2D, StereoRigMode, StopCause};
 use vg_sim::{
     ActuatorLimits, CalibrationMismatch, LaserCalibrationMismatch, LaserRenderHazards,
     ObjectMotion, RenderConfig, StereoCalibrationMismatch, Surface3D, TimingPerturbations,
 };
 
+use super::catalog::ScenarioEventKind;
 use super::fmt_num;
 use super::id::ScenarioId;
 use crate::pose_reach::PoseReachSpec;
@@ -132,6 +134,24 @@ impl ControllerMode {
     }
 }
 
+/// Reads [`AcceptanceGate::expect_stopped`]. Files from before the reason was named have `false`,
+/// which still means no stop, or `true`, which accepted every reason.
+fn expected_stop<'de, D: Deserializer<'de>>(de: D) -> Result<Option<StopCause>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Flag(bool),
+        Cause(StopCause),
+    }
+    match Option::<Value>::deserialize(de)? {
+        None | Some(Value::Flag(false)) => Ok(None),
+        Some(Value::Cause(cause)) => Ok(Some(cause)),
+        Some(Value::Flag(true)) => Err(D::Error::custom(
+            "expect_stopped names the reason of the stop, such as \"observation_lost\"",
+        )),
+    }
+}
+
 /// Acceptance criteria evaluated by `vg-eval` at the end of a run.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AcceptanceGate {
@@ -157,9 +177,15 @@ pub struct AcceptanceGate {
     /// RMS counts from the first step at which the error is within `max_standoff_rms_mm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_height_approach_frac: Option<f64>,
-    /// Require the controller to enter `Stopped` before the run ends (loss-safety test).
-    /// Without it, a run in which the controller stops fails.
-    pub expect_stopped: bool,
+    /// The controller has to latch a stop, for this reason and no other. When the scenario takes
+    /// the observation away, the stop also has to come in time, see
+    /// [`ScenarioConfig::stop_window_s`]. Without it, a run in which the controller stops fails.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "expected_stop"
+    )]
+    pub expect_stopped: Option<StopCause>,
     /// Minimum fraction of the task path covered by the end of the run, so that a controller
     /// that stands still cannot pass on a small tracking error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,7 +215,7 @@ impl AcceptanceGate {
         max_standoff_rms_mm: None,
         max_final_standoff_mm: None,
         max_height_approach_frac: None,
-        expect_stopped: false,
+        expect_stopped: None,
         min_progress_frac: None,
         min_tracking_coverage_pct: None,
         min_watchdog_evaluated_frac: None,
@@ -243,8 +269,11 @@ impl AcceptanceGate {
         if self.expect_calibration_fault {
             out.push("Watchdog reports a calibration fault that exists".to_owned());
         }
-        if self.expect_stopped {
-            out.push("Controller latches a safe stop before the run ends".to_owned());
+        if let Some(cause) = self.expect_stopped {
+            out.push(format!(
+                "Controller latches a safe stop because of {}",
+                cause.label()
+            ));
         }
         out
     }
@@ -417,6 +446,43 @@ pub struct ScenarioConfig {
 }
 
 impl ScenarioConfig {
+    /// When the scenario first takes the observation of the guiding camera away for long enough to
+    /// cause a stop (s): it drops the frames or covers the view.
+    #[must_use]
+    pub fn observation_ends_s(&self) -> Option<f64> {
+        // In the order of their start.
+        self.scheduled_events()
+            .iter()
+            .filter(|e| e.kind == ScenarioEventKind::Dropout)
+            .find(|e| {
+                let end_s = e.t_end_s.unwrap_or(self.duration_s);
+                end_s - e.t_start_s >= self.contour.safety.max_dropout_s
+            })
+            .map(|e| e.t_start_s)
+    }
+
+    /// Earliest and latest time (s) of the stop that a loss of the observation has to cause, when
+    /// the scenario takes the observation away and the gate expects that stop. The safety monitor
+    /// may use the last frame for `max_stale_s`, the delay filter may predict from it for
+    /// `max_predict_s`, and the stop follows `max_dropout_s` after that at the latest.
+    #[must_use]
+    pub fn stop_window_s(&self) -> Option<[f64; 2]> {
+        if self.gate.expect_stopped != Some(StopCause::ObservationLost) {
+            return None;
+        }
+        let (contour, start_s) = (&self.contour, self.observation_ends_s()?);
+        let predicted_s = if contour.use_delay_filter {
+            contour.delay_filter.max_predict_s
+        } else {
+            0.0
+        };
+        let earliest_s = start_s + contour.safety.max_dropout_s;
+        Some([
+            earliest_s,
+            earliest_s + contour.safety.max_stale_s + predicted_s + self.dt_s,
+        ])
+    }
+
     /// Construct the canonical default configuration for `id` (its registry preset).
     #[must_use]
     pub fn preset(id: ScenarioId) -> Self {

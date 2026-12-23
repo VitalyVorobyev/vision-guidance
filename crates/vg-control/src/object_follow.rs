@@ -23,13 +23,13 @@ use nalgebra::{Isometry3, Point3, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::{
     AssumedCalibration, CalibrationBridge, ControllerStatus, ObjectPoseObservation,
-    ObjectTrackState, ObservationEnvelope, RobotCommand,
+    ObjectTrackState, ObservationEnvelope, RobotCommand, StopCause,
 };
 
 use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::pbvs::cartesian_pose_error_frame;
-use crate::safety::TimeGuard;
+use crate::safety::{Halt, TimeGuard};
 use crate::se3_filter::{
     Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
     covariance_camera_to_world,
@@ -128,7 +128,7 @@ pub struct ObjectFollowController {
     goal_symmetry: Option<usize>,
     /// Time of the first step while no measurement has started the track.
     acquiring_since_s: Option<f64>,
-    stopped: Option<String>,
+    stopped: Option<Halt>,
     time: TimeGuard,
     info: ObjectFollowStepInfo,
 }
@@ -226,8 +226,12 @@ impl ObjectFollowController {
         best.0
     }
 
-    fn hold(&mut self, dof: usize, status: ControllerStatus, reason: &str) -> RobotCommand {
-        DlsVelocityResolver::zero_command(dof, status, reason)
+    /// Latch a stop and command zero velocity.
+    fn stop(&mut self, dof: usize, cause: StopCause, reason: String) -> RobotCommand {
+        self.stopped
+            .insert(Halt::stop(cause, reason))
+            .clone()
+            .into_command(dof)
     }
 
     /// One control tick at `t_sim` with the latest delivered observation.
@@ -243,15 +247,15 @@ impl ObjectFollowController {
         self.info = ObjectFollowStepInfo::default();
         // Before any return, so that a frame from the future stays refused after a reset.
         let refused = latest.and_then(|env| self.time.refusal(t_sim, env));
-        if let Some(reason) = self.stopped.clone() {
-            return self.hold(dof, ControllerStatus::Stopped, &reason);
+        if let Some(halt) = self.stopped.clone() {
+            return halt.into_command(dof);
         }
         if let Some(fault) = self.time.advance(t_sim) {
-            let (status, reason) = (fault.status(self.cfg.max_dropout_s), fault.reason.clone());
-            if status == ControllerStatus::Stopped {
-                self.stopped = Some(reason.clone());
+            let halt = fault.halt(self.cfg.max_dropout_s);
+            if halt.status == ControllerStatus::Stopped {
+                self.stopped = Some(halt.clone());
             }
-            return self.hold(dof, status, &reason);
+            return halt.into_command(dof);
         }
         self.info.update = latest.and_then(|env| self.fuse(t_sim, env, refused.is_some()));
         if matches!(
@@ -265,28 +269,28 @@ impl ObjectFollowController {
             let waited = t_sim - *self.acquiring_since_s.get_or_insert(t_sim);
             if waited > self.cfg.max_dropout_s {
                 let mut reason = format!("object not acquired within {:.0} ms", waited * 1000.0);
+                let mut cause = StopCause::AcquisitionTimeout;
                 if let Some(r) = refused {
                     reason = format!("{reason}: {r}");
+                    cause = StopCause::ClockFault;
                 }
-                self.stopped = Some(reason.clone());
-                return self.hold(dof, ControllerStatus::Stopped, &reason);
+                return self.stop(dof, cause, reason);
             }
             let reason = refused.map_or_else(
                 || "acquiring object".to_owned(),
                 |r| format!("acquiring object: {r}"),
             );
-            return self.hold(dof, ControllerStatus::Hold, &reason);
+            return Halt::hold(reason).into_command(dof);
         };
         // Negative only within the clock tolerance: later stamps are refused.
         let coast = (t_sim - last_update).max(0.0);
         self.info.coast_s = coast;
         if coast > self.cfg.max_dropout_s {
             let reason = format!("object track lost for {:.0} ms", coast * 1000.0);
-            self.stopped = Some(reason.clone());
-            return self.hold(dof, ControllerStatus::Stopped, &reason);
+            return self.stop(dof, StopCause::ObservationLost, reason);
         }
         let Some(est) = self.filter.predict_to(t_sim + self.cfg.lookahead_s) else {
-            return self.hold(dof, ControllerStatus::Hold, "acquiring object");
+            return Halt::hold("acquiring object".to_owned()).into_command(dof);
         };
         self.info.estimate = Some(est);
         if coast > self.cfg.max_coast_s {
@@ -294,7 +298,7 @@ impl ObjectFollowController {
                 || "coasting limit reached".to_owned(),
                 |r| format!("coasting limit reached: {r}"),
             );
-            return self.hold(dof, ControllerStatus::Hold, &reason);
+            return Halt::hold(reason).into_command(dof);
         }
 
         let base_se3_tool0 = model.tcp_pose(q);

@@ -47,7 +47,7 @@ use vg_sim::{
 };
 
 use crate::frame_sink::{CancelFlag, EihFrameSink, RunCancelled, RunOptions};
-use crate::metrics::{exceeds, summarize_run};
+use crate::metrics::{exceeds, summarize_scenario};
 use crate::runner::add_tool_miss;
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{
@@ -1297,7 +1297,7 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
             self.total_frames,
             self.fov_exit_steps,
         );
-        let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
+        let mut summary = summarize_scenario(&steps, k.total_wall_ms(), cfg);
         for reason in &metrics.failure_reasons {
             if !summary.failure_reasons.contains(reason) {
                 summary.failure_reasons.push(reason.clone());

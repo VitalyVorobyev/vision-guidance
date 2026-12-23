@@ -13,7 +13,8 @@ use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
     CameraId, ControllerStatus, DeterministicRng, ExperimentLog, LocalEdgeObservation,
     ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RecoveryEventKind,
-    RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
+    RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt, StopCause,
+    TaskError,
 };
 use vg_perception::{
     ContourDiagnostics, ContourExtractConfig, GlobalContourModel, GlobalPoseProposal,
@@ -34,7 +35,7 @@ use crate::calibration_fault::{fail_on, false_alarm, right_eye_shift_across_px};
 use crate::contour_travel::ContourTravel;
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
-use crate::metrics::{compute_2d_nees, summarize_run};
+use crate::metrics::{compute_2d_nees, summarize_scenario};
 use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, is_from_future, lost_summary,
@@ -981,7 +982,8 @@ impl ImageMode {
                      between the two cameras, limit {limit_px:.2} px",
                     st_outcome.diagnostics.pitch_residual_px.unwrap_or(f64::NAN),
                 );
-                self.contour_ctrl.latch_stop(detail.clone());
+                self.contour_ctrl
+                    .latch_stop(StopCause::CalibrationFault, detail.clone());
                 let outline = self.scene_shape.primary.outline_mm(0.1);
                 let points = outline.outer.iter().chain(outline.holes.iter().flatten());
                 let seen = self.stereo_views.iter().flat_map(|left_se3_obj| {
@@ -1476,7 +1478,7 @@ impl LoopMode for ImageMode {
 
     fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<ExperimentLog> {
         let cfg = k.cfg;
-        let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
+        let mut summary = summarize_scenario(&steps, k.total_wall_ms(), cfg);
         summary.prior_provenance = self.prior_provenance;
         fail_on(self.false_alarm, &mut summary);
 
