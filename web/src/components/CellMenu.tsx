@@ -178,6 +178,13 @@ function CellList({ onChosen }: { onChosen: () => void }) {
           }}
         />
       )}
+      {ready.flatMap((c) =>
+        (c.notes ?? []).map((n) => (
+          <p key={`${c.name}: ${n}`} className="px-2 text-[11px] leading-snug break-words text-fg-muted">
+            <span className="font-medium text-fg">{c.name}</span>: {n}.
+          </p>
+        )),
+      )}
       {list?.notes.map((n) => (
         <p key={n} className="text-[11px] text-fg-muted">
           {n}

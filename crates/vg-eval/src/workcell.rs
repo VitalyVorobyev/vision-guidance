@@ -1,6 +1,7 @@
 //! The simulated cell that a scenario runs in.
 
 use anyhow::{Context, Result};
+use nalgebra::{Point3, Vector3};
 use serde::Serialize;
 use vg_control::GuidanceLawKind;
 use vg_core::{FidelityTier, StereoRigMode, m_to_mm};
@@ -9,7 +10,7 @@ use vg_sim::{Cell, CellDeviations, Shading, SimError, Workcell};
 use crate::image_runner::external_render_config;
 use crate::laser_runner::surface_for_scenario;
 use crate::runner::{RunnerKind, runner_kind};
-use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
+use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId, list_scenarios};
 
 /// `cell` as the runners simulate it for `cfg`: with the scenario's calibration errors and, for
 /// object following, its static camera and the resolution of its wrist camera. Whoever draws or
@@ -211,7 +212,7 @@ fn ignored_uncertainties<'a>(unused: &[&'a str]) -> Vec<&'a str> {
 /// What a user should know about a run in a cell. Each text names its field.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct CellNotes {
-    /// Values of the scenario that do not fit the cell.
+    /// Where the scenario does not fit the cell.
     pub mismatch: Vec<String>,
     /// Statements of the cell file that a reader of the result would expect to have an effect
     /// and that have none in this run, or another one.
@@ -219,6 +220,143 @@ pub struct CellNotes {
     /// Every field of the cell file that the run does not use, with those of `ignored`. A name
     /// stands for everything below it.
     pub unused: Vec<String>,
+}
+
+/// Position limit (mm) that stands in for a run without one, for [`CameraMount::findings`].
+const USUAL_LIMIT_MM: f64 = 1.0;
+/// The same for the rotation (deg).
+const USUAL_LIMIT_DEG: f64 = 3.0;
+
+/// How the wrist camera is mounted relative to the tool link.
+struct CameraMount {
+    /// Distance of the tool link from the camera's optical axis (mm).
+    beside_mm: f64,
+    /// Angle between the optical axis and the tool link's `+Z` (deg).
+    tilt_deg: f64,
+    /// Angle between the `+X` of the two, seen along the optical axis (deg).
+    turn_deg: f64,
+}
+
+/// One way in which a mount that is not on the tool axis shows up at the tool.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MountEffect {
+    Beside,
+    Leaning,
+    Turned,
+}
+
+impl CameraMount {
+    /// `None` for a cell that cannot run; the run itself reports that.
+    fn of(cell: &Cell) -> Option<Self> {
+        let assumed = cell.assumed_calibration().ok()?;
+        let camera_se3_link = assumed.eye_in_hand.parent_se3_camera.inverse();
+        let link = camera_se3_link * Point3::origin();
+        let along = camera_se3_link.rotation * Vector3::x();
+        let tilt = (camera_se3_link.rotation * Vector3::z()).angle(&Vector3::z());
+        Some(Self {
+            beside_mm: m_to_mm(link.x.hypot(link.y)),
+            tilt_deg: tilt.to_degrees(),
+            turn_deg: along.y.atan2(along.x).abs().to_degrees(),
+        })
+    }
+
+    /// What the mount does to the tool in a run of `cfg`. Contour and seam following steer by the
+    /// camera; only contour following turns its `+X` along the edge and scores that of the tool.
+    ///
+    /// An effect counts from a tenth of the run's limit on, because it comes on top of the error
+    /// that the run has anyway, and a tenth is small against that. No limit exists for a tool that
+    /// leans, so the one for the yaw stands in: it is the only angle that a run limits.
+    fn findings(&self, cfg: &ScenarioConfig) -> Vec<MountEffect> {
+        let kind = runner_kind(cfg);
+        let contour = match kind {
+            RunnerKind::Image | RunnerKind::Analytical => cfg.controller.guidance_law().is_none(),
+            RunnerKind::Laser | RunnerKind::ObjectFollow | RunnerKind::PoseReach => false,
+        };
+        let steers = contour || kind == RunnerKind::Laser;
+        let from_mm = 0.1 * cfg.gate.max_cross_track_rms_mm.unwrap_or(USUAL_LIMIT_MM);
+        let from_deg = 0.1 * cfg.gate.max_yaw_rms_deg.unwrap_or(USUAL_LIMIT_DEG);
+        [
+            (MountEffect::Beside, steers && self.beside_mm > from_mm),
+            (MountEffect::Leaning, steers && self.tilt_deg > from_deg),
+            (MountEffect::Turned, contour && self.turn_deg > from_deg),
+        ]
+        .into_iter()
+        .filter_map(|(effect, applies)| applies.then_some(effect))
+        .collect()
+    }
+
+    fn text(&self, effect: MountEffect) -> String {
+        match effect {
+            MountEffect::Beside => format!(
+                "the wrist camera is beside the tool: its axis passes the tool link at {:.1} mm",
+                self.beside_mm
+            ),
+            MountEffect::Leaning => format!(
+                "the wrist camera is tilted by {:.1} deg against the axis of the tool link",
+                self.tilt_deg
+            ),
+            MountEffect::Turned => format!(
+                "the wrist camera is turned by {:.1} deg about its axis against the tool link",
+                self.turn_deg
+            ),
+        }
+    }
+
+    /// What `effect` means for a run of `cfg`.
+    fn consequence(effect: MountEffect, cfg: &ScenarioConfig) -> &'static str {
+        match effect {
+            MountEffect::Beside if runner_kind(cfg) == RunnerKind::Laser => {
+                "This run brings a point on the camera axis to the seam and scores that point, so \
+                 its result does not hold for the tool"
+            }
+            MountEffect::Beside => {
+                "This run brings the camera over the edge, so the tool runs beside it by up to \
+                 about that distance. The scored error can be smaller, because it is measured to \
+                 the nearest edge"
+            }
+            MountEffect::Leaning => {
+                "This run points the camera straight at the part, so the tool leans by that angle; \
+                 the score does not show it"
+            }
+            MountEffect::Turned => {
+                "This run turns the camera along the edge, so the tool is turned against the edge \
+                 by that angle"
+            }
+        }
+    }
+}
+
+/// What a user should know about `cell` before choosing a task, if its wrist camera does not look
+/// along the tool axis with the tool's `+X` to the right.
+#[must_use]
+pub fn camera_mount_notes(cell: &Cell) -> Vec<String> {
+    let Some(camera) = CameraMount::of(cell) else {
+        return Vec::new();
+    };
+    let presets = list_scenarios();
+    let findings: Vec<_> = presets
+        .iter()
+        .map(|p| camera.findings(&ScenarioConfig::preset(p.id)))
+        .collect();
+    let effects = [
+        (MountEffect::Beside, "Contour and seam following steer"),
+        (MountEffect::Leaning, "Contour and seam following steer"),
+        (MountEffect::Turned, "Contour following steers"),
+    ];
+    effects
+        .into_iter()
+        .filter_map(|(effect, tasks)| {
+            let matters = findings.iter().filter(|f| f.contains(&effect)).count();
+            (matters > 0).then(|| {
+                format!(
+                    "{}. {tasks} by the camera, not by the tool; this matters for {matters} of \
+                     the {} presets",
+                    camera.text(effect),
+                    presets.len()
+                )
+            })
+        })
+        .collect()
 }
 
 /// What a user should know about a run of `cfg` in `cell`.
@@ -262,6 +400,14 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
                  of surface_3d points the other way ({turn_deg:.0} deg): this run scans the seam \
                  backwards and fails"
             ));
+        }
+    }
+
+    if let Some(camera) = CameraMount::of(cell) {
+        for effect in camera.findings(cfg) {
+            let why = CameraMount::consequence(effect, cfg);
+            let text = camera.text(effect);
+            notes.mismatch.push(format!("{text}. {why}"));
         }
     }
 

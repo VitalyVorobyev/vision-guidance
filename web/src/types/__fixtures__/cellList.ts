@@ -9,6 +9,7 @@ export default {
       "built_in": true,
       "id": {"content_hash":"e2c98bb6ab23b723","name":"ur5e-bench"},
       "name": "ur5e-bench",
+      "notes": [],
       "problems": [],
       "robot": "Universal Robots UR5e",
       "state": "ready"
@@ -17,6 +18,7 @@ export default {
       "built_in": false,
       "id": {"content_hash":"2a8d4bc229d74222","name":"low-floor"},
       "name": "low-floor",
+      "notes": [],
       "problems": [],
       "robot": "Universal Robots UR5e",
       "state": "ready"
@@ -25,6 +27,7 @@ export default {
       "built_in": false,
       "id": null,
       "name": "no-table",
+      "notes": [],
       "problems": ["table_size_m[0]: must be between 0.05 and 4 m, got -1"],
       "robot": null,
       "state": "invalid"
@@ -33,6 +36,7 @@ export default {
       "built_in": false,
       "id": null,
       "name": "sigma",
+      "notes": [],
       "problems": [
         "uncertainty.external_camera.position_sigma_mm: must be 0.3: the simulator does not read this field yet and uses the value of the built-in cell"
       ],
