@@ -10,11 +10,13 @@ mod args;
 mod cmd;
 mod print;
 
+use std::process::ExitCode;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use cmd::{
-    bench, compare, diff_embedded, e2_hybrid, e2_suite, export_blender, export_config,
+    bench, cell, compare, diff_embedded, e2_hybrid, e2_suite, export_blender, export_config,
     g7_cold_start, g7_scene, g8_study, l3_eval, l3_export_seq, l4_eval, l4_export_spec,
     learned_eval, learned_scenes, list, pose_reach_mc, real_eval, regress, replay, replay_dataset,
     run, study, sweep,
@@ -36,6 +38,9 @@ enum Command {
     List,
     /// Run a scenario or custom JSON config deterministically and optionally save its ExperimentLog JSON.
     Run(run::RunArgs),
+    /// Check a cell file: exit code 0 valid and the simulator can run it, 1 not valid, 2 valid
+    /// but the simulator cannot run it yet.
+    Cell(cell::CellArgs),
     /// Export an editable ScenarioConfig JSON template for any built-in scenario.
     ExportConfig(export_config::ExportConfigArgs),
     /// Tier R: the edge tracker, stereo and uncertainty on images from real robot arms (ADR 0019).
@@ -100,8 +105,9 @@ enum Command {
     DiffEmbedded(diff_embedded::DiffEmbeddedArgs),
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
     match Cli::parse().cmd {
+        Command::Cell(a) => return Ok(cell::run(&a)),
         Command::List => {
             list::run();
             Ok(())
@@ -132,7 +138,8 @@ fn main() -> Result<()> {
         Command::L3Eval(a) => l3_eval::run(a),
         Command::Study(a) => study::run(a),
         Command::DiffEmbedded(a) => diff_embedded::run(a),
-    }
+    }?;
+    Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
