@@ -963,6 +963,11 @@ pub struct ObjectDetectEvidence {
     /// What [`Self::choice_log10_odds`] must reach to call a winner.
     #[serde(default)]
     pub min_choice_log10_odds: f64,
+    /// Highest share (0 to 1) of its own edges in the image that a pose beside the best one has,
+    /// far enough away for a second part. A high share means that a second part is there. `None`
+    /// without such a pose, and in logs that do not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_place_support: Option<f64>,
     /// No winner; [`Self::refusal`] says why.
     pub ambiguous: bool,
     /// Why there is no winner. `None` with a winner, and in logs that do not say it.

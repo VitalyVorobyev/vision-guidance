@@ -294,7 +294,7 @@ fn cold_start_detection_is_right_or_honestly_ambiguous() {
                 axes_yaw_rad: 0.0,
             };
             let det = detect_object_pose(&img, &rig.calib, model, &cam, &hint, &cfg).unwrap();
-            let best = det.best.expect("a hypothesis");
+            let best = det.best.as_ref().expect("a hypothesis");
             let (ep, er) = pose_error(model, &best.camera_se3_object, &(cam.inverse() * obj));
             let ok = ep < 1.5 && er < 1.0;
             match (ok, det.ambiguous()) {

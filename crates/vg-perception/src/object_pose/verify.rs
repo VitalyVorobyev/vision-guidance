@@ -32,8 +32,9 @@ struct EdgeSupport {
     supported: bool,
 }
 
-/// Dense check of a solved pose: its visible samples in the image, and the number of samples in
-/// the image that a predicted occluder of `mask` hides and that are therefore not checked.
+/// Dense check of a solved pose: its visible samples in the image, and the number of samples that
+/// cannot be checked, because they lie outside the image or a predicted occluder of `mask` hides
+/// them.
 fn edge_support(
     img: &Image<u8>,
     cam: &Cam,
@@ -48,7 +49,7 @@ fn edge_support(
         ..*cfg
     };
     let (samples, _, masked) = visible_samples_masked(model, cam, pose, &dense, mask);
-    let n_masked = masked.iter().filter(|&&u| cam.inside(u, 3.0)).count();
+    let mut n_unseen = masked.iter().filter(|&&u| cam.inside(u, 3.0)).count();
     let tol = ModelTolerance::of(model, cam.focal_px(), pose);
     let tolerance_px = widen(cfg.verify_tolerance_px, tol.px);
     let mut out = Vec::with_capacity(samples.len());
@@ -59,6 +60,7 @@ fn edge_support(
             continue;
         };
         if !cam.inside(u, 3.0) {
+            n_unseen += 1;
             continue;
         }
         let bright_c = smp.bright_obj.map(|b| pose.transform_vector(&b));
@@ -72,7 +74,7 @@ fn edge_support(
             supported: cands.iter().any(|c| c.0.abs() <= tolerance_px),
         });
     }
-    (out, n_masked)
+    (out, n_unseen)
 }
 
 /// Share of a right pose's edges that have support in the image, and the share that a wrong pose's
@@ -83,8 +85,8 @@ const SUPPORT_BY_CHANCE: f64 = 0.25;
 /// Neighbouring samples gain and lose support together. The counts of the same renders scatter
 /// 1.6 to 5.7 times as much as those of independent samples would.
 const SAMPLES_PER_INDEPENDENT_ONE: f64 = 4.0;
-/// A pose beside the best one is a second part from this share of supported edges on. In 260
-/// cluttered scenes real second parts had 73 % and more, places without one at most 63 %.
+/// A pose beside the best one is a second part from this share of supported edges on. In clutter
+/// real second parts had more and places without one less (ADR 0016, amendment of 2026-12-23).
 const SECOND_PART_SUPPORT: f64 = 0.65;
 
 /// The edges that one pose has and another one does not have.
@@ -103,8 +105,9 @@ impl TellingEdges {
         (self.supported as f64 * with + missing as f64 * without) / SAMPLES_PER_INDEPENDENT_ONE
     }
 
-    fn is_second_part(self) -> bool {
-        self.n > 0 && self.supported as f64 >= SECOND_PART_SUPPORT * self.n as f64
+    /// Share of these edges with support. `None` without telling edges.
+    fn support(self) -> Option<f64> {
+        (self.n > 0).then(|| self.supported as f64 / self.n as f64)
     }
 }
 
@@ -319,8 +322,8 @@ pub fn refine_and_verify_object_pose_filtered_in(
 /// verified on the unmasked dense samples only: a refined pose the occluders make blind
 /// (`occluded`) cannot be verified and is dropped (and counted in
 /// [`ObjectDetectOutcome::occluded_refinements`]), and the hidden samples of a partly masked
-/// pose are charged a pessimistic miss rate ([`masked_rank_misses`]) so a hypothesis does not
-/// win by hiding behind the robot. Without a mask this is exactly the unmasked refinement.
+/// pose are charged a pessimistic miss rate ([`rank_misses`]) so a hypothesis does not
+/// win by hiding behind the robot.
 #[allow(clippy::too_many_lines)]
 pub(super) fn refine_and_verify(
     frame: &DetectFrame<'_>,
@@ -342,9 +345,9 @@ pub(super) fn refine_and_verify(
     };
     let support_of = |pose: &Isometry3<f64>| edge_support(img, cam, model, pose, cfg, mask);
     let misses_of = |pose: &Isometry3<f64>| -> usize {
-        let (support, n_masked) = support_of(pose);
+        let (support, n_unseen) = support_of(pose);
         let misses = support.iter().filter(|s| !s.supported).count();
-        masked_rank_misses(support.len(), misses, n_masked)
+        rank_misses(support.len(), misses, n_unseen)
     };
     // A refinement the occluders leave blind cannot be verified: it is counted and dropped
     // before the (dense, costly) verification.
@@ -442,6 +445,7 @@ pub(super) fn refine_and_verify(
             best_misses: 0,
             runner_up_misses: None,
             choice_log10_odds: None,
+            other_place_support: None,
             refusal: None,
             hypotheses,
             refined: n_refined,
@@ -490,7 +494,7 @@ pub(super) fn refine_and_verify(
     let (best_support, _) = support_of(&best.camera_se3_object);
     let beside_m = least_distance_of_two_parts_m(model);
     let mut choice_log10_odds: Option<f64> = None;
-    let mut second_part = false;
+    let mut other_place_support: Option<f64> = None;
     // The turned copies of a near-cyclic model count as they are: the tracker may have moved the
     // refined ones away.
     let copies = (1..near_cyclic).map(|k| best.camera_se3_object * turn(k, near_cyclic));
@@ -503,7 +507,11 @@ pub(super) fn refine_and_verify(
         let (support, _) = support_of(&other);
         let theirs = telling_edges(&support, &best_support, apart_px);
         let apart_m = (other.translation.vector - best.camera_se3_object.translation.vector).norm();
-        second_part |= apart_m >= beside_m && theirs.is_second_part();
+        if apart_m >= beside_m
+            && let Some(share) = theirs.support()
+        {
+            other_place_support = Some(other_place_support.map_or(share, |s| s.max(share)));
+        }
         let odds =
             telling_edges(&best_support, &support, apart_px).log10_odds() - theirs.log10_odds();
         choice_log10_odds = Some(choice_log10_odds.map_or(odds, |o| o.min(odds)));
@@ -512,7 +520,7 @@ pub(super) fn refine_and_verify(
     // minimum near the object: not a confident detection either.
     let refusal = if best.state != ObjectTrackState::Tracked {
         Some(ObjectDetectRefusal::FitUnclear)
-    } else if second_part {
+    } else if other_place_support.is_some_and(|s| s >= SECOND_PART_SUPPORT) {
         Some(ObjectDetectRefusal::SecondPart)
     } else if choice_log10_odds.is_some_and(|o| o < cfg.min_choice_log10_odds) {
         Some(ObjectDetectRefusal::PosesTie)
@@ -527,6 +535,7 @@ pub(super) fn refine_and_verify(
         best_misses,
         runner_up_misses,
         choice_log10_odds,
+        other_place_support,
         refusal,
         hypotheses,
         refined: n_refined,
@@ -534,42 +543,43 @@ pub(super) fn refine_and_verify(
     }
 }
 
-/// Two-sided 95 % normal quantile of the Wilson bound in [`masked_rank_misses`].
-const MASKED_MISS_RATE_Z: f64 = 1.96;
+/// Two-sided 95 % normal quantile of the Wilson bound in [`rank_misses`].
+const UNSEEN_MISS_RATE_Z: f64 = 1.96;
 
-/// Upper end of the Wilson score interval (`z` = [`MASKED_MISS_RATE_Z`]) of a miss rate with
+/// Upper end of the Wilson score interval (`z` = [`UNSEEN_MISS_RATE_Z`]) of a miss rate with
 /// `misses` of `n` samples (`n > 0`).
 fn wilson_upper(misses: usize, n: usize) -> f64 {
     let (k, n) = (misses as f64, n as f64);
-    let z2 = MASKED_MISS_RATE_Z * MASKED_MISS_RATE_Z;
+    let z2 = UNSEEN_MISS_RATE_Z * UNSEEN_MISS_RATE_Z;
     let p = k / n;
     let centre = p + z2 / (2.0 * n);
-    let half = MASKED_MISS_RATE_Z * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt();
+    let half = UNSEEN_MISS_RATE_Z * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt();
     ((centre + half) / (1.0 + z2 / n)).min(1.0)
 }
 
 /// Rank key of a verified pose with `n` checked samples, `misses` of them without an image
-/// edge, and `n_masked` samples a predicted occluder hid (not checked):
+/// edge, and `n_unseen` samples that were not checked, because a predicted occluder hid them or
+/// they lie outside the image:
 ///
-/// `key = misses + ⌈n_masked · p⁺⌉`, with `p⁺` the upper end of the 95 % Wilson interval of
+/// `key = misses + ⌈n_unseen · p⁺⌉`, with `p⁺` the upper end of the 95 % Wilson interval of
 /// the visible miss rate `misses / n`.
 ///
-/// Every hidden sample is charged a *pessimistic* miss rate: what the visible samples allow
+/// Every unseen sample is charged a *pessimistic* miss rate: what the visible samples allow
 /// at most, not their point estimate. Scaling the misses to the full count at the point
-/// estimate (`misses · (n + n_masked) / n`) turns the key into a noisy rate and favours the
+/// estimate (`misses · (n + n_unseen) / n`) turns the key into a noisy rate and favours the
 /// least visible hypothesis: a true pose with 1000 visible samples and 30 misses scores 30,
 /// a wrong pose with 450 visible (550 hidden) and 10 clutter misses scores 23 and would win.
 /// With the bound it scores 10 + ⌈550 · 0.040⌉ = 33 and the true pose ranks first; the fewer
-/// samples a hypothesis shows, the wider its bound and the more its hidden part costs.
-/// Without masked samples the key is exactly `misses` (the unmasked ranking); a pose with
-/// nothing visible ranks last.
-fn masked_rank_misses(n: usize, misses: usize, n_masked: usize) -> usize {
-    if n_masked == 0 {
+/// samples a hypothesis shows, the wider its bound and the more its unseen part costs. For the
+/// same reason a pose does not win by lying mostly outside the image.
+/// Without unseen samples the key is exactly `misses`; a pose with nothing visible ranks last.
+fn rank_misses(n: usize, misses: usize, n_unseen: usize) -> usize {
+    if n_unseen == 0 {
         misses
     } else if n == 0 {
         usize::MAX / 2
     } else {
-        let charge = (n_masked as f64 * wilson_upper(misses, n)).ceil() as usize;
+        let charge = (n_unseen as f64 * wilson_upper(misses, n)).ceil() as usize;
         misses + charge
     }
 }
@@ -584,21 +594,21 @@ mod tests {
     /// Wilson-bound charge ranks the true one first.
     #[test]
     fn a_mostly_hidden_hypothesis_does_not_outrank_a_visible_one() {
-        let truth = masked_rank_misses(1000, 30, 0);
-        let wrong = masked_rank_misses(450, 10, 550);
+        let truth = rank_misses(1000, 30, 0);
+        let wrong = rank_misses(450, 10, 550);
         assert_eq!(truth, 30);
         let point_estimate = (10_usize * (450 + 550)).div_ceil(450);
         assert_eq!(point_estimate, 23, "the old key");
         assert!(wrong > truth, "{wrong} vs {truth}");
         assert_eq!(wrong, 10 + 23, "10 + ⌈550 · 0.0404⌉");
-        // Without masked samples the key is the plain count (the unmasked ranking).
+        // Without unseen samples the key is the plain count.
         for (n, m) in [(0, 0), (1, 0), (100, 7), (4000, 4000)] {
-            assert_eq!(masked_rank_misses(n, m, 0), m);
+            assert_eq!(rank_misses(n, m, 0), m);
         }
         // Nothing visible: last.
-        assert_eq!(masked_rank_misses(0, 0, 100), usize::MAX / 2);
+        assert_eq!(rank_misses(0, 0, 100), usize::MAX / 2);
         // The fewer samples a pose shows, the more each hidden one costs.
-        assert!(masked_rank_misses(100, 0, 900) > masked_rank_misses(900, 0, 100));
+        assert!(rank_misses(100, 0, 900) > rank_misses(900, 0, 100));
     }
 
     /// `n` samples in a row 2 px apart, `supported` of them with an image edge.

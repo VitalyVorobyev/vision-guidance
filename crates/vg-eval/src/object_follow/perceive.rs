@@ -207,6 +207,7 @@ impl ObjectFollowMode<'_> {
             choice_log10_odds: det.choice_log10_odds,
             min_choice_log10_odds: self.spec.tracker.min_choice_log10_odds,
             ambiguous: det.ambiguous(),
+            other_place_support: det.other_place_support,
             refusal: det.refusal,
             hypotheses: det.hypotheses,
         });

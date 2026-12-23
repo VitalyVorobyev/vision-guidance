@@ -289,6 +289,10 @@ pub struct SceneStudyTrial {
     /// Refined poses the appearance check rejected (arms with the check).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance_rejected: Option<usize>,
+    /// Highest share of supported edges at a place beside the best pose
+    /// ([`vg_perception::ObjectDetectOutcome::other_place_support`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_place_support: Option<f64>,
 }
 
 /// A rate with its Wilson intervals.
@@ -484,6 +488,11 @@ fn run_scene(
             wall_time_ms: r.wall_time_ms,
             twin_in_view,
             appearance_rejected: r.understanding.appearance.as_ref().map(|a| a.rejected),
+            other_place_support: r
+                .understanding
+                .detection
+                .as_ref()
+                .and_then(|d| d.other_place_support),
         });
     }
     Ok(out)

@@ -606,7 +606,7 @@ export default {
           "lost_in_view_ratio": 0.5,
           "lost_inlier_ratio": 0.35,
           "max_samples": 400,
-          "min_choice_log10_odds": 3.0,
+          "min_choice_log10_odds": 2.0,
           "min_gradient": 6.0,
           "min_samples": 40,
           "min_scale_px": 0.35,
@@ -788,9 +788,9 @@ export default {
                 "score": 106.24027749629118
               }
             ],
-            "choice_log10_odds": 42.205683978042664,
+            "choice_log10_odds": 42.20568397804266,
             "hypotheses": 10584,
-            "min_choice_log10_odds": 3.0
+            "min_choice_log10_odds": 2.0
           },
           "detection": true,
           "est_pos_err_mm": 0.13332906605521233,

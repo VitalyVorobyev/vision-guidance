@@ -105,6 +105,10 @@ pub struct ColdStartTrial {
     /// Why the detection was refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal: Option<ObjectDetectRefusal>,
+    /// Highest share of supported edges at a place beside the best pose
+    /// ([`vg_perception::ObjectDetectOutcome::other_place_support`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_place_support: Option<f64>,
     /// Error of the best hypothesis modulo symmetry (mm, deg), if any.
     pub error_mm_deg: Option<[f64; 2]>,
     /// Model samples with no image edge: best and runner-up hypothesis.
@@ -268,6 +272,7 @@ pub fn run_cold_start_study(
             second_part_mm,
             outcome,
             refusal: det.refusal,
+            other_place_support: det.other_place_support,
             error_mm_deg: error,
             misses: (det.best_misses, det.runner_up_misses),
         });
