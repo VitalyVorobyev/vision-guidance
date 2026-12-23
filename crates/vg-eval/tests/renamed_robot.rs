@@ -146,8 +146,8 @@ fn renamed(folder: &str, edit_urdf: impl Fn(String) -> String) -> Cell {
 
 fn hash(cell: &Cell, cfg: &ScenarioConfig) -> String {
     let run = ScenarioRun::run(cell, cfg).expect("runs");
-    let id = run.log().cell.clone();
-    assert_eq!(id, Some(cell.id().expect("id")), "the log names the cell");
+    let id = run.log().cell.as_ref();
+    assert_eq!(id, Some(cell.id()), "the log names the cell");
     run.golden_hash().expect("hash")
 }
 
@@ -211,7 +211,7 @@ fn the_same_arm_under_other_names_moves_the_same() {
     let cell = renamed("renamed", |urdf| urdf);
     let built_in = Cell::built_in();
     assert_eq!(cell.spec().roles.robot, ROBOT);
-    assert_ne!(cell.id().unwrap(), built_in.id().unwrap());
+    assert_ne!(cell.id(), built_in.id());
     let differ = different(&cell, &short_runs(), &PlatformHashes::new());
     assert!(differ.is_empty(), "moved differently: {differ:?}");
 }

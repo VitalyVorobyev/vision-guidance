@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use super::Cell;
+use super::{Cell, cell_id};
 
 /// File name of the built-in cell without its extension.
 const NAME: &str = "ur5e-bench";
@@ -28,7 +28,9 @@ impl Cell {
             let spec = serde_json::from_str(BUILT_IN_CELL_JSON).expect("built-in cell file");
             let manifest =
                 serde_json::from_str(BUILT_IN_ROBOT_JSON).expect("built-in robot manifest");
-            Self::new(NAME, spec, manifest, ROBOT_URDF).expect("built-in cell")
+            let id = cell_id(NAME, BUILT_IN_CELL_JSON, BUILT_IN_ROBOT_JSON, ROBOT_URDF)
+                .expect("built-in files");
+            Self::join(id, spec, manifest, ROBOT_URDF).expect("built-in cell")
         })
     }
 }

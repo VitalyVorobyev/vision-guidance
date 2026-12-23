@@ -656,7 +656,7 @@ pub(crate) fn scenario_log(
         cfg.id.slug().to_owned(),
         cfg.fidelity,
         cfg.seed,
-        cell.id()?,
+        cell.id().clone(),
         serde_json::to_value(cfg)?,
         steps,
         summary,
