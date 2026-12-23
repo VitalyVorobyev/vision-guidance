@@ -50,6 +50,7 @@ const RECOVERY_TONE: Record<RecoveryEventKind, TimelineEvent["tone"]> = {
   seam_locked: "normal",
   overhead_coarse_localized: "normal",
   cross_sensor_calibration_fault: "defect",
+  stereo_pitch_fault: "defect",
 };
 
 /** Server-declared events (disturbance, dropout) plus recovery events found in step records. */
