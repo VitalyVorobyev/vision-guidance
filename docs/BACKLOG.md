@@ -18,16 +18,11 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H47 | Seam look-ahead takes its tangent from two adjacent raw samples instead of the smoothed tangent. | control | ✱ | [#145](https://github.com/VitalyVorobyev/vision-guidance/issues/145) |
 | H48 | IBVS with its default damping reports `Converged` 13–16 mm from the goal after a pure 6° tilt. The G1 presets override the default. | control | ✱ | [#146](https://github.com/VitalyVorobyev/vision-guidance/issues/146) |
 | H49 | Small defects: a rank-1 fallback covariance in the object tracker, an improper rotation in `pbvs.rs`, an invented 8 mm width for fillet joints, and PBVS, IBVS and hybrid holds that never escalate. | control | ✱ | [#147](https://github.com/VitalyVorobyev/vision-guidance/issues/147) |
-| H60 | 3D tracking coverage uses the limit for two values. | eval | ✱ | [#185](https://github.com/VitalyVorobyev/vision-guidance/issues/185) |
-| H61 | Contour progress is the tracker's own estimate. | eval | ✱ | [#186](https://github.com/VitalyVorobyev/vision-guidance/issues/186) |
-| H62 | Watching a ceiling-stereo run changes its result. | eval | ✱ | [#187](https://github.com/VitalyVorobyev/vision-guidance/issues/187) |
-| H63 | Laser runs start from the truth and cap their noise. | eval | ✱ | [#188](https://github.com/VitalyVorobyev/vision-guidance/issues/188) |
-| H64 | Pose-reach detection error leaves out height and tilt. | eval | ✱ | [#189](https://github.com/VitalyVorobyev/vision-guidance/issues/189) |
 | H69 | Staleness hysteresis (0.02 s) is narrower than one camera period (0.04 s), so tracking and hold may alternate at a constant delay near the limit. Not yet seen in a run. | control | ✱ | [#217](https://github.com/VitalyVorobyev/vision-guidance/issues/217) |
 | H71 | Further holds never end in a stop: too few correspondences, failed ray-plane intersection, failed look, degenerate homography, resolver holds. | control |  | [#221](https://github.com/VitalyVorobyev/vision-guidance/issues/221) |
 | H73 | One good frame resets the loss timer, so an intermittent loss never ends in a stop. Pull-in and seam lock ignore the position sigma. | control | ✱ | [#224](https://github.com/VitalyVorobyev/vision-guidance/issues/224) |
 | H75 | The first 14 mm of a laser seam get an invented direction, and the tangent of a moving seam is biased. Two presets fail their rotation limit. | perception | ✱ | [#226](https://github.com/VitalyVorobyev/vision-guidance/issues/226) |
-| H76 | Remaining scores that are not measured or not checked: laser progress, covariance of a static camera, open-loop runs. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
+| H76 | Remaining scores that are not measured or not checked: laser progress, covariance of a static camera, open-loop runs, a false watchdog alarm, a stop without tracking. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
 | H77 | Small gaps in logging and tests after the safety fixes. | control | ✱ | [#229](https://github.com/VitalyVorobyev/vision-guidance/issues/229) |
 | H78 | Stereo can lock on two parallel edges at a false height, and a missing covariance gets a default. Close before a real camera is connected. | perception | ✱ | [#231](https://github.com/VitalyVorobyev/vision-guidance/issues/231) |
 | C33 | Documents and comments state current facts. | docs |  | [#207](https://github.com/VitalyVorobyev/vision-guidance/issues/207) |
@@ -68,7 +63,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | F50 | The edge tracker reports a valid edge when its window has passed a corner (284 of 1,728 sides in two real images). | perception | ✱ | [#168](https://github.com/VitalyVorobyev/vision-guidance/issues/168) |
 | F51 | Use the joint calibration covariance on every path that reads a calibration sigma, and find out why it is too cautious on DS8 (NEES 0.161). ADR 0021, steps 1 and 5. | core | ✱ | [#169](https://github.com/VitalyVorobyev/vision-guidance/issues/169) |
 | F52 | The contour follower loses parts that move at constant speed: 11 of 30 new scenes stop, 7 of them L-brackets. | control | ✱ | [#170](https://github.com/VitalyVorobyev/vision-guidance/issues/170) |
-| F53 | Compare BoundMPC with a nominal controller slowed to the same average speed. Needs H61 first. | eval |  | [#171](https://github.com/VitalyVorobyev/vision-guidance/issues/171) |
+| F53 | Compare BoundMPC with a nominal controller slowed to the same average speed. | eval |  | [#171](https://github.com/VitalyVorobyev/vision-guidance/issues/171) |
 | F64 | Calibrate inside the simulated cell, then guide. | core |  | [#203](https://github.com/VitalyVorobyev/vision-guidance/issues/203) |
 | F65 | Error budget for a cell. | eval |  | [#205](https://github.com/VitalyVorobyev/vision-guidance/issues/205) |
 

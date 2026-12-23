@@ -25,6 +25,17 @@ The **Added** entries were written when each feature landed and are kept as hist
 ### Fixed (critical review, 2026-12)
 
 - **ML sidecar uses Pillow 13.** Pillow 11 has known vulnerabilities, some of them critical. New proposal exports can differ slightly from the stored ones, because Pillow 13 resizes images a little differently; each export records the version it was made with.
+- **Scores measure what they claim (`H60`–`H64`).** No limit was changed.
+  - `final_progress_frac` is the true travel of the tool along the path; before, it was the tracker's own estimate.
+  - Laser runs score the rotation about the surface normal (`yaw_rms_deg`) and the error of the normal (`normal_rms_deg`) separately. In a laser configuration `max_yaw_rms_deg` now limits the rotation; in older files it limited the normal error, which now has `max_normal_rms_deg`.
+  - `e5_variable_gap_adaptive_speed` (7.0° of 4.5°) and `e5_spatter_and_moving_seam` (8.5° of 3.5°) fail their rotation limit. The old score hid this.
+  - Object-following runs count NEES once per camera frame and use the limit for six values. They report no yaw or progress, because they have none.
+  - The detection error of a pose reach includes height and tilt.
+  - A limit on a value that was not measured fails.
+  - Laser runs start from the drawing, not from the true panel pose, and render all the noise that is asked for.
+  - The arm is rendered at its true joint angles, and watching a ceiling-stereo run no longer changes it.
+- **Experiment logs have schema version 2.** Logs of other versions are refused with a message that says how to repeat the run.
+- **`e1_external_line_open_loop`** runs for 3.8 s and reaches the end of its path.
 - **Perception reports only what it measured (`H57`–`H59`, `H67`).** Stereo eyes are fused only when they agree; before, they were averaged also when they saw different edges. While the height of the plane is unconfirmed, a disagreement gives a trial height that counts only when both eyes agree on it. A calibration without a laser plane has none, and a missing position sigma is reported as missing. The overhead laser watchdog reads the stripe instead of any bright pixel and reports the readings it could not judge (`cross_sensor_unevaluated`, `cross_sensor_evaluated_frac`); its preset passes only when the watchdog found the fault. The object tracker no longer panics with zero search passes.
 - **`vg-server --static-dir`** answered requests for the page under any host name. It now accepts only the allowed hosts, like the API.
 - **Time stamps, clock and holds (`H51`–`H55`).** A frame stamped more than 40 ms ahead of the control clock is refused for good; before, it counted as fresh without end. A control clock that goes back or gives no finite time leads to a hold, then a latched stop. A reset forgets what was seen before the stop, and the seam search starts from the current pose. Pose-reach laws hold on an observation from a camera they are not calibrated for. An object that is not acquired and a seam that stays uncertain end in a stop. The object filter restarts only from measurements that agree. Every speed limit is reported as `LimitSaturated` and counts as following in the scores, which changed the log hashes of 16 presets; no metric of the regression baseline changed.
