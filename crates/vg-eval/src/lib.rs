@@ -75,11 +75,11 @@ pub use runner::{
     run_sweep_with, runner_kind, with_editable_fields,
 };
 pub use scenarios::{
-    AcceptanceGate, ContentRef, ControllerMode, ExternalPriorMode, GuidanceLawInfo, LaserRunConfig,
-    LaserSensorMode, MAX_RUN_STEPS, OverrideError, PipelineStage, PipelineStageKind, SCENARIOS,
-    ScenarioCategory, ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioEventKind,
-    ScenarioFamily, ScenarioId, ScenarioOverrides, ScenarioSpec, ShapePreset, guidance_law_catalog,
-    list_scenarios,
+    AcceptanceGate, ContentRef, ControllerMode, ExternalPriorMode, GuidanceLawInfo, KnownFailure,
+    LaserRunConfig, LaserSensorMode, MAX_RUN_STEPS, OverrideError, PipelineStage,
+    PipelineStageKind, SCENARIOS, ScenarioCategory, ScenarioConfig, ScenarioDescriptor,
+    ScenarioEvent, ScenarioEventKind, ScenarioFamily, ScenarioId, ScenarioOverrides, ScenarioSpec,
+    ShapePreset, guidance_law_catalog, list_scenarios,
 };
 pub use static_camera::{
     HeldToolSpec, MaskAtEstimate, ObjectFrameError, OcclusionMaskSpec, OcclusionScore, PoseMmDeg,

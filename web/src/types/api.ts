@@ -81,6 +81,13 @@ export interface Isometry3Json {
 /** `showcase` presets are listed in the Studio; `regression` presets only with `?include=regression`. */
 export type ScenarioCategory = "showcase" | "regression";
 
+/** Why a scenario fails, in whole sentences (`vg_eval::KnownFailure`). */
+export interface KnownFailure {
+  as_is: string;
+  /** For a run with changed values, which can fail for another reason. */
+  changed: string;
+}
+
 export interface ScenarioDescriptor {
   id: string;
   slug: string;
@@ -99,7 +106,7 @@ export interface ScenarioDescriptor {
   goal?: string;
   success_criteria?: string[];
   /** Why the scenario fails as it is, for one that does. */
-  known_failure?: string;
+  known_failure?: KnownFailure;
   pipeline?: PipelineStageMeta[];
   /** What is simulated exactly and what is not. */
   fidelity_note?: string;

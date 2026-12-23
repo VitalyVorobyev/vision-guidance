@@ -100,7 +100,7 @@ it("says of a saved run also what its verdict does not cover", async () => {
 
 it("names what differs from the scenario, and why a scenario fails as it is, next to the result", async () => {
   const run = e4 as unknown as RunResponse;
-  const known_failure = "This scenario fails today.";
+  const known_failure = { as_is: "This scenario fails today.", changed: "Without your changes it fails." };
   const scenarios = [{ ...scenarioList[0]!, slug: run.log.scenario_id, known_failure }];
   useGuidanceStore.setState({ scenarios });
   const show = (success: boolean, changes: string[]) =>
@@ -108,11 +108,13 @@ it("names what differs from the scenario, and why a scenario fails as it is, nex
   const changed = await show(false, ["Seed: 7 (scenario: 401)"]);
   expect(changed).toContain(`${run.log.scenario_id} (changed)`);
   expect(changed).toContain("This run is not the scenario as it is. Changed:Seed: 7 (scenario: 401)");
-  expect(changed).toContain(known_failure);
+  expect(changed).toContain(known_failure.changed);
+  expect(changed).not.toContain(known_failure.as_is);
+  expect(await show(false, [])).toContain(known_failure.as_is);
   const plain = await show(true, []);
   expect(plain).not.toContain("(changed)");
   expect(plain).not.toContain("This run is not the scenario");
-  expect(plain).not.toContain(known_failure);
+  expect(plain).not.toContain(known_failure.as_is);
 });
 
 it("puts neither mark on a limit that was not judged", async () => {
