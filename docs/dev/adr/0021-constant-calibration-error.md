@@ -1,6 +1,6 @@
 # ADR 0021: Report a constant calibration error beside the filter, not inside it
 
-Status: proposed (2026-12-23). Details: [appendix](0021-appendix.md).
+Status: accepted (2026-12-23). Details: [appendix](0021-appendix.md).
 
 ## Context
 
@@ -40,7 +40,7 @@ It is not enough for a tool or gripper on the flange, or for the part's pose in 
 |---|---|---|
 | Moving part, wrist camera | 0.3 mm / 0.2° in gain, outlier gate and re-lock: **moves the robot** | leaves the filter in step 4, then only reported |
 | Laser seam | both hand-eye sigmas in `pos_sigma_mm`; tracking **holds, then stops** above 5 mm | limit still tests the total, now `H Σ Hᵀ` at the seam, because the torch sits on the flange |
-| Stereo edge | total variance of both eyes decides valid or ambiguous: **holds, then stops** | variance of the difference between the eyes; the shared hand-eye error cancels, so the test gets stricter |
+| Stereo edge | total variance of both eyes decides valid or ambiguous (**holds, then stops**), how far the plane height moves and whether it counts as confirmed | variance of the difference between the eyes. The shared hand-eye error cancels; baseline and vergence do not and stay. The stricter test changes measurements too |
 | Edge tracker, simulated edge, part pose | own field; the contour estimator uses only the measurement part, the part pose's is read by nobody | filled by propagation; motion unchanged |
 | Static camera | added at the output, scored only | same shared function |
 
@@ -76,11 +76,11 @@ A is chosen: B gives the same result at a higher cost. C needs deliberate camera
 
 **Deterministic**, in CI:
 
-- **T1.** Perturb the real workcell chain by each parameter, for hand-eye, robot, rig and external camera, starting from a labelled calibration file. The reported `Σ_abs − Σ_filter` must equal `J Σ Jᵀ` in all 36 entries within 0.1 %. The camera is rotated and has turned 30° since the capture, the part is off the axis, and `Σ` is full with unequal sigmas.
-- **T2.** The noise given to the filter equals the tracker covariance about the object origin plus declared repeatability, for wrist and static camera.
+- **T1.** Perturb the real workcell chain by each parameter and compare the reported `C = Σ_abs − Σ_filter` with `J Σ Jᵀ`. All 36 entries must agree within 0.1 % of `√(Cᵢᵢ Cⱼⱼ)`. `Σ` is **one** joint matrix over hand-eye, rig, external camera and intrinsics, read from a labelled file, with unequal sigmas and correlations inside and between the sources; the robot term is added to it. Each source gives at least a tenth of the variance. The camera is rotated and has turned 30° since the capture, and the part is off the axis. Step 5 adds the laser plane.
+- **T2.** The noise given to the filter equals the tracker covariance about the object origin plus declared repeatability, for all three sources of a pose: wrist tracking, survey and static camera.
 - **T3.** Any missing source makes `Σ_abs` missing.
 
-**Statistical** (tier B, 60 new scenes per cell): mean NEES of a run, with a 95 % bootstrap interval over **seeds**.
+**Statistical** (tier B, 60 new scenes per cell): mean NEES of a run, with a 95 % bootstrap interval over **seeds**. Inside [1.2, 5.0] the declared variance is at most about 1.7 times too small and 2.5 times too large.
 
 | Gate | Accepted | Expected |
 |---|---|---|
@@ -99,8 +99,13 @@ N5 tests `F51`: scored with single sigmas it must fail (expected 0.9). The DS8 m
 |---|---|---:|
 | Hand-eye rotation or lever arm missing | T1, N4, N5 | 0 % |
 | Sign of `r × t`; camera axes not rotated | T1, N4 (6 values) | 0 % |
-| Order of `r` and `t`, units | T1, N4, N5 | 0 % (order) |
-| Correlations dropped | T1, N5 | 0 % |
+| Order of `r` and `t`; degrees for radians | T1, N4, N5 | 0 % |
+| Correlations inside the hand-eye dropped | T1, N5 | 0 % |
+| Correlation between sources dropped | **T1 only** | not simulated |
+| Rig inverse missing | **T1 only** | not simulated |
+| Rotation transposed | **T1 only** | 67 % |
+| Robot term with the camera's `R` and `t` | **T1 only** | not simulated |
+| Intrinsics block wrong or missing | **T1 only** | not simulated |
 | Sigma half or double | N1 | 0.1 % |
 | Robot term missing | **T1 only** | 98 % |
 | Position-rotation blocks dropped | **T1 only** | 92 % |
@@ -110,7 +115,7 @@ N5 tests `F51`: scored with single sigmas it must fail (expected 0.9). The DS8 m
 | 0.3 mm / 0.2° kept | **T2 only** | 99 % |
 | Missing uncertainty read as zero | **T3 only** | not simulated |
 
-In Python the right formulas pass T1 at 2e-10, and the smallest fault is off by 28 %. A right implementation passed all of 400 simulated gates.
+In Python the right formulas pass T1 at 2e-10. Over 200 random joint matrices the smallest pose fault was off by 7 %, and the pose of now by 1.3 % after a turn of only 1°. One 6×6 matrix per source would not show a missing rig inverse or a dropped correlation between sources at all. A right implementation passed all of 400 simulated gates.
 
 **Seeds.** Baseline on the old filter: base 63000. Gate: 65000, run with steps 3 and 4. After a failed gate and its fix: 66000, then 67000. Stride 7919; consecutive for the static camera. Limits stay fixed. Cost: 600 runs of about 6 s per pass, plus the static camera.
 
@@ -121,8 +126,8 @@ In Python the right formulas pass T1 at 2e-10, and the smallest fault is off by 
 | 1. Joint covariance type, import, robot 6×6 | DS8 and KUKA consistency in `real-robot.md` |
 | 2. Gate study, run once on the old filter | nothing; records the baseline |
 | 3. `Σ_abs` in follower and static camera; T1, T3 | reported covariance, NEES, and the golden hashes, which contain it. Joints and commands are compared directly and must be **bit-exact** |
-| 4. Object-origin covariance, 0.3 mm / 0.2° removed; T2, then the gate | motion, hashes and NEES of all wrist 3D presets |
-| 5. Joint covariance in edge, part-pose, stereo and laser paths, each with T1 | only runs that declare a joint covariance |
+| 4. Object-origin covariance for wrist tracking and survey, 0.3 mm / 0.2° removed; T2, then the gate | motion, hashes and NEES of all wrist 3D presets; the NEES of each is reported before and after |
+| 5. Joint covariance in edge, part-pose, stereo and laser paths, each with T1 | only runs that declare a joint covariance; for stereo also the measured height |
 
 Results are published after step 4 only.
 
@@ -131,5 +136,6 @@ Results are published after step 4 only.
 - The exit of M8 can claim agreement at ideal timing, and only "not overconfident" with latency.
 - The cell file ([ADR 0020](0020-cell-file-and-task-type.md)) needs room for a labelled matrix, including external camera and laser plane, and for joint repeatability.
 - A wrong edge (`F50`) or a lost corner (`F52`) is an outlier; no sigma may be raised to cover it.
-- **Open:** the normalised innovation averaged 0.01 to 0.1 in eight of ten trial runs, where 6 is expected. The declared frame noise is too large.
+- **Known overconfident case:** `g7_snowflake_turntable_tilt` has no calibration error, yet its pose is 0.53 mm and 0.42° off. Its NEES is 5.2 today and an estimated 9 to 14 after step 4, because 0.3 mm and 0.2° hide a tracker error. No noise is added to hide it again.
+- **Open:** the normalised innovation averaged 0.01 to 0.1 in eight of ten dome trials, where 6 is expected. For the dome the declared frame noise is too large; other parts were not tried.
 - **Assumed:** Gaussian errors, a linear filter model for all expected values, independent robot errors at two distant poses. The study's DS8 level puts the robot's 2.1 mm into a constant hand-eye; in the data it changes between views.
