@@ -223,8 +223,8 @@
       "rest": "be0cee0254cdc4b8"
     },
     "e0_lost_observation_stop": {
-      "motion": "731d4867ae94e4e7",
-      "rest": "660351086a5097ec"
+      "motion": "fc651e29fe2f48a9",
+      "rest": "8ea5252e753f1e50"
     },
     "e0_pbvs_converge": {
       "motion": "38bc8f7b57aa7407",
@@ -267,8 +267,8 @@
       "rest": "5b8265a87eeb44bf"
     },
     "e4_occlusion_hold_stop": {
-      "motion": "9dbaf134746dcf94",
-      "rest": "c2bc2b4f8d714d68"
+      "motion": "c501fc7e4c75ec7e",
+      "rest": "a9ab20fb015cc616"
     },
     "e4_open_loop_baseline": {
       "motion": "5effb11a30e5efa6",
@@ -279,8 +279,8 @@
       "rest": "7822e56d36264b96"
     },
     "e4_photometric_metallic_glare": {
-      "motion": "6da02b04b1083de9",
-      "rest": "348599bff364bc9d"
+      "motion": "83acfba8ef197ed3",
+      "rest": "f37a8052a0cd8fff"
     },
     "e4_servo_lag_burst_loss": {
       "motion": "7625efb68f3b4354",
@@ -295,7 +295,7 @@
       "rest": "5554dbe66abe5a61"
     },
     "e5_cross_sensor_calib_watchdog": {
-      "motion": "649b3d9cbd0089a3",
+      "motion": "ce66c4c49210cc2d",
       "rest": "89441f8208bf2595"
     },
     "e5_curved_surface_seam": {
@@ -307,8 +307,8 @@
       "rest": "a46f9ef154644802"
     },
     "e5_grazing_ray_guard": {
-      "motion": "c654e47d292006b6",
-      "rest": "99fe22e77b5470fc"
+      "motion": "7668e119af37c468",
+      "rest": "3da01b4a9e839f22"
     },
     "e5_lap_joint_laser": {
       "motion": "35f9f9bb1f7b8f54",
