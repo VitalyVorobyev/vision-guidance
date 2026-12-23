@@ -40,6 +40,25 @@ METRICS = {
 }
 
 
+def move(cfg, rng):
+    """Let the panel move and turn during the run."""
+    motion = cfg["object_motion"]
+    motion["vx_mm_s"] = rng.uniform(-4, 4)
+    motion["vy_mm_s"] = rng.uniform(-7, 7)
+    motion["omega_deg_s"] = rng.uniform(-1.5, 1.5)
+
+
+def calm(cfg):
+    """Take the spatter and the ghost reflection out of the image."""
+    cfg["laser"]["hazards"].update(ghost_reflection_strength=0.0, spatter_blob_count=0)
+
+
+def deepen(cfg, depth_mm):
+    """Make the groove `depth_mm` deep, with the flank angle of the presets."""
+    cfg["surface_3d"]["groove_depth_m"] = depth_mm / 1000
+    cfg["surface_3d"]["groove_half_width_m"] = 0.0055 + 1.1 * (depth_mm / 1000 - 0.0035)
+
+
 def scenes(preset, seed0, count):
     """Yield (kind, seed, config). `preset(slug)` gives a fresh copy of an exported preset."""
     for i in range(count):
@@ -60,13 +79,10 @@ def scenes(preset, seed0, count):
             yield f"radius {radius_m * 1000:.0f} mm", cfg["seed"], cfg
 
         cfg, rng = draw("e5_spatter_and_moving_seam", 2000, tilt_x_deg=10, tilt_y_deg=10)
-        motion = cfg["object_motion"]
-        motion["vx_mm_s"] = rng.uniform(-4, 4)
-        motion["vy_mm_s"] = rng.uniform(-7, 7)
-        motion["omega_deg_s"] = rng.uniform(-1.5, 1.5)
+        move(cfg, rng)
         yield "moving, spatter", cfg["seed"], cfg
         clean = copy.deepcopy(cfg)
-        clean["laser"]["hazards"].update(ghost_reflection_strength=0.0, spatter_blob_count=0)
+        calm(clean)
         yield "moving, clean", cfg["seed"], clean
         still = copy.deepcopy(cfg)
         still["object_motion"].update(vx_mm_s=0.0, vy_mm_s=0.0, omega_deg_s=0.0)
@@ -85,6 +101,21 @@ def scenes(preset, seed0, count):
         offset = [0.0, rng.uniform(-90, 90), rng.uniform(-8, 10), rng.uniform(-8, 8)]
         cfg["laser"]["initial_search_offset_mm_deg"] = offset
         yield "search", cfg["seed"], cfg
+
+        # Deeper grooves than in any preset, up to the deepest that a scenario may have.
+        for depth_mm in (3.5, 8, 15, 20, 30):
+            for turn_deg in (3, 6):
+                cfg, rng = draw("e5_tilted_plane_laser", 7000, tilt_x_deg=10, tilt_y_deg=10)
+                deepen(cfg, depth_mm)
+                turn = turn_deg * rng.choice([-1, 1])
+                cfg["laser"]["panel_pose_offset_mm_deg"] = [0.0, 0.0, turn]
+                yield f"{depth_mm:g} mm deep, turned {turn_deg} deg", cfg["seed"], cfg
+        for depth_mm in (8, 12):
+            cfg, rng = draw("e5_spatter_and_moving_seam", 8000, tilt_x_deg=10, tilt_y_deg=10)
+            deepen(cfg, depth_mm)
+            move(cfg, rng)
+            calm(cfg)
+            yield f"{depth_mm} mm deep, moving", cfg["seed"], cfg
 
 
 def run(args):
