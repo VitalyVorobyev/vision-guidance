@@ -704,6 +704,7 @@ export default {
     [[0.0,0.0,0.0],[0.0,0.0,0.1625],[0.0,0.0,0.1625]]
   ],
   "log": {
+    "cell": {"content_hash":"4ba561a2860c3726","name":"ur5e-bench"},
     "config": {
       "actuator": {
         "accel_scale": 0.6,

@@ -1632,3 +1632,31 @@ async fn preview_scene_lists_every_validation_error() {
     assert!(errors.iter().any(|e| e.contains("rigid6_dof")));
     assert!(errors.iter().any(|e| e.contains("part_elevation_mm")));
 }
+
+/// A log saved before logs named their cell opens in the Studio, and no cell is made up for it.
+#[tokio::test]
+async fn a_saved_log_without_a_cell_still_opens() {
+    let cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E4EyeInHandContourFollow);
+    let log = vg_eval::run_scenario(&cfg).unwrap();
+    let mut json = serde_json::to_value(&log).unwrap();
+    let removed = json.as_object_mut().unwrap().remove("cell");
+    assert_eq!(removed.unwrap()["name"], "ur5e-bench");
+
+    let old = vg_core::ExperimentLog::from_json(&json.to_string()).unwrap();
+    assert_eq!(old.cell, None);
+    let state = AppState::new();
+    let id = state.preload_log(old).unwrap();
+    let request = Request::builder().uri(format!("/api/runs/{id}"));
+    let resp = build_router(state, None)
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let run: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        run["log"]["steps"].as_array().unwrap().len(),
+        log.steps.len()
+    );
+    assert!(run["log"].get("cell").is_none());
+}
