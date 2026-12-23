@@ -168,8 +168,8 @@ vg-cli run e0_pbvs_converge
 
 ```text
 scenario=e0_pbvs_converge fidelity=Analytical seed=101 steps=300 sim=2.99s wall=5.46ms success=true
-  cross_track: rms=6.7750mm p95=17.9049mm max=25.0000mm | yaw: rms=3.4340deg max=12.0000deg | standoff_rms=10.6854mm
-  coverage=100.0% lost_steps=0 mean_lat=15.0ms min_manip=0.07740 sat=3.7% final_pos=0.0401mm
+  cross_track: rms=6.7750mm p95=17.9049mm max=25.0000mm | yaw: rms=3.4340deg max=12.0000deg | standoff_rms=10.6854mm standoff_final=0.0212mm
+  coverage=100.0% lost_steps=0 hold=0.000 progress=1.000 mean_lat=15.0ms min_manip=0.07740 sat=3.7% final_pos=0.0401mm
 ```
 
 The scenario places a square target with four corner points on the table. The camera

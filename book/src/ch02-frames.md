@@ -395,8 +395,8 @@ vg-cli run e0_calibration_mismatch
 
 ```text
 scenario=e0_calibration_mismatch fidelity=Analytical seed=104 steps=300 sim=2.99s wall=1.56ms success=true
-  cross_track: rms=3.2811mm p95=3.3155mm max=3.3248mm | yaw: rms=1.4935deg max=1.5234deg | standoff_rms=0.0501mm
-  coverage=100.0% lost_steps=0 mean_lat=15.0ms min_manip=0.07049 sat=1.3% final_pos=3.2943mm
+  cross_track: rms=3.2811mm p95=3.3155mm max=3.3248mm | yaw: rms=1.4935deg max=1.5234deg | standoff_rms=0.0501mm standoff_final=-0.0079mm
+  coverage=100.0% lost_steps=0 hold=0.000 progress=0.837 mean_lat=15.0ms min_manip=0.07049 sat=1.3% final_pos=3.2943mm
 ```
 
 The scenario follows a straight edge with a camera that is really mounted 3 mm sideways
