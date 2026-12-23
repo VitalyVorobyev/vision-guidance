@@ -1,12 +1,17 @@
 //! The start check of a run that follows an edge or a seam with the tool of the cell.
 
-use anyhow::{Result, bail};
 use vg_core::{CalibrationSet, CameraCalibration, StereoRigMode, m_to_mm, mm_to_m};
 use vg_perception::LocalTrackerConfig;
-use vg_sim::{Cell, TipView, ToolSpec};
+use vg_sim::{Cell, SimError, TipView, ToolSpec};
 
 use crate::runner::{RunnerKind, runner_kind};
 use crate::scenarios::{ControllerMode, ScenarioConfig, ScenarioId};
+
+/// The refusal of a run whose scenario does not fit its cell. The type says that the input is at
+/// fault and not the program.
+fn refusal(why: String) -> SimError {
+    SimError::InvalidConfig(why)
+}
 
 /// Gap between tip and part that the presets use (mm).
 pub const PRESET_TOOL_GAP_MM: f64 = 5.0;
@@ -59,7 +64,7 @@ impl Goal {
         set: &CalibrationSet,
         cfg: &ScenarioConfig,
         gap_mm: f64,
-    ) -> Result<Self> {
+    ) -> Result<Self, SimError> {
         let gap_m = mm_to_m(gap_mm);
         let laser = runner_kind(cfg) == RunnerKind::Laser;
         let mut laser_ahead_mm = None;
@@ -70,16 +75,19 @@ impl Goal {
             let ahead = plane.and_then(|p| tool.laser_ahead_mm(&set.eye_in_hand, p, gap_m));
             match ahead {
                 Some(mm) if mm > 0.0 => (ahead_mm, margin_px) = (mm, 0.0),
-                Some(mm) => bail!(
-                    "tools: the laser line is {:.1} mm behind the tip of `{}` and must be ahead \
-                     of it",
-                    -mm,
-                    tool.id
-                ),
-                None => bail!(
-                    "tools: the light sheet does not cross the direction of travel of `{}`",
-                    tool.id
-                ),
+                Some(mm) => {
+                    return Err(refusal(format!(
+                        "tools: the laser line is {:.1} mm behind the tip of `{}` and must be \
+                         ahead of it",
+                        -mm, tool.id
+                    )));
+                }
+                None => {
+                    return Err(refusal(format!(
+                        "tools: the light sheet does not cross the direction of travel of `{}`",
+                        tool.id
+                    )));
+                }
             }
             laser_ahead_mm = ahead;
         }
@@ -106,10 +114,10 @@ impl Goal {
                 } else {
                     "the edge under the tip"
                 };
-                anyhow::anyhow!(
+                refusal(format!(
                     "{role} does not see {point} with tool `{}` and a gap of {gap_mm} mm: {why}",
                     tool.id
-                )
+                ))
             })?);
         }
         Ok(Self {
@@ -126,7 +134,7 @@ impl Goal {
 /// - the scenario states a distance that the tool of the cell gives, or no gap;
 /// - a camera does not see the point it has to measure, or the laser line is not ahead of the tip;
 /// - the run would have to steer the tip, which no controller does yet.
-pub(crate) fn check_tool(cell: &Cell, cfg: &ScenarioConfig) -> Result<()> {
+pub(crate) fn check_tool(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), SimError> {
     let given = [
         ("tool_gap_mm", cfg.tool_gap_mm.is_some()),
         ("tool_error_mm_deg", cfg.tool_error_mm_deg.is_some()),
@@ -138,7 +146,7 @@ pub(crate) fn check_tool(cell: &Cell, cfg: &ScenarioConfig) -> Result<()> {
                 None => "the cell states no tool",
                 Some(_) => "this run does not bring the tool to an edge or a seam",
             };
-            bail!("{field}: {why}; remove the field");
+            return Err(refusal(format!("{field}: {why}; remove the field")));
         }
         return Ok(());
     };
@@ -160,24 +168,24 @@ pub(crate) fn check_tool(cell: &Cell, cfg: &ScenarioConfig) -> Result<()> {
     };
     for (field, stated) in stated {
         if *stated {
-            bail!(
+            return Err(refusal(format!(
                 "{field}: the cell gives this distance with its tool `{}`; remove the field",
                 tool.id
-            );
+            )));
         }
     }
     let Some(gap_mm) = cfg.tool_gap_mm else {
-        bail!(
+        return Err(refusal(format!(
             "tool_gap_mm: missing; it is the distance from the tip of tool `{}` to the part",
             tool.id
-        );
+        )));
     };
     Goal::of(tool, &cell.assumed_calibration()?, cfg, gap_mm)?;
-    bail!(
+    Err(refusal(format!(
         "tools: no controller steers the tip of a tool yet, so contour and seam runs are refused \
          in a cell with `{}`",
         tool.id
-    )
+    )))
 }
 
 /// What a user should know about `gap_mm` between the tool of `cell` and the part in a run of

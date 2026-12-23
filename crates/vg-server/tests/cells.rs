@@ -602,27 +602,45 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
     });
     let app = scratch.app();
     let id = id_of(&app, "torch").await;
-    let runs = [
-        (
-            "/api/run",
-            json!({ "scenario": "e4_eye_in_hand_contour_follow", "cell": id }),
-        ),
-        (
-            "/api/run",
-            json!({ "scenario": "e5_tilted_plane_laser", "cell": id }),
-        ),
+    let (contour, seam) = ("e4_eye_in_hand_contour_follow", "e5_tilted_plane_laser");
+    let of_cell = format!(
+        "config?cell=torch&content_hash={}",
+        id["content_hash"].as_str().unwrap()
+    );
+    let made = ok(&app, &format!("/api/scenarios/{contour}/{of_cell}"), None).await;
+    assert_eq!(made["tool_gap_mm"], 5.0);
+    let of_config = json!({ "config": made, "cell": id });
+    // Reading a seam scenario without a panel puts one on the table of the cell, as its run does.
+    let mut panel = ok(&app, &format!("/api/scenarios/{seam}/config"), None).await;
+    panel.as_object_mut().unwrap().remove("surface_3d").unwrap();
+    let steers = |text: &str| assert!(text.contains("no controller steers the tip"), "{text}");
+    for (uri, body) in [
+        ("/api/run", json!({ "scenario": contour, "cell": id })),
+        ("/api/run", json!({ "scenario": seam, "cell": id })),
+        ("/api/run-config", of_config.clone()),
+        ("/api/preview-scene", of_config.clone()),
         (
             "/api/compare",
             json!({ "preset": "e4_feedback_vs_open", "cell": id }),
         ),
-    ];
-    for (uri, body) in runs {
-        let error = refused(&app, uri, body).await;
-        let text = error["error"].as_str().unwrap();
-        assert!(
-            text.contains("no controller steers the tip"),
-            "{uri}: {text}"
-        );
+    ] {
+        steers(refused(&app, uri, body).await["error"].as_str().unwrap());
+    }
+    let (status, body) = call(&app, &format!("/api/scenarios/{seam}/{of_cell}"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    steers(&String::from_utf8_lossy(&body));
+    let read = json!({ "config": panel, "cell": id });
+    let why = refused(&app, "/api/read-config", read).await;
+    let why = why["error"].as_str().unwrap();
+    assert!(why.contains("laser.control.desired_standoff_m"), "{why}");
+    // A live run has started when it is refused, so its stream says it.
+    for body in [json!({ "scenario": contour, "cell": id }), of_config] {
+        let events = ok(&app, "/api/live", Some(body)).await["events_url"].clone();
+        let (status, stream) = call(&app, events.as_str().unwrap(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let text = String::from_utf8_lossy(&stream);
+        assert!(text.contains("event: run_error"), "{text}");
+        steers(&text);
     }
     let body = json!({ "scenario": "e0_pbvs_converge", "cell": id });
     let run = ok(&app, "/api/run", Some(body)).await;
