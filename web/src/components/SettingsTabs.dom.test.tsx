@@ -70,10 +70,15 @@ it("shows the values of the scenario, marks a changed one, and gives the way bac
   expect(page.textContent).toContain("Changed. Scenario: 4.5 mm");
   expect(page.textContent).toContain("Changed. Scenario: 401");
   await act(async () => (page.querySelector('[aria-label="Undo the change of Step shift ΔY"]') as HTMLElement).click());
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Step shift ΔY (mm)");
   expect(page.textContent).toContain("1 setting differs from the scenario.");
   await act(async () => button("Undo all")!.click());
+  expect(document.activeElement).not.toBe(document.body);
   expect(useGuidanceStore.getState().changes).toEqual({});
   expect(page.textContent).not.toContain("Changed.");
+  const sliders = [...document.querySelectorAll("[role=slider]")];
+  expect(sliders.map((e) => e.getAttribute("aria-label"))).toContain("Transport delay (ms)");
+  expect(sliders.filter((e) => !e.getAttribute("aria-label"))).toEqual([]);
 });
 
 it("says how the part of a scenario moves that no step describes", async () => {

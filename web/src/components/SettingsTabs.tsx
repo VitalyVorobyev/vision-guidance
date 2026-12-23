@@ -60,6 +60,12 @@ function useSetting<K extends SettingKey>(key: K): NonNullable<Changes[K]> | nul
   return (changed ?? own?.[key] ?? null) as NonNullable<Changes[K]> | null;
 }
 
+/** Moves the focus into `box`, before the button that has it goes away. */
+function focusInto(box: Element | null | undefined) {
+  const control = '[role=slider], [role=switch], [role=radio][tabindex="0"], input, select, button';
+  (box?.matches(control) ? (box as HTMLElement) : box?.querySelector<HTMLElement>(control))?.focus();
+}
+
 /** Below a changed setting: the value of the scenario, and the way back to it. */
 function ChangedMark({ name }: { name: SettingKey }) {
   const own = useOwn()?.[name];
@@ -70,7 +76,15 @@ function ChangedMark({ name }: { name: SettingKey }) {
   return (
     <div className="mt-1 flex items-center justify-between gap-2 border-l-2 border-amber-500 pl-2 text-[11px] text-fg">
       <span>Changed.{own != null && ` Scenario: ${text(own)}`}</span>
-      <Button size="sm" variant="ghost" onClick={() => resetSettings(name)} aria-label={`Undo the change of ${label}`}>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={(e) => {
+          focusInto(e.currentTarget.parentElement?.previousElementSibling);
+          resetSettings(name);
+        }}
+        aria-label={`Undo the change of ${label}`}
+      >
         Undo
       </Button>
     </div>
@@ -88,7 +102,14 @@ function ChangedSettings() {
       className="flex items-center justify-between gap-2 rounded-control border border-amber-500 bg-ground/50 px-2.5 py-1.5 text-[11px] text-fg"
     >
       <span>{n === 1 ? "1 setting differs" : `${n} settings differ`} from the scenario.</span>
-      <Button size="sm" variant="secondary" onClick={() => resetSettings()}>
+      <Button
+        size="sm"
+        variant="secondary"
+        onClick={(e) => {
+          focusInto(e.currentTarget.parentElement?.nextElementSibling);
+          resetSettings();
+        }}
+      >
         Undo all
       </Button>
     </div>
@@ -118,6 +139,7 @@ function RangeSlider({ range, value, onChange }: { range: Range; value: number |
   return (
     <Field label={label}>
       <Slider
+        aria-label={label}
         disabled={ignored}
         value={value ?? 0}
         // The scenario may have a value outside the usual range.
