@@ -214,7 +214,7 @@ pub struct CellNotes {
     /// Values of the scenario that do not fit the cell.
     pub mismatch: Vec<String>,
     /// Statements of the cell file that a reader of the result would expect to have an effect
-    /// and that have none in this run.
+    /// and that have none in this run, or another one.
     pub ignored: Vec<String>,
     /// Every field of the cell file that the run does not use, with those of `ignored`. A name
     /// stands for everything below it.
@@ -284,6 +284,23 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
              uncertainty is ext_sigma_mm and ext_sigma_deg of the scenario"
                 .to_owned(),
         );
+    }
+    if let Some(follow) = &cfg.object_follow
+        && follow.static_camera.is_none()
+        && (follow.eih_scale - 1.0).abs() > 1e-12
+        && let Some(wrist) = cell
+            .assumed_calibration()
+            .ok()
+            .map(|c| c.eye_in_hand.resolution)
+    {
+        let scale = follow.eih_scale;
+        let [w, h] = wrist.map(|n| (f64::from(n) * scale).round());
+        notes.ignored.push(format!(
+            "roles.wrist_camera.resolution: the wrist images of this run have {w} x {h} pixels, \
+             {scale} times the resolution of the cell's camera in each direction, with the same \
+             field of view (object_follow.eih_scale). The result is not that of the camera as \
+             the cell states it"
+        ));
     }
     if runner_kind(cfg) == RunnerKind::Laser && overhead_uses_the_pair(cfg) {
         notes.ignored.push(
