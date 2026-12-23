@@ -294,7 +294,12 @@ async function checkCells(page, cells) {
   if ((await page.getByRole("option", { name: "no-table" }).count()) > 0) failures.push("a cell with an error can be chosen");
   await page.getByRole("option", { name: "wide-table" }).click();
   await onScreen("wide-table");
-  if ((await page.getByText("this run does not use:").count()) === 0) failures.push("the notes about the cell are missing");
+  // One line that opens the list of the unused values.
+  const unused = page.locator("details", { hasText: "of the cell file not used in this run" }).first();
+  const entry = unused.locator("li").first();
+  if (await entry.isVisible().catch(() => false)) failures.push("the unused values are open from the start");
+  await unused.locator("summary").click({ timeout: 10_000 }).catch(() => failures.push("the notes about the cell are missing"));
+  if (!(await entry.isVisible().catch(() => false))) failures.push("the unused values do not open");
 
   cells.write("wide-table", [1.1, 0.7]);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
