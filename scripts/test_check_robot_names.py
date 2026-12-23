@@ -26,6 +26,9 @@ class PlantedNames(unittest.TestCase):
             'let q = joint("shoulder_pan_joint");',
             'let base = "base_link";',
             'let frame = format!("{robot}/flange");',
+            "// The UR5 of the bench.",
+            "<b>UR-5e</b>",
+            'let id = "ur_5e";',
         ]:
             self.assertEqual(len(found(line)), 1, line)
 
@@ -47,6 +50,10 @@ class PlantedNames(unittest.TestCase):
         self.assertEqual(len(found(rust)), 1)
         for item in ["mod tests;", "use a::{\n    b,\n};", "pub(crate) mod tests {\n    x();\n}"]:
             self.assertEqual(len(found(f'#[cfg(test)]\n{item}\nlet a = "ur5e";')), 1, item)
+        one_line = '#[cfg(test)] const A: &str = "ur5e";\nconst B: &str = "ur5e";\n'
+        self.assertEqual([n for n, _ in without_tests(one_line)], [2])
+        two_lines = '#[cfg(test)] mod a {\n    const A: &str = "ur5e";\n}\nconst B: &str = "ur5e";\n'
+        self.assertEqual([n for n, _ in without_tests(two_lines)], [4])
 
 
 class Allowed(unittest.TestCase):
@@ -57,6 +64,7 @@ class Allowed(unittest.TestCase):
             "let link = manifest.base_link.clone();",
             "// The camera on the robot's flange.",
             "/// `base` with another seed.",
+            "let four5 = blur5(x);",
         ]:
             self.assertEqual(found(line), [], line)
 

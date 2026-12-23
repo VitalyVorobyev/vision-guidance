@@ -141,7 +141,8 @@ jobs:
         with:
           shared-key: release-regress
           save-if: ${{ matrix.part == 'rest' }}
-      # Left out here: the golden log hashes (the `regress` job compares them), the multi-seed
+      # Left out here: the golden log hashes (the `regress` job compares them), the renamed robot
+      # in every preset (one preset for each code path runs, see `renamed_robot.rs`), the multi-seed
       # print-only study (`seed_studies`), the two timing tests and the PNG-writing test of the
       # mesh renderer. A wall-clock assertion on a shared runner is not a correctness gate, and
       # the PNG writer only produces example images. All stay runnable locally (CONTRIBUTING.md).
@@ -154,6 +155,7 @@ jobs:
           done
           cargo test --release --locked --workspace -- --ignored "${select[@]}" \
             --skip every_preset_reproduces_its_golden_log_hash \
+            --skip every_preset_runs_the_same_with_the_renamed_arm \
             --skip stereo_glare_win_rates \
             --skip mesh_render::tests::timing \
             --skip mesh_render::tests::photometric_timing \
