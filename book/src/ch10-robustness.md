@@ -361,7 +361,7 @@ What the experiment teaches:
 - Recovery events of the E3 scenarios are attached to their steps in the log and shown
   on the timeline.
 
-- **Compare** workspace, preset *G2: Passive Wrist Stereo vs Mono (Glare)*: one and two wrist
+- **Compare** workspace, preset *E4: Wrist Stereo vs Mono (Glare)*: one and two wrist
   cameras on the glare scene.
 
 ## Limitations and failure modes

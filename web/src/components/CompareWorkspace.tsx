@@ -7,7 +7,7 @@ import { LawComparePanel } from "./LawComparePanel";
 
 type Mode = "presets" | "laws";
 
-/** Compare: the contour presets, or guidance laws side by side on one pose-reach start. */
+/** Compare: two scenarios that differ in one thing, or guidance laws side by side on one pose-reach start. */
 export function CompareWorkspace() {
   const [mode, setMode] = useState<Mode>("laws");
   const hasPoseReach = useGuidanceStore((s) => s.scenarios.some((d) => (d.guidance_laws?.length ?? 0) > 0));
@@ -23,7 +23,7 @@ export function CompareWorkspace() {
             value={effective}
             options={[
               { value: "laws", label: "Guidance laws (pose reach)" },
-              { value: "presets", label: "Contour-following presets" },
+              { value: "presets", label: "Pairs of scenarios" },
             ]}
             onValueChange={setMode}
             className="flex-nowrap"
