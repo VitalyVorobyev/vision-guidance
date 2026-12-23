@@ -121,7 +121,7 @@ pub enum ScenarioId {
     /// E4 harsh baseline: low contrast, surface texture, and saturated glare spots.
     E4HarshPhotometric,
     /// E4: Physically rendered brushed-steel contour under unpolarized coaxial ring light,
-    /// Conductor Fresnel specular glare, thin-lens DoF, EMVA 1288 sensor noise, and UR5e arm occlusion/shadows (`F24`/`F16`).
+    /// Conductor Fresnel specular glare, thin-lens DoF, EMVA 1288 sensor noise, and robot arm occlusion/shadows (`F24`/`F16`).
     E4PhotometricMetallicGlare,
     /// E4: Same physical brushed-steel coaxial ring light cell with cross-polarized emitter/analyzer
     /// suppressing Conductor Fresnel glare (`F24`/`F16`).

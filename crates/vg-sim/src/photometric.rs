@@ -1,5 +1,5 @@
 //! Shared physical photometric renderer backed by `calib-light-physics` (`F24`)
-//! with UR5e robot arm link occlusion and cast shadows (`F16`).
+//! with robot arm link occlusion and cast shadows (`F16`).
 //!
 //! Uses `calib-light-physics` for SI LED radiance/irradiance, Conductor & Dielectric
 //! GGX BRDF with Fresnel `(Rs, Rp)` polarization filtering, thin-lens Depth-of-Field
@@ -944,7 +944,7 @@ fn sample_photometric_ray(
 }
 
 /// Render a physical [`Shading::Photometric`] frame using
-/// shared `calib-light-physics` optics/radiometry/sensor models and optional UR5e arm capsules,
+/// shared `calib-light-physics` optics/radiometry/sensor models and optional robot arm capsules,
 /// returning both the deterministic `Image<u8>` and radiometric diagnostics.
 #[must_use]
 #[allow(clippy::too_many_arguments)]

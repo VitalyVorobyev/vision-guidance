@@ -1,7 +1,7 @@
 //! G8: a static (eye-to-hand) camera measures a 3D part on the table and guides the robot's
 //! tool to a pose relative to it (run by `crate::object_follow` with
 //! `ObjectFollowSpec::static_camera`, ADR 0018). Tier B: mesh renders of the simplified CAD
-//! model, the UR5e arm and a held plate at 1920 × 1200 from a camera 0.85 m from the part.
+//! model, the robot arm and a held plate at 1920 × 1200 from a camera 0.85 m from the part.
 
 use vg_control::{ObjectFollowConfig, Se3FilterConfig};
 use vg_core::{FidelityTier, Pose2D, WorkpieceAssetId};

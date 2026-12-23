@@ -62,7 +62,7 @@ impl PoseMmDeg {
 pub struct HeldToolSpec {
     /// Half extents along the plate's X, Y, Z (mm).
     pub half_extents_mm: [f64; 3],
-    /// Pose of the plate centre in `tool0`.
+    /// Pose of the plate centre in the robot's tool link.
     pub tool0_se3_plate: PoseMmDeg,
 }
 
@@ -149,7 +149,7 @@ pub struct StaticCameraSpec {
     pub scale_thresholds: bool,
     /// Drive the tool to the goal (`false`: the robot stays parked; measurement only).
     pub guide: bool,
-    /// The controlled tool frame in `tool0` (assumed).
+    /// The controlled tool frame in the robot's tool link (assumed).
     pub tool0_se3_tool: PoseMmDeg,
     /// Goal of the controlled tool frame in the object frame.
     pub object_se3_tool: PoseMmDeg,
@@ -387,7 +387,7 @@ impl StaticCameraSpec {
     }
 }
 
-/// The robot as perception predicts it in the camera frame: the UR5e link capsules and the
+/// The robot as perception predicts it in the camera frame: the cell's arm capsules and the
 /// held plate at the **measured** joints `q_measured` through the nominal robot model, mapped
 /// into the camera frame through the **assumed** `world_se3_camera`. No true pose enters.
 #[must_use]
@@ -710,14 +710,14 @@ pub struct StaticGuideReport {
     pub assumed_world_se3_camera: Isometry3<f64>,
     /// True camera pose (world) — what rendered the image.
     pub true_world_se3_camera: Isometry3<f64>,
-    /// The controlled tool frame in `tool0`.
+    /// The controlled tool frame in the robot's tool link.
     pub tool0_se3_tool: Isometry3<f64>,
     /// Goal of the tool frame in the object frame.
     pub object_se3_tool: Isometry3<f64>,
     /// Held plate half extents (mm), if a plate is held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plate_half_extents_mm: Option<[f64; 3]>,
-    /// Held plate pose in `tool0`.
+    /// Held plate pose in the robot's tool link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool0_se3_plate: Option<Isometry3<f64>>,
     /// The tool was guided (`false`: measurement only).

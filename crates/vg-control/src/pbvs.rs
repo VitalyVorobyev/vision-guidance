@@ -280,7 +280,7 @@ pub fn cartesian_pose_error_cam(
     )
 }
 
-/// [`cartesian_pose_error_cam`] for an arbitrary controlled frame rigidly attached to tool0
+/// [`cartesian_pose_error_cam`] for an arbitrary controlled frame rigidly attached to the tool link
 /// (`assumed_tool0_se3_frame`): the wrist camera, the tool tip, or anything else. The
 /// `*_cam` fields of the result then refer to that frame.
 #[must_use]

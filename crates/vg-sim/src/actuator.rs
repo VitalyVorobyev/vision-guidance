@@ -136,7 +136,7 @@ impl ActuatorState {
     }
 }
 
-/// Stateless integration step enforcing UR5e joint bounds.
+/// Stateless integration step enforcing the robot's joint bounds.
 pub struct KinematicActuator;
 
 impl KinematicActuator {

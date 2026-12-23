@@ -1,6 +1,6 @@
 //! Trajectory and geometry exporter for offline Blender 5.2 Cycles Tier C rendering (`R2` / `T6`).
 //!
-//! Exports exact workcell geometry, camera intrinsics/distortion, UR5e link poses, and
+//! Exports exact workcell geometry, camera intrinsics/distortion, robot link poses, and
 //! matched Tier B (`Shading::Lit` and `Shading::Photometric`) PNG datasets over the
 //! identical sampled frames so Tier B vs. Tier C perception accuracy can be compared apples-to-apples.
 

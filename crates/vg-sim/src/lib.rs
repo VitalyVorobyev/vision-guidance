@@ -1,4 +1,4 @@
-//! Incremental UR5e workcell simulator, bounded kinematic actuator, dynamic
+//! Incremental simulator of a robot cell, bounded kinematic actuator, dynamic
 //! object disturbances, and timestamped observation pipelines.
 
 pub mod actuator;

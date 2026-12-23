@@ -1,6 +1,6 @@
 [package]
 name = "vg-sim"
-description = "Incremental UR5e workcell simulation, kinematic actuator, dynamic disturbances, and delayed/lossy observation synthesis"
+description = "Incremental simulation of a robot cell, kinematic actuator, dynamic disturbances, and delayed/lossy observation synthesis"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
