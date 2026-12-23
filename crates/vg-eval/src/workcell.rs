@@ -282,8 +282,8 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
     let static_camera = cfg.object_follow.as_ref();
     if static_camera.is_some_and(|f| f.static_camera.is_some()) {
         notes.ignored.push(
-            "the uncertainty of the static camera is ext_sigma_mm and ext_sigma_deg of the \
-             scenario"
+            "this run uses the static camera of the scenario, not roles.external_camera; its \
+             uncertainty is ext_sigma_mm and ext_sigma_deg of the scenario"
                 .to_owned(),
         );
     }
