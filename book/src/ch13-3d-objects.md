@@ -506,7 +506,7 @@ calibration error. The study `g7-realistic` adds them, with sizes taken from two
 0.38–0.42 mm: the camera sees the part relative to itself, so a constant robot or hand-eye
 error cancels. The estimated position *in the robot's frame* has no such protection. It is
 off by 1.2 mm on the better arm and 3.7 mm on the worse one, and there the filter's variance
-is about three times too small: it treats a constant error as noise that averages out. Do not
+is about four times too small: it treats a constant error as noise that averages out. Do not
 send a second robot to a position estimated this way.
 
 ## A static camera guides the robot
