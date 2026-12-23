@@ -10,6 +10,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Changed (critical review, 2026-12)
 
+- **Smaller browser demos (`C38`).** The WebAssembly module of the book's demos has 1.49 MB instead of 1.79 MB (557 kB compressed). It no longer contains the renderer and the image processing, which no demo runs, and the build fails above 1.6 MB. New `vg_eval::run_pose_reach_analytical`, which refuses scenarios that are not tier A.
 - **Any robot in a cell file (`F54`, step 2).** `vg-cli run <scenario> --cell <file>` runs a scenario in another cell: robot, home position, arm capsules, pedestal, tool link and names come from the file. A run says which values of the file it does not use, and refuses a start pose at or beyond a joint limit. `export-config` takes `--cell`. Only the UR5e has been measured so far, and the Studio draws the built-in cell only.
 - **Run logs name their cell** and a hash of its content. The hash does not depend on folder, layout or number format. Older logs still open.
 - **`vg-sim` and `vg-eval` API (breaking):** the runners take a `Cell` first; `Workcell::new*` and the UR5e constants are removed.
