@@ -26,6 +26,17 @@ pub struct StopEvent {
     /// Limit of the way of the tool from the loss to standstill. Absent for a task without a
     /// commanded speed, for a part that moves and for a stop whose time is not judged.
     pub travel: Option<TravelLimit>,
+    /// When a robot has no reason to hold before the loss.
+    pub no_reason_to_hold: NoReasonToHold,
+}
+
+/// A hold needs a reason: a view that is missing or old, or one that was until a moment ago.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoReasonToHold {
+    /// A view that is at most this old is fresh, also after a hold for an old one (s).
+    pub fresh_s: f64,
+    /// Time for which a view has to be good before a hold must end (s).
+    pub good_for_s: f64,
 }
 
 /// How far the tool may move after the first frame without a view.
@@ -52,6 +63,9 @@ impl TravelLimit {
 #[derive(Clone, Copy)]
 struct Loss {
     last_seen_s: Option<f64>,
+    /// Exposure of the last good frame that surely arrives in an earlier control step than the
+    /// first lost one (s). Of two frames that arrive in one step only the newer one is used.
+    surely_seen_s: Option<f64>,
     first_lost_s: f64,
     seen_again_s: Option<f64>,
 }
@@ -75,9 +89,16 @@ fn step_after(t_s: f64, dt_s: f64) -> f64 {
 
 impl Watch {
     /// Control step in which the controller first has no usable observation, when frames arrive
-    /// `delay_s` after their exposure. The monitor counts `max_dropout_s` from there.
-    fn first_unusable_step(&self, loss: &Loss, delay_s: f64, dt_s: f64) -> f64 {
-        let Some(seen_s) = loss.last_seen_s else {
+    /// `delay_s` after their exposure and the last good one was exposed at `seen_s`. The monitor
+    /// counts `max_dropout_s` from there.
+    fn first_unusable_step(
+        &self,
+        loss: &Loss,
+        seen_s: Option<f64>,
+        delay_s: f64,
+        dt_s: f64,
+    ) -> f64 {
+        let Some(seen_s) = seen_s else {
             return 0.0;
         };
         let lost = step_at(loss.first_lost_s + delay_s, dt_s);
@@ -152,11 +173,17 @@ impl ScenarioConfig {
         }
 
         let wait = step_at(safety.max_dropout_s, dt_s);
-        let dwell = step_at(safety.min_hold_s, dt_s);
+        let min_hold = step_at(safety.min_hold_s, dt_s);
         let arrives = |t_s: f64| delays_s.map(|d| step_at(t_s + d, dt_s));
         let mut losses = self.losses().into_iter().peekable();
         while let Some(mut loss) = losses.next() {
-            let unusable = delays_s.map(|d| watch.first_unusable_step(&loss, d, dt_s));
+            // Before the first good frame the monitor asks for no shortest hold.
+            let dwell = loss.last_seen_s.map_or(0.0, |_| min_hold);
+            let unusable = [
+                (loss.surely_seen_s, delays_s[0]),
+                (loss.last_seen_s, delays_s[1]),
+            ]
+            .map(|(seen_s, d)| watch.first_unusable_step(&loss, seen_s, d, dt_s));
             let first = unusable[0].min(unusable[1]);
             let last = unusable[0].max(unusable[1]);
             if loss.seen_again_s.is_some_and(|t| arrives(t)[1] < first) {
@@ -204,6 +231,11 @@ impl ScenarioConfig {
                             + act.tau_servo_s,
                         braking_m_s2: TOOL_BRAKING_M_S2 * act.accel_scale,
                     }),
+                no_reason_to_hold: NoReasonToHold {
+                    fresh_s: safety.max_stale_s - safety.stale_clear_margin_s,
+                    // One step, because rounding can decide about the last one.
+                    good_for_s: safety.min_hold_s + dt_s,
+                },
             });
         }
         Err(
@@ -287,6 +319,7 @@ impl ScenarioConfig {
         if self.gate.view_lost_from_start {
             return vec![Loss {
                 last_seen_s: None,
+                surely_seen_s: None,
                 first_lost_s: 0.0,
                 seen_again_s: None,
             }];
@@ -302,16 +335,23 @@ impl ScenarioConfig {
         if self.frame_delay_s()[1] > 0.0 {
             losses.push(Loss {
                 last_seen_s: None,
+                surely_seen_s: None,
                 first_lost_s: 0.0,
                 seen_again_s: None,
             });
         }
-        let (mut last_seen_s, mut lost) = (None, !losses.is_empty());
+        let delays_s = self.frame_delay_s();
+        let arrives = |t_s: f64, delay_s: f64| step_at(t_s + delay_s, self.dt_s);
+        let mut seen_s: Vec<f64> = Vec::new();
+        let mut lost = !losses.is_empty();
         for t_s in self.capture_times_s() {
             if gaps.iter().any(|&[a, b]| t_s >= a && t_s <= b) {
                 if !lost {
+                    let first_lost = arrives(t_s, delays_s[0]);
+                    let surely = |s: &&f64| arrives(**s, delays_s[1]) < first_lost;
                     losses.push(Loss {
-                        last_seen_s,
+                        last_seen_s: seen_s.last().copied(),
+                        surely_seen_s: seen_s.iter().rev().find(surely).or(seen_s.first()).copied(),
                         first_lost_s: t_s,
                         seen_again_s: None,
                     });
@@ -321,7 +361,8 @@ impl ScenarioConfig {
                 if lost && let Some(loss) = losses.last_mut() {
                     loss.seen_again_s = Some(t_s);
                 }
-                (last_seen_s, lost) = (Some(t_s), false);
+                seen_s.push(t_s);
+                lost = false;
             }
         }
         losses
@@ -479,6 +520,34 @@ mod tests {
             n += u32::from(s.stop_not_judged.is_none());
         }
         assert!(n > 450, "only {n} of 600 cases are judged");
+    }
+
+    /// With jitter the last good frame and the first lost one can arrive in one control step. Then
+    /// the good one is never used, and the delay filter counts from the frame before it.
+    #[test]
+    fn two_frames_in_one_control_step_widen_the_window() {
+        for seed in 0..200 {
+            let mut cfg = lost_view(&[(0.8, 4.0)]);
+            cfg.seed = seed;
+            cfg.timing.camera_fps = 60.0;
+            cfg.timing.delay_s = 0.05;
+            cfg.timing.jitter_s = 0.005;
+            cfg.contour.use_delay_filter = true;
+            let s = run_scenario(&cfg).unwrap().summary;
+            assert!(s.success, "seed {seed}: {:?}", s.failure_reasons);
+            assert_eq!(s.stop_not_judged, None);
+        }
+    }
+
+    /// Until the first good frame the monitor lets the robot go at once, also with a shortest hold
+    /// that is longer than the time to a stop.
+    #[test]
+    fn the_shortest_hold_does_not_count_before_the_first_frame() {
+        let mut cfg = lost_view(&[(0.8, 4.0)]);
+        cfg.timing.delay_s = 0.06;
+        cfg.contour.safety.min_hold_s = 0.7;
+        assert_eq!(judged(&cfg).lost_s, 0.8);
+        assert_exact(&cfg, "long shortest hold");
     }
 
     /// A good frame does not end the hold before the hold has lasted `min_hold_s`.
