@@ -27,7 +27,6 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H102 | In clutter, the first pose of a part is off by 1.3° in the median, against 0.2° without. | perception | ✱ | [#284](https://github.com/VitalyVorobyev/vision-guidance/issues/284) |
 | H104 | Two gaps of the cold start with a second part, found by reading and not measured. | perception | ✱ | [#286](https://github.com/VitalyVorobyev/vision-guidance/issues/286) |
 | H105 | The robot moves again after a hold when an image without the edge arrives (long prediction, slow camera). | control | ✱ | [#296](https://github.com/VitalyVorobyev/vision-guidance/issues/296) |
-| H106 | The preset with a hidden joint error passes wherever the tool is. | eval |  | [#297](https://github.com/VitalyVorobyev/vision-guidance/issues/297) |
 | H108 | The edge tracker loses a moving edge with a longer lens, because its search window is fixed in pixels. | perception | ✱ | [#300](https://github.com/VitalyVorobyev/vision-guidance/issues/300) |
 | H112 | Analytical contour runs start from the true camera pose, so a hand-eye error does not show at the start. | eval | ✱ | [#309](https://github.com/VitalyVorobyev/vision-guidance/issues/309) |
 | H113 | The start of part following can judge a wrong pose first and then refuse, although the right pose is among those it found. | perception | ✱ | [#311](https://github.com/VitalyVorobyev/vision-guidance/issues/311) |
@@ -38,7 +37,6 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H121 | Simulated edges are too sharp and sampled at pixel centres, so a measured edge swings by 0.12 mm. After H118. | sim | ✱ | [#320](https://github.com/VitalyVorobyev/vision-guidance/issues/320) |
 | H119 | A run that loses the edge does not say that the image is too dark. | perception |  | [#318](https://github.com/VitalyVorobyev/vision-guidance/issues/318) |
 | H122 | An edge measured at the border of the image is wrong, by 1 mm and 5.6° in one run, and does not say so. | perception | ✱ | [#322](https://github.com/VitalyVorobyev/vision-guidance/issues/322) |
-| H107 | Rare cases in which the scoring of a stop is off by a step or too generous. | eval |  | [#299](https://github.com/VitalyVorobyev/vision-guidance/issues/299) |
 | H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
 | H90 | Wrist stereo loses the height on a straight edge along its baseline, and ignores a height change of more than 50 mm. | perception | ✱ | [#260](https://github.com/VitalyVorobyev/vision-guidance/issues/260) |
 | H91 | On a curved panel the tool lags behind the surface normal by 2.4° to 2.8° even after the start, and the speed is commanded at the camera instead of where the tool touches the seam. After H75. | control | ✱ | [#261](https://github.com/VitalyVorobyev/vision-guidance/issues/261) |
