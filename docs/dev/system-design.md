@@ -69,7 +69,7 @@ Notice the strict separation:
 | `registry.rs` | `pub static SCENARIOS: &[ScenarioSpec]`, one entry per scenario in catalog order: `{ id, slug, family, category, title, description, goal, extra_criteria, preset: fn() -> ScenarioConfig }`. `ScenarioId::spec()` is a `const fn` lookup. |
 | `config.rs` | `ScenarioConfig` and its sub-configs (`LaserRunConfig`, `AcceptanceGate`, `ShapePreset`, `ControllerMode`, `ExternalPriorMode`). `ScenarioConfig::preset(id)` calls the registry entry's constructor. |
 | `presets/{e0,e1,e2,e3,e4,e5,e6,g1,g7,g8}.rs` | One constructor per scenario, plus the family helpers (`presets/mod.rs::base` is the shared E0 base). |
-| `validate.rs` | `ScenarioConfig::validate`, the only bounds check for presets, editor files, CLI configs and request overrides. |
+| `validate.rs` | `ScenarioConfig::validate`, the only bounds check for presets, editor files, CLI configs and request overrides. A `ConfigError` has the `path` of the setting at fault (empty for a rule between settings) and the `text` that the CLI prints and the Studio shows. |
 | `content.rs` | `ScenarioConfig::content_refs`: every file that a configuration names (local workpieces, frozen priors and proposals). `run_files.rs` reads them once per run, puts their hashes into `ExperimentLog.files` and compares a saved log with the files that are here (`doubtful_files`). |
 | `schema.rs` | `scenario_schema`: the JSON Schema of a `ScenarioConfig`, behind the feature `schema` that only `vg-server` switches on. The first paragraph of a field's comment is the explanation that the Studio shows. No ranges: `validate` states them. |
 | `overrides.rs` | `ScenarioOverrides`: the optional run-request knobs, `apply` (set fields, validate, then reject knobs of another family) and `build(id)`. Used by `vg-server` (`RunRequest::overrides`), `vg-cli run` / `pose-reach-mc` / `compare` and `vg-wasm` (`PoseReachOptions::overrides`). |
@@ -82,7 +82,7 @@ A new scenario is one `ScenarioId` variant, one `SCENARIOS` entry and one preset
 | File | Holds |
 |---|---|
 | `wire.rs` | Request and response types (the JSON wire shape), `RunRequest::overrides`. `tests/wire_contract.rs` checks the `RunResponse` shape against `web/src/types/api.ts` through generated fixtures (`web/src/types/__fixtures__/`, `VG_BLESS_WIRE=1` regenerates). |
-| `error.rs` | `ApiError` (`error`, optional `validation_errors`), its `From<OverrideError>`, and `ApiJson`, the body extractor that refuses malformed JSON with it. |
+| `error.rs` | `ApiError` (`error`, optional `validation_errors`: a list of `{path, text}`), its `From<OverrideError>`, and `ApiJson`, the body extractor that refuses malformed JSON with it. |
 | `state.rs` | `AppState`, the LRU run store, cached runs and their frame cache. |
 | `cells.rs` | The cells that a request can name: the built-in one and those of `--cell-dir`, checked once and kept under their hash. A run uses the kept cell and does not read the file again. |
 | `glb.rs` | Checks a link mesh before a page gets it: size, complete file, no reference to another file or address. |

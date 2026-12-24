@@ -7,7 +7,7 @@ use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
-use vg_eval::OverrideError;
+use vg_eval::{ConfigError, OverrideError};
 use vg_sim::SimError;
 
 use crate::cells::problems;
@@ -16,7 +16,8 @@ use crate::cells::problems;
 pub struct ApiError {
     pub(crate) status: StatusCode,
     pub(crate) error: String,
-    pub(crate) validation_errors: Option<Vec<String>>,
+    /// One per problem, with the setting at fault.
+    pub(crate) validation_errors: Option<Vec<ConfigError>>,
 }
 
 impl ApiError {
@@ -28,10 +29,10 @@ impl ApiError {
         }
     }
 
-    pub(crate) fn validation(errors: Vec<String>) -> Self {
+    pub(crate) fn validation(errors: Vec<ConfigError>) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
-            error: errors.join("; "),
+            error: ConfigError::join(&errors),
             validation_errors: Some(errors),
         }
     }
@@ -74,7 +75,12 @@ impl ApiError {
         let problems = problems(err);
         Self {
             error: format!("{what}: {}", problems.join("; ")),
-            validation_errors: Some(problems),
+            validation_errors: Some(
+                problems
+                    .into_iter()
+                    .map(ConfigError::of_no_setting)
+                    .collect(),
+            ),
             ..Self::unprocessable("")
         }
     }

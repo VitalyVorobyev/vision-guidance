@@ -159,9 +159,12 @@ fn validation_rejects_bad_intervals_bounds_and_surface() {
         groove_half_width_m: 0.005,
     });
     let errs = bad.validate().expect_err("expected validation errors");
-    assert!(errs.iter().any(|e| e.contains("dt_s")));
-    assert!(errs.iter().any(|e| e.contains("render_occlusion_window")));
-    assert!(errs.iter().any(|e| e.contains("radius_m")));
+    assert!(errs.iter().any(|e| e.text.contains("dt_s")));
+    assert!(
+        errs.iter()
+            .any(|e| e.text.contains("render_occlusion_window"))
+    );
+    assert!(errs.iter().any(|e| e.text.contains("radius_m")));
 }
 
 /// A static camera's calibration error lives in `static_camera.ext_mismatch_*`; a config-level
@@ -175,7 +178,7 @@ fn validation_refuses_a_config_level_external_error_with_a_static_camera() {
         .validate()
         .expect_err("config-level ext error with a static camera");
     assert!(
-        errs.iter().any(|e| e.contains("ext_mismatch_mm")),
+        errs.iter().any(|e| e.text.contains("ext_mismatch_mm")),
         "{errs:?}"
     );
     cfg.calibration_mismatch.ext_drot_deg = [0.0; 3];
@@ -190,7 +193,7 @@ fn validation_refuses_a_tier_the_runner_does_not_produce() {
     let mut laser = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
     laser.fidelity = FidelityTier::Analytical;
     let errs = laser.validate().expect_err("laser runs render images");
-    assert!(errs.iter().any(|e| e.contains("fidelity")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.text.contains("fidelity")), "{errs:?}");
 
     for id in [ScenarioId::E0PbvsConverge, ScenarioId::G1PoseReachNominal] {
         for tier in [
@@ -201,7 +204,7 @@ fn validation_refuses_a_tier_the_runner_does_not_produce() {
             let mut cfg = ScenarioConfig::preset(id);
             cfg.fidelity = tier;
             let errs = cfg.validate().expect_err("a simulated run is tier A or B");
-            assert!(errs.iter().any(|e| e.contains("fidelity")), "{errs:?}");
+            assert!(errs.iter().any(|e| e.text.contains("fidelity")), "{errs:?}");
         }
     }
 }
@@ -245,7 +248,10 @@ fn validation_refuses_a_gate_share_outside_its_range() {
         for v in [-0.01, max * 1.01, f64::NAN, f64::INFINITY] {
             let errs = check(v).expect_err("a share outside its range");
             assert_eq!(errs.len(), 1, "{errs:?}");
-            assert!(errs[0].starts_with(name), "{errs:?}");
+            assert!(
+                errs[0].path == name && errs[0].text.starts_with(name),
+                "{errs:?}"
+            );
         }
     }
 }
@@ -256,7 +262,10 @@ fn validation_refuses_an_impossible_image_noise() {
         let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
         cfg.render.noise_std_dn = noise;
         let errs = cfg.validate().expect_err("bad noise");
-        assert!(errs.iter().any(|e| e.contains("noise_std_dn")), "{errs:?}");
+        assert!(
+            errs.iter().any(|e| e.text.contains("noise_std_dn")),
+            "{errs:?}"
+        );
     }
 }
 
@@ -398,7 +407,7 @@ fn overrides_validate_first_then_reject_knobs_of_another_family() {
     }
     .build(ScenarioId::G1PoseReachNominal)
     .unwrap_err();
-    assert!(matches!(err, OverrideError::Invalid(ref e) if e[0].contains("part_tilt_deg")));
+    assert!(matches!(err, OverrideError::Invalid(ref e) if e[0].path == "part_tilt_deg"));
 
     let law = ScenarioOverrides {
         guidance_law: Some(vg_control::GuidanceLawKind::Ibvs),
@@ -645,7 +654,11 @@ fn an_analytical_run_refuses_a_raised_or_tilted_part() {
             cfg.part_tilt_deg = tilt_deg;
             let errors = cfg.validate().err().unwrap_or_default();
             assert_eq!(errors.len(), usize::from(refused), "{id:?}: {errors:?}");
-            assert!(errors.iter().all(|e| e.contains("pose reach use them")));
+            assert!(
+                errors
+                    .iter()
+                    .all(|e| e.text.contains("pose reach use them"))
+            );
         }
     }
 }

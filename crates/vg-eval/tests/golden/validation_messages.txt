@@ -1,0 +1,83 @@
+ | object_follow and pose_reach are exclusive
+ | object_follow.static_camera and object_follow.scene are exclusive
+ | part_elevation_mm and part_tilt_deg have no effect in an analytical run, whose part lies flat on the table: contour runs with fidelity synthetic_image and pose reach use them
+actuator.accel_scale | actuator.accel_scale must be within [0.01, 2.0]
+actuator.velocity_scale | actuator.velocity_scale must be within [0.01, 2.0]
+calibration_mismatch | calibration_mismatch.ext_d_mm / ext_drot_deg must be zero with object_follow.static_camera (set static_camera.ext_mismatch_mm / ext_mismatch_deg instead)
+contour.desired_standoff_m | contour.desired_standoff_m must be within [0.10, 1.0] m
+dt_s | dt_s must be finite and within [0.001, 0.1] s
+duration_s | duration_s must be finite and within [0.2, 30.0] s
+fidelity | fidelity: a simulated run is tier A (analytical) or B (synthetic_image)
+fidelity | fidelity: laser scenarios run on tier B (synthetic_image) only
+fidelity | object_follow runs on tier B (synthetic_image) only
+gate.max_cross_track_before_event_mm | gate.max_cross_track_before_event_mm must be finite and > 0
+gate.max_cross_track_rms_mm | gate.max_cross_track_rms_mm must be finite and > 0
+gate.max_final_pos_mm | gate.max_final_pos_mm must be finite and > 0
+gate.max_final_standoff_mm | gate.max_final_standoff_mm must be finite and > 0
+gate.max_height_approach_frac | gate.max_height_approach_frac must be within [0, 1]
+gate.max_normal_rms_deg | gate.max_normal_rms_deg must be finite and > 0
+gate.max_standoff_rms_mm | gate.max_standoff_rms_mm must be finite and > 0
+gate.max_tilt_rms_deg | gate.max_tilt_rms_deg must be finite and > 0
+gate.max_yaw_before_event_deg | gate.max_yaw_before_event_deg must be finite and > 0
+gate.max_yaw_rms_deg | gate.max_yaw_rms_deg must be finite and > 0
+gate.min_progress_frac | gate.min_progress_frac must be within [0, 1]
+gate.min_tracking_coverage_pct | gate.min_tracking_coverage_pct must be within [0, 100]
+gate.min_watchdog_evaluated_frac | gate.min_watchdog_evaluated_frac must be within [0, 1]
+laser.control.tool_lookahead_m | laser.control.tool_lookahead_m must be in [0.0, 0.08] m
+laser.hazards.ghost_reflection_strength | laser.hazards.ghost_reflection_strength must be in [0.0, 1.0]
+object_follow.eih_scale | object_follow.eih_scale must be within [0.5, 4]
+object_follow.gates.max_lost_frame_frac | object_follow.gates.max_lost_frame_frac must be within [0, 1]
+object_follow.gates.min_coverage_95_pct | object_follow.gates.min_coverage_95_pct must be within [0, 100]
+object_follow.goal | object_follow.goal: standoff_m within [0.15, 0.6], elevation_deg within [30, 90]
+object_follow.occluder | object_follow.occluder: start_s <= end_s
+object_follow.occluder | object_follow.static_camera has no pixel occluder (the robot occludes)
+object_follow.platform | object_motion: invalid 6-DoF motion parameter `platform`
+object_follow.static_camera | object_follow.static_camera: ext_mismatch within ±50 mm / ±5 deg
+object_follow.static_camera | object_follow.static_camera: ext_sigma within [0, 10] mm and [0, 5] deg
+object_follow.static_camera.aim_mm | object_follow.static_camera: aim_mm within ±400 mm
+object_follow.static_camera.azimuth_deg | object_follow.static_camera: azimuth_deg within [-360, 360]
+object_follow.static_camera.elevation_deg | object_follow.static_camera: elevation_deg within [30, 90]
+object_follow.static_camera.focal_px | object_follow.static_camera: focal_px within [200, 10000]
+object_follow.static_camera.held_tool | object_follow.static_camera: held_tool half extents within [0.5, 300] mm
+object_follow.static_camera.mask | object_follow.static_camera: mask margins within [0, 100] mm, [0, 200] px; min_visible_fraction within [0, 1]
+object_follow.static_camera.range_m | object_follow.static_camera: range_m within [0.3, 1.5]
+object_follow.static_camera.resolution | object_follow.static_camera: resolution within 64..4096 px per side
+object_follow.static_camera.search_half_extent_mm | object_follow.static_camera: search_half_extent_mm within [5, 200]
+object_follow.station | object_follow.station applies to a single part under the wrist camera; scene and static_camera have their own
+object_follow.station | object_follow.station must be finite and on the table
+object_motion | object_follow needs a rigid6_dof object_motion
+object_motion | object_motion: 6-DoF motion drives the platform into the work plane 
+object_motion | object_motion: invalid 6-DoF motion parameter `frequency`
+object_motion | object_motion: invalid 6-DoF motion parameter `start_s`
+object_motion | object_motion: invalid 6-DoF motion parameter `wobble amplitude`
+part_elevation_mm | part_elevation_mm must be finite and within [-150, 150] mm
+part_tilt_deg | part_tilt_deg angles must be finite and within [-35, 35] deg
+pose_reach.start_box.z_mm | pose_reach.start_box.z_mm must be [min, max]
+render.noise_std_dn | render.noise_std_dn must be finite and >= 0
+render.shading | object_follow renders with lit or photometric shading, not flat
+render_occlusion_window | render_occlusion_window must satisfy 0 <= start_s < end_s
+set_point_height_m | set_point_height_m is only for an analytical run with controller pbvs or ibvs
+set_point_height_m | set_point_height_m must be within [0.10, 1.0] m
+surface_3d | surface_3d.groove_depth_{min,max}_m invalid
+surface_3d | surface_3d.groove_half_width_{min,max}_m invalid
+surface_3d.dihedral_deg | surface_3d.dihedral_deg must be in [85, 155]
+surface_3d.groove_depth_m | surface_3d.groove_depth_m must be in [0, 0.03] m
+surface_3d.groove_half_width_m | surface_3d.groove_half_width_m must be in [0.0005, 0.05] m
+surface_3d.lateral_amp_m | surface_3d.lateral_amp_m must be in [-0.04, 0.04] m
+surface_3d.lateral_wavelength_m | surface_3d.lateral_wavelength_m must be >= 0.03 m
+surface_3d.radius_m | surface_3d.radius_m must be in [0.05, 5.0] m
+surface_3d.roll_deg | surface_3d.roll_deg must be within [-45, 45]
+surface_3d.seam_half_length_m | surface_3d.seam_half_length_m must be > 0.01 m
+surface_3d.step_height_m | surface_3d.step_height_m must be in [0.001, 0.025] m
+surface_3d.tilt_x_deg | surface_3d.tilt_x_deg must be within [-45, 45]
+surface_3d.tilt_y_deg | surface_3d.tilt_y_deg must be within [-45, 45]
+surface_3d.yaw_deg | surface_3d.yaw_deg must be within [-180, 180]
+timing.camera_fps | timing.camera_fps must be finite and within [0.5, 200.0] Hz
+timing.delay_s | timing.delay_s must be finite and >= 0
+timing.dropout_windows.0 | timing.dropout_windows[0] must satisfy 0 <= start_s < end_s
+timing.dropout_windows.1 | timing.dropout_windows[1] must satisfy 0 <= start_s < end_s
+timing.jitter_s | timing.jitter_s must be finite and >= 0
+timing.pixel_noise_std_px | timing.pixel_noise_std_px must be finite and >= 0
+timing.random_dropout_prob | timing.random_dropout_prob must be within [0.0, 1.0]
+tool_error_mm_deg | tool_error_mm_deg must be within [-50, 50] mm and [-20, 20] deg
+tool_gap_mm | tool_gap_mm must be above 0 and at most 100 mm

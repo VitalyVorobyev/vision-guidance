@@ -61,6 +61,16 @@ fn platform_key() -> String {
 }
 
 async fn request(app: &axum::Router, method: &str, uri: &str, body: Option<Value>) -> Value {
+    answer(app, method, uri, body, StatusCode::OK).await
+}
+
+async fn answer(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    status: StatusCode,
+) -> Value {
     let builder = Request::builder()
         .method(method)
         .uri(uri)
@@ -71,7 +81,7 @@ async fn request(app: &axum::Router, method: &str, uri: &str, body: Option<Value
         .oneshot(builder.body(body).unwrap())
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK, "{method} {uri}");
+    assert_eq!(resp.status(), status, "{method} {uri}");
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     serde_json::from_slice(&bytes).unwrap()
 }
@@ -458,6 +468,20 @@ async fn the_place_of_a_panel_matches_the_typescript_fixture() {
     let body = serde_json::json!({ "config": config });
     let preview = request(&app, "POST", "/api/preview-scene", Some(body)).await;
     check_typed_fixture("panelPlace.ts", "PanelPlace", &preview["panel_place"]);
+}
+
+/// A setting out of its range and a rule between two settings.
+#[tokio::test]
+async fn a_refused_configuration_matches_the_typescript_fixture() {
+    let app = build_router(AppState::new(), None);
+    let uri = "/api/scenarios/e0_pbvs_converge/config";
+    let mut config = request(&app, "GET", uri, None).await;
+    config["dt_s"] = Value::from(1.0);
+    config["part_elevation_mm"] = Value::from(10.0);
+    let body = Some(serde_json::json!({ "config": config }));
+    let refused = StatusCode::BAD_REQUEST;
+    let error = answer(&app, "POST", "/api/run-config", body, refused).await;
+    check_typed_fixture("configRefused.ts", "ApiErrorBody", &error);
 }
 
 /// The built-in cell, one that can be chosen, one with errors and one that cannot be run.

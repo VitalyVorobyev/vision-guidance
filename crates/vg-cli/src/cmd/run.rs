@@ -8,8 +8,8 @@ use clap::Args;
 use vg_control::GuidanceLawKind;
 use vg_core::{WorkpieceLibrary, WorkpieceRef};
 use vg_eval::{
-    RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, cell_notes, fit_to_tool,
-    run_pose_reach_with, run_scenario_with,
+    ConfigError, RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, cell_notes,
+    fit_to_tool, run_pose_reach_with, run_scenario_with,
 };
 use vg_program::PROGRAM;
 
@@ -75,7 +75,7 @@ pub fn run(args: RunArgs) -> Result<()> {
         let parsed: ScenarioConfig = serde_json::from_str(&raw)
             .with_context(|| format!("failed to parse ScenarioConfig in `{}`", path.display()))?;
         if let Err(errs) = parsed.validate() {
-            bail!("invalid ScenarioConfig: {}", errs.join("; "));
+            bail!("invalid ScenarioConfig: {}", ConfigError::join(&errs));
         }
         for note in parsed.notes() {
             eprintln!("note: {note}");
