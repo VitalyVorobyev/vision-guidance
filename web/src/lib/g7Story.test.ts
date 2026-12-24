@@ -104,10 +104,16 @@ describe("story phase", () => {
     expect(detectVerdict(evidence(false))).toBe("2 cand. · odds 10^9, needs 10^2");
     expect(detectVerdict({ ...evidence(true, 1.2), refusal: "poses_tie" })).toBe("ambiguous · odds 10^1, needs 10^2");
     expect(detectVerdict({ ...evidence(true, 1.2), refusal: "fit_unclear" })).toBe("ambiguous · fit unclear");
-    expect(detectVerdict({ ...evidence(true, 1.2), refusal: "fit_unclear", in_view_ratio: 0.7 })).toBe(
-      "ambiguous · fit unclear · partly outside the image",
+    expect(detectVerdict({ ...evidence(true, 1.2), refusal: "fit_unclear", needs_more_in_view: true })).toBe(
+      "ambiguous · fit unclear · too much outside the image",
     );
-    expect(detectVerdict({ ...evidence(true, 1.2), refusal: "fit_unclear", in_view_ratio: 1 })).toBe("ambiguous · fit unclear");
+    expect(detectVerdict({ ...evidence(true, 1.2), refusal: "poses_tie", needs_more_in_view: true })).toBe(
+      "ambiguous · odds 10^1, needs 10^2 · edges that could decide are outside the image",
+    );
+    // Part of the piece is outside the image, but that is not the reason.
+    expect(detectVerdict({ ...evidence(true, 1.2), refusal: "poses_tie", in_view_ratio: 0.9 })).toBe(
+      "ambiguous · odds 10^1, needs 10^2",
+    );
     // A reason that this page does not know yet.
     expect(detectVerdict({ ...evidence(true, 1.2), refusal: "too_dark" as never })).toBe("ambiguous · too_dark");
     expect(detectVerdict({ ...evidence(true, 40), refusal: "second_part" })).toBe("ambiguous · two equal parts");

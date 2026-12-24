@@ -209,6 +209,7 @@ impl ObjectFollowMode<'_> {
             ambiguous: det.ambiguous(),
             other_place_support: det.other_place_support,
             refusal: det.refusal,
+            needs_more_in_view: det.needs_more_in_view,
             in_view_ratio: det.best.as_ref().map(|b| b.in_view_ratio),
             hypotheses: det.hypotheses,
         };

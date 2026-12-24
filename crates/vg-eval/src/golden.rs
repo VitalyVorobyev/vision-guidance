@@ -447,6 +447,7 @@ mod tests {
             other_place_support: Some(0.5),
             ambiguous: false,
             refusal: Some(ObjectDetectRefusal::FitUnclear),
+            needs_more_in_view: true,
             in_view_ratio: Some(0.5),
             hypotheses: 9,
         };

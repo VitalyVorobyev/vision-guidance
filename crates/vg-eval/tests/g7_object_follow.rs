@@ -82,7 +82,7 @@ fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
         reason,
         Some(
             "acquiring object: ambiguous, the best pose does not fit clearly; \
-             part of the piece is outside the image"
+             too much of the part is outside the image"
         )
     );
 }
