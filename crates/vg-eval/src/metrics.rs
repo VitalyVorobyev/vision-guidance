@@ -916,6 +916,13 @@ pub struct SweepPoint {
     /// Yaw RMS error (deg), when the run has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaw_rms_deg: Option<f64>,
+    /// Distance to the goal pose at the last step (mm), for a run that guides to a pose
+    /// ([`ScenarioConfig::guides_to_pose`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_pose_pos_mm: Option<f64>,
+    /// Rotation to the goal pose at the last step (deg), like `final_pose_pos_mm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_pose_rot_deg: Option<f64>,
     /// Whether the scenario's acceptance gate passed.
     pub success: bool,
     /// See [`RunSummary::stop_not_judged`].

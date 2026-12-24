@@ -138,6 +138,21 @@ it("a sweep keeps the name of its scenario when another one is chosen", async ()
   expect(page.textContent).toContain("CT RMS (mm)");
 });
 
+it("a sweep of runs to a pose shows how the pose error grows with the delay", async () => {
+  const point = { param_name: "delay_ms", param_value: 0, success: true, wall_time_ms: 1 };
+  const sweepData = [
+    { ...point, final_pose_pos_mm: 0.04, final_pose_rot_deg: 0.01 },
+    { ...point, param_value: 120, success: false, final_pose_pos_mm: 35.5, final_pose_rot_deg: 2.25 },
+  ];
+  useGuidanceStore.setState({ sweepData, sweepScenario: "e0_pbvs_converge" });
+  await show(<SweepPanel />);
+  const rows = [...page.querySelectorAll("tr")].map((r) => r.textContent ?? "");
+  expect(rows).toContain("120" + "35.500" + "2.250" + "failed");
+  expect(page.textContent).not.toContain("CT RMS");
+  const charts = [...page.querySelectorAll("svg[role=img]")].map((c) => c.getAttribute("aria-label"));
+  expect(charts).toEqual(["Position error to the goal at the end, by delay", "Rotation error to the goal at the end, by delay"]);
+});
+
 it("a sweep says at which delay the time of the stop was not judged", async () => {
   const point = { param_name: "delay_ms", param_value: 0, success: true, wall_time_ms: 1 };
   const why = "Neither the time of the stop nor the path before it is judged: the frames arrive too late or out of order.";
