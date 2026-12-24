@@ -57,6 +57,12 @@ function loadSavedFromStorage(): SavedCustomScenario[] {
   }
 }
 
+/**
+ * The saved scenarios that this tab found when it opened, saved or opened. A save with the same
+ * name replaces one of these, but never one that only another tab knows.
+ */
+const known = new Set<string>();
+
 /** Write the list to the browser's storage; null, or why it was not written. */
 function persistSaved(list: SavedCustomScenario[]): string | null {
   try {
@@ -144,8 +150,14 @@ interface EditorState {
   readText: () => Promise<void>;
   /** Replace the JSON text with the draft's. */
   formatRawJson: () => void;
-  /** Null when nothing was saved; `saveError` says why when the browser refused. */
-  saveCurrent: (name?: string) => SavedCustomScenario | null;
+  /** Open the saved scenario with this id. */
+  openSaved: (id: string) => Promise<void>;
+  /**
+   * Null when nothing was saved; `saveError` says why when the browser refused. `taken` is the
+   * name that was asked for, if another tab has saved a scenario under it; that one is kept, and
+   * this one gets another name.
+   */
+  saveCurrent: (name?: string) => { saved: SavedCustomScenario; taken: string | null } | null;
   /** False when the browser refused; `saveError` says why. */
   deleteSaved: (id: string) => boolean;
   /** Send the draft to the server; its answer is both the verdict (`check`) and the preview. */
@@ -176,6 +188,9 @@ function scheduleCheck(): void {
   }, CHECK_DELAY_MS);
 }
 
+const found = loadSavedFromStorage();
+for (const s of found) known.add(s.id);
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   draft: null,
   rawJson: "",
@@ -184,7 +199,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   loadingConfig: false,
   loadError: null,
   activeSection: "task",
-  savedScenarios: loadSavedFromStorage(),
+  savedScenarios: found,
   saveError: null,
   preview: null,
   check: { state: "checking" },
@@ -218,6 +233,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     sourceSeq++;
     set({ rawJson: text, notes: [], loadError: null, saveError: null, loadingConfig: false });
     await get().readText();
+  },
+
+  openSaved: async (id) => {
+    const saved = get().savedScenarios.find((s) => s.id === id);
+    if (!saved) return;
+    known.add(id);
+    await get().openText(JSON.stringify(saved.config, null, 2));
   },
 
   updateDraft: (mutator) => {
@@ -275,7 +297,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   saveCurrent: (name) => {
     const cur = get().draft;
     if (!cur || get().entry) return null;
-    const trimmed = name?.trim() || cur.custom_title?.trim() || `${cur.id} copy`;
+    const asked = name?.trim() || cur.custom_title?.trim() || `${cur.id} copy`;
+    // Another tab may have changed the list since this one read it.
+    const stored = loadSavedFromStorage();
+    const isTaken = (n: string) => stored.some((s) => s.name === n && !known.has(s.id));
+    let trimmed = asked;
+    for (let i = 2; isTaken(trimmed); i++) trimmed = `${asked} (${i})`;
     const copy: ScenarioConfig = { ...JSON.parse(JSON.stringify(cur)), custom_title: trimmed };
     const id = `${slugifyTitle(trimmed)}_${Date.now().toString(36)}`;
     const entry: SavedCustomScenario = {
@@ -284,7 +311,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       updatedAt: new Date().toISOString(),
       config: copy,
     };
-    const existing = get().savedScenarios.filter((s) => s.name !== trimmed);
+    const existing = stored.filter((s) => s.name !== trimmed);
     const next = [entry, ...existing];
     const refused = persistSaved(next);
     if (refused) {
@@ -296,6 +323,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
       return null;
     }
+    known.add(id);
     set({
       saveError: null,
       draft: copy,
@@ -303,11 +331,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       savedScenarios: next,
     });
     void get().requestPreview();
-    return entry;
+    return { saved: entry, taken: trimmed === asked ? null : asked };
   },
 
   deleteSaved: (id) => {
-    const next = get().savedScenarios.filter((s) => s.id !== id);
+    const next = loadSavedFromStorage().filter((s) => s.id !== id);
     const refused = persistSaved(next);
     set(
       refused
@@ -335,6 +363,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 }));
+
+// The browser sends this event to the other tabs only. It has no key when the storage was cleared.
+if (typeof window !== "undefined") {
+  window.addEventListener?.("storage", (e) => {
+    if (e.key === STORAGE_KEY || e.key === null) useEditorStore.setState({ savedScenarios: loadSavedFromStorage() });
+  });
+}
 
 /**
  * Another cell was chosen. A preset without edits is loaded again, because the server writes its

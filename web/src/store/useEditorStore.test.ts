@@ -267,7 +267,7 @@ describe("the server decides whether the draft is valid", () => {
   it("asks about the draft that saving changed", async () => {
     pending[0]!.resolve(accepted);
     await flush();
-    vi.stubGlobal("window", { localStorage: { setItem: () => {} } });
+    vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem: () => {} } });
     store().saveCurrent("Another title");
     vi.unstubAllGlobals();
     expect(store().check).toEqual({ state: "checking" });
@@ -334,5 +334,40 @@ describe("saved scenarios in the browser's storage", () => {
     const fresh = await import("./useEditorStore");
     vi.unstubAllGlobals();
     expect(fresh.useEditorStore.getState().savedScenarios).toEqual([good]);
+  });
+
+  /** Two tabs with one storage. Without its event, as if it had not arrived yet. */
+  async function twoTabs(names: string[] = []) {
+    let stored = JSON.stringify(names.map((name) => ({ id: name, name, updatedAt: "", config: sampleConfig() })));
+    vi.stubGlobal("window", { localStorage: { getItem: () => stored, setItem: (_: string, v: string) => void (stored = v) } });
+    const open = async () => {
+      vi.resetModules();
+      const { useEditorStore: tab } = await import("./useEditorStore");
+      tab.setState({ draft: sampleConfig() });
+      return tab.getState();
+    };
+    return { a: await open(), b: await open(), stored: () => (JSON.parse(stored) as { name: string }[]).map((s) => s.name) };
+  }
+
+  it("keeps what another tab has saved or deleted since", async () => {
+    const { a, b, stored } = await twoTabs(["old", "older"]);
+    a.saveCurrent("from a");
+    a.deleteSaved("old");
+    b.saveCurrent("from b");
+    expect(stored()).toEqual(["from b", "from a", "older"]);
+    b.deleteSaved("older");
+    expect(stored()).toEqual(["from b", "from a"]);
+    vi.unstubAllGlobals();
+  });
+
+  it("replaces a scenario of the same name only if this tab knows it", async () => {
+    const { a, b, stored } = await twoTabs(["part"]);
+    expect(a.saveCurrent("part")).toMatchObject({ saved: { name: "part" }, taken: null });
+    expect(stored()).toEqual(["part"]);
+    // The one that this tab found when it opened is gone; another edit has its name.
+    expect(b.saveCurrent("part")).toMatchObject({ saved: { name: "part (2)" }, taken: "part" });
+    expect(b.saveCurrent("part (2)")).toMatchObject({ saved: { name: "part (2)" }, taken: null });
+    expect(stored()).toEqual(["part (2)", "part"]);
+    vi.unstubAllGlobals();
   });
 });

@@ -82,6 +82,7 @@ export function ScenarioEditor() {
   const setActiveSection = useEditorStore((s) => s.setActiveSection);
   const loadPreset = useEditorStore((s) => s.loadPreset);
   const openText = useEditorStore((s) => s.openText);
+  const openSaved = useEditorStore((s) => s.openSaved);
   const readText = useEditorStore((s) => s.readText);
   const updateDraft = useEditorStore((s) => s.updateDraft);
   const setRawJson = useEditorStore((s) => s.setRawJson);
@@ -93,7 +94,9 @@ export function ScenarioEditor() {
   const cell = useCellStore((s) => s.selected);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [selectedSavedId, setSelectedSavedId] = useState("");
+  const [chosenSavedId, setSelectedSavedId] = useState("");
+  // Another tab can delete or replace it.
+  const selectedSavedId = savedScenarios.some((s) => s.id === chosenSavedId) ? chosenSavedId : "";
 
   useEffect(() => {
     // After a failure the user retries; without this guard a missing server is asked in a loop.
@@ -195,11 +198,14 @@ export function ScenarioEditor() {
             variant="secondary"
             disabled={!current}
             onClick={() => {
-              const saved = saveCurrent();
-              if (saved) {
-                setSelectedSavedId(saved.id);
-                toast({ title: `Saved "${saved.name}" locally`, tone: "success" });
-              }
+              const done = saveCurrent();
+              if (!done) return;
+              setSelectedSavedId(done.saved.id);
+              toast({
+                title: `Saved "${done.saved.name}" locally`,
+                tone: "success",
+                ...(done.taken && { description: `Another tab has saved a scenario "${done.taken}". Both are kept.` }),
+              });
             }}
             title="Save custom scenario in browser localStorage"
           >
@@ -215,10 +221,9 @@ export function ScenarioEditor() {
                 onChange={(e) => {
                   const id = e.target.value;
                   setSelectedSavedId(id);
-                  const found = savedScenarios.find((s) => s.id === id);
-                  if (!found) return;
+                  if (!id) return;
                   dismissEditorError();
-                  void openText(JSON.stringify(found.config, null, 2));
+                  void openSaved(id);
                 }}
                 className="h-7 rounded-control border border-line bg-ground px-2 text-xs text-fg focus:border-signal focus:outline-none"
               >

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { type ReactElement, act } from "react";
 import { type Root, createRoot } from "react-dom/client";
-import { TooltipProvider } from "@vitavision/ui";
+import { Toaster, TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
 import type { PreviewSceneResponse, RunResponse, ScenarioConfig, ScenarioDescriptor } from "../types/api";
@@ -59,6 +59,7 @@ vi.mock("../api/client", () => ({
 vi.mock("./EditorPreview3D", () => ({ EditorPreview3D: () => null }));
 
 const { useEditorStore } = await import("../store/useEditorStore");
+type SavedCustomScenario = import("../store/useEditorStore").SavedCustomScenario;
 const { useGuidanceStore } = await import("../store/useGuidanceStore");
 const { ScenarioEditor } = await import("./ScenarioEditor");
 const { ComparePanel } = await import("./ComparePanel");
@@ -92,8 +93,16 @@ async function type(input: HTMLInputElement | HTMLTextAreaElement, text: string)
   });
 }
 
+/** The saved scenarios of this browser, as another tab writes them. */
+function store(saved: SavedCustomScenario[]) {
+  const key = "vg-custom-scenarios-v1";
+  localStorage.setItem(key, JSON.stringify(saved));
+  window.dispatchEvent(new StorageEvent("storage", { key }));
+}
+
 /** Show the Editor with `draft`, judged valid by the server. */
 async function openEditor(draft: ScenarioConfig, section: "task" | "scene" | "sensors" | "control" | "json" = "task") {
+  store([{ id: "s1", name: "Saved one", updatedAt: "", config: draft }]);
   useEditorStore.setState({
     draft: structuredClone(draft),
     rawJson: JSON.stringify(draft, null, 2),
@@ -103,7 +112,6 @@ async function openEditor(draft: ScenarioConfig, section: "task" | "scene" | "se
     saveError: null,
     activeSection: section,
     check: { state: "valid" },
-    savedScenarios: [{ id: "s1", name: "Saved one", updatedAt: "", config: draft }],
   });
   await show(<ScenarioEditor />);
 }
@@ -327,6 +335,7 @@ describe("a configuration the server refused", () => {
 describe("Save", () => {
   const full = () =>
     vi.stubGlobal("localStorage", {
+      getItem: (key: string) => window.localStorage.getItem(key),
       setItem: () => {
         throw new DOMException("exceeded the quota", "QuotaExceededError");
       },
@@ -362,9 +371,38 @@ describe("Save", () => {
   it("drops none of the scenarios saved before", async () => {
     await openEditor(planar);
     const many = Array.from({ length: 60 }, (_, i) => ({ id: `s${i}`, name: `n${i}`, updatedAt: "", config: planar }));
-    await act(async () => useEditorStore.setState({ savedScenarios: many }));
+    await act(async () => store(many));
     await act(async () => button("Save").click());
     expect(saved()).toHaveLength(61);
+  });
+});
+
+describe("saved scenarios of another tab", () => {
+  const list = () => page.querySelector<HTMLSelectElement>('select[aria-label="Load saved custom scenario"]')!;
+  const remove = () => page.querySelector('button[title="Delete selected saved scenario"]');
+  const names = () => [...list().options].slice(1).map((o) => o.text);
+  const of = (id: string, name: string) => ({ id, name, updatedAt: "", config: planar });
+
+  it("are listed at once, and one that was deleted there cannot stay chosen", async () => {
+    await openEditor(planar);
+    await act(async () => {
+      list().value = "s1";
+      list().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(remove()).not.toBeNull();
+    await act(async () => store([of("x", "Other tab")]));
+    expect(names()).toEqual(["Other tab"]);
+    expect(list().value).toBe("");
+    expect(remove()).toBeNull();
+  });
+
+  it("are kept by a save with the same name, and the page says so", async () => {
+    await openEditor({ ...planar, custom_title: "My part" });
+    await show(<><ScenarioEditor /><Toaster /></>);
+    await act(async () => store([of("x", "My part")]));
+    await act(async () => button("Save").click());
+    expect(names()).toEqual(["My part (2)", "My part"]);
+    expect(document.body.textContent).toContain('Another tab has saved a scenario "My part". Both are kept.');
   });
 });
 
