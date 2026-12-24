@@ -66,6 +66,25 @@ fn the_border_of_a_shadow_does_not_lift_the_dome() {
     }
 }
 
+/// Snowflakes with more than 0.8 of their edges in the image. The first pose lies one arm beside the
+/// part, mostly outside the image, and is refused. The image border is not the reason.
+#[test]
+fn a_wrong_pose_outside_the_image_does_not_blame_the_border() {
+    for seed in [2_116_029, 2_116_438] {
+        let cfg = ColdStartConfig {
+            trials: 1,
+            base_seed: seed,
+            in_view: Some([0.75, 0.9]),
+            ..ColdStartConfig::new(ScenarioId::G7SnowflakeTurntableTilt)
+        };
+        let r = run_cold_start_study(&cfg, &WorkpieceLibrary::default()).expect("study");
+        let t = &r.trials[0];
+        assert_eq!(t.refusal, Some(ObjectDetectRefusal::FitUnclear), "{t:?}");
+        assert!(t.in_view.is_some_and(|v| v > 0.8), "{t:?}");
+        assert!(!t.needs_more_in_view, "{t:?}");
+    }
+}
+
 /// A snowflake whose short arm is in the image. A pose turned by 120° has the fewest missing edges,
 /// but of the 22 edges that only it has the image shows none, and 20 of the 23 of the right one.
 #[test]
