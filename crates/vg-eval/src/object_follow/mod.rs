@@ -195,6 +195,16 @@ pub struct ObjectFollowSpec {
     /// relative to it (ADR 0018). Absent: the wrist camera follows the part (G7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub static_camera: Option<StaticCameraSpec>,
+    /// After a refused start, move the camera sideways once so that the whole part is in the image,
+    /// and look again (ADR 0016). Only for one part at rest under the wrist camera. The move is not
+    /// checked for collisions: the space beside the part must be free.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub look_again: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl Default for ObjectFollowSpec {
@@ -217,6 +227,7 @@ impl Default for ObjectFollowSpec {
             station: None,
             scene: None,
             static_camera: None,
+            look_again: false,
         }
     }
 }

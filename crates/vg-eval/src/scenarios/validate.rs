@@ -186,6 +186,24 @@ impl ScenarioConfig {
                 }
                 _ => errors.push("object_follow needs a rigid6_dof object_motion".to_owned()),
             }
+            if of.look_again {
+                let what = if of.scene.is_some() {
+                    Some("a cluttered scene")
+                } else if of.static_camera.is_some() {
+                    Some("a static camera")
+                } else if !matches!(self.object_motion, vg_sim::ObjectMotion::Rigid6Dof(m) if m.is_still())
+                {
+                    Some("a moving part")
+                } else {
+                    None
+                };
+                if let Some(what) = what {
+                    errors.push(format!(
+                        "object_follow.look_again needs one part at rest under the wrist camera, but {} has {what}",
+                        self.id.slug()
+                    ));
+                }
+            }
             if !of.eih_scale.is_finite() || !(0.5..=4.0).contains(&of.eih_scale) {
                 errors.push("object_follow.eih_scale must be within [0.5, 4]".to_owned());
             }

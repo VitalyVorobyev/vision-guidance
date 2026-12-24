@@ -108,6 +108,7 @@ fn of_object<'a>(spec: &'a ObjectFollowSpec, refs: &mut Vec<ContentRef<'a>>) {
         render_threads: _,
         detect_half_extent_mm: _,
         redetect_after_lost: _,
+        look_again: _,
         tracker: _,
         follow: _,
         occluder: _,

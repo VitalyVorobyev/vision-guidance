@@ -3,9 +3,10 @@
 //! The full presets take a few seconds each in release and minutes in debug, so they run
 //! with `--ignored` (the CI job `whole-study` runs ignored tests).
 
-use vg_core::ObjectDetectRefusal;
+use vg_core::{ControllerStatus, ObjectDetectRefusal};
 use vg_eval::object_follow::{ObjectFollowReport, run_object_follow};
 use vg_eval::scenarios::{ScenarioConfig, ScenarioId};
+use vg_sim::{Motion6Dof, ObjectMotion};
 
 fn run(cfg: &ScenarioConfig) -> (vg_core::ExperimentLog, ObjectFollowReport) {
     let out = run_object_follow(cfg).expect("object-follow run");
@@ -84,6 +85,65 @@ fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
             "acquiring object: ambiguous, the best pose does not fit clearly; \
              too much of the part is outside the image"
         )
+    );
+}
+
+/// The snowflake at rest, `beside_mm` beside the image centre, with its short end outside the image.
+fn short_end_outside(beside_mm: [f64; 2]) -> ScenarioConfig {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7SnowflakeTurntableTilt);
+    cfg.object_motion = ObjectMotion::Rigid6Dof(Motion6Dof::default());
+    cfg.duration_s = 5.0;
+    let spec = cfg.object_follow.as_mut().unwrap();
+    spec.start_offset_mm_deg = [beside_mm[0], beside_mm[1], 0.0, 0.0];
+    cfg
+}
+
+/// Without the short end in the image the start is refused. The robot moves once, sideways and
+/// slowly, takes the next image at rest, and starts with the right pose.
+#[test]
+fn a_refused_start_looks_again_from_another_place() {
+    let mut cfg = short_end_outside([0.0, 48.0]);
+    let (log, r) = run(&cfg);
+    assert_eq!(r.lock_time_s, None, "refused without the move");
+    let q0 = &log.steps[0].q;
+    assert!(log.steps.iter().all(|s| &s.q == q0));
+
+    cfg.object_follow.as_mut().unwrap().look_again = true;
+    let (log, r) = run(&cfg);
+    let lock_s = r.lock_time_s.expect("starts after the move");
+    let moving: Vec<_> = log
+        .steps
+        .iter()
+        .filter(|s| s.command.status == ControllerStatus::Searching)
+        .collect();
+    let (first, last) = (moving[0].sim_time_s, moving[moving.len() - 1].sim_time_s);
+    assert!(
+        (last - first - 0.01 * (moving.len() - 1) as f64).abs() < 1e-6,
+        "one move"
+    );
+    assert!(
+        last - first < 5.0 && lock_s > last,
+        "{first} {last} {lock_s}"
+    );
+    let start = log.steps[0].true_world_se3_cam;
+    for s in &moving {
+        let v = &s.command.tcp_twist_base;
+        assert!(v[0].hypot(v[1]).hypot(v[2]) <= 0.05 + 1e-9, "{v:?}");
+        assert_eq!(
+            s.command.reason.as_deref(),
+            Some("looks again from another place")
+        );
+        let way = s.true_world_se3_cam.translation.vector - start.translation.vector;
+        assert!(way.norm() < 0.09 && way.z.abs() < 1e-3, "{way:?}");
+        assert!(s.true_world_se3_cam.rotation.angle_to(&start.rotation) < 2e-3);
+        // No image of the way is used.
+        assert!(s.object_pose.as_ref().unwrap().detect.is_none());
+    }
+    let locked = log.steps.iter().find(|s| s.sim_time_s >= lock_s).unwrap();
+    let op = locked.object_pose.as_ref().unwrap();
+    assert!(
+        op.est_pos_err_mm.unwrap() < 1.5 && op.est_rot_err_deg.unwrap() < 1.0,
+        "{op:?}"
     );
 }
 
