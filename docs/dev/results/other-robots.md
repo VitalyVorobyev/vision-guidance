@@ -43,6 +43,8 @@ The bench of this cell is turned, so the correction in the next section moved th
 
 No run comes near a singularity: the smallest manipulability is 0.027, the threshold of the runs 0.015. The smallest distance to a joint limit is 0.42 rad. If the table stays where the built-in cell has it, joint 3 of the ABB reaches its limit (joint 6 in `e6_prior_guided_acquisition_moved`), and 21 more presets fail. The number depends on the home position: 13 to 21, by the choice of the inverse kinematics solution.
 
+**A joint at its position limit fails a run (2026-12-24).** The simulator holds a joint at its limit, so the motion is not the one that was commanded, and a preset without a limit on its error could pass that way. Counted before the rule was set, all 52 presets in the built-in cell and in both ABB cells, one run each: no joint reaches the limit in any of the 155 runs that ran, so no verdict changes. The nearest joint stays 54.7° (UR5e), 21.1° (this cell) and 11.8° (other cameras) away. The control was the ABB with the table where the built-in cell has it: 12 of 49 runs reach the limit, 11 of them failed before, and `e4_open_loop_baseline` passed with joint 3 at its limit for 3.21 of 4.50 s. That case is a test in `other_robot.rs`. The limits of speed and acceleration are only reported: 48 of the 52 presets reach the acceleration limit in the built-in cell (the contour presets with a wrist camera in up to 58 % of their steps, `e4_open_loop_baseline` in 90 %, `e2_unknown_contour_suite` in 93 %), and `g1_pose_reach_wide_start` alone reaches the speed limit, in 43 of its 800 steps.
+
 `crates/vg-eval/tests/other_robot.rs` keeps pose reach, contour following and part following passing in this cell.
 
 ## The ABB cell with other cameras

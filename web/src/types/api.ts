@@ -175,6 +175,15 @@ export interface DetectionSample {
   tilt_err_deg?: number;
 }
 
+/** `JointLimitsSummary` of `vg-core`. */
+export interface JointLimitsSummary {
+  /** Joints that the simulator held at their position limit; the first joint is 1. */
+  at_position: { joint: number; time_s: number }[];
+  steps_at_speed_limit_frac: number;
+  /** Normal, also when it is large: a command from rest is faster than the robot can follow. */
+  steps_at_acceleration_limit_frac: number;
+}
+
 export interface PoseReachMetrics {
   final_pos_err_mm: number;
   final_rot_err_deg: number;
@@ -187,6 +196,7 @@ export interface PoseReachMetrics {
   fov_exit_steps: number;
   lost_frames: number;
   total_frames: number;
+  joint_limits?: JointLimitsSummary;
   saturation_steps: number;
   saturation_fraction: number;
   singularity_guard_steps: number;
@@ -450,6 +460,8 @@ export interface StepRecord {
   manipulability: number;
   /** Absent in a replay, which moves no joint. */
   min_joint_margin_rad?: number;
+  /** The joint limits that acted in the step; absent when none did, and in a log of an older version. */
+  joint_limits?: { at_position?: number[]; speed?: boolean; acceleration?: boolean };
   error: TaskError;
   /** Laser: angle between the tool axis and the true surface normal (deg). */
   normal_err_deg?: number;
@@ -697,10 +709,13 @@ export interface RunSummary {
   settling_time_s: number | null;
   /** Absent without a cross-track error. */
   overshoot_mm?: number;
+  /** Share of the steps in which any limit of the motion acted, also the speed limit of the controller. */
   saturation_fraction: number;
   min_manipulability: number;
   /** Absent in a replay. */
   min_joint_margin_rad?: number;
+  /** Absent in a replay and in a log of an older version. */
+  joint_limits?: JointLimitsSummary;
   /** Absent in a run whose controller uses no observation; 100 or 0 in such a log of an older version. */
   tracking_coverage_pct?: number;
   lost_steps?: number;

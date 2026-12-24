@@ -282,7 +282,7 @@ function MetricsTable({ data }: { data: PoseCompareResponse }) {
         </tbody>
       </table>
       <p className="border-t border-line px-2 py-1 text-[11px] text-fg-muted">
-        ★ best value in the row (lowest). Path length and saturation only compare laws that reached the goal.
+        ★ best value in the row (lowest). Path length only compares laws that reached the goal.
         Peak speed is shown but not ranked: neither high nor low is better in itself.
       </p>
     </div>

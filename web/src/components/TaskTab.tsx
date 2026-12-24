@@ -141,7 +141,7 @@ function LiveValue({
               margin {step.min_joint_margin_rad.toFixed(2)} rad
             </span>
           )}
-          {step.actuator_saturated && <Badge tone="warning">saturated</Badge>}
+          <JointLimitBadges step={step} />
         </span>
       );
   }
@@ -225,7 +225,7 @@ function ObjectFollowLiveValue({
       return (
         <span className="flex flex-wrap items-center gap-1.5">
           <span className={mono}>w {step.manipulability.toFixed(3)}</span>
-          {step.actuator_saturated && <Badge tone="warning">saturated</Badge>}
+          <JointLimitBadges step={step} />
         </span>
       );
   }
@@ -435,6 +435,60 @@ function PoseReachResult({ run }: { run: ShownRun }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** The joint limits that acted in a step; the log of an older version does not tell which. */
+function JointLimitBadges({ step }: { step: StepRecord }) {
+  if (!step.joint_limits) return step.actuator_saturated && <Badge tone="warning">motion limit</Badge>;
+  const { at_position = [], speed, acceleration } = step.joint_limits;
+  return (
+    <>
+      {at_position.length > 0 && <Badge tone="defect">{jointNames(at_position)} at the position limit</Badge>}
+      {speed && <Badge tone="warning">speed limit</Badge>}
+      {acceleration && <Badge tone="warning">acceleration limit</Badge>}
+    </>
+  );
+}
+
+const jointNames = (joints: number[]) => `joint${joints.length > 1 ? "s" : ""} ${joints.join(", ")}`;
+
+/** How close the joints came to their limits. Absent for a replay, which moves no joint. */
+function JointLimitsBlock({ run }: { run: ShownRun }) {
+  const { min_joint_margin_rad: margin, joint_limits: limits, saturation_fraction } = run.log.summary;
+  if (run.log.steps.length === 0 || (margin == null && !limits)) return null;
+  const percent = (share: number) => `${(share * 100).toFixed(1)} %`;
+  return (
+    <Section title="Joint limits">
+      <table className="w-full text-[11px]">
+        <tbody>
+          {margin != null && (
+            <InfoRow
+              label="Smallest distance to a limit of the robot"
+              value={`${((margin * 180) / Math.PI).toFixed(1)}°`}
+              hint="To the position limits in the description of the robot. The simulator stops a joint a little earlier."
+            />
+          )}
+          {limits ? (
+            <>
+              <InfoRow
+                label="Held at the position limit"
+                value={limits.at_position.map((j) => `joint ${j.joint}: ${j.time_s.toFixed(2)} s`).join(", ") || "never"}
+                hint="The simulator holds a joint there, so the motion is not the commanded one, and the run fails."
+              />
+              <InfoRow label="Steps at the speed limit" value={percent(limits.steps_at_speed_limit_frac)} />
+              <InfoRow
+                label="Steps at the acceleration limit"
+                value={percent(limits.steps_at_acceleration_limit_frac)}
+                hint="Normal, also when it is large, and no reason to fail: some contour runs reach it in half of their steps."
+              />
+            </>
+          ) : (
+            <InfoRow label="Steps at any limit of the motion" value={percent(saturation_fraction)} hint="This log does not tell which limit it was." />
+          )}
+        </tbody>
+      </table>
+    </Section>
   );
 }
 
@@ -1103,6 +1157,7 @@ export function TaskTab() {
           />
         </Section>
       )}
+      <JointLimitsBlock run={runData} />
       <TimingBlock run={runData} />
     </div>
   );

@@ -12,6 +12,8 @@ use vg_core::{
 };
 use vg_sim::Surface3D;
 
+use crate::joint_limits::add_failures;
+
 /// Why a report at a disagreement above `limit_px` is a false alarm, or `None` if the
 /// disagreement without noise is above it too.
 pub(crate) fn false_alarm(noise_free_px: Option<f64>, limit_px: f64) -> Option<String> {
@@ -26,10 +28,7 @@ pub(crate) fn false_alarm(noise_free_px: Option<f64>, limit_px: f64) -> Option<S
 
 /// Fail a run with a false alarm.
 pub(crate) fn fail_on(false_alarm: Option<String>, summary: &mut RunSummary) {
-    if let Some(reason) = false_alarm {
-        summary.success = false;
-        summary.failure_reasons.push(reason);
-    }
+    add_failures(summary, false_alarm);
 }
 
 /// Median distance (px) between the laser stripe in the overhead image and where the wrist laser

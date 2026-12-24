@@ -65,3 +65,25 @@ it.each([
   expect(text).not.toMatch(/\b0\.00 (mm|°)/);
   expect(text).toContain("The part was never found");
 });
+
+it("shows the joint limits apart, and one number for a log that does not tell them apart", async () => {
+  const run = structuredClone(g8) as unknown as RunResponse;
+  Object.assign(run.log.summary, {
+    min_joint_margin_rad: 0.05,
+    saturation_fraction: 0.3,
+    joint_limits: { at_position: [{ joint: 3, time_s: 3.2 }], steps_at_speed_limit_frac: 0, steps_at_acceleration_limit_frac: 0.125 },
+  });
+  Object.assign(run.log.steps[0]!, { actuator_saturated: true, joint_limits: { at_position: [3], acceleration: true } });
+  const now = await textOf(run);
+  expect(now).toContain("Smallest distance to a limit of the robot2.9°");
+  expect(now).toContain("Held at the position limitjoint 3: 3.20 s");
+  expect(now).toContain("Steps at the speed limit0.0 %");
+  expect(now).toContain("Steps at the acceleration limit12.5 %");
+  expect(now).toContain("joint 3 at the position limit");
+
+  delete run.log.summary.joint_limits;
+  delete run.log.steps[0]!.joint_limits;
+  const before = await textOf(run);
+  expect(before).toContain("Steps at any limit of the motion30.0 %");
+  expect(before).not.toContain("Held at the position limit");
+});

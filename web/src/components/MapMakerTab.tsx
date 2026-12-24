@@ -104,7 +104,7 @@ export function MapMakerTab() {
             <div className="font-mono font-medium">{fixed(d.peak_age_ms, 1, " ms")}</div>
           </div>
           <div className="rounded border border-line bg-panel px-2 py-1">
-            <span className="text-ink-dim">Min Manip / Sat</span>
+            <span className="text-ink-dim">Min manipulability / at a motion limit</span>
             <div className="font-mono font-medium">
               {d.min_manipulability.toFixed(3)} / {d.saturation_pct.toFixed(0)}%
             </div>
