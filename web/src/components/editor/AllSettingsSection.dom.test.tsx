@@ -1,0 +1,246 @@
+// @vitest-environment happy-dom
+/** The form of all settings, built from the schema that the server sends. */
+import { act, useState } from "react";
+import { type Root, createRoot } from "react-dom/client";
+import { fieldAt } from "@vitavision/forms";
+import { TooltipProvider } from "@vitavision/ui";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import e4 from "../../types/__fixtures__/runResponse.e4";
+import g7 from "../../types/__fixtures__/runResponse.g7";
+import schema from "../../types/__fixtures__/scenarioSchema";
+import { AS_LIST, GROUPS, LEFT_OUT, fieldMessages, hiddenFields, schemaFor, settingsGroups, unreadSettings } from "../../lib/allSettings";
+import { ApiRequestError } from "../../lib/apiError";
+import type { ConfigError, RunResponse, ScenarioConfig } from "../../types/api";
+
+const configOf = (run: unknown) => structuredClone((run as RunResponse).log.config) as unknown as ScenarioConfig;
+const contour = configOf(e4);
+const platform = configOf(g7);
+const laser: ScenarioConfig = { ...contour, id: "e5_tilted_plane_laser" };
+const target: ScenarioConfig = { ...contour, id: "e0_ibvs_converge", fidelity: "analytical", controller: "ibvs" };
+const poseReach: ScenarioConfig = { ...contour, id: "g1_pose_reach_nominal", pose_reach: { law: "pbvs", use_estimator: true } as never };
+const SCENARIOS = { contour, "contour, no images": { ...contour, fidelity: "analytical" as const }, target, laser, poseReach, platform };
+
+const answers = { scenarioSchema: vi.fn(), scenarioConfig: vi.fn() };
+vi.mock("../../api/client", () => ({
+  api: { scenarioSchema: () => answers.scenarioSchema(), scenarioConfig: () => answers.scenarioConfig() },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root;
+let page: HTMLElement;
+let current: ScenarioConfig;
+let unread: string[];
+
+/** Show the form of `draft`, made from `preset`. */
+async function open(draft: ScenarioConfig, problems: ConfigError[] = [], preset = draft) {
+  answers.scenarioConfig.mockResolvedValue(preset);
+  // A new module has not loaded the schema yet.
+  vi.resetModules();
+  const { AllSettingsSection } = await import("./AllSettingsSection");
+  function Form() {
+    const [config, setConfig] = useState(draft);
+    current = config;
+    return <AllSettingsSection draft={config} update={setConfig} problems={problems} onUnread={(paths) => (unread = paths)} />;
+  }
+  await act(async () =>
+    root.render(
+      <TooltipProvider>
+        <Form />
+      </TooltipProvider>,
+    ),
+  );
+}
+
+const groupOf = (title: string) =>
+  [...page.querySelectorAll("details")].find((d) => d.querySelector("summary span")!.textContent === title)!;
+async function toggle(title: string) {
+  const group = groupOf(title);
+  await act(async () => {
+    group.open = !group.open;
+    group.dispatchEvent(new Event("toggle"));
+  });
+}
+const control = (label: string) => page.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
+async function type(input: HTMLInputElement, text: string) {
+  await act(async () => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => input.blur());
+}
+const button = (name: string) => [...page.querySelectorAll("button")].find((b) => b.textContent === name)!;
+
+beforeEach(() => {
+  answers.scenarioSchema.mockReset().mockResolvedValue(schema);
+  page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  page.remove();
+});
+
+describe("the layout and the schema agree", () => {
+  it("every setting is in a group, except those left out on purpose", () => {
+    expect(settingsGroups(schema).map((g) => g.id)).toEqual(GROUPS.map((g) => g.id));
+    const placed = GROUPS.flatMap((g) => g.fields);
+    expect(new Set(placed).size).toBe(placed.length);
+    // The scenario itself, and three settings that no run reads.
+    expect(LEFT_OUT).toEqual(["id", "ibvs.assumed_depth_m", "laser.control.dls", "laser.control.safety"]);
+  });
+
+  it("a setting that the layout does not know comes last", () => {
+    const newer = { ...schema, properties: { ...schema.properties, brand_new: { type: "number" } } };
+    expect(settingsGroups(newer).slice(GROUPS.length)).toEqual([{ id: "other", title: "Other settings", fields: ["brand_new"] }]);
+  });
+
+  it("every path of the layout leads to a setting", () => {
+    const paths = [...LEFT_OUT, ...Object.keys(AS_LIST), ...GROUPS.flatMap((g) => g.fields), ...Object.values(SCENARIOS).flatMap((c) => unreadSettings(schema, c))];
+    expect(paths.filter((path) => fieldAt(schema, path) === undefined)).toEqual([]);
+  });
+});
+
+describe("what a run does not read is not offered", () => {
+  const LAWS = ["pbvs", "ibvs"];
+  const controllers = (cfg: ScenarioConfig) => schemaFor(schema, cfg).properties!.controller!.oneOf!.map((v) => v.const);
+
+  it("a law for point targets on images", () => {
+    expect(controllers(contour)).toEqual(["contour_closed_loop", "open_loop_baseline"]);
+    expect(controllers({ ...contour, fidelity: "analytical" })).toEqual(expect.arrayContaining(LAWS));
+    // The value in use stays, so that the field does not look empty.
+    expect(controllers({ ...contour, controller: "pbvs" })).toContain("pbvs");
+  });
+
+  it("the settings of the other kinds of run", () => {
+    const hides = (cfg: ScenarioConfig, path: string) => path in hiddenFields(schema, cfg, []);
+    expect(["laser", "pose_reach", "object_follow", "pbvs", "ibvs"].filter((p) => !hides(contour, p))).toEqual([]);
+    expect(["contour", "render"].filter((p) => hides(contour, p))).toEqual([]);
+    // A laser run stops and moves by two blocks of the contour follower.
+    expect(["contour", "contour.safety", "contour.dls", "laser"].filter((p) => hides(laser, p))).toEqual([]);
+    expect(hides(laser, "contour.gain_lateral")).toBe(true);
+    expect(["contour", "controller", "stereo_rig"].filter((p) => !hides(platform, p))).toEqual([]);
+  });
+
+  it.each(Object.entries(SCENARIOS))("no control for a setting without effect: %s", async (_, cfg) => {
+    await open(cfg, LEFT_OUT.map((path) => ({ path, text: `${path} is wrong` })));
+    const titles = [...page.querySelectorAll("summary span:first-child")].map((s) => s.textContent!);
+    for (const title of titles) if (!groupOf(title).open) await toggle(title);
+    expect(page.querySelectorAll("input").length).toBeGreaterThan(20);
+    expect(control("Assumed depth")).toBeNull();
+    expect(control("Id")).toBeNull();
+    if (cfg === laser) expect([...groupOf("Laser seam following").querySelectorAll("legend")].map((l) => l.textContent)).not.toContain("Dls");
+  });
+});
+
+describe("a problem stands at its field", () => {
+  const at = (cfg: ScenarioConfig, ...paths: string[]) => {
+    const problems = paths.map((path) => ({ path, text: `<${path}>` }));
+    return fieldMessages(schema, cfg, hiddenFields(schema, cfg, problems), problems);
+  };
+
+  it("or at the block or the list that holds it", () => {
+    expect(at(contour, "timing.camera_fps")).toEqual({ "timing.camera_fps": "<timing.camera_fps>" });
+    expect(at(contour, "render.glare_spots.1.radius_mm")).toEqual({ "render.glare_spots": "<render.glare_spots.1.radius_mm>" });
+    const off = { ...contour, timing: { ...contour.timing, pipeline_latency: null } } as ScenarioConfig;
+    expect(at(off, "timing.pipeline_latency.transport_s")).toEqual({ "timing.pipeline_latency": "<timing.pipeline_latency.transport_s>" });
+  });
+
+  it("two at one field are both said", () => {
+    expect(at(contour, "render.glare_spots.0.radius_mm", "render.glare_spots.1.radius_mm")["render.glare_spots"]).toBe(
+      "<render.glare_spots.0.radius_mm> <render.glare_spots.1.radius_mm>",
+    );
+  });
+
+  it("also at one that the run does not read, and at none for a rule between settings", () => {
+    expect(at(contour, "set_point_height_m")).toEqual({ set_point_height_m: "<set_point_height_m>" });
+    expect(at(contour, "")).toEqual({});
+  });
+
+  it("and opens its group", async () => {
+    const text = "timing.camera_fps must be within [1, 200] Hz";
+    await open(contour, [{ path: "timing.camera_fps", text }]);
+    const group = groupOf("Frame rate, delay and lost frames");
+    expect(group.open).toBe(true);
+    expect(group.querySelector("summary")!.textContent).toContain("1 problem");
+    expect(group.querySelector("[role=alert]")!.textContent).toBe(text);
+    expect(control("Camera fps")!.getAttribute("aria-invalid")).toBe("true");
+    expect(groupOf("Arm").open).toBe(false);
+  });
+});
+
+it("an edit changes its own setting, says so, and can be taken back", async () => {
+  await open(contour);
+  expect(page.textContent).toContain(`As in the scenario ${contour.id}.`);
+  await type(control("Duration")!, "7");
+  expect(current).toEqual({ ...contour, duration_s: 7 });
+  expect(page.textContent).toContain("1 value differs");
+  expect(groupOf("Run").querySelector("summary")!.textContent).toContain("1 changed");
+  await act(async () => button("Reset all").click());
+  expect(current).toEqual(contour);
+  expect(control("Duration")!.value).toBe(String(contour.duration_s));
+});
+
+it("the name of a saved scenario is no change, and a reset keeps it", async () => {
+  const named = { ...contour, custom_title: "Mine", seed: 5 };
+  await open(named, [], contour);
+  expect(page.textContent).toContain("1 value differs");
+  await act(async () => button("Reset all").click());
+  expect(current).toEqual({ ...contour, custom_title: "Mine" });
+});
+
+it("an absent value is the same as one that was switched off", async () => {
+  await open({ ...contour, gate: { ...contour.gate, max_final_pos_mm: null } } as ScenarioConfig, [], {
+    ...contour,
+    gate: Object.fromEntries(Object.entries(contour.gate).filter(([key]) => key !== "max_final_pos_mm")),
+  } as unknown as ScenarioConfig);
+  expect(page.textContent).toContain("As in the scenario");
+});
+
+it("a number that the page cannot hold is refused at its field", async () => {
+  await open(contour);
+  await type(control("Seed")!, "9007199254740993");
+  expect(current.seed).toBe(contour.seed);
+  expect(groupOf("Run").querySelector("[role=alert]")!.textContent).toContain("The largest number this page keeps exactly");
+  await type(control("Seed")!, "8");
+  expect(current.seed).toBe(8);
+  expect(page.querySelector("[role=alert]")).toBeNull();
+});
+
+it("what is not a list does not replace a list", async () => {
+  await open(contour);
+  await toggle("Images");
+  const spots = groupOf("Images").querySelector<HTMLTextAreaElement>('textarea[aria-label="Glare spots"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(spots, "5");
+    spots.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => spots.blur());
+  expect(current.render.glare_spots).toEqual(contour.render.glare_spots);
+  expect(groupOf("Images").textContent).toContain("This has to be a list");
+});
+
+it("a text that is no JSON stays in its field, and the Editor is told", async () => {
+  await open(contour);
+  await toggle("Images");
+  const spots = groupOf("Images").querySelector<HTMLTextAreaElement>('textarea[aria-label="Glare spots"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(spots, "[{");
+    spots.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(unread).toEqual(["render.glare_spots"]);
+  expect(current).toEqual(contour);
+  // A closed group forgets it: the draft has the value before.
+  await toggle("Images");
+  expect(unread).toEqual([]);
+});
+
+it("a schema that cannot be loaded is said, and can be asked for again", async () => {
+  answers.scenarioSchema.mockRejectedValueOnce(new ApiRequestError(null, ["Cannot reach the Studio server."]));
+  await open(contour);
+  expect(page.textContent).toContain("The list of settings could not be loaded");
+  expect(page.textContent).toContain("Cannot reach the Studio server.");
+  await act(async () => button("Try again").click());
+  expect(groupOf("Run").open).toBe(true);
+});

@@ -1,0 +1,240 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { type JsonSchema, SchemaValueForm, diffPaths, fieldAt, getAtPath, setAtPath } from "@vitavision/forms";
+import { Badge, Button } from "@vitavision/ui";
+import { api } from "../../api/client";
+import {
+  AS_LIST,
+  type SettingsGroup,
+  countIn,
+  fieldMessages,
+  hiddenFields,
+  isHidden,
+  schemaFor,
+  settingsGroups,
+  unreadSettings,
+} from "../../lib/allSettings";
+import { errorMessages } from "../../lib/apiError";
+import { useCellStore } from "../../store/useCellStore";
+import type { ConfigError, ScenarioConfig } from "../../types/api";
+import { ErrorCallout } from "../ErrorCallout";
+import type { SectionProps } from "./shared";
+
+/** The schema is the same as long as the page is open. */
+let loadedSchema: JsonSchema | null = null;
+
+/** What the server answered, or why it did not; `retry` asks again. */
+function useAnswer<T>(ask: () => Promise<T>, key: string, known: T | null = null) {
+  const [answer, setAnswer] = useState<{ key: string; value: T | null; errors: string[] | null }>();
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (known) return;
+    let current = true;
+    ask().then(
+      (value) => current && setAnswer({ key, value, errors: null }),
+      (err: unknown) => current && setAnswer({ key, value: null, errors: errorMessages(err) }),
+    );
+    return () => {
+      current = false;
+    };
+    // `key` stands for what `ask` asks for.
+  }, [key, tries]);
+  const mine = answer?.key === key ? answer : undefined;
+  return {
+    value: known ?? mine?.value ?? null,
+    errors: mine?.errors ?? null,
+    retry: () => {
+      setAnswer(undefined);
+      setTries((n) => n + 1);
+    },
+  };
+}
+
+/** Why the edit at `path` cannot become a part of the draft, or null. */
+function refusedEdit(schema: JsonSchema, draft: ScenarioConfig, next: unknown, path: string): string | null {
+  const value = getAtPath(next, path);
+  if (typeof value === "number" && Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+    const kept = String(getAtPath(draft, path));
+    return `The largest number this page keeps exactly is ${Number.MAX_SAFE_INTEGER}. The value is still ${kept}.`;
+  }
+  // The other sections of the Editor read the entries of a list.
+  const isList = Array.isArray(getAtPath(draft, path)) && fieldAt(schema, path, schema, draft)?.schema.type === "array";
+  if (isList && !Array.isArray(value)) return "This has to be a list in square brackets. The list in use is still the one before.";
+  return null;
+}
+
+/**
+ * `preset` for a comparison with `draft`: with the draft's name, which is no setting, and with an
+ * absent value written as the draft writes it (`null` or no key).
+ */
+function comparable(preset: ScenarioConfig, draft: ScenarioConfig): unknown {
+  let base = setAtPath(preset, "custom_title", draft.custom_title);
+  for (const path of diffPaths(draft, base)) {
+    const value = getAtPath(draft, path);
+    if (value == null && getAtPath(base, path) == null) base = setAtPath(base, path, value);
+  }
+  return base;
+}
+
+/** Every setting that the run reads, in groups, against the values of the scenario it was made from. */
+export function AllSettingsSection({
+  draft,
+  update,
+  problems,
+  onUnread,
+}: SectionProps & {
+  problems: ConfigError[];
+  /** The fields with an input that cannot be read, and so is not in the draft. */
+  onUnread: (paths: string[]) => void;
+}) {
+  const cell = useCellStore((s) => s.selected);
+  const schema = useAnswer(
+    () => api.scenarioSchema().then((s) => (loadedSchema = s)),
+    "schema",
+    loadedSchema,
+  );
+  const preset = useAnswer(() => api.scenarioConfig(draft.id, cell), `${draft.id} ${cell?.name} ${cell?.content_hash}`);
+  /** Groups that the user, or a problem in them, has opened or closed. */
+  const [open, setOpen] = useState<Record<string, boolean>>({ run: true });
+  /** Counts the resets: a field keeps a text that it could not read until the form is made anew. */
+  const [resets, setResets] = useState(0);
+  /** The fields of each group with an input that the form did not take. */
+  const unread = useRef<Record<string, string[]>>({});
+  const [refused, setRefused] = useState<{ path: string; text: string } | null>(null);
+
+  const baseline = useMemo(() => (preset.value ? comparable(preset.value, draft) : undefined), [preset.value, draft]);
+
+  if (schema.errors) {
+    return (
+      <ErrorCallout
+        title="The list of settings could not be loaded"
+        messages={schema.errors}
+        actions={
+          <Button size="sm" variant="secondary" onClick={schema.retry}>
+            Try again
+          </Button>
+        }
+      />
+    );
+  }
+  if (!schema.value) return <p className="text-xs text-fg-muted">Loading the list of settings…</p>;
+
+  const hidden = hiddenFields(schema.value, draft, problems);
+  const messages = fieldMessages(schema.value, draft, hidden, problems);
+  if (refused) messages[refused.path] = refused.text;
+  const form = schemaFor(schema.value, draft);
+  const changed = baseline ? diffPaths(draft, baseline) : [];
+  const seen = changed.filter((path) => !isHidden(hidden, path));
+  const groups = settingsGroups(schema.value).filter((g) => g.fields.some((path) => !hidden[path]));
+
+  const change = (next: unknown) => {
+    const edited = diffPaths(next, draft);
+    for (const path of edited) {
+      const text = refusedEdit(form, draft, next, path);
+      if (text) return setRefused({ path, text });
+    }
+    setRefused(null);
+    update(() => next as ScenarioConfig);
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-start justify-between gap-2 text-xs text-fg-muted">
+        <p>
+          {baseline
+            ? changed.length === 0
+              ? `As in the scenario ${draft.id}.`
+              : `${changed.length} ${changed.length === 1 ? "value differs" : "values differ"} from the scenario ${draft.id}.`
+            : preset.errors
+              ? `Changes are not marked: ${preset.errors.join(" ")}`
+              : "Loading the values of the scenario…"}{" "}
+          {unreadSettings(schema.value, draft).length > 0 &&
+            "Settings that this kind of run does not read are not listed; the JSON section has them."}
+        </p>
+        {preset.errors ? (
+          <Button size="sm" variant="secondary" onClick={preset.retry}>
+            Try again
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!baseline || changed.length === 0}
+            onClick={() => {
+              if (!baseline) return;
+              setRefused(null);
+              setResets((n) => n + 1);
+              update(() => baseline as ScenarioConfig);
+            }}
+          >
+            Reset all
+          </Button>
+        )}
+      </div>
+      {groups.map((group) => (
+        <Group
+          key={group.id}
+          group={group}
+          problems={countIn(group, Object.keys(messages))}
+          changes={countIn(group, seen)}
+          open={open[group.id]}
+          onOpen={(is) => setOpen((o) => ({ ...o, [group.id]: is }))}
+        >
+          <SchemaValueForm
+            key={resets}
+            schema={form}
+            value={draft}
+            onValueChange={change}
+            onRefusedChange={(paths) => {
+              unread.current[group.id] = paths;
+              onUnread(Object.values(unread.current).flat());
+            }}
+            baseline={baseline}
+            messages={messages}
+            ui={{ fields: { ...AS_LIST, ...hidden, ...othersHidden(form, group), ...unframed(group) }, order: group.fields }}
+          />
+        </Group>
+      ))}
+    </div>
+  );
+}
+
+/** The form of one group shows no setting of the others. */
+function othersHidden(schema: JsonSchema, group: SettingsGroup) {
+  const others = Object.keys(schema.properties ?? {}).filter((key) => !group.fields.includes(key));
+  return Object.fromEntries(others.map((key) => [key, { hidden: true }]));
+}
+
+/** A block that is the whole group has its name in the heading of the group. */
+function unframed(group: SettingsGroup) {
+  return group.fields.length === 1 ? { [group.fields[0]!]: { frame: false } } : {};
+}
+
+function Group({
+  group,
+  problems,
+  changes,
+  open,
+  onOpen,
+  children,
+}: {
+  group: SettingsGroup;
+  problems: number;
+  changes: number;
+  /** Undefined until it was opened or closed: then a problem in it opens it. */
+  open: boolean | undefined;
+  onOpen: (open: boolean) => void;
+  children: React.ReactNode;
+}) {
+  const isOpen = open ?? problems > 0;
+  return (
+    <details open={isOpen} onToggle={(e) => onOpen(e.currentTarget.open)} className="rounded-panel border border-line">
+      <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-xs font-semibold text-fg focus-visible:outline-2 focus-visible:outline-signal">
+        <span className="grow">{group.title}</span>
+        {problems > 0 && <Badge tone="defect">{problems === 1 ? "1 problem" : `${problems} problems`}</Badge>}
+        {changes > 0 && <Badge tone="neutral">{changes} changed</Badge>}
+      </summary>
+      {/* A closed group is not drawn: there are several hundred settings. */}
+      {isOpen && <div className="border-t border-line p-3">{children}</div>}
+    </details>
+  );
+}

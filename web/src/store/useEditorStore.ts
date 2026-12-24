@@ -3,9 +3,9 @@ import { api } from "../api/client";
 import { ApiRequestError, errorMessages } from "../lib/apiError";
 import { readNotes } from "../lib/readNotes";
 import { checkSelectedCell, useCellStore } from "./useCellStore";
-import type { PreviewSceneResponse, ScenarioConfig } from "../types/api";
+import type { ConfigError, PreviewSceneResponse, ScenarioConfig } from "../types/api";
 
-export type EditorSection = "task" | "scene" | "sensors" | "control" | "json";
+export type EditorSection = "task" | "scene" | "sensors" | "control" | "all" | "json";
 
 export interface SavedCustomScenario {
   id: string;
@@ -15,13 +15,14 @@ export interface SavedCustomScenario {
 }
 
 /**
- * The server's verdict on the draft on screen. `unavailable`: it could not be asked, or failed
+ * The server's verdict on the draft on screen. `problems` are its `messages`, each with the setting
+ * that it is about. `unavailable`: it could not be asked, or failed
  * while answering, so nothing is known about the draft.
  */
 export type ConfigCheck =
   | { state: "checking" }
   | { state: "valid" }
-  | { state: "invalid"; messages: string[] }
+  | { state: "invalid"; messages: string[]; problems: ConfigError[] }
   | { state: "unavailable"; messages: string[] };
 
 /**
@@ -357,8 +358,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({ preview, check: { state: "valid" } });
     } catch (err) {
       if (seq !== checkSeq) return;
-      const refused = err instanceof ApiRequestError && err.refusesContent;
-      set({ check: { state: refused ? "invalid" : "unavailable", messages: errorMessages(err) } });
+      const messages = errorMessages(err);
+      set({
+        check:
+          err instanceof ApiRequestError && err.refusesContent
+            ? { state: "invalid", messages, problems: err.problems }
+            : { state: "unavailable", messages },
+      });
       checkSelectedCell();
     }
   },

@@ -63,6 +63,8 @@ cd web && bun install --frozen-lockfile && bun run typecheck && bun run test && 
 
 `bun run test:e2e` (a browser smoke test of the Studio) is not in CI; run it locally after Studio changes (it needs `cargo build --release -p vg-server`, `bun run build` and Playwright's Chromium).
 
+`bun scripts/check-unread-settings.ts` in `web/`, with a release server running, changes every setting that the Editor hides and compares the steps of the runs. Run it after a change to what a runner reads.
+
 **ML sidecar, simulation ledger and Python scripts (job `ml`)**
 
 ```bash

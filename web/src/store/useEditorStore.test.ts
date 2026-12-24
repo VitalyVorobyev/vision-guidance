@@ -175,9 +175,13 @@ describe("the server decides whether the draft is valid", () => {
     await flush();
     store().updateDraft((c) => ({ ...c, part_elevation_mm: 200 }));
     await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
-    pending[1]!.reject(new ApiRequestError(400, ["part_elevation_mm is out of range", "b"]));
+    pending[1]!.reject(new ApiRequestError(400, [{ path: "part_elevation_mm", text: "part_elevation_mm is out of range" }, "b"]));
     await flush();
-    expect(store().check).toEqual({ state: "invalid", messages: ["part_elevation_mm is out of range", "b"] });
+    expect(store().check).toEqual({
+      state: "invalid",
+      messages: ["part_elevation_mm is out of range", "b"],
+      problems: [{ path: "part_elevation_mm", text: "part_elevation_mm is out of range" }, { path: "", text: "b" }],
+    });
     expect(store().preview).toBe(accepted);
   });
 

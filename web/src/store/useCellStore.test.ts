@@ -275,7 +275,7 @@ describe("the Editor in another cell", () => {
     await tick();
     expect(useEditorStore.getState()).toMatchObject({
       loadError: { messages: ["the cell has changed"] },
-      check: { state: "invalid", messages: ["the cell has changed"] },
+      check: { state: "invalid", messages: ["the cell has changed"], problems: [{ path: "", text: "the cell has changed" }] },
     });
     // The server says why; the list shows what the file is now.
     expect(requests("cells").length).toBeGreaterThan(0);

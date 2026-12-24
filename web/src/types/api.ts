@@ -2274,6 +2274,9 @@ export interface LiveDoneEvent {
   encoded_frames: number;
 }
 
+/** The settings of a scenario with their explanations: a JSON Schema (`scenario_schema` in vg-eval). */
+export type { JsonSchema } from "@vitavision/forms";
+
 /** Why a scenario configuration cannot be run (`ConfigError` in vg-eval). */
 export interface ConfigError {
   /**

@@ -4,6 +4,7 @@ import type {
   CompareResponse,
   FrameCameraId,
   FrameResponse,
+  JsonSchema,
   L1SceneInspection,
   L1StudyCatalog,
   L4SceneInspection,
@@ -56,6 +57,9 @@ export const api = {
 
   /** The built-in cell and those of the server's cell folder, which it reads again for this. */
   cells: () => requestJson<CellList>("/api/cells"),
+
+  /** Every setting of a scenario with its explanation; the same for every scenario and cell. */
+  scenarioSchema: () => requestJson<JsonSchema>("/api/scenario-schema"),
 
   scenarioConfig: (slug: string, cell: CellId | null) => {
     const query = cell ? `?${new URLSearchParams({ cell: cell.name, content_hash: cell.content_hash })}` : "";

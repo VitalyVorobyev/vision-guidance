@@ -3,7 +3,7 @@
  * others: changing them would change nothing. Whether a value is allowed is the server's decision.
  */
 
-import type { ScenarioConfig, StereoRigMode } from "../types/api";
+import type { ControllerMode, ScenarioConfig, StereoRigMode } from "../types/api";
 import { configFamily } from "./runFamily";
 
 export interface RunnerReads {
@@ -37,6 +37,8 @@ export interface RunnerReads {
   normalGate: boolean;
   /** The values of `stereo_rig` that make a difference; one or none means there is no choice. */
   stereoRigs: readonly StereoRigMode[];
+  /** The values of `controller` with which the arm moves; none where the run has its own. */
+  controllers: readonly ControllerMode[];
 }
 
 export function runnerReads(cfg: ScenarioConfig): RunnerReads {
@@ -68,5 +70,12 @@ export function runnerReads(cfg: ScenarioConfig): RunnerReads {
           cfg.laser?.sensor_mode === "overhead_guided"
           ? ["mono", "ceiling_stereo"]
           : [],
+    // The point targets of `pbvs` and `ibvs` exist only without images: on images such a run takes
+    // no picture, and the arm stands still.
+    controllers: laser || object || family === "pose_reach"
+      ? []
+      : image
+        ? ["contour_closed_loop", "open_loop_baseline"]
+        : ["contour_closed_loop", "open_loop_baseline", "pbvs", "ibvs"],
   };
 }

@@ -157,7 +157,7 @@ fn each_setting(schema: &Value, at: &str, visit: &mut impl FnMut(&str, &Value)) 
 }
 
 #[tokio::test]
-async fn every_setting_says_what_it_does_in_words_of_the_user_and_has_no_range() {
+async fn every_setting_says_what_it_does_in_words_of_the_user() {
     let root = schema().await;
     let (mut wrong, mut settings) = (Vec::new(), 0);
     each_setting(&root, "", &mut |at, setting| {
@@ -175,12 +175,40 @@ async fn every_setting_says_what_it_does_in_words_of_the_user_and_has_no_range()
                 .filter(internal)
                 .map(|w| format!("{at}: {w}")),
         );
-        for range in ["minimum", "maximum", "format"] {
-            if setting.get(range).is_some() {
-                wrong.push(format!("{at}: {range}"));
-            }
-        }
     });
     assert!(settings > 400, "{settings}");
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn a_number_with_a_unit_in_its_name_states_it() {
+    let root = schema().await;
+    let setting = |pointer: &str| {
+        let setting = root.pointer(pointer).unwrap();
+        ["title", "x-unit"].map(|key| setting[key].as_str())
+    };
+    for (pointer, expected) in [
+        (
+            "/properties/contour_offset_mm",
+            [Some("Contour offset"), Some("mm")],
+        ),
+        // It can be absent.
+        (
+            "/$defs/ContourControlConfig/properties/desired_standoff_m",
+            [Some("Desired standoff"), Some("m")],
+        ),
+        (
+            "/$defs/ContourControlConfig/properties/nominal_speed_m_s",
+            [Some("Nominal speed"), Some("m/s")],
+        ),
+        (
+            "/$defs/TimingPerturbations/properties/camera_fps",
+            [None; 2],
+        ),
+        ("/$defs/DlsConfig/properties/lambda_min", [None; 2]),
+        // Not one number: its entries have different units.
+        ("/properties/initial_offset_mm_deg", [None; 2]),
+    ] {
+        assert_eq!(setting(pointer), expected, "{pointer}");
+    }
 }

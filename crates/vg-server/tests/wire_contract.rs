@@ -484,6 +484,27 @@ async fn a_refused_configuration_matches_the_typescript_fixture() {
     check_typed_fixture("configRefused.ts", "ApiErrorBody", &error);
 }
 
+/// Removes the explanations, so that the fixture changes with the settings only.
+fn without_texts(schema: &mut Value) {
+    match schema {
+        Value::Object(map) => {
+            map.retain(|key, x| key != "$schema" && !(key == "description" && x.is_string()));
+            map.values_mut().for_each(without_texts);
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_texts),
+        _ => {}
+    }
+}
+
+/// What the form of all settings is built from.
+#[tokio::test]
+async fn the_schema_of_a_scenario_matches_the_typescript_fixture() {
+    let app = build_router(AppState::new(), None);
+    let mut schema = request(&app, "GET", "/api/scenario-schema", None).await;
+    without_texts(&mut schema);
+    check_typed_fixture("scenarioSchema.ts", "JsonSchema", &schema);
+}
+
 /// The built-in cell, one that can be chosen, one with errors and one that cannot be run.
 #[tokio::test]
 async fn the_cell_list_and_the_robot_match_the_typescript_fixtures() {
