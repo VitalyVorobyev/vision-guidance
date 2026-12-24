@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use nalgebra::{Isometry3, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::m_to_mm;
 use vg_core::{
@@ -116,7 +117,7 @@ pub fn summarize_run(
     total_wall_time_ms: f64,
     gate: &AcceptanceGate,
 ) -> RunSummary {
-    summarize(steps, total_wall_time_ms, gate, None)
+    summarize(steps, total_wall_time_ms, gate, None, None)
 }
 
 /// [`summarize_run`] of a run of `cfg`, whose stop has to follow the event that causes it.
@@ -125,15 +126,42 @@ pub(crate) fn summarize_scenario(
     total_wall_time_ms: f64,
     cfg: &ScenarioConfig,
 ) -> RunSummary {
-    summarize(steps, total_wall_time_ms, &cfg.gate, cfg.stop_event())
+    summarize_contour(steps, total_wall_time_ms, cfg, None)
 }
 
-/// `event`: [`ScenarioConfig::stop_event`].
+/// [`summarize_scenario`] of a run that brings the tip of a tool to the edge. `link_se3_tip` is
+/// where that tip really is in the tool link; `None` for a run that scores the tool link.
+pub(crate) fn summarize_contour(
+    steps: &[StepRecord],
+    total_wall_time_ms: f64,
+    cfg: &ScenarioConfig,
+    link_se3_tip: Option<&Isometry3<f64>>,
+) -> RunSummary {
+    summarize(
+        steps,
+        total_wall_time_ms,
+        &cfg.gate,
+        cfg.stop_event(),
+        link_se3_tip,
+    )
+}
+
+/// True place (world, m) of the point that the score is about: the tip of the tool, or the tool
+/// link in a run without one.
+fn scored_point(step: &StepRecord, link_se3_tip: Option<&Isometry3<f64>>) -> Vector3<f64> {
+    let link = &step.true_world_se3_tcp;
+    link_se3_tip.map_or(link.translation.vector, |tip| {
+        (link * tip).translation.vector
+    })
+}
+
+/// `event`: [`ScenarioConfig::stop_event`]. `link_se3_tip`: as in [`summarize_contour`].
 fn summarize(
     steps: &[StepRecord],
     total_wall_time_ms: f64,
     gate: &AcceptanceGate,
     event: Option<Result<StopEvent, &'static str>>,
+    link_se3_tip: Option<&Isometry3<f64>>,
 ) -> RunSummary {
     let no_event = event.and_then(Result::err);
     let event = event.and_then(Result::ok);
@@ -525,7 +553,7 @@ fn summarize(
     let cross_track_before_event_mm = before_event(|e| e.cross_track_mm);
     let yaw_before_event_deg = before_event(|e| e.yaw_deg);
     let stop_travel_mm = event.and(stop).zip(event).map(|(_, event)| {
-        let tool = |s: &StepRecord| s.true_world_se3_tcp.translation.vector;
+        let tool = |s: &StepRecord| scored_point(s, link_se3_tip);
         let after = steps.partition_point(|s| s.sim_time_s < event.lost_s - TIME_EPS_S);
         let moved = steps[after..]
             .windows(2)
@@ -579,7 +607,7 @@ fn summarize(
             stop_travel_mm,
             // Without a stop there is no way to its end, and the missing stop fails the run.
             stop.and(event)
-                .and_then(|e| Some(e.travel?.max_mm(speed_before(steps, &e)))),
+                .and_then(|e| Some(e.travel?.max_mm(speed_before(steps, &e, link_se3_tip)))),
         ),
     ] {
         match (value, max) {
@@ -731,13 +759,17 @@ fn summarize(
 /// [`MIN_SAMPLES_BEFORE_EVENT`] control steps before that. Unlimited if no step is before it, and
 /// if the robot held for its view in the last [`BEFORE_EVENT_S`]: it may still speed up again. The
 /// step of the loss does not count: without delay a correct robot holds in it already.
-fn speed_before(steps: &[StepRecord], event: &StopEvent) -> f64 {
+fn speed_before(
+    steps: &[StepRecord],
+    event: &StopEvent,
+    link_se3_tip: Option<&Isometry3<f64>>,
+) -> f64 {
     let lost_s = event.lost_s;
     let n = steps.partition_point(|s| s.sim_time_s < lost_s - TIME_EPS_S);
     if held_for_its_view(&steps[..n], event) {
         return f64::INFINITY;
     }
-    let tool = |s: &StepRecord| s.true_world_se3_tcp.translation.vector;
+    let tool = |s: &StepRecord| scored_point(s, link_se3_tip);
     steps[n.saturating_sub(MIN_SAMPLES_BEFORE_EVENT + 1)..n]
         .windows(2)
         .map(|w| (tool(&w[1]) - tool(&w[0])).norm() / (w[1].sim_time_s - w[0].sim_time_s))
@@ -1536,7 +1568,7 @@ mod tests {
             assert!(steps[lost].sim_time_s < 0.6);
             assert_eq!(steps[lost].observation.is_predicted, filter);
             steps[lost].command.status = ControllerStatus::Hold;
-            assert_eq!(speed_before(&steps, &event).is_finite(), filter);
+            assert_eq!(speed_before(&steps, &event, None).is_finite(), filter);
         }
     }
 

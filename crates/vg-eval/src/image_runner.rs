@@ -36,7 +36,7 @@ use crate::calibration_fault::{fail_on, false_alarm, right_eye_shift_across_px};
 use crate::contour_travel::ContourTravel;
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
-use crate::metrics::{compute_2d_nees, summarize_scenario};
+use crate::metrics::{compute_2d_nees, summarize_contour};
 use crate::run_files::RunFiles;
 use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
 use crate::sim_loop::{
@@ -1558,7 +1558,12 @@ impl LoopMode for ImageMode {
 
     fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<ExperimentLog> {
         let cfg = k.cfg;
-        let mut summary = summarize_scenario(&steps, k.total_wall_ms(), cfg);
+        let mut summary = summarize_contour(
+            &steps,
+            k.total_wall_ms(),
+            cfg,
+            self.tip.as_ref().map(Tip::link_se3_real),
+        );
         summary.prior_provenance = self.prior_provenance;
         fail_on(self.false_alarm, &mut summary);
         if let Some(tip) = &self.tip {
