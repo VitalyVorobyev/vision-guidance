@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H105, C41, F75.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H125, C41, F76.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -67,8 +67,6 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | F54 | Replace the closed list of scenarios by a task type ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), step 3). An ABB IRB 1200 [runs](dev/results/other-robots.md) with the cameras of the UR5e cell; with cameras of its own 26 of 52 presets pass. | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
 | F67 | Draw the laser of a cell file. | sim |  | [#241](https://github.com/VitalyVorobyev/vision-guidance/issues/241) |
 | F68 | State the pose and lens uncertainty of a stereo pair in the cell file. | core |  | [#242](https://github.com/VitalyVorobyev/vision-guidance/issues/242) |
-| H109 | Saved scenarios of two browser tabs overwrite each other. | web |  | [#301](https://github.com/VitalyVorobyev/vision-guidance/issues/301) |
-| F75 | The latency sweep shows only passed or failed for runs to a pose, not the pose error. | server |  | [#316](https://github.com/VitalyVorobyev/vision-guidance/issues/316) |
 | F55 | Editor generated from the configuration schema. | web |  | [#195](https://github.com/VitalyVorobyev/vision-guidance/issues/195) |
 | F56 | Import a part from the Studio. | web |  | [#196](https://github.com/VitalyVorobyev/vision-guidance/issues/196) |
 | F57 | Sweeps, trials and export for any scenario. | server |  | [#197](https://github.com/VitalyVorobyev/vision-guidance/issues/197) |
