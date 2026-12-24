@@ -139,7 +139,7 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
 
 /// `text` without the depth to which a platform goes, of which every preset has its own.
 fn without_depth(text: &str) -> &str {
-    text.split_once("(lowest corner ")
+    text.split_once(" it to ")
         .map_or(text, |(before, _)| before)
 }
 

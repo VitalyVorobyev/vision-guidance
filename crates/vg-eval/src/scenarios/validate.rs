@@ -349,13 +349,17 @@ impl ScenarioConfig {
             match self.object_motion {
                 vg_sim::ObjectMotion::Rigid6Dof(m) => {
                     if let Err(e) = m.validate(&of.platform) {
-                        let path = match e {
-                            MotionValidationError::InvalidParameter("platform") => {
-                                "object_follow.platform"
+                        errors.push(match e {
+                            MotionValidationError::Motion { field, rule } => {
+                                ConfigError::at(format!("object_motion.{field}"), rule)
                             }
-                            _ => "object_motion",
-                        };
-                        errors.push(ConfigError::new(path, format!("object_motion: {e}")));
+                            MotionValidationError::Platform { field, rule } => {
+                                ConfigError::at(format!("object_follow.platform.{field}"), rule)
+                            }
+                            MotionValidationError::PlatformPenetration { .. } => {
+                                ConfigError::new("object_motion", format!("object_motion: {e}"))
+                            }
+                        });
                     }
                 }
                 _ => errors.push(ConfigError::new(
@@ -664,24 +668,30 @@ impl ScenarioConfig {
                             "must be >= 0.03 m",
                         ));
                     }
-                    if !groove_depth_min_m.is_finite()
-                        || !groove_depth_max_m.is_finite()
-                        || *groove_depth_min_m < 0.0005
-                        || *groove_depth_max_m < *groove_depth_min_m
-                    {
-                        errors.push(ConfigError::new(
-                            "surface_3d",
-                            "surface_3d.groove_depth_{min,max}_m invalid",
+                    if !groove_depth_min_m.is_finite() || *groove_depth_min_m < 0.0005 {
+                        errors.push(ConfigError::at(
+                            "surface_3d.groove_depth_min_m",
+                            "must be >= 0.0005 m",
                         ));
                     }
-                    if !groove_half_width_min_m.is_finite()
-                        || !groove_half_width_max_m.is_finite()
-                        || *groove_half_width_min_m < 0.001
-                        || *groove_half_width_max_m < *groove_half_width_min_m
+                    if !groove_depth_max_m.is_finite() || groove_depth_max_m < groove_depth_min_m {
+                        errors.push(ConfigError::new(
+                            "surface_3d",
+                            "surface_3d.groove_depth_max_m must be >= groove_depth_min_m",
+                        ));
+                    }
+                    if !groove_half_width_min_m.is_finite() || *groove_half_width_min_m < 0.001 {
+                        errors.push(ConfigError::at(
+                            "surface_3d.groove_half_width_min_m",
+                            "must be >= 0.001 m",
+                        ));
+                    }
+                    if !groove_half_width_max_m.is_finite()
+                        || groove_half_width_max_m < groove_half_width_min_m
                     {
                         errors.push(ConfigError::new(
                             "surface_3d",
-                            "surface_3d.groove_half_width_{min,max}_m invalid",
+                            "surface_3d.groove_half_width_max_m must be >= groove_half_width_min_m",
                         ));
                     }
                 }
