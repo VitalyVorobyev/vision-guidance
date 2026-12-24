@@ -793,11 +793,6 @@ export default [
     "fidelity": "synthetic_image",
     "guidance_laws": [],
     "id": "e5_curved_surface_seam",
-    "known_failure": {
-      "as_is": "This scenario fails today, and your installation is not the cause: the tilt of the tool to the surface is over its limit. The tool starts to turn too late and then lags behind the curved surface. This is a known defect of the seam follower.",
-      "changed": "Without your changes this scenario fails because the tilt of the tool to the surface is over its limit. The tool starts to turn too late and then lags behind the curved surface. This is a known defect of the seam follower.",
-      "scenario": "The scenario as it is fails because the tilt of the tool to the surface is over its limit. The tool starts to turn too late and then lags behind the curved surface. This is a known defect of the seam follower."
-    },
     "pose_tolerance": null,
     "settings": {
       "bound_mpc": null,
@@ -835,9 +830,9 @@ export default [
     "guidance_laws": [],
     "id": "e5_laser_calib_mismatch",
     "known_failure": {
-      "as_is": "This scenario fails on purpose: the laser plane is not where the controller believes it to be, nothing corrects that, and the tool keeps a wrong distance.",
-      "changed": "Without your changes this scenario fails because the laser plane is not where the controller believes it to be, nothing corrects that, and the tool keeps a wrong distance.",
-      "scenario": "The scenario as it is fails because the laser plane is not where the controller believes it to be, nothing corrects that, and the tool keeps a wrong distance."
+      "as_is": "This scenario fails on purpose: the laser plane is not where the controller believes it to be, and nothing corrects that. The tool climbs away from the part, the direction of the seam does not become known, and the robot stops. This stop is no check of the calibration: with a smaller error the run goes on at a wrong distance.",
+      "changed": "Without your changes this scenario fails because the laser plane is not where the controller believes it to be, and nothing corrects that. The tool climbs away from the part, the direction of the seam does not become known, and the robot stops. This stop is no check of the calibration: with a smaller error the run goes on at a wrong distance.",
+      "scenario": "The scenario as it is fails because the laser plane is not where the controller believes it to be, and nothing corrects that. The tool climbs away from the part, the direction of the seam does not become known, and the robot stops. This stop is no check of the calibration: with a smaller error the run goes on at a wrong distance."
     },
     "pose_tolerance": null,
     "settings": {
@@ -983,11 +978,6 @@ export default [
     "fidelity": "synthetic_image",
     "guidance_laws": [],
     "id": "e5_variable_gap_adaptive_speed",
-    "known_failure": {
-      "as_is": "This scenario fails today, and your installation is not the cause: the rotation about the surface normal is over its limit. The follower does not know the direction of the first millimetres of the seam, and the tool steers by a wrong one. This is a known defect of the seam follower.",
-      "changed": "Without your changes this scenario fails because the rotation about the surface normal is over its limit. The follower does not know the direction of the first millimetres of the seam, and the tool steers by a wrong one. This is a known defect of the seam follower.",
-      "scenario": "The scenario as it is fails because the rotation about the surface normal is over its limit. The follower does not know the direction of the first millimetres of the seam, and the tool steers by a wrong one. This is a known defect of the seam follower."
-    },
     "pose_tolerance": null,
     "settings": {
       "bound_mpc": null,

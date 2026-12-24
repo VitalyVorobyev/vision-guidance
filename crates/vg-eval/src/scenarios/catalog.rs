@@ -219,17 +219,11 @@ fn known_failure(id: ScenarioId) -> Option<KnownFailure> {
         scenario: format!("{SCENARIO} {why}"),
     };
     Some(match id {
-        ScenarioId::E5CurvedSurfaceSeam => defect(
-            "the tilt of the tool to the surface is over its limit. The tool starts to turn too late and then lags behind the curved surface.",
-        ),
-        ScenarioId::E5VariableGapAdaptiveSpeed => defect(
-            "the rotation about the surface normal is over its limit. The follower does not know the direction of the first millimetres of the seam, and the tool steers by a wrong one.",
-        ),
         ScenarioId::E5SpatterAndMovingSeam => defect(
             "the cross-track error and the rotation about the surface normal are over their limits. The follower measures the direction of the seam as if the seam stood still, and it moves.",
         ),
         ScenarioId::E5LaserCalibMismatch => on_purpose(
-            "the laser plane is not where the controller believes it to be, nothing corrects that, and the tool keeps a wrong distance.",
+            "the laser plane is not where the controller believes it to be, and nothing corrects that. The tool climbs away from the part, the direction of the seam does not become known, and the robot stops. This stop is no check of the calibration: with a smaller error the run goes on at a wrong distance.",
             "",
         ),
         ScenarioId::G1PoseReachCalibMismatch => on_purpose(
