@@ -2,7 +2,7 @@
 //! validated before it runs (presets, editor configs, CLI files and request overrides).
 
 use vg_core::FidelityTier;
-use vg_sim::{MotionValidationError, Surface3D};
+use vg_sim::{MotionValidationError, PhotometricConfig, RenderConfig, Surface3D};
 
 use super::config::{AcceptanceGate, ScenarioConfig};
 use crate::runner::{RunnerKind, runner_kind};
@@ -103,10 +103,10 @@ impl ScenarioConfig {
                 "entries must be finite",
             ));
         }
-        if !self.timing.camera_fps.is_finite() || !(0.5..=200.0).contains(&self.timing.camera_fps) {
+        if !self.timing.camera_fps.is_finite() || !(1.0..=200.0).contains(&self.timing.camera_fps) {
             errors.push(ConfigError::at(
                 "timing.camera_fps",
-                "must be finite and within [0.5, 200.0] Hz",
+                "must be finite and within [1.0, 200.0] Hz",
             ));
         }
         if !self.timing.delay_s.is_finite() || self.timing.delay_s < 0.0 {
@@ -137,6 +137,55 @@ impl ScenarioConfig {
                 "render.noise_std_dn",
                 "must be finite and >= 0",
             ));
+        }
+        let sigma_mm = self.render.edge_sigma_mm;
+        if !sigma_mm.is_finite() || sigma_mm < RenderConfig::MIN_EDGE_SIGMA_MM {
+            errors.push(ConfigError::at(
+                "render.edge_sigma_mm",
+                format!(
+                    "must be finite and >= {} mm",
+                    RenderConfig::MIN_EDGE_SIGMA_MM
+                ),
+            ));
+        }
+        let photometric = &self.render.photometric;
+        let exposure_ms = photometric.exposure_ms;
+        if !exposure_ms.is_finite() || exposure_ms < PhotometricConfig::MIN_EXPOSURE_MS {
+            errors.push(ConfigError::at(
+                "render.photometric.exposure_ms",
+                format!(
+                    "must be finite and >= {} ms",
+                    PhotometricConfig::MIN_EXPOSURE_MS
+                ),
+            ));
+        }
+        for (name, value, range, unit) in [
+            (
+                "render.photometric.wavelength_nm",
+                photometric.wavelength_nm,
+                PhotometricConfig::WAVELENGTH_NM,
+                " nm",
+            ),
+            (
+                "render.photometric.f_number",
+                photometric.f_number,
+                PhotometricConfig::F_NUMBER,
+                "",
+            ),
+            (
+                "render.photometric.focus_distance_m",
+                photometric.focus_distance_m,
+                PhotometricConfig::FOCUS_DISTANCE_M,
+                " m",
+            ),
+        ] {
+            if !range.contains(&value) {
+                let (min, max) = range.into_inner();
+                errors.push(ConfigError::at(
+                    name,
+                    format!("must be within [{min}, {max}]{unit}"),
+                ));
+            }
         }
         if let Some((start_s, end_s)) = self.render_occlusion_window
             && (!start_s.is_finite() || !end_s.is_finite() || start_s < 0.0 || end_s <= start_s)
@@ -558,10 +607,11 @@ impl ScenarioConfig {
                             "must be > 0.01 m",
                         ));
                     }
-                    if !dihedral_deg.is_finite() || !(85.0..=155.0).contains(dihedral_deg) {
+                    if !dihedral_deg.is_finite() || !Surface3D::DIHEDRAL_DEG.contains(dihedral_deg)
+                    {
                         errors.push(ConfigError::at(
                             "surface_3d.dihedral_deg",
-                            "must be in [85, 155]",
+                            "must be in [85, 150] deg",
                         ));
                     }
                 }

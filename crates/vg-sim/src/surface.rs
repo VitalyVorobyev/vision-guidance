@@ -1,6 +1,8 @@
 //! Parametric 3D curved surfaces with engraved V-groove seams, analytical Darboux frames,
 //! ray/laser-sheet intersection, and tier B Gaussian laser-stripe image synthesis.
 
+use std::ops::RangeInclusive;
+
 use nalgebra::{Isometry3, Point3, Rotation3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::{
@@ -154,6 +156,9 @@ pub struct SurfaceMesh3D {
 }
 
 impl Surface3D {
+    /// Angles between the plates of a fillet corner with which a run can be started (deg).
+    pub const DIHEDRAL_DEG: RangeInclusive<f64> = 85.0..=150.0;
+
     /// Classification of the joint profile represented by this surface.
     #[must_use]
     pub const fn joint_kind(&self) -> LaserJointKind {
@@ -288,7 +293,10 @@ impl Surface3D {
                 }
             }
             Self::FilletCornerSeam { dihedral_deg, .. } => {
-                let alpha = (180.0 - dihedral_deg.clamp(85.0, 150.0)).to_radians() * 0.5;
+                let alpha = (180.0
+                    - dihedral_deg.clamp(*Self::DIHEDRAL_DEG.start(), *Self::DIHEDRAL_DEG.end()))
+                .to_radians()
+                    * 0.5;
                 v.abs() * alpha.tan()
             }
             Self::CurvedVariableGapSeam { .. } => {
