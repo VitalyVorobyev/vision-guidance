@@ -76,10 +76,18 @@ height.
 
 **Bring the whole part into view before the start.** With less than 75 % of the part's visible
 edges in the image the detector hardly ever starts, because the edges that are left can fit a wrong
-pose. The hold then says "too much of the part is outside the image". A part that needs one small
-feature to tell its turns apart, as the snowflake does, needs that feature in the image. If it is
-not, the hold says "the edges that could tell the poses apart are outside the image". A feature that is in
-the image but covered gives no such hint, because moving the camera would not help.
+pose. The hold then says "Too little of the part is in the image to be sure of its pose. Bring the
+whole part into view." A part that needs one small feature to tell its turns apart, as the snowflake
+does, needs that feature in the image. If it is not, the hold says "More than one pose fits the part,
+and the edges that could tell them apart are outside the image. Bring the whole part into view." A
+feature that is in the image but covered gives no such hint, because moving the camera would not help.
+
+**One look from another place.** With `look_again` in the scenario the robot brings the part into view
+itself. After three refused images that agree on where the centre of the part is, it moves the camera
+sideways once, at most 90 mm at 50 mm/s, without turning it or changing its height, and starts from an
+image taken at rest. This is for a single part at rest under the wrist camera. It is off by default,
+because no command of the simulator is checked for collisions: whoever switches it on must know that
+the space beside the part is free.
 
 **The score.** Take the edge image of the frame (gradient magnitude above a floor, thinned by
 non-maximum suppression) and split its edge pixels into four orientation bins of $45^{\circ}$

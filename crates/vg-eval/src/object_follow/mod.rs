@@ -16,7 +16,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use nalgebra::{Isometry3, Matrix6, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
-use vg_control::{ObjectFollowConfig, ObjectFollowController};
+use vg_control::{ObjectFollowConfig, ObjectFollowController, RefusedSearch};
 use vg_core::{
     CameraCalibration, CameraProjection, DeterministicRng, FidelityTier, ObjectDetectEvidence,
     ObjectModel, ObjectPoseObservation, OverlayPolyline2D, OverlaySnapshot2D, Pose2D,
@@ -554,7 +554,7 @@ struct ObjectFollowMode<'a> {
     detect_evidence: Option<ObjectDetectEvidence>,
     /// Why a search named no pose, with the time stamp of its image. Oldest first; an entry stays
     /// until a later observation is delivered.
-    search_refusals: Vec<(f64, String)>,
+    search_refusals: Vec<RefusedSearch>,
     candidate_outlines: Vec<OverlayPolyline2D>,
     // Accumulators.
     frames: FollowFrameCounts,

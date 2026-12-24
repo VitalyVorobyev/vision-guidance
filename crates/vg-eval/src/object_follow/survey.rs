@@ -72,7 +72,7 @@ impl ObjectFollowMode<'_> {
         k.stages.stop(TimedStage::Understand, clock);
         let u = &result.understanding;
         if let Some(det) = &u.detection {
-            self.record_detection(det, s);
+            self.record_detection(det, s, None);
         }
         let mut status = match u.outcome {
             vg_core::UnderstandOutcome::Found => ObservationStatus::Valid,

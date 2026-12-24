@@ -641,7 +641,8 @@ impl AssumedCalibration {
 pub enum ControllerStatus {
     /// Actively tracking visual feedback.
     Tracking,
-    /// Performing wrist-only blind search sweep for seam lock-on.
+    /// Moving to find the target: a wrist-only sweep for a seam, or one look at a part from another
+    /// place.
     Searching,
     /// Overhead-guided coarse approach toward workspace seam start.
     Approaching,
@@ -1032,20 +1033,26 @@ pub struct ObjectDetectEvidence {
 }
 
 impl ObjectDetectEvidence {
-    /// Why there is no winner, in words, and whether that is because of what lies outside the image.
-    /// `None` without a [`Self::refusal`].
+    /// Why there is no winner, in words. If that is because of what lies outside the image, also
+    /// what to do about it. `None` without a [`Self::refusal`].
     #[must_use]
     pub fn describe_refusal(&self) -> Option<String> {
         let refusal = self.refusal?;
         let outside = match refusal {
-            ObjectDetectRefusal::FitUnclear => "; too much of the part is outside the image",
-            ObjectDetectRefusal::PosesTie => {
-                "; the edges that could tell the poses apart are outside the image"
+            _ if !self.needs_more_in_view => None,
+            ObjectDetectRefusal::FitUnclear => {
+                Some("Too little of the part is in the image to be sure of its pose.")
             }
-            ObjectDetectRefusal::SecondPart => "",
+            ObjectDetectRefusal::PosesTie => Some(
+                "More than one pose fits the part, and the edges that could tell them apart are \
+                 outside the image.",
+            ),
+            ObjectDetectRefusal::SecondPart => None,
         };
-        let outside = if self.needs_more_in_view { outside } else { "" };
-        Some(format!("{}{outside}", refusal.describe()))
+        Some(outside.map_or_else(
+            || format!("ambiguous, {}", refusal.describe()),
+            |why| format!("{why} Bring the whole part into view."),
+        ))
     }
 }
 

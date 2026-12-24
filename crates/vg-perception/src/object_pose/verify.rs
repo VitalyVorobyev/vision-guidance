@@ -15,22 +15,23 @@ use super::covariance::{ModelTolerance, widen};
 use super::edges::{
     Sample, expected_polarity, image_normal, search_normal, visible_samples_masked, with_polarity,
 };
+use super::look_again::CENTRE_ERROR_M;
 use super::search::{ObjectSearchResult, OrientedDistance, detection_samples, oriented_distance};
 use super::tracker::track_with_cam_masked;
 use super::{
     Cam, DETECT_CANDIDATES, DetectFrame, DetectHypothesis, ObjectDetectOutcome, ObjectTrackOutcome,
     ObjectTrackerConfig, OcclusionMask, PLANE_START_HALF_HEIGHT_M, PLANE_START_HALF_M,
     PLANE_START_HEIGHT_STEP_M, PLANE_START_STEP_M, WEAK_YAW_DISTINCT_DEG, WEAK_YAW_EDGE_FRACTION,
-    WEAK_YAW_TURN_REFINED, WEAK_YAW_TURN_STEPS, least_distance_of_two_parts_m,
+    WEAK_YAW_TURN_REFINED, WEAK_YAW_TURN_STEPS, least_distance_of_two_parts_m, near_cyclic_order,
 };
 use crate::error::Result;
 
 /// A dense model-edge sample inside the image.
 #[derive(Clone, Copy)]
-struct EdgeSupport {
-    px: [f64; 2],
+pub(super) struct EdgeSupport {
+    pub(super) px: [f64; 2],
     /// An image edge lies within `verify_tolerance_px`.
-    supported: bool,
+    pub(super) supported: bool,
 }
 
 /// Dense check of a solved pose.
@@ -52,11 +53,7 @@ fn edge_support(
     cfg: &ObjectTrackerConfig,
     mask: Option<&OcclusionMask>,
 ) -> CheckedEdges {
-    let dense = ObjectTrackerConfig {
-        sample_spacing_px: cfg.verify_spacing_px,
-        max_samples: 4000,
-        ..*cfg
-    };
+    let dense = cfg.for_verification();
     let (samples, _, masked) = visible_samples_masked(model, cam, pose, &dense, mask);
     let n_hidden = masked.iter().filter(|&&u| cam.inside(u, 3.0)).count();
     let tol = ModelTolerance::of(model, cam.focal_px(), pose);
@@ -113,16 +110,21 @@ struct TellingEdges {
 impl TellingEdges {
     /// log10 of the odds that the pose is there rather than not. 0 without telling edges.
     fn log10_odds(self) -> f64 {
-        let with = (SUPPORT_IF_RIGHT / SUPPORT_BY_CHANCE).log10();
-        let without = ((1.0 - SUPPORT_IF_RIGHT) / (1.0 - SUPPORT_BY_CHANCE)).log10();
-        let missing = self.n - self.supported;
-        (self.supported as f64 * with + missing as f64 * without) / SAMPLES_PER_INDEPENDENT_ONE
+        log10_odds_of(self.supported as f64, (self.n - self.supported) as f64)
     }
 
     /// Share of these edges with support. `None` without telling edges.
     fn support(self) -> Option<f64> {
         (self.n > 0).then(|| self.supported as f64 / self.n as f64)
     }
+}
+
+/// log10 of the odds that a pose is there of whose telling edges `supported` have support and
+/// `missing` have none.
+fn log10_odds_of(supported: f64, missing: f64) -> f64 {
+    let with = (SUPPORT_IF_RIGHT / SUPPORT_BY_CHANCE).log10();
+    let without = ((1.0 - SUPPORT_IF_RIGHT) / (1.0 - SUPPORT_BY_CHANCE)).log10();
+    (supported * with + missing * without) / SAMPLES_PER_INDEPENDENT_ONE
 }
 
 /// The edges of `pose` that `other` does not have within `apart_px`.
@@ -155,6 +157,21 @@ fn telling_edges(pose: &[EdgeSupport], other: &[EdgeSupport], apart_px: f64) -> 
 fn odds_against(pose: &[EdgeSupport], other: &[EdgeSupport], apart_px: f64) -> f64 {
     telling_edges(pose, other, apart_px).log10_odds()
         - telling_edges(other, pose, apart_px).log10_odds()
+}
+
+/// log10 of the odds for a right `pose` against `other` with the share of supported edges that
+/// each of them is expected to have.
+pub(super) fn expected_log10_odds(
+    pose: &[EdgeSupport],
+    other: &[EdgeSupport],
+    apart_px: f64,
+) -> f64 {
+    let odds = |edges: TellingEdges, share: f64| {
+        let n = edges.n as f64;
+        log10_odds_of(share * n, (1.0 - share) * n)
+    };
+    odds(telling_edges(pose, other, apart_px), SUPPORT_IF_RIGHT)
+        - odds(telling_edges(other, pose, apart_px), SUPPORT_BY_CHANCE)
 }
 
 /// log10 of the odds for `pose` against `other` that the edges outside the image would add if they
@@ -462,12 +479,7 @@ pub(super) fn refine_and_verify(
     // A near-symmetric model (the snowflake's six arms) must have every near-symmetric copy of
     // the best pose tested explicitly: only the small symmetry-breaking feature tells them
     // apart, and the chamfer top-k need not contain the right one.
-    let near_cyclic = match model.symmetry {
-        vg_core::ObjectSymmetry::None {
-            near_cyclic: Some(n),
-        } => n,
-        _ => 1,
-    };
+    let near_cyclic = near_cyclic_order(model);
     let turn = |k: u32, n: u32| {
         UnitQuaternion::from_axis_angle(
             &Vector3::z_axis(),
@@ -548,6 +560,7 @@ pub(super) fn refine_and_verify(
             other_place_support: None,
             refusal: None,
             needs_more_in_view: false,
+            centre_agreed: false,
             hypotheses,
             refined: n_refined,
             occluded_refinements: n_occluded,
@@ -579,6 +592,9 @@ pub(super) fn refine_and_verify(
     let mut other_place_support: Option<f64> = None;
     // The edges outside the image could decide against every pose that ties with the best one.
     let mut ties_outside = true;
+    // Largest distance between the centres of the best pose and of one that it does not beat.
+    let mut centres_apart_m = 0.0_f64;
+    let centre_of = |pose: &Isometry3<f64>| pose * model.center_obj_m();
     // The turned copies of a near-cyclic model count as they are: the tracker may have moved the
     // refined ones away.
     let copies = (1..near_cyclic).map(|k| best.camera_se3_object * turn(k, near_cyclic));
@@ -600,6 +616,8 @@ pub(super) fn refine_and_verify(
         if odds < cfg.min_choice_log10_odds {
             let at_most = odds + most_odds_outside(&best_edges, &edges, apart_px);
             ties_outside &= at_most >= cfg.min_choice_log10_odds;
+            let apart = centre_of(&other) - centre_of(&best.camera_se3_object);
+            centres_apart_m = centres_apart_m.max(apart.norm());
         }
         choice_log10_odds = Some(choice_log10_odds.map_or(odds, |o| o.min(odds)));
     }
@@ -619,6 +637,12 @@ pub(super) fn refine_and_verify(
         Some(ObjectDetectRefusal::PosesTie) => ties_outside,
         Some(ObjectDetectRefusal::SecondPart) | None => false,
     };
+    let tol = ModelTolerance::of(model, cam.focal_px(), &best.camera_se3_object);
+    let fits = best.inlier_ratio >= cfg.degraded_inlier_ratio
+        && best.residual_px <= widen(cfg.degraded_residual_px, tol.px)
+        && best.state.is_usable();
+    let one_part = other_place_support.is_none_or(|s| s < SECOND_PART_SUPPORT);
+    let centre_agreed = refusal.is_some() && fits && one_part && centres_apart_m <= CENTRE_ERROR_M;
     best.state = ObjectTrackState::Detecting;
     ObjectDetectOutcome {
         best: Some(best),
@@ -630,6 +654,7 @@ pub(super) fn refine_and_verify(
         other_place_support,
         refusal,
         needs_more_in_view,
+        centre_agreed,
         hypotheses,
         refined: n_refined,
         occluded_refinements: n_occluded,

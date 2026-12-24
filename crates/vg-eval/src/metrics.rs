@@ -532,7 +532,14 @@ fn summarize(
         }
     }
     if is_acquisition_run && lock_idx.is_none() && gate.expect_stopped.is_none() {
-        failure_reasons.push("never locked onto seam (remained in acquisition)".to_owned());
+        let target = if steps.iter().any(|s| s.object_pose.is_some()) {
+            "part"
+        } else {
+            "seam"
+        };
+        failure_reasons.push(format!(
+            "never locked onto {target} (remained in acquisition)"
+        ));
     }
     let stop = steps
         .iter()

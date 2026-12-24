@@ -1271,6 +1271,8 @@ export interface ObjectFollowSpec {
   scene?: SceneSpec;
   /** G8: a static (eye-to-hand) camera guides a tool frame to the part (ADR 0018); absent for G7. */
   static_camera?: StaticCameraSpec;
+  /** After a refused start, move the camera sideways once and look again (one part at rest). */
+  look_again?: boolean;
 }
 
 /** A pose as a translation (mm) and roll, pitch, yaw (deg; `Rz(yaw)·Ry(pitch)·Rx(roll)`). */

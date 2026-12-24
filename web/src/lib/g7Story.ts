@@ -277,7 +277,11 @@ export function stripReadout(run: RunResponse, latest: Int32Array, k: number): S
   const shown = shownDetection(steps, latest, k) >= 0;
   const ev = d >= 0 ? steps[d]!.object_pose?.detect : null;
 
-  const detect: StripCell = ev
+  // The wrist camera moves before the first track only to look from another place.
+  const moving = step?.command.status === "searching";
+  const detect: StripCell = moving
+    ? { value: "looks again from another place", colour: TRACK_PHASE_COLOUR.detecting }
+    : ev
     ? { value: detectVerdict(ev), colour: TRACK_PHASE_COLOUR[ev.ambiguous ? "ambiguous" : "detecting"] }
     : { value: d >= 0 ? "ran" : "searching", colour: TRACK_PHASE_COLOUR.detecting };
 

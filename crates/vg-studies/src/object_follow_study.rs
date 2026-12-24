@@ -341,7 +341,7 @@ fn part_beside(model: &ObjectModel, gap_m: f64, direction: f64, yaw: f64) -> Iso
 
 /// `world_se3_camera` moved along `direction` of its image plane until only about `share` of the
 /// model's visible edges at the true pose lie in the image, and the share that do.
-fn camera_that_sees(
+pub(crate) fn camera_that_sees(
     model: &ObjectModel,
     camera: &CameraCalibration,
     world_se3_camera: &Isometry3<f64>,

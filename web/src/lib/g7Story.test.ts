@@ -148,6 +148,14 @@ describe("status strip", () => {
     expect(r.follow.value).toBe("1.23 mm · 0.10°");
   });
 
+  it("says that the robot looks from another place after a refused start", () => {
+    const refused = step(0, { detection: true, detect: { ...evidence(true, 1.2), refusal: "poses_tie" } }, "hold");
+    const moving = [refused, step(1, {}, "searching")];
+    const r = stripReadout({ ...run, log: { ...run.log, steps: moving } }, latestDetection(moving), 1);
+    expect(r.detect.value).toBe("looks again from another place");
+    expect(r.phase).toBe("detect");
+  });
+
   it("keeps the error on screen while a speed limit slows the robot down", () => {
     const limited = steps.map((s) => ({ ...s, command: { ...s.command, status: "limit_saturated" as const } }));
     expect(stripReadout({ ...run, log: { ...run.log, steps: limited } }, latest, 1).follow.value).toBe("1.23 mm · 0.10°");

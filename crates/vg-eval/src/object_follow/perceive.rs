@@ -4,6 +4,7 @@
 
 use anyhow::Result;
 use nalgebra::{Isometry3, Translation3};
+use vg_control::{OtherView, RefusedSearch};
 use vg_core::{
     ObjectDetectCandidate, ObjectDetectEvidence, ObjectPoseObservation, ObjectTrackState,
     ObservationStatus, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, StaticViewStep,
@@ -12,7 +13,7 @@ use vg_perception::{
     ObjectDetectOutcome, ObjectTrackOutcome, OcclusionMask, SupportPlaneHint,
     covariance_about_object_origin, detect_object_pose, detect_object_pose_in,
     detect_object_pose_masked_in, occluder_outlines_px, track_object_pose, track_object_pose_in,
-    track_object_pose_masked_in,
+    track_object_pose_masked_in, view_of_whole_part,
 };
 use vision_metrology::Image;
 
@@ -163,7 +164,8 @@ impl ObjectFollowMode<'_> {
         };
         k.stages.stop(TimedStage::Detect, clock);
         self.search_blind = det.all_refinements_occluded();
-        self.record_detection(&det, s);
+        let other_view = self.other_view(k, s, &det)?;
+        self.record_detection(&det, s, other_view);
         if let Some(st) = self.stat.as_mut()
             && st.first_detection.is_none()
         {
@@ -188,9 +190,47 @@ impl ObjectFollowMode<'_> {
         Ok(Some(refined))
     }
 
+    /// Where the camera would see the whole part, if this start is refused, its centre holds and the
+    /// run may look again. Everything in it comes from the image and the assumed calibration.
+    fn other_view(
+        &self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        det: &ObjectDetectOutcome,
+    ) -> Result<Option<std::result::Result<OtherView, String>>> {
+        let Some(best) = det
+            .best
+            .as_ref()
+            .filter(|_| self.spec.look_again && det.centre_agreed)
+        else {
+            return Ok(None);
+        };
+        let view = view_of_whole_part(
+            &k.cell.assumed_calibration().inner().eye_in_hand,
+            &self.model,
+            &s.assumed_cam_cap,
+            &best.camera_se3_object,
+            &self.spec.tracker,
+        )?;
+        let centre = best.camera_se3_object * self.model.center_obj_m();
+        Ok(Some(match view {
+            Ok(world_se3_cam) => Ok(OtherView {
+                centre_world_m: s.assumed_cam_cap * centre,
+                world_se3_cam,
+            }),
+            Err(why) => Err(why.describe().to_owned()),
+        }))
+    }
+
     /// Keep what a detection weighed for the step record and the camera overlay: its ranked
-    /// hypotheses (assumed world), the decision margin and their projected outlines.
-    pub(super) fn record_detection(&mut self, det: &ObjectDetectOutcome, s: &StepCtx) {
+    /// hypotheses (assumed world), the decision margin and their projected outlines. `other_view` is
+    /// the place from which the camera could look again after a refusal.
+    pub(super) fn record_detection(
+        &mut self,
+        det: &ObjectDetectOutcome,
+        s: &StepCtx,
+        other_view: Option<Result<OtherView, String>>,
+    ) {
         let cam = self.perception_cam(s);
         let candidates = det
             .candidates
@@ -213,9 +253,13 @@ impl ObjectFollowMode<'_> {
             in_view_ratio: det.best.as_ref().map(|b| b.in_view_ratio),
             hypotheses: det.hypotheses,
         };
-        let refusal = evidence.describe_refusal();
-        self.search_refusals
-            .extend(refusal.map(|text| (s.cap_stamp_s, text)));
+        if let Some(why) = evidence.describe_refusal() {
+            self.search_refusals.push(RefusedSearch {
+                capture_time_s: s.cap_stamp_s,
+                why,
+                other_view,
+            });
+        }
         self.detect_evidence = Some(evidence);
         self.candidate_outlines = det
             .candidates

@@ -34,6 +34,7 @@ use crate::error::Result;
 mod covariance;
 mod detect;
 mod edges;
+mod look_again;
 mod occluders;
 mod search;
 mod tracker;
@@ -44,6 +45,7 @@ pub use detect::{
     detect_object_pose, detect_object_pose_in, detect_object_pose_in_proposal,
     detect_object_pose_masked_in,
 };
+pub use look_again::{NoBetterView, view_of_whole_part};
 pub use occluders::occluder_outlines_px;
 pub use search::{ObjectSearchResult, search_object_hypotheses, search_object_hypotheses_in};
 pub use tracker::{track_object_pose, track_object_pose_in, track_object_pose_masked_in};
@@ -134,6 +136,15 @@ const fn is_false(b: &bool) -> bool {
 pub const REFERENCE_PX_PER_MM: f64 = 1040.0 / 320.0;
 
 impl ObjectTrackerConfig {
+    /// The sampling with which the detector checks a refined pose.
+    fn for_verification(&self) -> Self {
+        Self {
+            sample_spacing_px: self.verify_spacing_px,
+            max_samples: 4000,
+            ..*self
+        }
+    }
+
     /// This configuration with its metric-meaning thresholds moved to an image of
     /// `px_per_mm` pixels per millimetre at the object (ADR 0018). The normal-search radii
     /// stand for a prior pose error and the chamfer grid step for a placement step, both of a
@@ -341,6 +352,10 @@ pub struct ObjectDetectOutcome {
     /// The refusal comes from what lies outside the image: too much of the part for a clear fit, or
     /// the edges that could tell the poses apart.
     pub needs_more_in_view: bool,
+    /// The start is refused, but the best pose fits, there is no sign of a second part, and every
+    /// pose that remains has its centre within 5 mm of the best one's. That centre then holds,
+    /// though the pose does not.
+    pub centre_agreed: bool,
     /// Chamfer hypotheses evaluated.
     pub hypotheses: usize,
     /// Hypotheses refined by the tracker (search seeds plus near-symmetric copies).
@@ -358,6 +373,17 @@ fn least_distance_of_two_parts_m(model: &ObjectModel) -> f64 {
     let (lo, hi) = model.bounds();
     let size = hi - lo;
     model.bounding_radius_m().min(size.x).min(size.y)
+}
+
+/// How many turns of a full circle nearly map the model onto itself, 1 for a model without such
+/// turns.
+fn near_cyclic_order(model: &ObjectModel) -> u32 {
+    match model.symmetry {
+        vg_core::ObjectSymmetry::None {
+            near_cyclic: Some(n),
+        } => n,
+        _ => 1,
+    }
 }
 
 impl ObjectDetectOutcome {

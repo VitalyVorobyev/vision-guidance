@@ -402,17 +402,24 @@ If the circle does not fit into the image, or the
 view cannot decide, the robot stays and the reason says so.
 
 **The move.** At most one per run, at most 90 mm, at 50 mm/s: a fifth of the 0.25 m/s that every
-command may have, and 1.8 s for the longest way. Before it starts, the whole way is checked for joint
-limits and reach. It ends after 5 s at the latest, and a stop ends it in the same step. No image prolongs
-it, and images taken on the way are not used and cannot start a second one. The next image is taken at rest, after which the start has the usual 1 s. If it is
-refused again, the robot holds and stops as today.
+command may have, and 1.8 s for the longest way. Before it starts, the same control law runs the whole
+way on a robot that does what it is told. The robot stays if a joint comes within 0.05 rad of its
+limit, if the camera leaves the straight line by more than 1 mm, or if it does not arrive in time. The
+move ends after 5 s at the latest, and a stop ends it in the same step. No image prolongs it, and
+images taken on the way are not used and cannot start a second one. Images count again 0.1 s after the
+move, which is longer than a camera clock offset that nobody notices (40 ms). From then on the start
+has the usual 1 s. If it is refused again, the robot holds and stops as today.
 
 **What is not checked.** No command of the simulator is checked for collisions, neither with
 obstacles nor of the arm with itself, and this move is no exception. Whoever switches it on must know
 that the space beside the part is free.
 
-**What the log says.** The move is a phase of its own with its reason. A refusal says "the edges that
-could tell the poses apart are outside the image" if that is so, also when the move is off.
+**What the log says.** The robot is `Searching` while it moves, with the reason "looks again from
+another place". No other step of part following has this status. A refusal that comes from the image
+border says what to do, with and without the move: "Too little of the part is in the image to be sure
+of its pose. Bring the whole part into view." or "More than one pose fits the part, and the edges that
+could tell them apart are outside the image. Bring the whole part into view." If the move would not
+help or is not possible, the reason says why.
 
 **Final tests, fixed before they run.** The detector and the move are tested apart, each on scenes
 that nothing was developed on.

@@ -9,6 +9,7 @@ pub mod guidance;
 pub mod hybrid25d;
 pub mod ibvs;
 pub mod jacobian;
+pub mod look_again;
 pub mod object_follow;
 pub mod pbvs;
 pub mod safety;
@@ -32,6 +33,9 @@ pub use guidance::{
 pub use hybrid25d::{Hybrid25dConfig, Hybrid25dController};
 pub use ibvs::{IbvsConfig, IbvsController};
 pub use jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
+pub use look_again::{
+    LOOK_AGAIN_MAX_TIME_S, LOOK_AGAIN_MAX_WAY_M, LOOK_AGAIN_SPEED_M_S, OtherView, RefusedSearch,
+};
 pub use object_follow::{
     ObjectFollowConfig, ObjectFollowController, ObjectFollowStepInfo, ObjectFollowTask,
 };

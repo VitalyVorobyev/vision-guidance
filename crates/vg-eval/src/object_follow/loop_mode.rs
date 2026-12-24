@@ -53,6 +53,10 @@ impl LoopMode for ObjectFollowMode<'_> {
             Some(Stage::Survey(attempt)) => return self.survey(k, s, sink, attempt),
             Some(Stage::Following) | None => {}
         }
+        // The camera is on its way to another place, and images from there are of no use.
+        if !self.controller.takes_image(s.cap_stamp_s) {
+            return Ok(());
+        }
         self.frames.total += 1;
         if self.lock_time_s.is_some() {
             self.frames.after_lock += 1;
@@ -87,12 +91,12 @@ impl LoopMode for ObjectFollowMode<'_> {
         // The reason of the delivered image, not that of a newer one which is still on its way.
         let latest = self.channel.latest();
         let stamp_s = latest.map_or(f64::NEG_INFINITY, |env| env.capture_time_s);
-        self.search_refusals.retain(|(t, _)| *t >= stamp_s);
-        let refusal = self.search_refusals.first().filter(|(t, _)| {
-            *t <= stamp_s && latest.is_some_and(|e| e.status == ObservationStatus::Ambiguous)
+        self.search_refusals.retain(|r| r.capture_time_s >= stamp_s);
+        let refused = self.search_refusals.first().filter(|r| {
+            r.capture_time_s <= stamp_s
+                && latest.is_some_and(|e| e.status == ObservationStatus::Ambiguous)
         });
-        self.controller
-            .explain_search(refusal.map(|(_, text)| text.clone()));
+        self.controller.explain_search(refused.cloned());
         // The understand result arrives like any observation; its arrival ends the stage.
         if let Some(sc) = self.scene.as_mut()
             && let Stage::Understanding(attempt, t_cap) = sc.stage

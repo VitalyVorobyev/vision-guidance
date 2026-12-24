@@ -28,6 +28,7 @@ use vg_core::{
 
 use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
+use crate::look_again::{LookAgain, RefusedSearch};
 use crate::pbvs::cartesian_pose_error_frame;
 use crate::safety::{Halt, TimeGuard};
 use crate::se3_filter::{
@@ -128,8 +129,9 @@ pub struct ObjectFollowController {
     goal_symmetry: Option<usize>,
     /// Time of the first step while no measurement has started the track.
     acquiring_since_s: Option<f64>,
-    /// Why the search in the latest image named no pose; part of the reason of a hold or stop.
-    search_refusal: Option<String>,
+    /// What the search in the latest image said if it named no pose.
+    refused_search: Option<RefusedSearch>,
+    look_again: LookAgain,
     stopped: Option<Halt>,
     time: TimeGuard,
     info: ObjectFollowStepInfo,
@@ -148,7 +150,8 @@ impl ObjectFollowController {
             last_seq: None,
             goal_symmetry: None,
             acquiring_since_s: None,
-            search_refusal: None,
+            refused_search: None,
+            look_again: LookAgain::default(),
             stopped: None,
             time: TimeGuard::new(),
             info: ObjectFollowStepInfo::default(),
@@ -161,16 +164,26 @@ impl ObjectFollowController {
         self.last_seq = None;
         self.goal_symmetry = None;
         self.acquiring_since_s = None;
-        self.search_refusal = None;
+        self.refused_search = None;
+        self.look_again = LookAgain::default();
         self.stopped = None;
         self.time.restart();
         self.info = ObjectFollowStepInfo::default();
     }
 
-    /// Why the search in the latest image named no pose, or `None` if it did not refuse one. The
-    /// reason of a hold or stop names it, before the first track and after a lost one.
-    pub fn explain_search(&mut self, refusal: Option<String>) {
-        self.search_refusal = refusal;
+    /// What the search in the latest image said if it refused a pose, `None` otherwise. The
+    /// reason of a hold or stop names it, before the first track and after a lost one. Before the
+    /// first track the camera moves once to [`RefusedSearch::other_view`] if three images in a row
+    /// agree on the centre of the part.
+    pub fn explain_search(&mut self, refused: Option<RefusedSearch>) {
+        self.refused_search = refused;
+    }
+
+    /// Whether an image taken at `capture_time_s` is of use. Those from the way to another place
+    /// are not.
+    #[must_use]
+    pub fn takes_image(&self, capture_time_s: f64) -> bool {
+        self.look_again.takes_image(capture_time_s)
     }
 
     /// The object filter.
@@ -267,6 +280,7 @@ impl ObjectFollowController {
             }
             return halt.into_command(dof);
         }
+        let latest = latest.filter(|env| self.takes_image(env.capture_time_s));
         self.info.update = latest.and_then(|env| self.fuse(t_sim, env, refused.is_some()));
         if matches!(
             self.info.update,
@@ -276,9 +290,25 @@ impl ObjectFollowController {
             self.goal_symmetry = None;
         }
         // The reason of a hold or stop. A robot that still moves gives none for a refused search.
+        let search = self.refused_search.as_ref();
+        if self.filter.last_update_s().is_none() {
+            self.look_again.note(search.filter(|_| refused.is_none()));
+            let view = search.and_then(|r| r.other_view.as_ref()?.as_ref().ok());
+            let command = self
+                .look_again
+                .step(t_sim, model, q, assumed, &self.resolver, view);
+            if let Some(command) = command {
+                // The time for a start counts from the end of the move.
+                self.acquiring_since_s = None;
+                return command;
+            }
+        }
         let why = refused.clone().or_else(|| {
-            let refusal = self.search_refusal.as_ref()?;
-            Some(format!("ambiguous, {refusal}"))
+            let why = &search?.why;
+            Some(match self.look_again.stays() {
+                Some(stays) => format!("{why} (no look from another place: {stays})"),
+                None => why.clone(),
+            })
         });
         let because = |what: String| match &why {
             Some(w) => format!("{what}: {w}"),
@@ -411,6 +441,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::look_again::{LOOK_AGAIN_SPEED_M_S, OtherView};
 
     fn robot() -> RobotModel {
         let manifest: etendue_scene::RobotManifest =
@@ -606,6 +637,123 @@ mod tests {
         );
     }
 
+    /// Refused images, 30 ms old when they arrive, that ask for a look from `way` (m) beside the
+    /// present place. The robot does what it is told. Returns the commands of every 10 ms and the
+    /// way of the camera until then, and stops the clock for one step at `clock_fault_s`.
+    fn refused_run(
+        way: Vector3<f64>,
+        centre_noise_m: f64,
+        clock_fault_s: Option<f64>,
+    ) -> Vec<(RobotCommand, Vector3<f64>)> {
+        let robot = robot();
+        let assumed = assumed();
+        let mount = assumed.inner().eye_in_hand.parent_se3_camera;
+        let mut q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let start = robot.tcp_pose(&q) * mount;
+        let mut ctl = ObjectFollowController::new(
+            ObjectFollowConfig::default(),
+            ObjectFollowTask {
+                object_se3_cam_goal: goal(),
+                symmetry: Vec::new(),
+                fov_points_obj_m: Vec::new(),
+                tool0_se3_controlled: None,
+            },
+        );
+        let mut out = Vec::new();
+        for k in 0..600_u32 {
+            let t = f64::from(k) * 0.01;
+            let frame = k / 3;
+            let capture_time_s = f64::from(frame) * 0.03 - 0.03;
+            let cam = robot.tcp_pose(&q) * mount;
+            let mut world_se3_cam = start;
+            world_se3_cam.translation.vector += way;
+            let noise = if frame % 2 == 0 { centre_noise_m } else { 0.0 };
+            ctl.explain_search(Some(RefusedSearch {
+                capture_time_s,
+                why: "ambiguous".to_owned(),
+                other_view: Some(Ok(OtherView {
+                    centre_world_m: Point3::new(noise, 0.0, 0.0),
+                    world_se3_cam,
+                })),
+            }));
+            let env = ObservationEnvelope {
+                seq: u64::from(frame),
+                camera_id: CameraId::EyeInHand,
+                capture_time_s,
+                arrival_time_s: t,
+                frame_id: "cam_eih".to_owned(),
+                assumed_world_se3_camera_at_capture: cam,
+                quality: 0.0,
+                status: ObservationStatus::Ambiguous,
+                timings: ObservationTimings::default(),
+                payload: None,
+            };
+            let faulty = clock_fault_s.is_some_and(|f| (t - f).abs() < 1e-9);
+            let now = if faulty { t - 0.5 } else { t };
+            let cmd = ctl.step(now, &robot, &q, &assumed, Some(&env));
+            for (q, v) in q.iter_mut().zip(&cmd.joint_vel_rad_s) {
+                *q += v * 0.01;
+            }
+            let moved = (robot.tcp_pose(&q) * mount).translation.vector - start.translation.vector;
+            out.push((cmd, moved));
+        }
+        out
+    }
+
+    /// Three refused images that agree start one slow move. Another refusal after it moves nothing,
+    /// and the start has its usual time from the end of the move on.
+    #[test]
+    fn refused_images_start_one_slow_move() {
+        let way = Vector3::new(0.03, -0.04, 0.0);
+        let run = refused_run(way, 0.0, None);
+        let moving = |c: &RobotCommand| c.status == ControllerStatus::Searching;
+        let first = run.iter().position(|(c, _)| moving(c)).expect("a move");
+        assert_eq!(first, 6, "the third image arrives in step 6");
+        let n = run[first..].iter().take_while(|(c, _)| moving(c)).count();
+        assert!(run[first + n..].iter().all(|(c, _)| !moving(c)), "one move");
+        assert!((100..300).contains(&n), "{n} steps for 50 mm at 50 mm/s");
+        for (c, _) in &run[first..first + n] {
+            let v = c.tcp_twist_base;
+            assert!(v[0].hypot(v[1]).hypot(v[2]) <= LOOK_AGAIN_SPEED_M_S + 1e-12);
+            assert_eq!(c.reason.as_deref(), Some("looks again from another place"));
+        }
+        let (_, arrived) = &run[run.len() - 1];
+        assert!((arrived - way).norm() < 1e-3, "{arrived:?}");
+        let stop = run
+            .iter()
+            .position(|(c, _)| c.status == ControllerStatus::Stopped)
+            .expect("a stop");
+        assert!(
+            (100..=102).contains(&(stop - first - n)),
+            "{stop} {first} {n}"
+        );
+    }
+
+    #[test]
+    fn the_robot_stays_when_the_other_place_is_not_safe_to_use() {
+        let near = Vector3::new(0.05, 0.0, 0.0);
+        let stays = |way, noise| {
+            let run = refused_run(way, noise, None);
+            assert!(run.iter().all(|(_, moved)| moved.norm() == 0.0));
+            run[50].0.reason.clone().expect("a reason")
+        };
+        // The images do not agree on the centre.
+        assert_eq!(stays(near, 0.006), "acquiring object: ambiguous");
+        let why = stays(near * 2.0, 0.0);
+        assert!(
+            why.ends_with("(no look from another place: the way to the other place is too long)")
+        );
+
+        // A clock fault on the way stops the robot in the same step, and for good.
+        let run = refused_run(near, 0.0, Some(0.5));
+        assert_eq!(run[49].0.status, ControllerStatus::Searching);
+        assert!(
+            run[50..]
+                .iter()
+                .all(|(c, _)| c.joint_vel_rad_s.iter().all(|v| *v == 0.0))
+        );
+    }
+
     #[test]
     fn a_refused_search_is_named_before_the_track_and_after_it() {
         let (robot, assumed) = (robot(), assumed());
@@ -648,7 +796,11 @@ mod tests {
             ..refused_at(t, seq)
         };
         let mut step = |t: f64, env: &ObservationEnvelope<_>, refusal: Option<&str>| {
-            ctl.explain_search(refusal.map(str::to_owned));
+            ctl.explain_search(refusal.map(|why| RefusedSearch {
+                capture_time_s: env.capture_time_s,
+                why: why.to_owned(),
+                other_view: None,
+            }));
             let cmd = ctl.step(t, &robot, &q, &assumed, Some(env));
             // A refused search is no clock fault.
             let stopped = cmd.status == ControllerStatus::Stopped;
@@ -658,8 +810,8 @@ mod tests {
             );
             (cmd.status, cmd.reason.unwrap_or_default())
         };
-        let tie = Some("another pose fits about as well");
         let why = "ambiguous, another pose fits about as well";
+        let tie = Some(why);
 
         let (status, reason) = step(0.0, &refused_at(0.0, 1), tie);
         assert_eq!(status, ControllerStatus::Hold);

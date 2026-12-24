@@ -14,6 +14,7 @@
 //! | `studies` | Paired multi-seed statistical studies (`vg-cli study`). |
 //! | `mapmaker` | MEANDER MapMaker truth-free supervisory digest. |
 //! | `nees_gate` | Does the reported pose covariance match the error (ADR 0021)? |
+//! | `look_again_study` | G7 starts of the closed loop at the image edge, with one look from another place. |
 //! | `object_follow_study` | G7 cold-start detection study. |
 //! | `real_robot` | Tier R: tracker, stereo and uncertainty on real robot images (ADR 0019). |
 //! | `scene_study` | G7 scene-understanding study (ADR 0017). |
@@ -24,6 +25,7 @@ pub mod blender_export;
 pub mod embedded_contract;
 mod g7_realistic;
 pub mod learned_study;
+pub mod look_again_study;
 pub mod mapmaker;
 pub mod nees_gate;
 pub mod object_follow_study;
@@ -50,6 +52,10 @@ pub use learned_study::{
     build_closed_loop_config_for_l1_scene, evaluate_live_prior_on_l1_scene,
     format_l1_gate_markdown, format_l1_markdown, inspect_l1_scene, l1_gate, l1_gate_best_classical,
     l1_study_catalog, load_frozen_l1_proposal, render_l1_scene_gray, run_l1_study, write_l1_scenes,
+};
+pub use look_again_study::{
+    LookAgainConfig, LookAgainReport, LookAgainTrial, MoveRecord, StartOutcome,
+    format_look_again_markdown, run_look_again_study,
 };
 pub use mapmaker::{
     MAPMAKER_SCHEMA, MapMakerFinding, MapMakerReport, MapMakerSeverity, MapMakerTelemetryDigest,

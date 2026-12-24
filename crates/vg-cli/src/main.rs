@@ -17,9 +17,9 @@ use clap::{Parser, Subcommand};
 
 use cmd::{
     bench, cell, compare, diff_embedded, e2_hybrid, e2_suite, export_blender, export_config,
-    g7_cold_start, g7_scene, g8_study, l3_eval, l3_export_seq, l4_eval, l4_export_spec,
-    learned_eval, learned_scenes, list, nees_gate, pose_reach_mc, real_eval, regress, replay,
-    replay_dataset, run, study, sweep,
+    g7_cold_start, g7_look_again, g7_scene, g8_study, l3_eval, l3_export_seq, l4_eval,
+    l4_export_spec, learned_eval, learned_scenes, list, nees_gate, pose_reach_mc, real_eval,
+    regress, replay, replay_dataset, run, study, sweep,
 };
 
 #[derive(Parser)]
@@ -54,6 +54,8 @@ enum Command {
     /// G7 cold-start detection Monte Carlo: seeded placements of the workpiece, one image
     /// each; counts right, ambiguous and confidently wrong detections with Wilson bounds.
     G7ColdStart(g7_cold_start::G7ColdStartArgs),
+    /// Closed-loop starts on a part partly outside the image, with one look from another place
+    G7LookAgain(g7_look_again::G7LookAgainArgs),
     /// G7 scene-understanding study: seeded cluttered scenes, one survey frame each; per
     /// proposal source, found-correct, wrong-object, ambiguous and not-found rates with Wilson
     /// intervals, pose error and cost.
@@ -121,6 +123,7 @@ fn main() -> Result<ExitCode> {
         Command::Regress(a) => regress::run(a),
         Command::PoseReachMc(a) => pose_reach_mc::run(a),
         Command::G7ColdStart(a) => g7_cold_start::run(a),
+        Command::G7LookAgain(a) => g7_look_again::run(a),
         Command::G7SceneStudy(a) => g7_scene::run_study(a),
         Command::G7SceneExport(a) => g7_scene::run_export(a),
         Command::G8Study(a) => g8_study::run(a),

@@ -82,8 +82,8 @@ fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
     assert_eq!(
         reason,
         Some(
-            "acquiring object: ambiguous, the best pose does not fit clearly; \
-             too much of the part is outside the image"
+            "acquiring object: Too little of the part is in the image to be sure of its pose. \
+             Bring the whole part into view."
         )
     );
 }
@@ -92,7 +92,6 @@ fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
 fn short_end_outside(beside_mm: [f64; 2]) -> ScenarioConfig {
     let mut cfg = ScenarioConfig::preset(ScenarioId::G7SnowflakeTurntableTilt);
     cfg.object_motion = ObjectMotion::Rigid6Dof(Motion6Dof::default());
-    cfg.duration_s = 5.0;
     let spec = cfg.object_follow.as_mut().unwrap();
     spec.start_offset_mm_deg = [beside_mm[0], beside_mm[1], 0.0, 0.0];
     cfg
@@ -103,11 +102,13 @@ fn short_end_outside(beside_mm: [f64; 2]) -> ScenarioConfig {
 #[test]
 fn a_refused_start_looks_again_from_another_place() {
     let mut cfg = short_end_outside([0.0, 48.0]);
+    cfg.duration_s = 0.3;
     let (log, r) = run(&cfg);
     assert_eq!(r.lock_time_s, None, "refused without the move");
     let q0 = &log.steps[0].q;
     assert!(log.steps.iter().all(|s| &s.q == q0));
 
+    cfg.duration_s = 3.5;
     cfg.object_follow.as_mut().unwrap().look_again = true;
     let (log, r) = run(&cfg);
     let lock_s = r.lock_time_s.expect("starts after the move");
