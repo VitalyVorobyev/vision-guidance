@@ -96,14 +96,18 @@ Per-stage wall time (`g8_static_guide_occluded`, release, 12-core M4 Pro, 2026-1
 
 All pass. What is left is as large as the error of the same task without a joint error (0.323 mm / 0.071°, seed 883). The scatter of the joints is part of it: over the last second of the preset the rest is between 0.11 and 0.64 mm, and the judged value is that of the last step.
 
-**The check is not empty.** The declared joint error moves the tool by 3.78 mm and turns it by 0.70° in the preset, both more than the limits. Two deliberate faults show it:
+**The check is not empty.** The declared joint error moves the tool by 3.78 mm and turns it by 0.70° in the preset, both more than the limits. Deliberate faults show it (seed 885):
 
-| Fault | Judged error | Verdict |
-|---|---|---|
-| The effect is taken out with the wrong sign | 7.47 mm / 1.39° | fails both limits |
-| The simulator applies twice the declared joint error | 1.82 mm / 0.35° | fails by the position |
+| Fault | Full error | Judged error | Verdict |
+|---|---|---|---|
+| None | 3.699 mm / 0.694° | 0.333 mm / 0.074° | passes |
+| The simulator applies 1.2 times the declared joint error | 4.461 mm / 0.830° | 0.738 mm / 0.142° | passes |
+| The simulator applies 1.5 times the declared joint error | 5.579 mm / 1.047° | 1.823 mm / 0.350° | fails by the position |
+| The simulator applies twice the declared joint error | 7.473 mm / 1.397° | 3.702 mm / 0.696° | fails both limits |
+| The scoring takes out only half of the declared joint error | 3.699 mm / 0.694° | 1.824 mm / 0.347° | fails by the position |
+| The scoring takes the effect out with the wrong sign | 3.699 mm / 0.694° | 7.470 mm / 1.394° | fails both limits |
 
-The second one is not far above the limit, so a simulated error only a little different from the declared one passes.
+A fault of the simulator changes the full error, and a fault of the scoring does not. A simulated joint error that is 20 % larger than the declared one still passes.
 
 No robot moves differently: the hash of the motion is the old one in all presets. Only the values outside the motion of this preset changed, by the new fields.
 
