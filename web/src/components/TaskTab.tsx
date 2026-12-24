@@ -3,7 +3,7 @@ import { ArrowDown, Check, Info, Minus, X } from "lucide-react";
 import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT, failureText, savedRunNotes } from "../lib/stale";
-import { gatesOf, heightIsDeclared, scenarioMeta, trackingCoverage } from "../lib/runModel";
+import { gatesOf, heightIsDeclared, isReplay, jointMargin, scenarioMeta, trackingCoverage } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
 import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
 import {
@@ -70,9 +70,12 @@ function LiveValue({
   pose,
   laser,
   follow,
+  margin,
 }: {
   stage: PipelineStageId;
   step: StepRecord;
+  /** Distance of the joints to their limits (rad). */
+  margin: number | undefined;
   pose: boolean;
   laser: boolean;
   /** G7: the step's follow error at the workpiece from the report, [mm, deg]. */
@@ -136,10 +139,8 @@ function LiveValue({
       return (
         <span className="flex flex-wrap items-center gap-1.5">
           <span className={mono}>w {step.manipulability.toFixed(3)}</span>
-          {step.min_joint_margin_rad != null && (
-            <span className="font-mono text-[11px] text-fg-muted">
-              margin {step.min_joint_margin_rad.toFixed(2)} rad
-            </span>
+          {margin != null && (
+            <span className="font-mono text-[11px] text-fg-muted">margin {margin.toFixed(2)} rad</span>
           )}
           <JointLimitBadges step={step} />
         </span>
@@ -249,6 +250,7 @@ function PipelineStrip({
   // Without a cell that would be the built-in robot, which did not make this run.
   const robot = run?.no_scene === undefined ? known : null;
   const stages = pipeline && pipeline.length > 0 ? pipeline : fallbackPipeline(step);
+  const margin = run ? jointMargin(run, step) : undefined;
   return (
     <ol className="flex flex-col" aria-label="Guidance pipeline">
       {stages.map((st, i) => (
@@ -274,7 +276,7 @@ function PipelineStrip({
               </span>
             </div>
             <div className="mt-1">
-              <LiveValue stage={st.stage} step={step} pose={pose} laser={laser} follow={follow} />
+              <LiveValue stage={st.stage} step={step} pose={pose} laser={laser} follow={follow} margin={margin} />
             </div>
           </div>
           {i < stages.length - 1 && (
@@ -453,23 +455,22 @@ function JointLimitBadges({ step }: { step: StepRecord }) {
 
 const jointNames = (joints: number[]) => `joint${joints.length > 1 ? "s" : ""} ${joints.join(", ")}`;
 
-/** How close the joints came to their limits. Absent for a replay, which moves no joint. */
+/** How close the joints came to their limits. A replay moves none. */
 function JointLimitsBlock({ run }: { run: ShownRun }) {
-  const { min_joint_margin_rad: margin, joint_limits: limits, saturation_fraction } = run.log.summary;
-  if (run.log.steps.length === 0 || (margin == null && !limits)) return null;
+  const { joint_limits: limits, saturation_fraction } = run.log.summary;
+  const margin = jointMargin(run, run.log.summary);
+  if (run.log.steps.length === 0) return null;
   const percent = (share: number) => `${(share * 100).toFixed(1)} %`;
   return (
     <Section title="Joint limits">
       <table className="w-full text-[11px]">
         <tbody>
-          {margin != null && (
-            <InfoRow
-              label="Smallest distance to a limit of the robot"
-              value={`${((margin * 180) / Math.PI).toFixed(1)}°`}
-              hint="To the position limits in the description of the robot. The simulator stops a joint a little earlier."
-            />
-          )}
-          {limits ? (
+          <InfoRow
+            label="Smallest distance to a limit of the robot"
+            value={margin == null ? "not measured" : `${((margin * 180) / Math.PI).toFixed(1)}°`}
+            hint="To the position limits in the description of the robot. The simulator stops a joint a little earlier. A replay of recorded images moves no joint."
+          />
+          {isReplay(run) ? null : limits ? (
             <>
               <InfoRow
                 label="Held at the position limit"
