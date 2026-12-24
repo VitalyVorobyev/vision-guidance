@@ -431,8 +431,11 @@ as `GrazingRay` when the angle between ray and sheet is below `min_incidence_deg
    profile point farthest below the chord is the bottom of the groove, and the two flanks refine its
    position. The **seam point is then placed on the chord**, not at the groove bottom: the
    controller should hold its stand-off from the surface, not from the bottom of the notch. When the
-   profile does not show at least 3 mm of surface on both sides, there is no seam point, and the log
-   says that the groove is only partly in the laser line or wider than it.
+   profile does not show at least 3 mm of straight surface on both sides, there is no seam point, and
+   the log says why. The two surfaces must also be at the same height, to 0.8 mm: a chord from the
+   surface on one side to a plate that lies on the other would put the point beside the groove. And
+   the flanks must be straight and meet at the bottom, which the notches that spatter leaves do not.
+   So only V-shaped grooves are measured, wide enough for four points on each flank.
 5. **Lean of the sheet.** The laser sheet is inclined by 35°, so a point that lies $h$ below
    the surface is lit $h\tan 35°$ further along the camera's $x$ axis. If the tool is turned by
    $\psi$ against the seam, this shift has a part across the seam, $h\tan 35°\sin\psi$. The
@@ -643,8 +646,11 @@ depth of the groove makes no difference.
   overhead look does not know the tilt of the panel, and the tool goes to the seam as if the panel were
   level. In simulated scenes the point where the tool works came up to 7 mm below the surface with a
   tilt of up to 5°, up to 22 mm with 10° and up to 37 mm with 15° (tier B, 180 scenes per robot). The
-  run does not report it, because only the part after the lock is scored. Let the
-  approach end higher by at least that much.
+  run does not report it, because only the part after the lock is scored. These are the largest
+  values of the runs that were made and no bound, so they are no safe height for an approach.
+- **A panel that is curved across the seam can give no seam point.** The groove needs a straight
+  surface on both sides. In simulated profiles there was none at a radius of up to 280 mm, and in
+  some cases at 500 mm.
 - **Simulation at tiers A and B, one seed per result.** The E5 rows in particular are single
   runs on a rendered stripe without ambient light, texture or speckle. Real laser stripes on
   metal are dominated by exactly those effects.

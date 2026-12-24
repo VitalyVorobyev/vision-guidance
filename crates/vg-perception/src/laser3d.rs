@@ -90,7 +90,7 @@ pub struct LaserTrackOutcome {
     pub quality: f64,
     /// 3D surface seam observation when valid.
     pub observation: Option<LocalSurfaceSeamObservation>,
-    /// Why there is no observation although a part of a groove is seen.
+    /// Why there is no observation although the profile shows something like a groove.
     pub groove_cut: Option<GrooveCut>,
     /// Pixel-space 2D overlay (`"laser_stripe"` + seam marker).
     pub overlay: OverlaySnapshot2D,
@@ -387,13 +387,17 @@ fn sheet_lean(
     (across.abs() >= MIN_SHEET_ACROSS).then(|| out * (-normal.dot(e2) / across))
 }
 
-/// Why a profile that shows a part of a groove gives no point of the seam.
+/// Why a profile with something like a groove gives no point of the seam.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GrooveCut {
-    /// The groove reaches over one end of the laser line.
+    /// The groove reaches over one end of the laser line, or the panel is bent or has a step beside
+    /// it. The profile does not tell these apart.
     AtOneEnd,
-    /// The groove reaches over both ends of the laser line.
+    /// The groove reaches over both ends of the laser line, or the panel is hollow across it.
     AtBothEnds,
+    /// The deepest place does not have the two straight flanks of a V. Spatter leaves such notches,
+    /// and a groove with too few points on a flank looks the same.
+    NoFlanks,
 }
 
 impl GrooveCut {
@@ -401,8 +405,15 @@ impl GrooveCut {
     #[must_use]
     pub const fn reason(self) -> &'static str {
         match self {
-            Self::AtOneEnd => "the groove is only partly in the laser line",
-            Self::AtBothEnds => "the groove is wider than the laser line",
+            Self::AtOneEnd => {
+                "no straight surface beside the groove: it is only partly in the laser line, or the panel is bent or has a step there"
+            }
+            Self::AtBothEnds => {
+                "the groove is wider than the laser line, or the panel is hollow across it"
+            }
+            Self::NoFlanks => {
+                "no groove with two straight flanks: spatter covers it, or it is too narrow for this camera"
+            }
         }
     }
 }
@@ -423,6 +434,60 @@ const MAX_SURFACE_M: f64 = 0.015;
 /// Smallest share of the points beside a groove that have to lie on the line of the surface. The
 /// others may be spatter.
 const MIN_SURFACE_SHARE: f64 = 0.7;
+
+/// Largest step between the surfaces on the two sides of a groove (m), and the same in sigma of the
+/// step where that is more. Two plates to be welded can be this far out of line, and the point then
+/// lies half of the step from either surface. Behind a higher step is a plate that lies on the
+/// surface, or beside a lower one.
+const MAX_SIDE_STEP_M: f64 = 0.0008;
+const MAX_SIDE_STEP_SIGMAS: f64 = 2.0;
+
+/// Largest sigma of that step (m). With more, a plate of 2 mm would not show.
+const MAX_SIDE_STEP_SIGMA_M: f64 = 0.000_67;
+
+/// Smallest distance of two points that give a slope, as a share of the length of their side.
+const MIN_SLOPE_BASE: f64 = 0.3;
+
+/// Step between the surfaces on the two sides of a groove (m), and its sigma, for points with a
+/// noise of `noise_m`. Medians, because a side can hold some points of a flank, of the edge of a
+/// plate or of spatter. Both sides have the same slope, so that a panel that is curved across the
+/// groove shows no step.
+fn side_step(s: &[f64], h: &[f64], sides: [&[usize]; 2], noise_m: f64) -> (f64, f64) {
+    let mut slopes = Vec::new();
+    let (mut of_means, mut spread) = (0.0, 0.0);
+    for on in sides {
+        let (Some(&first), Some(&last)) = (on.first(), on.last()) else {
+            return (f64::INFINITY, 0.0);
+        };
+        let base_m = MIN_SLOPE_BASE * (s[last] - s[first]).abs();
+        for (i, &a) in on.iter().enumerate() {
+            let far = on[i + 1..]
+                .iter()
+                .filter(|&&b| (s[b] - s[a]).abs() >= base_m);
+            slopes.extend(far.map(|&b| (h[b] - h[a]) / (s[b] - s[a])));
+        }
+        let centre = mean_of(s, on);
+        of_means += 1.0 / on.len() as f64;
+        spread += on.iter().map(|&k| (s[k] - centre).powi(2)).sum::<f64>();
+    }
+    if slopes.is_empty() {
+        return (f64::INFINITY, 0.0);
+    }
+    let slope = upper_median_in_place(&mut slopes);
+    let [left, right] = sides.map(|on| {
+        let mut heights: Vec<f64> = on.iter().map(|&k| h[k] - slope * s[k]).collect();
+        upper_median_in_place(&mut heights)
+    });
+    let apart = mean_of(s, sides[1]) - mean_of(s, sides[0]);
+    (
+        right - left,
+        noise_m * (of_means + apart * apart / spread).sqrt(),
+    )
+}
+
+fn mean_of(v: &[f64], places: &[usize]) -> f64 {
+    places.iter().map(|&k| v[k]).sum::<f64>() / places.len() as f64
+}
 
 /// Most places of a profile that are tried as ends of the line of the surface.
 const MAX_LINE_ENDS: usize = 60;
@@ -482,9 +547,18 @@ fn surface_beside_groove(
             let side = |outwards: &mut dyn Iterator<Item = usize>| {
                 let mut outwards = outwards.skip_while(|&k| depth(k) > tolerance_m).peekable();
                 let edge_s = s[*outwards.peek()?];
-                let near: Vec<usize> = outwards
+                let mut near: Vec<usize> = outwards
                     .take_while(|&k| (s[k] - edge_s).abs() <= max_length_m)
                     .collect();
+                // The surface can end before that, at a plate. The profile then breaks away from the
+                // line, while a line with a wrong slope leaves the surface little by little.
+                let end = 1 + near.iter().rposition(|&k| depth(k).abs() <= tolerance_m)?;
+                if near
+                    .get(end + 1)
+                    .is_some_and(|&k| (depth(k) - depth(near[end - 1])).abs() > tolerance_m)
+                {
+                    near.truncate(end);
+                }
                 let on_line: Vec<usize> = near
                     .iter()
                     .copied()
@@ -500,22 +574,34 @@ fn surface_beside_groove(
                 (length_m >= min_length_m
                     && share >= MIN_SURFACE_SHARE
                     && (mean(outer) - mean(inner)).abs() <= 0.5 * tolerance_m)
-                    .then_some(on_line)
+                    .then_some((on_line, near))
             };
-            let Some(left) = side(&mut (0..bottom).rev()) else {
+            let Some((left, near_left)) = side(&mut (0..bottom).rev()) else {
                 continue;
             };
-            let Some(right) = side(&mut (bottom + 1..m)) else {
+            let Some((right, near_right)) = side(&mut (bottom + 1..m)) else {
                 continue;
             };
-            let on_line: Vec<usize> = left.into_iter().rev().chain(right).collect();
             // Many points close to the line.
-            let score: f64 = on_line
+            let score: f64 = left
                 .iter()
+                .chain(&right)
                 .map(|&k| 1.0 - (depth(k) / tolerance_m).powi(2))
                 .sum();
-            if score > best.0 {
-                best = (score, on_line);
+            if score <= best.0 {
+                continue;
+            }
+            // A slanted line can join two surfaces of different height. The strip between groove and
+            // plate would then count as a part of the groove.
+            let (step_m, sigma_m) = side_step(
+                s,
+                h,
+                [&near_left, &near_right],
+                tolerance_m / SURFACE_SIGMAS,
+            );
+            let most_m = MAX_SIDE_STEP_M.max(MAX_SIDE_STEP_SIGMAS * sigma_m);
+            if step_m.abs() <= most_m && sigma_m <= MAX_SIDE_STEP_SIGMA_M {
+                best = (score, left.into_iter().rev().chain(right).collect());
             }
         }
     }
@@ -561,8 +647,8 @@ const FLANK_DEPTHS: std::ops::Range<f64> = 0.1..0.95;
 /// Fewest points of a flank that give a line.
 const MIN_FLANK_POINTS: usize = 4;
 
-/// The place where the flanks meet counts as the bottom when it is this close to the deepest point,
-/// in widths and in depths of the groove. It is not in a groove with a flat or a crooked bottom.
+/// The flanks of a V meet at its deepest point, to this share of its width and of its depth. The
+/// sides of a notch that spatter leaves do not, and a flat or a crooked bottom does not either.
 const MAX_BOTTOM_SHIFT: f64 = 0.15;
 const MAX_DEPTH_CHANGE: f64 = 0.25;
 
@@ -589,8 +675,9 @@ fn flanks_meet(
     (s.is_finite() && depth.is_finite()).then_some((s, depth))
 }
 
-/// The groove in a profile whose points have a noise of at least `noise_m` (m, 1 sigma). It needs
-/// surface on both sides, since without it neither the bottom nor the depth is sure.
+/// The V-groove in a profile whose points have a noise of at least `noise_m` (m, 1 sigma). It needs
+/// surface on both sides, since without it neither the bottom nor the depth is sure, and two
+/// straight flanks, since a notch between pieces of spatter has surface beside it as well.
 fn fit_v_groove_seam(
     proj: &LaserProfileProjection<'_>,
     noise_m: f64,
@@ -606,29 +693,12 @@ fn fit_v_groove_seam(
     // Downward from the surface.
     let deps: Vec<f64> = proj.h_vals.iter().map(|h| -h).collect();
     let best_idx = deepest(|k| deps[k], first..last + 1).ok_or(None)?;
-    let mut best_dep = deps[best_idx];
-    if best_dep.is_nan() || best_dep < min_prominence_m {
+    let deepest_m = deps[best_idx];
+    if deepest_m.is_nan() || deepest_m < min_prominence_m {
         return Err(None);
     }
 
-    let mut best_s = proj.s_vals[best_idx];
-    if best_idx > first && best_idx < last {
-        let y0 = deps[best_idx - 1];
-        let y1 = deps[best_idx];
-        let y2 = deps[best_idx + 1];
-        let denom = y0 - 2.0 * y1 + y2;
-        if denom.abs() > 1e-12 {
-            let delta = (0.5 * (y0 - y2) / denom).clamp(-0.5, 0.5);
-            let ds = if delta >= 0.0 {
-                delta * (proj.s_vals[best_idx + 1] - proj.s_vals[best_idx])
-            } else {
-                delta * (proj.s_vals[best_idx] - proj.s_vals[best_idx - 1])
-            };
-            best_s += ds;
-        }
-    }
-
-    let thresh = 0.25 * best_dep;
+    let thresh = 0.25 * deepest_m;
     let mut w_left = best_idx;
     while w_left > 0 && deps[w_left] >= thresh {
         w_left -= 1;
@@ -647,16 +717,16 @@ fn fit_v_groove_seam(
 
     // The deepest point has the noise of one point. The flanks have many.
     let flanks = [w_left..best_idx + 1, best_idx..w_right + 1];
-    if let Some((s, depth)) = flanks_meet(&proj.s_vals, &deps, &flanks, noise_m) {
-        let off = (s - best_s).abs() / mm_to_m(groove_width_mm);
-        if off < MAX_BOTTOM_SHIFT && (depth / best_dep - 1.0).abs() < MAX_DEPTH_CHANGE {
-            (best_s, best_dep) = (s, depth);
-        }
-    }
+    let (seam_s, depth_m) = flanks_meet(&proj.s_vals, &deps, &flanks, noise_m)
+        .filter(|(s, depth_m)| {
+            let off = (s - proj.s_vals[best_idx]).abs() / mm_to_m(groove_width_mm);
+            off < MAX_BOTTOM_SHIFT && (depth_m / deepest_m - 1.0).abs() < MAX_DEPTH_CHANGE
+        })
+        .ok_or(Some(GrooveCut::NoFlanks))?;
 
-    let surface_pt = proj.origin + proj.e1 * best_s;
+    let surface_pt = proj.origin + proj.e1 * seam_s;
     Ok(SeamProfileFit {
-        lit_pt: surface_pt - (proj.e2 + proj.lean) * best_dep,
+        lit_pt: surface_pt - (proj.e2 + proj.lean) * depth_m,
         surface_pt,
         on_seam: false,
         seam_px: proj.samples[best_idx].pixel,
@@ -1879,6 +1949,34 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_notch_from_spatter_is_not_a_groove() {
+        // A panel without a groove in the laser line. Spatter leaves notches of 2 to 5 mm.
+        let assumed = test_calibration();
+        let cam = camera_over_the_seam(0.0);
+        for (at_mm, width_mm, depth_mm) in [
+            (0.0, 2.0, 2.0),
+            (-12.0, 3.0, 2.5),
+            (20.0, 4.0, 2.0),
+            (8.0, 5.0, 3.0),
+        ] {
+            let height_m = |v: f64| {
+                if (m_to_mm(v) - at_mm).abs() < 0.5 * width_mm {
+                    -mm_to_m(depth_mm)
+                } else {
+                    0.0
+                }
+            };
+            let img = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
+            let out = LaserSeamTracker::new(LaserSeamTrackerConfig::default())
+                .extract(&img, &assumed, &cam, Some(&ALONG_X))
+                .unwrap();
+            let point = out.observation.map(|o| o.lit_point_world_m);
+            assert_eq!(point, None, "{width_mm} mm wide, {depth_mm} mm deep");
+            assert_eq!(out.groove_cut, Some(GrooveCut::NoFlanks));
+        }
+    }
+
+    #[test]
     fn a_raised_plate_beside_a_groove_does_not_hide_it() {
         // A groove 8 mm deep and 20 mm wide. The plate starts 10 mm beside its edge.
         let assumed = test_calibration();
@@ -1896,6 +1994,98 @@ mod tests {
             let off_mm = m_to_mm(y.hypot(z + 0.008));
             assert!(off_mm < 0.3, "plate {plate_m} m: {off_mm:.2} mm");
         }
+    }
+
+    /// The error of the point of the seam (mm) for grooves with a plate beside them, and how many
+    /// profiles gave no point. A plate starts `gap` beside the edge of the groove, over a bevel of
+    /// 0.8 mm, and is higher or lower than the surface on the other side.
+    fn grooves_beside_a_plate(
+        plates_mm: &[f64],
+        gaps_mm: &[f64],
+        turns_deg: &[f64],
+        noise_dn: f64,
+    ) -> (Vec<(String, f64)>, usize) {
+        let assumed = test_calibration();
+        let (mut errors, mut none) = (Vec::new(), 0);
+        let mut rng = vg_core::DeterministicRng::new(7);
+        for &turn_deg in turns_deg {
+            let cam = camera_over_the_seam(turn_deg);
+            for depth_mm in [3.5, 5.0, 8.0, 12.0] {
+                let half_width_mm = 5.5 + 1.1 * (depth_mm - 3.5);
+                for (&plate_mm, &gap_mm, side) in plates_mm
+                    .iter()
+                    .flat_map(|p| gaps_mm.iter().map(move |g| (p, g)))
+                    .flat_map(|(p, g)| [(p, g, 1.0), (p, g, -1.0)])
+                {
+                    let height_m = |v: f64| {
+                        let v_mm = m_to_mm(v);
+                        let groove = -depth_mm * (1.0 - v_mm.abs() / half_width_mm).max(0.0);
+                        let onto = (side * v_mm - half_width_mm - gap_mm) / 0.8;
+                        mm_to_m(groove + plate_mm * onto.clamp(0.0, 1.0))
+                    };
+                    let clean = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
+                    let noisy = clean.data().iter().map(|&dn| {
+                        (f64::from(dn) + rng.normal(0.0, noise_dn))
+                            .round()
+                            .clamp(0.0, 255.0) as u8
+                    });
+                    let img =
+                        Image::from_vec(clean.width(), clean.height(), noisy.collect()).unwrap();
+                    let out = LaserSeamTracker::new(LaserSeamTrackerConfig::default())
+                        .extract(&img, &assumed, &cam, Some(&ALONG_X))
+                        .unwrap();
+                    let Some(seam) = out.observation.and_then(|o| o.seam) else {
+                        none += 1;
+                        continue;
+                    };
+                    let [_, y, z] = seam.point_world_m;
+                    let case = format!(
+                        "depth {depth_mm}, plate {plate_mm}, gap {gap_mm}, side {side}, \
+                         turn {turn_deg}"
+                    );
+                    errors.push((case, m_to_mm(y.hypot(z))));
+                }
+            }
+        }
+        (errors, none)
+    }
+
+    /// Every point is right, or half of a step of 2 mm away at most, as the middle of two surfaces is.
+    fn assert_right_or_none(plates_mm: &[f64], gaps_mm: &[f64], turns_deg: &[f64]) {
+        for (noise_dn, limit_mm) in [(0.0, 0.6), (25.0, 1.25)] {
+            let (mut errors, none) =
+                grooves_beside_a_plate(plates_mm, gaps_mm, turns_deg, noise_dn);
+            errors.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let above = |mm: f64| errors.iter().filter(|(_, off)| *off > mm).count();
+            println!(
+                "noise {noise_dn} DN: {} points, {none} profiles without, {} points more than 0.6 mm \
+                 and {} more than 1 mm off, worst {:?}",
+                errors.len(),
+                above(0.6),
+                above(1.0),
+                errors.first()
+            );
+            assert!(above(limit_mm) == 0, "worst (mm): {:?}", errors.first());
+            assert!(!errors.is_empty(), "no point at all");
+        }
+    }
+
+    #[test]
+    fn a_plate_close_to_a_groove_gives_the_right_point_or_none() {
+        assert_right_or_none(&[2.0, 3.0, -2.0], &[0.0, 3.0, 8.0], &[4.0]);
+    }
+
+    #[test]
+    #[ignore = "3,840 images; use --release"]
+    fn plates_of_every_height_and_place_give_the_right_point_or_none() {
+        let gaps_mm = [
+            0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 9.0, 10.0, 11.0, 12.0, 15.0,
+        ];
+        assert_right_or_none(
+            &[1.0, 1.5, 2.0, 2.5, 3.0, 5.0, 10.0, -1.0, -2.0, -3.0],
+            &gaps_mm,
+            &[0.0, 4.0],
+        );
     }
 
     #[test]
