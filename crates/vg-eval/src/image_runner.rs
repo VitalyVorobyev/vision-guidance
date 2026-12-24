@@ -7,8 +7,7 @@ use anyhow::{Context, Result};
 use nalgebra::{Isometry3, Point3, Translation3, Vector2, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_control::{
-    ContourFollowerController, GuidedPoint, OpenLoopPathController,
-    desired_downward_camera_rotation,
+    ContourFollowerController, OpenLoopPathController, desired_downward_camera_rotation,
 };
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
@@ -339,10 +338,9 @@ fn plane_path_waypoints(
 
 /// Acquisition stage: render the external view(s) at `t = 0` and extract the path the
 /// controller follows (E1: LSD line; ceiling stereo: triangulated contour; otherwise the
-/// configured classical / hybrid / frozen prior). `point` is what the run brings over the path.
+/// configured classical / hybrid / frozen prior).
 fn acquire_path(
     cfg: &ScenarioConfig,
-    point: &GuidedPoint,
     cell: &Workcell,
     files: &RunFiles,
     caches: &ImageCaches,
@@ -353,6 +351,7 @@ fn acquire_path(
     let ext_true = &cell.true_calibration().inner().external;
     let true_poses_init = cell.resolve_true_poses(cell.home_q());
     let table_z_m = cell.table_centre_world_m()[2];
+    let height_m = guided_point(cell.cell(), cfg).height_m();
     let ext_render_cfg = external_render_config(cfg);
     let ext_img = render_planar_image(
         &caches.ext,
@@ -377,7 +376,7 @@ fn acquire_path(
             wps.push([
                 line.start_world_m[0] + u * (line.end_world_m[0] - line.start_world_m[0]),
                 line.start_world_m[1] + u * (line.end_world_m[1] - line.start_world_m[1]),
-                table_z_m + point.height_m(),
+                table_z_m + height_m,
             ]);
             tans.push(line.tangent_world);
         }
@@ -456,7 +455,7 @@ fn acquire_path(
                 &acq.prior_plane_mm
             },
             &world_se3_plane,
-            n_dir * point.height_m(),
+            n_dir * height_m,
         )?;
         return Ok(PathAcquisition {
             ext_img,
@@ -488,7 +487,7 @@ fn acquire_path(
             &acq.prior_table_mm
         },
         &assumed_table,
-        point.height_m(),
+        height_m,
     )?;
     Ok(PathAcquisition {
         ext_img,
@@ -690,7 +689,6 @@ impl ImageMode {
         let point = guided_point(cell.cell(), cfg);
         let acq = acquire_path(
             cfg,
-            &point,
             cell,
             files,
             &caches,
