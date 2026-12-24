@@ -1,6 +1,6 @@
 # Open problems
 
-Questions the project cannot answer yet. Each needs a design decision (**T**, technical) or an experiment (**Q**, research) before it can become backlog work. Queued work is in [`BACKLOG.md`](BACKLOG.md), milestones are in [`ROADMAP.md`](ROADMAP.md), and the literature behind these questions is in [`research.md`](research.md). Evidence is quoted with its tier ([ADR 0008](dev/adr/0008-fidelity-vocabulary.md)); the tables are in [`dev/results/`](dev/results/).
+Questions the project cannot answer yet. Each needs a design decision (**T**, technical) or an experiment (**Q**, research) before it can become planned work. Open work is in the [GitHub issues](https://github.com/VitalyVorobyev/vision-guidance/issues), the plan is in [`ROADMAP.md`](ROADMAP.md), and the literature behind these questions is in [`research.md`](research.md). Evidence is quoted with its tier ([ADR 0008](dev/adr/0008-fidelity-vocabulary.md)); the tables are in [`dev/results/`](dev/results/).
 
 ## Technical problems
 
