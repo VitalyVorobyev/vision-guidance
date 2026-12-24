@@ -362,6 +362,18 @@ it("a limit of an error that the run does not measure can be removed", async () 
   expect(page.textContent).not.toMatch(/does not measure|Max yaw RMS/);
 });
 
+it("a noise that the server refuses because nothing reads it can be put back", async () => {
+  const photometric = { ...contour, render: { ...contour.render, shading: "photometric" as const } };
+  await open("sensors", photometric);
+  expect(page.textContent).not.toMatch(/Pixel noise|Readout noise/);
+  await open("sensors", {
+    ...photometric,
+    timing: { ...contour.timing, pixel_noise_std_px: 1 },
+    render: { ...photometric.render, noise_std_dn: 6 },
+  });
+  expect(page.textContent).toMatch(/Pixel noise.*Readout noise/s);
+});
+
 describe("the form offers nothing that the scenario's runner never reads", () => {
   const CONTOUR_FOLLOWER = /^(contour\.(?!safety\.|dls\.)|controller$|external_prior_mode)/;
   const NO_IMAGE = /^(render\.|render_occlusion_window|stereo_)/;

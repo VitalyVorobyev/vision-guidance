@@ -33,9 +33,9 @@ use nalgebra::Isometry3;
 use vg_control::MAX_CAPTURE_LEAD_S;
 use vg_core::{
     CalibrationSet, CameraId, CellId, DeterministicRng, ExperimentLog, FidelityTier, FileContent,
-    LaserStepExt, NeesScale, ObservationEnvelope, ObservationStatus, ObservationSummary,
-    OverlaySnapshot2D, RecoveryEvent, RobotCommand, RunSummary, StageWallMs, StepRecord,
-    StereoStepExt, TaskError, TimingStepExt,
+    JointLimitsStep, LaserStepExt, NeesScale, ObservationEnvelope, ObservationStatus,
+    ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RobotCommand, RunSummary, StageWallMs,
+    StepRecord, StereoStepExt, TaskError, TimingStepExt,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{ActuatorLimits, ActuatorState, ObservationQueue, TimingPerturbations, Workcell};
@@ -619,7 +619,9 @@ pub(crate) struct StepCommon {
     /// Manipulability at the encoder angles.
     pub manipulability: f64,
     /// Minimum joint-limit margin (rad).
-    pub min_joint_margin_rad: f64,
+    pub min_joint_margin_rad: Option<f64>,
+    /// Joint limits that acted in the step.
+    pub joint_limits: Option<JointLimitsStep>,
     /// Per-stage wall time of the step, if measured.
     pub stage_wall_ms: Option<StageWallMs>,
 }
@@ -645,6 +647,7 @@ pub(crate) fn assemble_step_record(c: StepCommon, e: StepExtras) -> StepRecord {
         actuator_saturated: c.actuator_saturated,
         manipulability: c.manipulability,
         min_joint_margin_rad: c.min_joint_margin_rad,
+        joint_limits: c.joint_limits,
         error: e.error,
         nees: e.nees,
         nees_scale: e.nees_scale,
@@ -892,7 +895,8 @@ pub(crate) fn run_loop<M: LoopMode>(
             command,
             actuator_saturated: act.saturated,
             manipulability,
-            min_joint_margin_rad: act.min_joint_margin_rad,
+            min_joint_margin_rad: Some(act.min_joint_margin_rad),
+            joint_limits: (act.limits != JointLimitsStep::default()).then_some(act.limits),
             stage_wall_ms,
         };
         k.true_q = act.true_q;

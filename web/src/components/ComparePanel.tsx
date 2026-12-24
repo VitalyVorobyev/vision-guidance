@@ -1,9 +1,10 @@
-import { verdictText } from "../lib/runModel";
+import { trackingCoverage, verdictText } from "../lib/runModel";
 import { useMemo } from "react";
 import { LineChart, type Series } from "@vitavision/charts";
 import { Badge, Button, ReadoutStrip, Table, type Column } from "@vitavision/ui";
 import { GitCompare, RefreshCw } from "lucide-react";
 import { notesOfRuns } from "../lib/cells";
+import { measuredStats } from "../lib/objectFollow";
 import { useGuidanceStore, type ComparePresetId } from "../store/useGuidanceStore";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { familyFlags, runFamily } from "../lib/runFamily";
@@ -106,7 +107,7 @@ function poseErrors(run: RunResponse) {
       points: steps.map((s) => ({ x: s.sim_time_s, y: s.error.pose_pos_mm ?? NaN })),
     };
   }
-  const steady = follow.follow.n > 0 ? follow.follow : undefined;
+  const steady = measuredStats(follow.follow);
   return {
     name: "Steady Follow",
     posMm: steady?.rms_mm,
@@ -173,6 +174,7 @@ export function ComparePanel() {
     const b = compareData.candidate.log.summary;
     const d = compareData.comparison;
     const dYaw = d.delta_yaw_rms_deg;
+    const [covA, covB] = [trackingCoverage(compareData.baseline), trackingCoverage(compareData.candidate)];
     // Only a laser run measures the angle to the surface normal.
     const laser = a.normal_rms_deg != null || b.normal_rms_deg != null;
     const dNormal =
@@ -250,9 +252,9 @@ export function ComparePanel() {
       {
         key: "cov",
         metric: "Tracking Coverage (%)",
-        baseline: a.tracking_coverage_pct.toFixed(1),
-        candidate: b.tracking_coverage_pct.toFixed(1),
-        delta: `${(b.tracking_coverage_pct - a.tracking_coverage_pct).toFixed(1)}%`,
+        baseline: covA?.toFixed(1) ?? "—",
+        candidate: covB?.toFixed(1) ?? "—",
+        delta: covA != null && covB != null ? `${(covB - covA).toFixed(1)}%` : "—",
         improved: null,
       },
       {

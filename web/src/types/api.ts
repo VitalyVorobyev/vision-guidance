@@ -175,6 +175,15 @@ export interface DetectionSample {
   tilt_err_deg?: number;
 }
 
+/** `JointLimitsSummary` of `vg-core`. */
+export interface JointLimitsSummary {
+  /** Joints that the simulator held at their position limit; the first joint is 1. */
+  at_position: { joint: number; time_s: number }[];
+  steps_at_speed_limit_frac: number;
+  /** Normal, also when it is large: a command from rest is faster than the robot can follow. */
+  steps_at_acceleration_limit_frac: number;
+}
+
 export interface PoseReachMetrics {
   final_pos_err_mm: number;
   final_rot_err_deg: number;
@@ -187,6 +196,7 @@ export interface PoseReachMetrics {
   fov_exit_steps: number;
   lost_frames: number;
   total_frames: number;
+  joint_limits?: JointLimitsSummary;
   saturation_steps: number;
   saturation_fraction: number;
   singularity_guard_steps: number;
@@ -216,7 +226,8 @@ export interface PoseReachInfo {
     rejected_draws: number;
     initial_q: number[];
   };
-  detection: {
+  /** Absent without a measurement. A report from before has it with a count of 0. */
+  detection?: {
     count: number;
     first: DetectionSample | null;
     last: DetectionSample | null;
@@ -448,7 +459,10 @@ export interface StepRecord {
   command: RobotCommand;
   actuator_saturated: boolean;
   manipulability: number;
-  min_joint_margin_rad: number;
+  /** Absent in a replay, which moves no joint. */
+  min_joint_margin_rad?: number;
+  /** The joint limits that acted in the step; absent when none did, and in a log of an older version. */
+  joint_limits?: { at_position?: number[]; speed?: boolean; acceleration?: boolean };
   error: TaskError;
   /** Laser: angle between the tool axis and the true surface normal (deg). */
   normal_err_deg?: number;
@@ -707,18 +721,24 @@ export interface RunSummary {
   tool_miss_if_goal_from_part_mm?: number;
   tool_miss_if_goal_from_part_deg?: number;
   settling_time_s: number | null;
-  overshoot_mm: number;
+  /** Absent without a cross-track error. */
+  overshoot_mm?: number;
+  /** Share of the steps in which any limit of the motion acted, also the speed limit of the controller. */
   saturation_fraction: number;
   min_manipulability: number;
-  min_joint_margin_rad: number;
-  tracking_coverage_pct: number;
-  lost_steps: number;
+  /** Absent in a replay. */
+  min_joint_margin_rad?: number;
+  /** Absent in a replay and in a log of an older version. */
+  joint_limits?: JointLimitsSummary;
+  /** Absent in a run whose controller uses no observation; 100 or 0 in such a log of an older version. */
+  tracking_coverage_pct?: number;
+  lost_steps?: number;
   mean_latency_ms?: number;
   p95_latency_ms?: number;
   final_progress_frac?: number;
   control_jerk_rms_rad_s3?: number;
   /** RMS of planar TCP speed minus the logged commanded speed, which on a joint-limited step is
-   *  the one before scaling (mm/s). */
+   *  the one before scaling (mm/s). Absent when the robot never follows. */
   along_track_speed_err_rms_mm_s?: number;
   recovery_count?: number;
   mean_time_to_recovery_s?: number | null;
@@ -1007,20 +1027,24 @@ export interface ObjectFollowReport {
   lock_time_s: number | null;
   /** Start of the steady-state scoring window (s). */
   steady_from_s: number | null;
-  /** Steady-state follow error at the workpiece. */
-  follow: PoseErrorStats;
+  /**
+   * Steady-state follow error at the workpiece. Absent without a steady window, as the next two; a
+   * report from before has zeros with `n` = 0, see `measuredStats`.
+   */
+  follow?: PoseErrorStats;
   /** Steady-state follow error at the camera. */
-  follow_camera: PoseErrorStats;
+  follow_camera?: PoseErrorStats;
   /** Steady-state estimate error vs the true object. */
-  estimate: PoseErrorStats;
+  estimate?: PoseErrorStats;
   nees_mean: number | null;
   coverage_95_pct: number | null;
   frames: FollowFrameCounts;
-  symmetry_flips: number;
+  /** Absent without a lock-on, as `max_coast_s` and `fov_exit_steps`. */
+  symmetry_flips?: number;
   /** Time from the occluder leaving to the next fused measurement (s). */
   reacquire_s: number | null;
-  max_coast_s: number;
-  fov_exit_steps: number;
+  max_coast_s?: number;
+  fov_exit_steps?: number;
   stopped: boolean;
   /** Gate failures (empty = pass). */
   failure_reasons: string[];
@@ -2193,12 +2217,14 @@ export interface SupervisorAction {
 }
 
 export interface MapMakerTelemetryDigest {
-  usable_obs_pct: number;
-  lost_or_clipped_pct: number;
-  mean_quality: number;
-  min_quality: number;
-  peak_age_ms: number;
-  mean_age_ms: number;
+  /** Absent in a run whose controller uses no observation. */
+  usable_obs_pct?: number;
+  lost_or_clipped_pct?: number;
+  /** Quality and age count the steps with a camera frame, and are absent without one. */
+  mean_quality?: number;
+  min_quality?: number;
+  peak_age_ms?: number;
+  mean_age_ms?: number;
   max_sigma_lat_mm?: number | null;
   min_manipulability: number;
   saturation_pct: number;

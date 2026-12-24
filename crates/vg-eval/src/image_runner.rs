@@ -32,9 +32,10 @@ use vision_metrology::curve::Curve;
 use vision_metrology::{Image, Point2f};
 
 use crate::calibration_fault::{fail_on, false_alarm, right_eye_shift_across_px};
-use crate::contour_travel::ContourTravel;
+use crate::contour_travel::{ContourTravel, PartJump};
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
+use crate::joint_limits::add_failures;
 use crate::metrics::{compute_2d_nees, summarize_contour};
 use crate::run_files::RunFiles;
 use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
@@ -134,11 +135,17 @@ pub fn scene_shape_for_config(cfg: &ScenarioConfig) -> SceneShapeSpec {
         .unwrap_or_else(|| scene_shape_for_preset(cfg.shape_preset))
 }
 
+/// RMS and largest distance of the curve from the outline of `shape` (mm).
+///
+/// # Errors
+/// A curve without points has no distance.
 fn evaluate_curve_against_shape_mm(
     curve_table_mm: &Curve,
     table_se3_obj: &Isometry3<f64>,
     shape: &PlanarShape,
-) -> (f64, f64) {
+) -> Result<(f64, f64)> {
+    let n = curve_table_mm.points().len();
+    anyhow::ensure!(n > 0, "the extracted contour has no points");
     let mut sum_sq = 0.0_f64;
     let mut max_err = 0.0_f64;
     let inv_obj = table_se3_obj.inverse();
@@ -149,8 +156,7 @@ fn evaluate_curve_against_shape_mm(
         sum_sq += d_mm * d_mm;
         max_err = max_err.max(d_mm);
     }
-    let rms = (sum_sq / curve_table_mm.points().len().max(1) as f64).sqrt();
-    (rms, max_err)
+    Ok(((sum_sq / n as f64).sqrt(), max_err))
 }
 
 /// Execute the E2 unknown planar contour benchmark suite (`Kidney`, `BracketL`,
@@ -238,12 +244,12 @@ pub fn run_e2_contour_suite(cell: &Cell, seed: u64) -> Result<E2SuiteReport> {
             &extracted.staircase_table_mm,
             &table_se3_obj,
             &scene_shape.primary,
-        );
+        )?;
         let (ref_rms, ref_max) = evaluate_curve_against_shape_mm(
             &extracted.refined_table_mm,
             &table_se3_obj,
             &scene_shape.primary,
-        );
+        )?;
 
         // Test a large offset on each shape to verify explicit offset defect detection.
         let large_off = extracted
@@ -658,6 +664,7 @@ struct ImageMode {
     hint_s_mm: f64,
     /// True travel along the true contour, from the first scored step on.
     travel: Option<ContourTravel>,
+    part_jump: PartJump,
     /// First tangent of the path (world XY) and its length if it is not a closed contour (mm).
     path_start_tangent: [f64; 2],
     open_path_len_mm: Option<f64>,
@@ -809,6 +816,7 @@ impl ImageMode {
             stereo_edge_tracker,
             hint_s_mm: 0.0,
             travel: None,
+            part_jump: PartJump::default(),
             path_start_tangent,
             open_path_len_mm,
             prev_cam_pos: None,
@@ -1367,10 +1375,15 @@ impl ImageMode {
             let outline = self.scene_shape.primary.outline_mm(0.1);
             ContourTravel::new(outline, tcp_xy_mm, [start_in_obj.x, start_in_obj.y])
         });
-        let travelled_mm = travel.advance_to(tcp_xy_mm);
+        if let Some(before_se3_now) = self.part_jump.since_last_step(&cfg.object_motion, s) {
+            let before = before_se3_now * Point3::from(eval_pose_obj.translation.vector);
+            let before_mm = [m_to_mm(before.x), m_to_mm(before.y)];
+            travel.part_jumped(before_mm, tcp_xy_mm);
+        }
         let path_len_mm = self
             .open_path_len_mm
             .unwrap_or_else(|| travel.loop_length_mm());
+        let travelled_mm = travel.advance_to(path_len_mm, tcp_xy_mm);
 
         TaskError {
             cross_track_mm: Some(cross_track_mm),
@@ -1571,10 +1584,8 @@ impl LoopMode for ImageMode {
         if cfg.id == crate::ScenarioId::E2UnknownContourSuite {
             let suite = run_e2_contour_suite(k.cell.cell(), cfg.seed)?;
             if !suite.success {
-                summary.success = false;
-                summary
-                    .failure_reasons
-                    .push("E2 contour suite failed accuracy gate".to_owned());
+                let reason = "E2 contour suite failed accuracy gate".to_owned();
+                add_failures(&mut summary, [reason]);
             }
         }
         k.experiment_log(steps, summary, self.planned_path_world_m)

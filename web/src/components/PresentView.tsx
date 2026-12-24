@@ -14,7 +14,7 @@ import { seedText } from "../lib/runModel";
 import { FrameView } from "./CameraInset";
 import { frameScene } from "../lib/frameOverlay";
 import { ERROR_SCALE, SIGMA_SCALE, frameStepFor } from "../lib/g7Story";
-import { isStaticCamera, occluderWindow, trackerCamera } from "../lib/objectFollow";
+import { isStaticCamera, measuredStats, occluderWindow, trackerCamera } from "../lib/objectFollow";
 import type { ShapePreset } from "../types/api";
 import { ErrorCallout } from "./ErrorCallout";
 import { Viewport3D } from "./Viewport3D";
@@ -42,6 +42,7 @@ const STATIC_CAMERA_CAPTION = {
 /** `shape`: the workpiece asked for in the address. */
 export function PresentView({ shape }: { shape?: ShapePreset | undefined }) {
   const runData = useGuidanceStore((s) => s.runData);
+  const follow = measuredStats(runData?.object_follow?.follow);
   const frame = useGuidanceStore((s) => s.frameData);
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const error = useGuidanceStore((s) => s.error);
@@ -105,8 +106,8 @@ export function PresentView({ shape }: { shape?: ShapePreset | undefined }) {
                 arrow: {staticCam ? "tool" : "camera"}-to-goal error ×{ERROR_SCALE}
                 {occluderWindow(runData) && " · dark pane: the occluder"}
                 {!staticCam &&
-                  runData.object_follow.follow.n > 0 &&
-                  ` · steady follow error ${runData.object_follow.follow.rms_mm.toFixed(2)} mm RMS at the part`}
+                  follow &&
+                  ` · steady follow error ${follow.rms_mm.toFixed(2)} mm RMS at the part`}
               </div>
               <div className="mt-1.5">
                 <G7StatusStrip run={runData} variant="present" />

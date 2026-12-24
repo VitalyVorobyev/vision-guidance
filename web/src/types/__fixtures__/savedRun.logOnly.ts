@@ -350,6 +350,7 @@ export default {
           "yaw_deg": 0.07728854406131669
         },
         "has_ground_truth_poses": true,
+        "joint_limits": {"acceleration":true},
         "manipulability": 0.082838803502067,
         "min_joint_margin_rad": 1.5826094830207729,
         "nees": 0.019754399756689977,
@@ -399,12 +400,17 @@ export default {
       "cross_track_rms_mm": 0.47569801738767364,
       "failure_reasons": [],
       "false_recovery_count": 0,
-      "final_progress_frac": 0.30247365684763683,
+      "final_progress_frac": 0.29044172699474347,
       "final_standoff_mm": -0.0005747730687510888,
       "final_tilt_across_deg": -1.1683766810549914e-7,
       "final_tilt_along_deg": -1.1478568698829046e-6,
       "hold_fraction": 0.0044444444444444444,
       "joint_coverage_95_pct": 100.0,
+      "joint_limits": {
+        "at_position": [],
+        "steps_at_acceleration_limit_frac": 0.49777777777777776,
+        "steps_at_speed_limit_frac": 0.0
+      },
       "lost_steps": 2,
       "mean_latency_ms": 39.933035714285715,
       "mean_time_to_recovery_s": null,

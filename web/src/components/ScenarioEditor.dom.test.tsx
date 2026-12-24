@@ -4,7 +4,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { Toaster, TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
-import type { PreviewSceneResponse, RunResponse, ScenarioConfig, ScenarioDescriptor } from "../types/api";
+import type { ControllerMode, PreviewSceneResponse, RunResponse, ScenarioConfig, ScenarioDescriptor } from "../types/api";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
 import schema from "../types/__fixtures__/scenarioSchema";
@@ -605,9 +605,10 @@ describe("the result of a run", () => {
 });
 
 describe("the comparison", () => {
-  const run = (summary: object) => ({
+  const run = (summary: object, controller: ControllerMode = "contour_closed_loop") => ({
     log: {
       scenario_id: "x",
+      config: { id: "x", controller },
       steps: [],
       summary: {
         cross_track_rms_mm: 0,
@@ -624,9 +625,9 @@ describe("the comparison", () => {
   });
 
   /** The baseline, candidate and delta cells of the row called `name`. */
-  async function cells(baseline: object, candidate: object, name: string) {
+  async function cells(baseline: object, candidate: object, name: string, before?: ControllerMode) {
     const compareData = {
-      baseline: run(baseline),
+      baseline: run(baseline, before),
       candidate: run(candidate),
       comparison: {
         delta_cross_track_rms_mm: 0,
@@ -649,6 +650,11 @@ describe("the comparison", () => {
       "0.50 (ideal 1) / —",
       "—",
     ]);
+  });
+
+  it("shows no coverage for a run that uses no observation", async () => {
+    expect(await cells({}, {}, "Tracking Coverage")).toEqual(["100.0", "100.0", "0.0%"]);
+    expect(await cells({}, {}, "Tracking Coverage", "open_loop_baseline")).toEqual(["—", "100.0", "—"]);
   });
 
   it("names the two angles of a laser run and shows the change of its normal error", async () => {

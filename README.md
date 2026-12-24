@@ -44,7 +44,11 @@ Each clip is a deterministic run replayed in the Studio's presentation mode. The
 
 ## Run the Guidance Studio
 
-The Studio is a web workbench that runs scenarios on a local Rust server and replays them. It shows the 3D cell, the image the tracker actually processed, and time-aligned telemetry. You need Rust (stable) and [Bun](https://bun.sh).
+The Studio is a web workbench that runs scenarios on a local Rust server and replays them. It shows the 3D cell, the image the tracker actually processed, and time-aligned telemetry.
+
+**Download:** the [releases page](https://github.com/VitalyVorobyev/vision-guidance/releases) has archives for Linux, Windows and macOS (Apple silicon). Unpack one, start `vg-server` (`vg-server.exe` on Windows) and open <http://127.0.0.1:8787>. The programs are not signed; `README.txt` in the archive says how to start them anyway.
+
+**From source** you need Rust (stable) and [Bun](https://bun.sh):
 
 ```bash
 cd web && bun install && bun run build && cd ..

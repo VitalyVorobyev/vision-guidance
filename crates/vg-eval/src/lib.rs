@@ -4,10 +4,13 @@
 mod calibration_fault;
 mod contour_travel;
 pub mod frame_sink;
+#[cfg(test)]
+mod gate_tests;
 pub mod golden;
 pub mod hybrid_eval;
 pub mod image_runner;
 pub mod install;
+mod joint_limits;
 pub mod laser_runner;
 mod memory;
 pub mod metrics;
@@ -40,6 +43,7 @@ pub use image_runner::{
     scene_shape_for_config,
 };
 pub use install::{InstallRoot, install_root, resolve_prior_path};
+pub use joint_limits::joint_was_held;
 pub use laser_runner::{
     E5RunDiagnostics, run_laser_scenario, run_laser_scenario_with, surface_for_scenario,
 };

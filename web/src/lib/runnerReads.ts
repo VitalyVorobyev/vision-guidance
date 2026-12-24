@@ -1,6 +1,7 @@
 /**
  * Which settings of a configuration its runner reads (`crates/vg-eval`). The Editor hides the
  * others: changing them would change nothing. Whether a value is allowed is the server's decision.
+ * It refuses a noise that is not read and not at its default, so that one stays on the page.
  */
 
 import type { ControllerMode, ScenarioConfig, StereoRigMode } from "../types/api";
@@ -54,6 +55,10 @@ export function unmeasuredLimits(cfg: ScenarioConfig): ("max_yaw_rms_deg" | "max
 export const UNMEASURED_LIMIT =
   "This kind of run does not measure this error, so the run fails while a limit is set. Empty the field to remove the limit.";
 
+/** Defaults of `timing.pixel_noise_std_px` and `render.noise_std_dn`. */
+const PIXEL_NOISE_PX = 0.15;
+const READOUT_NOISE_DN = 2;
+
 export function runnerReads(cfg: ScenarioConfig): RunnerReads {
   const family = configFamily(cfg);
   const laser = family === "laser";
@@ -61,9 +66,9 @@ export function runnerReads(cfg: ScenarioConfig): RunnerReads {
   const image = laser || cfg.fidelity === "synthetic_image";
   const photometric = !laser && cfg.render.shading === "photometric";
   return {
-    pixelNoise: !image,
+    pixelNoise: !image || cfg.timing.pixel_noise_std_px !== PIXEL_NOISE_PX,
     image,
-    readoutNoise: image && !photometric,
+    readoutNoise: image && (!photometric || cfg.render.noise_std_dn !== READOUT_NOISE_DN),
     partAlbedo: image && !laser && !object && !photometric,
     textures: image && !laser && !object,
     handEyeError: cfg.object_follow?.static_camera == null,

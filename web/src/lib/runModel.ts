@@ -77,6 +77,29 @@ export function heightIsDeclared(run: ShownRun): boolean {
   );
 }
 
+/**
+ * Share of the steps with a usable observation (%), absent for an open-loop run: its controller
+ * uses none. The log of an older version has 100 there.
+ */
+export function trackingCoverage(run: Pick<ShownRun, "log">): number | undefined {
+  const { config, summary } = run.log;
+  const openLoop = config.controller === "open_loop_baseline" && configFamily(config as ScenarioConfig) === "contour";
+  return openLoop ? undefined : (summary.tracking_coverage_pct ?? undefined);
+}
+
+/** A replay of recorded images moves no joint. Its configuration names no scenario. */
+export const isReplay = (run: Pick<ShownRun, "log">): boolean =>
+  (run.log.config as Partial<ScenarioConfig>).id == null;
+
+/**
+ * Distance of the joints to their limits (rad) from a step or the summary of `run`, absent in a
+ * replay. The log of an older version has pi there.
+ */
+export const jointMargin = (
+  run: Pick<ShownRun, "log">,
+  from: { min_joint_margin_rad?: number },
+): number | undefined => (isReplay(run) ? undefined : (from.min_joint_margin_rad ?? undefined));
+
 export interface TimelineEvent {
   id: string;
   label: string;

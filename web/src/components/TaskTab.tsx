@@ -3,7 +3,7 @@ import { ArrowDown, Check, Info, Minus, X } from "lucide-react";
 import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT, failureText, savedRunNotes } from "../lib/stale";
-import { gatesOf, heightIsDeclared, scenarioMeta } from "../lib/runModel";
+import { gatesOf, heightIsDeclared, isReplay, jointMargin, scenarioMeta, trackingCoverage } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
 import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
 import {
@@ -12,6 +12,7 @@ import {
   feedforwardCounterpart,
   finiteOrNaN,
   followSwitches,
+  measuredStats,
   hiddenAtEnd as hiddenAtEndOf,
   objectFollowGates,
   trackPhase,
@@ -69,9 +70,12 @@ function LiveValue({
   pose,
   laser,
   follow,
+  margin,
 }: {
   stage: PipelineStageId;
   step: StepRecord;
+  /** Distance of the joints to their limits (rad). */
+  margin: number | undefined;
   pose: boolean;
   laser: boolean;
   /** G7: the step's follow error at the workpiece from the report, [mm, deg]. */
@@ -135,10 +139,10 @@ function LiveValue({
       return (
         <span className="flex flex-wrap items-center gap-1.5">
           <span className={mono}>w {step.manipulability.toFixed(3)}</span>
-          <span className="font-mono text-[11px] text-fg-muted">
-            margin {step.min_joint_margin_rad.toFixed(2)} rad
-          </span>
-          {step.actuator_saturated && <Badge tone="warning">saturated</Badge>}
+          {margin != null && (
+            <span className="font-mono text-[11px] text-fg-muted">margin {margin.toFixed(2)} rad</span>
+          )}
+          <JointLimitBadges step={step} />
         </span>
       );
   }
@@ -222,7 +226,7 @@ function ObjectFollowLiveValue({
       return (
         <span className="flex flex-wrap items-center gap-1.5">
           <span className={mono}>w {step.manipulability.toFixed(3)}</span>
-          {step.actuator_saturated && <Badge tone="warning">saturated</Badge>}
+          <JointLimitBadges step={step} />
         </span>
       );
   }
@@ -246,6 +250,7 @@ function PipelineStrip({
   // Without a cell that would be the built-in robot, which did not make this run.
   const robot = run?.no_scene === undefined ? known : null;
   const stages = pipeline && pipeline.length > 0 ? pipeline : fallbackPipeline(step);
+  const margin = run ? jointMargin(run, step) : undefined;
   return (
     <ol className="flex flex-col" aria-label="Guidance pipeline">
       {stages.map((st, i) => (
@@ -271,7 +276,7 @@ function PipelineStrip({
               </span>
             </div>
             <div className="mt-1">
-              <LiveValue stage={st.stage} step={step} pose={pose} laser={laser} follow={follow} />
+              <LiveValue stage={st.stage} step={step} pose={pose} laser={laser} follow={follow} margin={margin} />
             </div>
           </div>
           {i < stages.length - 1 && (
@@ -284,7 +289,7 @@ function PipelineStrip({
 }
 
 /** Verdict of an upper limit: none without a limit, failed without a measured value. */
-const within = (v: number | undefined, limit: number | undefined) =>
+const within = (v: number | undefined, limit: number | null | undefined) =>
   limit == null ? null : v != null && v <= limit;
 
 function GateRow({
@@ -363,7 +368,7 @@ function PoseReachResult({ run }: { run: ShownRun }) {
   const pr = run.pose_reach!;
   const m = pr.metrics;
   const tol = pr.tolerance;
-  const det = pr.detection;
+  const det = pr.detection?.count ? pr.detection : undefined;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-muted">
@@ -413,7 +418,7 @@ function PoseReachResult({ run }: { run: ShownRun }) {
       )}
       <div className="rounded-control border border-line bg-ground/50 px-2 py-1.5">
         <div className="flex items-center justify-between text-[11px]">
-          <span className="font-semibold text-fg">Detection RMS ({det.count} frames)</span>
+          <span className="font-semibold text-fg">Detection RMS ({det?.count ?? 0} frames)</span>
           <Tooltip content="Measured part pose vs. ground truth (scoring only; controller never sees truth).">
             <button type="button" className="text-fg-muted hover:text-fg" aria-label="About detection accuracy">
               <Info className="size-3" />
@@ -421,11 +426,70 @@ function PoseReachResult({ run }: { run: ShownRun }) {
           </Tooltip>
         </div>
         <div className="mt-1 font-mono text-[11px] text-fg-muted">
-          pos {fmtN(det.pos_err_rms_mm)} mm (max {fmtN(det.pos_err_max_mm)}) · yaw {fmtN(det.yaw_err_rms_deg)}°
-          {det.tilt_err_rms_deg != null && <> · tilt {fmtN(det.tilt_err_rms_deg)}°</>}
+          {det ? (
+            <>
+              pos {fmtN(det.pos_err_rms_mm)} mm (max {fmtN(det.pos_err_max_mm)}) · yaw {fmtN(det.yaw_err_rms_deg)}°
+              {det.tilt_err_rms_deg != null && <> · tilt {fmtN(det.tilt_err_rms_deg)}°</>}
+            </>
+          ) : (
+            "not measured"
+          )}
         </div>
       </div>
     </div>
+  );
+}
+
+/** The joint limits that acted in a step; the log of an older version does not tell which. */
+function JointLimitBadges({ step }: { step: StepRecord }) {
+  if (!step.joint_limits) return step.actuator_saturated && <Badge tone="warning">motion limit</Badge>;
+  const { at_position = [], speed, acceleration } = step.joint_limits;
+  return (
+    <>
+      {at_position.length > 0 && <Badge tone="defect">{jointNames(at_position)} at the position limit</Badge>}
+      {speed && <Badge tone="warning">speed limit</Badge>}
+      {acceleration && <Badge tone="warning">acceleration limit</Badge>}
+    </>
+  );
+}
+
+const jointNames = (joints: number[]) => `joint${joints.length > 1 ? "s" : ""} ${joints.join(", ")}`;
+
+/** How close the joints came to their limits. A replay moves none. */
+function JointLimitsBlock({ run }: { run: ShownRun }) {
+  const { joint_limits: limits, saturation_fraction } = run.log.summary;
+  const margin = jointMargin(run, run.log.summary);
+  if (run.log.steps.length === 0) return null;
+  const percent = (share: number) => `${(share * 100).toFixed(1)} %`;
+  return (
+    <Section title="Joint limits">
+      <table className="w-full text-[11px]">
+        <tbody>
+          <InfoRow
+            label="Smallest distance to a limit of the robot"
+            value={margin == null ? "not measured" : `${((margin * 180) / Math.PI).toFixed(1)}°`}
+            hint="To the position limits in the description of the robot. The simulator stops a joint a little earlier. A replay of recorded images moves no joint."
+          />
+          {isReplay(run) ? null : limits ? (
+            <>
+              <InfoRow
+                label="Held at the position limit"
+                value={limits.at_position.map((j) => `joint ${j.joint}: ${j.time_s.toFixed(2)} s`).join(", ") || "never"}
+                hint="The simulator holds a joint there, so the motion is not the commanded one, and the run fails."
+              />
+              <InfoRow label="Steps at the speed limit" value={percent(limits.steps_at_speed_limit_frac)} />
+              <InfoRow
+                label="Steps at the acceleration limit"
+                value={percent(limits.steps_at_acceleration_limit_frac)}
+                hint="Normal, also when it is large, and no reason to fail: some contour runs reach it in half of their steps."
+              />
+            </>
+          ) : (
+            <InfoRow label="Steps at any limit of the motion" value={percent(saturation_fraction)} hint="This log does not tell which limit it was." />
+          )}
+        </tbody>
+      </table>
+    </Section>
   );
 }
 
@@ -528,7 +592,7 @@ function StaticGuideResult({ run }: { run: ShownRun }) {
           )}
           <GateRow
             label="Lock-on"
-            measured={rep.lock_time_s ?? NaN}
+            measured={rep.lock_time_s ?? undefined}
             limit={lockGate ?? undefined}
             unit="s"
             pass={rep.lock_time_s == null ? false : le(rep.lock_time_s, lockGate)}
@@ -612,12 +676,15 @@ function ObjectFollowResult({ run }: { run: ShownRun }) {
   const sw = followSwitches(run);
   const history = useGuidanceStore((s) => s.followHistory);
   const other = feedforwardCounterpart(history, run);
-  const f = rep.follow;
-  const e = rep.estimate;
-  const steady = f.n > 0;
+  const f = measuredStats(rep.follow);
+  const e = measuredStats(rep.estimate);
+  // Without a lock-on nothing was followed, so there was nothing to count.
+  const locked = rep.lock_time_s != null;
+  const flips = locked ? rep.symmetry_flips : undefined;
+  const exits = locked ? rep.fov_exit_steps : undefined;
   const fr = rep.frames;
-  const le = (v: number, m: number | null | undefined) => (m != null ? v <= m : null);
-  const ratio = other && f.rms_mm > 0 ? other.follow.rms_mm / f.rms_mm : null;
+  const before = measuredStats(other?.follow);
+  const ratio = before && f && f.rms_mm > 0 ? before.rms_mm / f.rms_mm : null;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-muted">
@@ -631,44 +698,46 @@ function ObjectFollowResult({ run }: { run: ShownRun }) {
         </Tooltip>
       </div>
       <p className="text-[11px] text-fg-muted">
-        {steady
+        {f
           ? `Steady state from t = ${fmtN(rep.steady_from_s)} s (${f.n} steps). Follow error is measured at the workpiece: where the part appears to the camera versus where it would to the goal camera.`
-          : "No steady-state window: the object was not tracked long enough after lock-on."}
+          : locked
+            ? "No steady-state window: the object was not tracked long enough after lock-on."
+            : "The part was never found, so there is no error to show."}
       </p>
       <table className="w-full text-[11px]">
         <tbody>
-          <GateRow label="Follow RMS, position" measured={f.rms_mm} limit={g.max_follow_rms_mm ?? undefined} unit="mm" pass={steady ? le(f.rms_mm, g.max_follow_rms_mm) : null} />
-          <GateRow label="Follow RMS, rotation" measured={f.rms_deg} limit={g.max_follow_rms_deg ?? undefined} unit="°" pass={steady ? le(f.rms_deg, g.max_follow_rms_deg) : null} />
-          <GateRow label="Follow p95" measured={f.p95_mm} limit={g.max_follow_p95_mm ?? undefined} unit="mm" pass={steady ? le(f.p95_mm, g.max_follow_p95_mm) : null} hint={`p95 rotation ${fmtN(f.p95_deg)}°, max ${fmtN(f.max_mm)} mm / ${fmtN(f.max_deg)}°`} />
-          <GateRow label="Estimate RMS, position" measured={e.rms_mm} limit={g.max_est_rms_mm ?? undefined} unit="mm" pass={steady ? le(e.rms_mm, g.max_est_rms_mm) : null} hint="Filter estimate vs the true object pose, modulo the model's symmetry." />
-          <GateRow label="Estimate RMS, rotation" measured={e.rms_deg} limit={g.max_est_rms_deg ?? undefined} unit="°" pass={steady ? le(e.rms_deg, g.max_est_rms_deg) : null} />
+          <GateRow label="Follow RMS, position" measured={f?.rms_mm} limit={g.max_follow_rms_mm ?? undefined} unit="mm" pass={within(f?.rms_mm, g.max_follow_rms_mm)} />
+          <GateRow label="Follow RMS, rotation" measured={f?.rms_deg} limit={g.max_follow_rms_deg ?? undefined} unit="°" pass={within(f?.rms_deg, g.max_follow_rms_deg)} />
+          <GateRow label="Follow p95" measured={f?.p95_mm} limit={g.max_follow_p95_mm ?? undefined} unit="mm" pass={within(f?.p95_mm, g.max_follow_p95_mm)} hint={f && `p95 rotation ${fmtN(f.p95_deg)}°, max ${fmtN(f.max_mm)} mm / ${fmtN(f.max_deg)}°`} />
+          <GateRow label="Estimate RMS, position" measured={e?.rms_mm} limit={g.max_est_rms_mm ?? undefined} unit="mm" pass={within(e?.rms_mm, g.max_est_rms_mm)} hint="Filter estimate vs the true object pose, modulo the model's symmetry." />
+          <GateRow label="Estimate RMS, rotation" measured={e?.rms_deg} limit={g.max_est_rms_deg ?? undefined} unit="°" pass={within(e?.rms_deg, g.max_est_rms_deg)} />
           <GateRow
             label="Lock-on"
-            measured={rep.lock_time_s ?? NaN}
+            measured={rep.lock_time_s ?? undefined}
             limit={g.max_lock_time_s ?? undefined}
             unit="s"
-            pass={rep.lock_time_s == null ? false : le(rep.lock_time_s, g.max_lock_time_s)}
+            pass={locked ? within(rep.lock_time_s ?? undefined, g.max_lock_time_s) : false}
             hint="Time of the first fused measurement."
           />
-          {rep.reacquire_s != null && (
-            <GateRow label="Re-acquisition" measured={rep.reacquire_s} limit={g.max_reacquire_s ?? undefined} unit="s" pass={le(rep.reacquire_s, g.max_reacquire_s)} hint="From the occluder leaving to the next fused measurement." />
+          {(rep.reacquire_s != null || g.max_reacquire_s != null) && (
+            <GateRow label="Re-acquisition" measured={rep.reacquire_s ?? undefined} limit={g.max_reacquire_s ?? undefined} unit="s" pass={within(rep.reacquire_s ?? undefined, g.max_reacquire_s)} hint="From the occluder leaving to the next fused measurement." />
           )}
-          <GateRow label="Symmetry flips" measured={rep.symmetry_flips} limit={g.max_symmetry_flips ?? undefined} unit="" digits={0} pass={le(rep.symmetry_flips, g.max_symmetry_flips)} hint="Changes of the estimate's symmetric copy after lock-on." />
-          <GateRow label="FOV exits" measured={rep.fov_exit_steps} limit={g.max_fov_exit_steps ?? undefined} unit="steps" digits={0} pass={le(rep.fov_exit_steps, g.max_fov_exit_steps)} hint="Steps with the object out of the true view while the controller was tracking." />
-          {rep.coverage_95_pct != null && (
+          <GateRow label="Symmetry flips" measured={flips} limit={g.max_symmetry_flips ?? undefined} unit="" digits={0} pass={within(flips, g.max_symmetry_flips)} hint="Changes of the estimate's symmetric copy after lock-on." />
+          <GateRow label="FOV exits" measured={exits} limit={g.max_fov_exit_steps ?? undefined} unit="steps" digits={0} pass={within(exits, g.max_fov_exit_steps)} hint="Steps with the object out of the true view while the controller was tracking." />
+          {(rep.coverage_95_pct != null || g.min_coverage_95_pct != null) && (
             <GateRow
               label="95 % coverage"
-              measured={rep.coverage_95_pct}
+              measured={rep.coverage_95_pct ?? undefined}
               limit={g.min_coverage_95_pct ?? undefined}
               unit="%"
               higherIsBetter
-              pass={g.min_coverage_95_pct != null ? rep.coverage_95_pct >= g.min_coverage_95_pct : null}
+              pass={g.min_coverage_95_pct != null ? (rep.coverage_95_pct ?? -Infinity) >= g.min_coverage_95_pct : null}
               hint="Share of steady camera frames whose 6-DoF NEES is under the χ²₆ 95 % quantile: does the filter's covariance cover its real error?"
             />
           )}
           <InfoRow label="NEES mean" value={fmtN(rep.nees_mean)} hint="Mean 6-DoF normalised estimation error squared over the steady camera frames; 6 when the covariance is right." />
-          <InfoRow label="Follow at camera" value={steady ? `${fmtN(rep.follow_camera.rms_mm)} mm RMS` : "—"} hint="True camera position vs the true goal camera position. Usually larger than at the workpiece: the camera sits about 0.3 m from the part, so a small rotation offset moves it further than it moves the part in its view." />
-          <InfoRow label="Longest coast" value={`${fmtN(rep.max_coast_s)} s`} hint="Longest stretch without a fused measurement after lock-on." />
+          <InfoRow label="Follow at camera" value={f && rep.follow_camera ? `${fmtN(rep.follow_camera.rms_mm)} mm RMS` : "not measured"} hint="True camera position vs the true goal camera position. Usually larger than at the workpiece: the camera sits about 0.3 m from the part, so a small rotation offset moves it further than it moves the part in its view." />
+          <InfoRow label="Longest coast" value={locked && rep.max_coast_s != null ? `${fmtN(rep.max_coast_s)} s` : "not measured"} hint="Longest stretch without a fused measurement after lock-on." />
           <InfoRow
             label="Frames"
             value={`${fr.tracked} tracked · ${fr.degraded} degr. · ${fr.lost} lost · ${fr.ambiguous} amb. / ${fr.total}`}
@@ -684,11 +753,11 @@ function ObjectFollowResult({ run }: { run: ShownRun }) {
           ))}
         </ul>
       )}
-      {other && ratio != null && (
+      {before && ratio != null && (
         <div className="rounded-control border border-line bg-ground/50 px-2 py-1.5 text-[11px]">
           <div className="font-semibold text-fg">Feedforward {sw.feedforward ? "on" : "off"} vs {sw.feedforward ? "off" : "on"} (same seed)</div>
           <div className="mt-0.5 font-mono text-fg-muted">
-            {sw.feedforward ? "off" : "on"}: {fmtN(other.follow.rms_mm)} mm · {fmtN(other.follow.rms_deg)}° RMS
+            {sw.feedforward ? "off" : "on"}: {fmtN(before.rms_mm)} mm · {fmtN(before.rms_deg)}° RMS
             {" → "}this run {ratio >= 1 ? `${ratio.toFixed(ratio >= 10 ? 0 : 1)}× lower` : `${(1 / ratio).toFixed(1)}× higher`}
           </div>
         </div>
@@ -941,9 +1010,10 @@ function GoalCard({ run }: { run: ShownRun }) {
                 )}
                 <GateRow
                   label="Coverage"
-                  measured={sum.tracking_coverage_pct}
+                  measured={trackingCoverage(run)}
                   unit="%"
                   pass={null}
+                  hint="Share of the steps with a usable observation. An open-loop run uses none, so it has no coverage."
                 />
                 {laser && sum.lock_time_s != null && (
                   <tr className="border-t border-line/60">
@@ -1088,6 +1158,7 @@ export function TaskTab() {
           />
         </Section>
       )}
+      <JointLimitsBlock run={runData} />
       <TimingBlock run={runData} />
     </div>
   );

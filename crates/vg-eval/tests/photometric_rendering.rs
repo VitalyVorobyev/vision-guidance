@@ -19,9 +19,9 @@ fn photometric_metallic_glare_and_cross_polarized_are_deterministic_and_safe() {
         log_cross.summary.failure_reasons
     );
     assert!(
-        log_cross.summary.tracking_coverage_pct > 90.0,
+        log_cross.summary.tracking_coverage_pct.unwrap() > 90.0,
         "expected >90% tracking coverage under cross-polarization, got {}%",
-        log_cross.summary.tracking_coverage_pct
+        log_cross.summary.tracking_coverage_pct.unwrap()
     );
     assert!(
         log_cross.summary.cross_track_rms_mm.unwrap()

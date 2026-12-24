@@ -652,24 +652,33 @@ const MIN_FLANK_POINTS: usize = 4;
 const MAX_BOTTOM_SHIFT: f64 = 0.15;
 const MAX_DEPTH_CHANGE: f64 = 0.25;
 
+/// Farthest that the line through a flank may reach the surface from the edge of the groove (m).
+/// It is farther where a part of the panel lies between the groove and a raised plate, unless that
+/// part is about as wide as the plate is high.
+const MAX_EDGE_SHIFT_M: f64 = 0.0025;
+
 /// Where the lines through the two flanks of a groove meet (`s` and depth, m).
 fn flanks_meet(
     s: &[f64],
     deps: &[f64],
     flanks: &[std::ops::Range<usize>; 2],
+    edges_s: [f64; 2],
     noise_m: f64,
 ) -> Option<(f64, f64)> {
-    let line = |flank: &std::ops::Range<usize>| {
+    let line = |flank: &std::ops::Range<usize>, edge_s: f64| {
         let deepest_m = deps[flank.clone()].iter().copied().fold(0.0, f64::max);
         let used = |k: &usize| FLANK_DEPTHS.contains(&(deps[*k] / deepest_m));
         let (s, h): (Vec<f64>, Vec<f64>) =
             flank.clone().filter(used).map(|k| (s[k], deps[k])).unzip();
-        (s.len() >= MIN_FLANK_POINTS)
-            .then(|| parallel_lines(&s, &h, s.len(), noise_m))
-            .flatten()
+        if s.len() < MIN_FLANK_POINTS {
+            return None;
+        }
+        let (slope, [at_0, _]) = parallel_lines(&s, &h, s.len(), noise_m)?;
+        let reaches_edge = (-at_0 / slope - edge_s).abs() <= MAX_EDGE_SHIFT_M;
+        reaches_edge.then_some((slope, at_0))
     };
-    let (slope_a, [at_a, _]) = line(&flanks[0])?;
-    let (slope_b, [at_b, _]) = line(&flanks[1])?;
+    let (slope_a, at_a) = line(&flanks[0], edges_s[0])?;
+    let (slope_b, at_b) = line(&flanks[1], edges_s[1])?;
     let s = (at_b - at_a) / (slope_a - slope_b);
     let depth = at_a + slope_a * s;
     (s.is_finite() && depth.is_finite()).then_some((s, depth))
@@ -717,7 +726,12 @@ fn fit_v_groove_seam(
 
     // The deepest point has the noise of one point. The flanks have many.
     let flanks = [w_left..best_idx + 1, best_idx..w_right + 1];
-    let (seam_s, depth_m) = flanks_meet(&proj.s_vals, &deps, &flanks, noise_m)
+    let edge_s = |on: Option<&usize>| on.map_or(f64::NAN, |&k| proj.s_vals[k]);
+    let edges_s = [
+        edge_s(surface.iter().rfind(|&&k| k < best_idx)),
+        edge_s(surface.iter().find(|&&k| k > best_idx)),
+    ];
+    let (seam_s, depth_m) = flanks_meet(&proj.s_vals, &deps, &flanks, edges_s, noise_m)
         .filter(|(s, depth_m)| {
             let off = (s - proj.s_vals[best_idx]).abs() / mm_to_m(groove_width_mm);
             off < MAX_BOTTOM_SHIFT && (depth_m / deepest_m - 1.0).abs() < MAX_DEPTH_CHANGE
@@ -2073,6 +2087,50 @@ mod tests {
     #[test]
     fn a_plate_close_to_a_groove_gives_the_right_point_or_none() {
         assert_right_or_none(&[2.0, 3.0, -2.0], &[0.0, 3.0, 8.0], &[4.0]);
+    }
+
+    /// The surface line then lies on the plates. The point would be as wrong in height as they are
+    /// high. It still is where the strip between groove and plate is about as wide as the plate is
+    /// high, because the line of the flank then reaches the edge of the plate.
+    #[test]
+    fn two_raised_plates_beside_a_groove_give_no_wrong_point() {
+        let assumed = test_calibration();
+        let cam = camera_over_the_seam(0.0);
+        let mut wrong = Vec::new();
+        for depth_mm in [3.5, 8.0, 12.0] {
+            let half_width_mm = 5.5 + 1.1 * (depth_mm - 3.5);
+            for plate_mm in [0.0, 2.0, 3.0, 5.0] {
+                for gaps_mm in [[8.0, 12.0], [12.0, 8.0], [12.0, 12.0]] {
+                    let height_m = |v: f64| {
+                        let v_mm = m_to_mm(v);
+                        let groove = -depth_mm * (1.0 - v_mm.abs() / half_width_mm).max(0.0);
+                        let gap_mm = gaps_mm[usize::from(v > 0.0)];
+                        let onto = (v_mm.abs() - half_width_mm - gap_mm) / 0.8;
+                        mm_to_m(groove + plate_mm * onto.clamp(0.0, 1.0))
+                    };
+                    let img = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
+                    let out = LaserSeamTracker::new(LaserSeamTrackerConfig::default())
+                        .extract(&img, &assumed, &cam, Some(&ALONG_X))
+                        .unwrap();
+                    let seam = out.observation.and_then(|o| o.seam);
+                    assert!(
+                        plate_mm > 0.0 || seam.is_some(),
+                        "depth {depth_mm}, no plate"
+                    );
+                    let off_mm = seam.map_or(0.0, |p| {
+                        let [_, y, z] = p.point_world_m;
+                        m_to_mm(y.hypot(z))
+                    });
+                    if off_mm > 0.6 {
+                        wrong.push((depth_mm, plate_mm, gaps_mm, off_mm));
+                    }
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "depth, plate, gaps, error (mm): {wrong:.1?}"
+        );
     }
 
     #[test]

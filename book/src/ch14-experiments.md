@@ -459,7 +459,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Goal** | The same task without the wrist camera in the loop |
 | **Setup** | As above; the path from the initial overhead image is executed open-loop |
 | **Command** | `vg-cli compare e4_open_loop_baseline e4_eye_in_hand_contour_follow` |
-| **Gate** | none; the run is a reference |
+| **Gate** | none of its own; the run is a reference |
 | **Result** | 1.449 mm RMS, maximum and final 3.292 mm, yaw RMS 3.36°; closed loop better by a factor of 3.05. **Tier B, seed 401, one run** |
 | **Used in** | chapter 7 |
 

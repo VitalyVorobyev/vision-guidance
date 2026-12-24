@@ -110,7 +110,6 @@
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.06816152500428181,
         "tilt_rms_deg": 0.011696663088156358,
-        "tracking_coverage_pct": 100.0,
         "yaw_rms_deg": 0.0035616774811838875
       }
     },
@@ -128,7 +127,6 @@
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.003490182688942278,
         "tilt_rms_deg": 0.0003484545736102987,
-        "tracking_coverage_pct": 100.0,
         "yaw_rms_deg": 2.177276108879872
       }
     },
@@ -146,7 +144,6 @@
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.008777565989750902,
         "tilt_rms_deg": 0.0010837401896820113,
-        "tracking_coverage_pct": 100.0,
         "yaw_rms_deg": 2.9547131462629324
       }
     },
@@ -219,7 +216,7 @@
       "metrics": {
         "cross_track_p95_mm": 0.5635475524093181,
         "cross_track_rms_mm": 0.3636610243437786,
-        "final_progress_frac": 0.29966927397635834,
+        "final_progress_frac": 0.2876521030128721,
         "hold_fraction": 0.0044444444444444444,
         "nees_mean": 0.022407168301367714,
         "recovery_count": 1.0,
@@ -239,7 +236,7 @@
       "metrics": {
         "cross_track_p95_mm": 0.8909892474958632,
         "cross_track_rms_mm": 0.47569801738767364,
-        "final_progress_frac": 0.30247365684763683,
+        "final_progress_frac": 0.29044172699474347,
         "hold_fraction": 0.0044444444444444444,
         "nees_mean": 0.031215120701450744,
         "recovery_count": 0.0,
@@ -259,12 +256,11 @@
       "metrics": {
         "cross_track_p95_mm": 3.072007377860597,
         "cross_track_rms_mm": 1.4486299001218106,
-        "final_progress_frac": 0.46377107886654584,
+        "final_progress_frac": 0.4489152847182054,
         "hold_fraction": 0.0,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.0036457645183138633,
         "tilt_rms_deg": 0.0002718590368051556,
-        "tracking_coverage_pct": 100.0,
         "yaw_rms_deg": 3.3638793505049627
       }
     },
@@ -297,7 +293,7 @@
       "metrics": {
         "cross_track_p95_mm": 0.9833100883886434,
         "cross_track_rms_mm": 0.47410546510587664,
-        "final_progress_frac": 0.3027149778719684,
+        "final_progress_frac": 0.2906632050940191,
         "hold_fraction": 0.0044444444444444444,
         "nees_mean": 0.05045429012910012,
         "recovery_count": 0.0,
@@ -317,7 +313,7 @@
       "metrics": {
         "cross_track_p95_mm": 3.9188165414128235,
         "cross_track_rms_mm": 2.920914364934275,
-        "final_progress_frac": 0.003826794442954373,
+        "final_progress_frac": 2.859825132901528e-16,
         "hold_fraction": 0.1111111111111111,
         "recovery_count": 0.0,
         "standoff_rms_mm": 1.1102230246251565e-13,
@@ -335,7 +331,7 @@
       "metrics": {
         "cross_track_p95_mm": 0.9227067548589432,
         "cross_track_rms_mm": 0.4826616520261523,
-        "final_progress_frac": 0.3016332093052215,
+        "final_progress_frac": 0.2896135374109687,
         "hold_fraction": 0.0044444444444444444,
         "nees_mean": 0.00855264146649832,
         "recovery_count": 0.0,
@@ -375,7 +371,7 @@
       "metrics": {
         "cross_track_p95_mm": 0.8881882486051751,
         "cross_track_rms_mm": 0.6031988341017863,
-        "final_progress_frac": 0.253957281174736,
+        "final_progress_frac": 0.24314021988784904,
         "hold_fraction": 0.14,
         "nees_mean": 0.04932797608353473,
         "recovery_count": 8.0,
@@ -795,15 +791,8 @@
       "passed": false,
       "wall_ms": 2102.6953750000002,
       "metrics": {
-        "estimate_rms_deg": 0.0,
-        "estimate_rms_mm": 0.0,
-        "follow_p95_mm": 0.0,
-        "follow_rms_deg": 0.0,
-        "follow_rms_mm": 0.0,
-        "fov_exit_steps": 0.0,
         "lost_after_lock": 0.0,
         "scene_found_correct": 0.0,
-        "symmetry_flips": 0.0,
         "understand_latency_s": 0.5134
       }
     },

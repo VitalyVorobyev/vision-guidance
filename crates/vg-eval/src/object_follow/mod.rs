@@ -44,7 +44,7 @@ use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
 
 mod build;
-mod gates;
+pub(crate) mod gates;
 mod loop_mode;
 mod perceive;
 mod setup;
@@ -238,8 +238,8 @@ impl Default for ObjectFollowSpec {
     }
 }
 
-/// RMS, p95 and max of position (mm) and rotation (deg) errors.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// RMS, p95 and max of position (mm) and rotation (deg) errors over at least one sample.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PoseErrorStats {
     /// Samples.
     pub n: usize,
@@ -258,7 +258,8 @@ pub struct PoseErrorStats {
 }
 
 impl PoseErrorStats {
-    fn of(pos_mm: &[f64], rot_deg: &[f64]) -> Self {
+    /// `None` without a sample.
+    fn of(pos_mm: &[f64], rot_deg: &[f64]) -> Option<Self> {
         let rms = |v: &[f64]| (v.iter().map(|x| x * x).sum::<f64>() / v.len() as f64).sqrt();
         let p95 = |v: &[f64]| {
             let mut s = v.to_vec();
@@ -267,9 +268,9 @@ impl PoseErrorStats {
             s[idx]
         };
         if pos_mm.is_empty() {
-            return Self::default();
+            return None;
         }
-        Self {
+        Some(Self {
             n: pos_mm.len(),
             rms_mm: rms(pos_mm),
             rms_deg: rms(rot_deg),
@@ -277,7 +278,7 @@ impl PoseErrorStats {
             p95_deg: p95(rot_deg),
             max_mm: pos_mm.iter().copied().fold(0.0, f64::max),
             max_deg: rot_deg.iter().copied().fold(0.0, f64::max),
-        }
+        })
     }
 }
 
@@ -323,11 +324,15 @@ pub struct ObjectFollowReport {
     pub steady_from_s: Option<f64>,
     /// Steady-state follow error at the workpiece: the object centre as the true camera
     /// sees it vs as the true goal camera would (modulo symmetry), and the relative rotation.
-    pub follow: PoseErrorStats,
+    /// Absent when no step is in the scoring window, as are the next two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<PoseErrorStats>,
     /// Steady-state follow error at the camera: true camera vs true goal camera position.
-    pub follow_camera: PoseErrorStats,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_camera: Option<PoseErrorStats>,
     /// Steady-state estimate error: filter estimate vs the true object (modulo symmetry).
-    pub estimate: PoseErrorStats,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<PoseErrorStats>,
     /// Mean 6-DoF NEES of the estimate the controller used, over the camera frames of the steady
     /// window: the prediction for the first control step that has the frame, not the state at the
     /// capture time (6 when the covariance is right). The errors of neighbouring frames are
@@ -339,14 +344,18 @@ pub struct ObjectFollowReport {
     pub coverage_95_pct: Option<f64>,
     /// Frame counts.
     pub frames: FollowFrameCounts,
-    /// Changes of the estimate's symmetric copy after lock-on.
-    pub symmetry_flips: usize,
+    /// Changes of the estimate's symmetric copy after lock-on. Absent without a lock-on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symmetry_flips: Option<usize>,
     /// Time from the occluder leaving to the next fused measurement (s).
     pub reacquire_s: Option<f64>,
-    /// Longest coast without a fused measurement after lock-on (s).
-    pub max_coast_s: f64,
-    /// Steps with the object out of the true view while the controller was tracking.
-    pub fov_exit_steps: usize,
+    /// Longest coast without a fused measurement after lock-on (s). Absent without a lock-on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_coast_s: Option<f64>,
+    /// Steps with the object out of the true view while the controller was tracking. Absent
+    /// without a lock-on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fov_exit_steps: Option<usize>,
     /// The controller latched `Stopped`.
     pub stopped: bool,
     /// Gate failures (empty = pass).

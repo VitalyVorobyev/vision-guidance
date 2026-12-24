@@ -43,13 +43,16 @@ export interface MetricRowSpec {
   value: (m: PoseReachMetrics) => number | null;
 }
 
+const percent = (share: number | undefined) => (share == null ? null : share * 100);
+
 export const METRIC_ROWS: MetricRowSpec[] = [
   { key: "pos", label: "Final position error", unit: "mm", better: "low", value: (m) => m.final_pos_err_mm },
   { key: "rot", label: "Final orientation error", unit: "°", better: "low", value: (m) => m.final_rot_err_deg },
   { key: "ttc", label: "Time to converge", unit: "s", better: "low", value: (m) => m.time_to_converge_s },
   { key: "path", label: "Path length", unit: "mm", better: "low", successOnly: true, value: (m) => m.path_length_mm },
   { key: "speed", label: "Peak speed", unit: "mm/s", value: (m) => m.peak_speed_mm_s },
-  { key: "sat", label: "Joint-limit saturation", unit: "% of steps", better: "low", successOnly: true, value: (m) => m.saturation_fraction * 100 },
+  { key: "speed_limit", label: "Steps at the speed limit of a joint", unit: "%", value: (m) => percent(m.joint_limits?.steps_at_speed_limit_frac) },
+  { key: "acceleration_limit", label: "Steps at the acceleration limit of a joint", unit: "%", value: (m) => percent(m.joint_limits?.steps_at_acceleration_limit_frac) },
 ];
 
 /**

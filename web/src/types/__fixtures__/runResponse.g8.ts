@@ -1188,6 +1188,7 @@ export default {
           "standoff_mm": -270.00000000000006
         },
         "has_ground_truth_poses": true,
+        "joint_limits": {"acceleration":true},
         "manipulability": 0.0819923515,
         "min_joint_margin_rad": 1.5704963267948966,
         "nees": 0.0442638383211338,
@@ -1348,6 +1349,7 @@ export default {
           "standoff_mm": -270.02989562654534
         },
         "has_ground_truth_poses": true,
+        "joint_limits": {"acceleration":true},
         "manipulability": 0.08197109472628723,
         "min_joint_margin_rad": 1.5698963267948967,
         "nees": 0.04426059178336812,
@@ -1460,6 +1462,7 @@ export default {
           "standoff_mm": -270.82620178547904
         },
         "has_ground_truth_poses": true,
+        "joint_limits": {"acceleration":true},
         "manipulability": 0.08139383509187528,
         "min_joint_margin_rad": 1.5599963267948966,
         "nees": 0.12128478458262044,
@@ -2073,6 +2076,7 @@ export default {
       "final_standoff_mm": -8.973963686478431,
       "hold_fraction": 0.0,
       "joint_coverage_95_pct": 100.0,
+      "joint_limits": {"at_position":[],"steps_at_acceleration_limit_frac":0.05625,"steps_at_speed_limit_frac":0.0},
       "lock_time_s": 0.0,
       "lost_steps": 66,
       "mean_latency_ms": 28.58267716535433,

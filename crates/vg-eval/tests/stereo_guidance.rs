@@ -401,10 +401,14 @@ fn g2_wrist_stereo_keeps_its_place_across_the_start_of_the_contour() {
         s.cross_track_rms_mm.unwrap(),
         s.yaw_rms_deg.unwrap(),
         s.final_progress_frac.unwrap(),
-        s.tracking_coverage_pct,
+        s.tracking_coverage_pct.unwrap(),
         s.failure_reasons
     );
-    assert!(s.tracking_coverage_pct > 90.0, "{:?}", s.failure_reasons);
+    assert!(
+        s.tracking_coverage_pct.unwrap() > 90.0,
+        "{:?}",
+        s.failure_reasons
+    );
     assert!((0.15..0.35).contains(&s.final_progress_frac.unwrap()));
 
     // Known defect: glare moves the height that the pair measures by up to 6.4 mm while both eyes
@@ -422,7 +426,7 @@ fn the_detection_error_counts_height_and_tilt() {
         cfg.stereo_rig = StereoRigMode::WristStereo;
         cfg.duration_s = 0.3;
         cfg.calibration_mismatch = mismatch;
-        run_pose_reach(&cfg).unwrap().report.detection.last.unwrap()
+        run_pose_reach(&cfg).unwrap().report.detection.unwrap().last
     };
     let nominal = last_detection(CalibrationMismatch::default());
     assert!(nominal.pos_err_mm < 1.0, "{nominal:?}");

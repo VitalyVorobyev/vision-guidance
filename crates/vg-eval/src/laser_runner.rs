@@ -19,13 +19,15 @@ use vg_perception::{
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
-    Cell, Surface3D, Workcell, render_laser_stripe_image_with_hazards,
+    Cell, ObjectMotion, Surface3D, Workcell, render_laser_stripe_image_with_hazards,
     render_surface_overhead_image, render_surface_stereo_view,
 };
 use vision_metrology::Image;
 
 use crate::calibration_fault::{fail_on, false_alarm, stripe_disagreement_px};
+use crate::contour_travel::PartJump;
 use crate::frame_sink::{EihFrameSink, RunOptions};
+use crate::joint_limits::add_failures;
 use crate::metrics::summarize_scenario;
 use crate::run_files::RunFiles;
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
@@ -222,6 +224,7 @@ struct LaserMode {
     false_alarm: Option<String>,
     seam_lock_emitted: bool,
     travel: SeamTravel,
+    panel_jump: PartJump,
     p0_raw: Vector3<f64>,
     t0_raw: Vector3<f64>,
     // Per-step state.
@@ -304,7 +307,8 @@ impl LaserMode {
             watchdog_tripped: false,
             false_alarm: None,
             seam_lock_emitted: false,
-            travel: SeamTravel::new(path_start_u(cfg)),
+            travel: SeamTravel::new(path_start_u(cfg), TOTAL_TRAVEL_SPAN_M),
+            panel_jump: PartJump::default(),
             p0_raw: Vector3::from_row_slice(&f0_raw.point_world_m),
             t0_raw: Vector3::from_row_slice(&f0_raw.tangent_world),
             world_se3_surface_delta: world_se3_surface_delta_0,
@@ -573,6 +577,7 @@ impl LaserMode {
     fn truth_error(
         &mut self,
         assumed_tool_se3_cam: &Isometry3<f64>,
+        motion: &ObjectMotion,
         s: &StepCtx,
     ) -> (TaskError, f64) {
         let surf_cfg = &self.surf_cfg;
@@ -612,6 +617,15 @@ impl LaserMode {
         let pose_rot_deg = desired_surface_camera_rotation(true_t, true_n)
             .angle_to(&tool.rotation)
             .to_degrees();
+        if let Some(before_se3_now) = self.panel_jump.since_last_step(motion, s) {
+            let origin = &self.world_se3_surf_origin;
+            let before = origin * before_se3_now * origin.inverse() * point_unmoved;
+            self.travel.panel_jumped(
+                &self.surface,
+                before.coords.into(),
+                point_unmoved.coords.into(),
+            );
+        }
         let travelled_m = self
             .travel
             .advance_to(&self.surface, point_unmoved.coords.into());
@@ -801,7 +815,7 @@ impl LoopMode for LaserMode {
             .inner()
             .eye_in_hand
             .parent_se3_camera;
-        let (error, normal_err_deg) = self.truth_error(tool_se3_cam, s);
+        let (error, normal_err_deg) = self.truth_error(tool_se3_cam, &k.cfg.object_motion, s);
         let travelled_mm = m_to_mm(error.progress_frac.unwrap_or(0.0) * TOTAL_TRAVEL_SPAN_M);
         if std::mem::take(&mut self.step_without_seam_point) {
             self.frames_without_seam_point += 1;
@@ -851,10 +865,8 @@ impl LoopMode for LaserMode {
             .hypot(summary.standoff_rms_mm.unwrap_or(f64::NAN));
         let normal_flip_count = self.normal_flip_count;
         if cfg.gate.expect_stopped.is_none() && normal_flip_count > 0 {
-            summary.success = false;
-            summary
-                .failure_reasons
-                .push(format!("normal_flip_count={normal_flip_count} > 0"));
+            let reason = format!("normal_flip_count={normal_flip_count} > 0");
+            add_failures(&mut summary, [reason]);
         }
         fail_on(self.false_alarm, &mut summary);
         let log = k.experiment_log(steps, summary, self.planned_path_world_m)?;

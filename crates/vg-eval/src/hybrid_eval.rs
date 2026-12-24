@@ -27,7 +27,7 @@ use vision_metrology::curve::Curve;
 use crate::run_files::RunFiles;
 use crate::scenarios::{ExternalPriorMode, ScenarioConfig, ScenarioId};
 use crate::workcell::scenario_workcell;
-use crate::{RunOptions, compare_logs, run_scenario_with};
+use crate::{RunOptions, compare_logs, joint_was_held, run_scenario_with};
 
 /// Provider label emitted by [`PerturbedMaskPriorProvider`].
 pub const TRUTH_PERTURBED_SIM_PROVIDER: &str = "truth_perturbed_sim";
@@ -350,11 +350,12 @@ pub struct E2HybridAblationReport {
     pub success: bool,
 }
 
+/// RMS distance of the curve from the outline of `shape` (mm). `None` for a curve without points.
 fn curve_rms_to_shape(
     curve_table_mm: &Curve,
     table_se3_obj: &nalgebra::Isometry3<f64>,
     shape: &PlanarShape,
-) -> f64 {
+) -> Option<f64> {
     let inv_obj = table_se3_obj.inverse();
     let mut sum_sq = 0.0_f64;
     for p in curve_table_mm.points() {
@@ -363,7 +364,8 @@ fn curve_rms_to_shape(
         let d = shape.sdf_mm([m_to_mm(p_obj.x), m_to_mm(p_obj.y)]);
         sum_sq += d * d;
     }
-    (sum_sq / curve_table_mm.points().len().max(1) as f64).sqrt()
+    let n = curve_table_mm.points().len();
+    (n > 0).then(|| (sum_sq / n as f64).sqrt())
 }
 
 /// The cluttered, textured external-camera scene of the E2 ablation: the kidney part with
@@ -452,7 +454,7 @@ pub fn run_e2_hybrid_ablation(cell: &Cell, seed: u64) -> Result<E2HybridAblation
         &ContourExtractConfig::default(),
     )
     .ok()
-    .map(|ex| {
+    .and_then(|ex| {
         curve_rms_to_shape(
             &ex.refined_table_mm,
             &table_se3_obj,
@@ -505,7 +507,10 @@ pub fn run_e2_hybrid_ablation(cell: &Cell, seed: u64) -> Result<E2HybridAblation
     let success = improvement >= 2.5
         && within(hybrid_log.summary.cross_track_rms_mm)
         && within(frozen_log.summary.cross_track_rms_mm)
-        && cluttered_hybrid_rms <= 0.55;
+        && within(cluttered_hybrid_rms)
+        && [&coarse_log, &hybrid_log, &frozen_log]
+            .iter()
+            .all(|log| !joint_was_held(&log.summary));
 
     let cases = vec![
         E2HybridAblationCase {
@@ -518,7 +523,7 @@ pub fn run_e2_hybrid_ablation(cell: &Cell, seed: u64) -> Result<E2HybridAblation
         },
         E2HybridAblationCase {
             strategy: "hybrid_textured_clutter".to_owned(),
-            initial_acq_rms_mm: Some(cluttered_hybrid_rms),
+            initial_acq_rms_mm: cluttered_hybrid_rms,
             run_cross_track_rms_mm: None,
             run_cross_track_max_mm: None,
             provenance: Some(hybrid_cluttered.prior.provenance_label()),

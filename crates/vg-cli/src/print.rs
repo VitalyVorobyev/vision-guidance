@@ -1,6 +1,6 @@
 //! Plain-text run summaries printed by `run`, `compare`, `replay` and `replay-dataset`.
 
-use vg_core::{ExperimentLog, StaticViewStep, StereoPitchVerdict};
+use vg_core::{ExperimentLog, JointLimitsSummary, StaticViewStep, StereoPitchVerdict};
 use vg_eval::PoseReachReport;
 
 /// Pose-reach outcome lines under a run summary.
@@ -34,16 +34,17 @@ pub fn print_pose_reach(r: &PoseReachReport) {
         m.singularity_guard_steps,
         m.stopped
     );
-    if let Some(d) = &r.detection.first {
+    if let Some(all) = &r.detection {
+        let d = &all.first;
         println!(
             "  first part-pose measurement: err={:.3}mm / yaw {:.3}deg / tilt {:.3}deg (over the run: rms {:.3}mm / {:.3}deg / {:.3}deg, n={})",
             d.pos_err_mm,
             d.yaw_err_deg,
             d.tilt_err_deg,
-            r.detection.pos_err_rms_mm,
-            r.detection.yaw_err_rms_deg,
-            r.detection.tilt_err_rms_deg,
-            r.detection.count
+            all.pos_err_rms_mm,
+            all.yaw_err_rms_deg,
+            all.tilt_err_rms_deg,
+            all.count
         );
     }
 }
@@ -155,10 +156,11 @@ pub fn print_summary(log: &ExperimentLog) {
         }
     }
     println!(
-        "  coverage={:.1}%{} lost_steps={} hold={:.3} progress={} mean_lat={} min_manip={:.5} sat={:.1}% final_pos={}",
-        s.tracking_coverage_pct,
+        "  coverage={}{} lost_steps={} hold={:.3} progress={} mean_lat={} min_manip={:.5} sat={:.1}% final_pos={}",
+        measured(s.tracking_coverage_pct, 1, "%"),
         required_coverage(&log.config),
-        s.lost_steps,
+        s.lost_steps
+            .map_or_else(|| "-".to_owned(), |n| n.to_string()),
         s.hold_fraction,
         measured(s.final_progress_frac, 3, ""),
         measured(s.mean_latency_ms, 1, "ms"),
@@ -170,6 +172,9 @@ pub fn print_summary(log: &ExperimentLog) {
             "mm"
         )
     );
+    if let Some(limits) = &s.joint_limits {
+        println!("  {}", joint_limits_text(limits, s.min_joint_margin_rad));
+    }
     let view = log
         .steps
         .last()
@@ -200,6 +205,26 @@ pub fn print_summary(log: &ExperimentLog) {
     if !s.failure_reasons.is_empty() {
         println!("  failures: {:?}", s.failure_reasons);
     }
+}
+
+/// How close the joints came to their limits.
+fn joint_limits_text(limits: &JointLimitsSummary, margin_rad: Option<f64>) -> String {
+    let held: Vec<String> = limits
+        .at_position
+        .iter()
+        .map(|j| format!("joint {} for {:.2}s", j.joint, j.time_s))
+        .collect();
+    format!(
+        "joints: smallest distance to a position limit of the robot {}, held at the limit of the simulation: {}; steps at the speed limit {:.1}%, at the acceleration limit {:.1}%",
+        measured(margin_rad.map(f64::to_degrees), 1, "deg"),
+        if held.is_empty() {
+            "never".to_owned()
+        } else {
+            held.join(", ")
+        },
+        limits.steps_at_speed_limit_frac * 100.0,
+        limits.steps_at_acceleration_limit_frac * 100.0
+    )
 }
 
 /// The coverage that the logged gate asks for, if it states one.

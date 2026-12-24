@@ -1683,7 +1683,7 @@ async fn preview_scene_lists_every_validation_error() {
     let (_, raw) = get_json(&app, "/api/scenarios/g7_dome_conveyor_wobble/config").await;
     let mut config: Value = serde_json::from_slice(&raw).unwrap();
     config["object_motion"] = serde_json::json!({ "type": "static" });
-    config["part_elevation_mm"] = serde_json::json!(151.0);
+    config["part_elevation_mm"] = serde_json::json!(15.0);
     let (status, body) = post_json(
         &app,
         "/api/preview-scene",
@@ -1764,6 +1764,12 @@ async fn a_saved_log_says_why_its_run_cannot_be_repeated() {
         assert_eq!(reasons.as_array().map(Vec::len), Some(1), "{reasons}");
         reasons[0].as_str().unwrap().to_owned()
     };
+    // It had no effect when the run was made, so the run can be drawn, but it is refused now.
+    let ignored = opened(&|l| l.config["timing"]["pixel_noise_std_px"] = 0.3.into());
+    let ignored = one(saved_run(ignored).await);
+    assert!(ignored.contains("refuses to repeat"), "{ignored}");
+    assert!(ignored.contains("timing.pixel_noise_std_px"), "{ignored}");
+
     let unknown = opened(&|l| {
         l.config["warp_drive"] = 9.into();
         l.config["timing"]["old_delay"] = serde_json::json!({ "ms": 5 });

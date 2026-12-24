@@ -14,16 +14,12 @@ fn run(cfg: &ScenarioConfig) -> (vg_core::ExperimentLog, ObjectFollowReport) {
 
 fn print(r: &ObjectFollowReport) {
     eprintln!(
-        "{}: lock {:?} s, follow {:.3} mm / {:.3} deg RMS (p95 {:.3} / {:.3}), camera {:.3} mm, estimate {:.3} mm / {:.3} deg, NEES {:?}, frames {:?}, flips {}, reacquire {:?}, coast {:.3} s, FOV exits {}, stopped {}, failures {:?}",
+        "{}: lock {:?} s, follow {:?}, camera {:?}, estimate {:?}, NEES {:?}, frames {:?}, flips {:?}, reacquire {:?}, coast {:?} s, FOV exits {:?}, stopped {}, failures {:?}",
         r.scenario,
         r.lock_time_s,
-        r.follow.rms_mm,
-        r.follow.rms_deg,
-        r.follow.p95_mm,
-        r.follow.p95_deg,
-        r.follow_camera.rms_mm,
-        r.estimate.rms_mm,
-        r.estimate.rms_deg,
+        r.follow,
+        r.follow_camera,
+        r.estimate,
         r.nees_mean,
         r.frames,
         r.symmetry_flips,
@@ -244,8 +240,9 @@ fn feedforward_is_what_keeps_the_camera_on_a_moving_object() {
     let (_, r_off) = run(&off);
     print(&r_on);
     print(&r_off);
-    assert!(r_off.follow.rms_mm > 5.0 * r_on.follow.rms_mm);
-    assert!(r_off.follow.rms_deg > 5.0 * r_on.follow.rms_deg);
+    let (off, on) = (r_off.follow.unwrap(), r_on.follow.unwrap());
+    assert!(off.rms_mm > 5.0 * on.rms_mm);
+    assert!(off.rms_deg > 5.0 * on.rms_deg);
 }
 
 /// Every step logs the stages it ran (render + a perception stage + control), each above

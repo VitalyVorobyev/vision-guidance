@@ -13,6 +13,7 @@ use vg_core::{
 use vg_sim::workcell::ResolvedCellPoses;
 
 use crate::frame_sink::EihFrameSink;
+use crate::joint_limits::{add_failures, joint_limit_failure};
 use crate::metrics::summarize_scenario;
 use crate::sim_loop::{Capture, LoopKernel, LoopMode, StepCtx, StepExtras};
 
@@ -392,10 +393,10 @@ impl LoopMode for ObjectFollowMode<'_> {
             nees_mean,
             coverage_95_pct,
             frames,
-            symmetry_flips: self.symmetry_flips,
+            symmetry_flips: self.lock_time_s.map(|_| self.symmetry_flips),
             reacquire_s: self.reacquire_s,
-            max_coast_s: self.max_coast_s,
-            fov_exit_steps: self.fov_exit_steps,
+            max_coast_s: self.lock_time_s.map(|_| self.max_coast_s),
+            fov_exit_steps: self.lock_time_s.map(|_| self.fov_exit_steps),
             stopped: self.stopped,
             failure_reasons: Vec::new(),
             time_s: steps.iter().map(|s| s.sim_time_s).collect(),
@@ -433,12 +434,10 @@ impl LoopMode for ObjectFollowMode<'_> {
         }
 
         let mut summary = summarize_scenario(&steps, k.total_wall_ms(), cfg);
-        for r in &report.failure_reasons {
-            if !summary.failure_reasons.contains(r) {
-                summary.failure_reasons.push(r.clone());
-            }
-        }
-        summary.success = summary.failure_reasons.is_empty();
+        add_failures(&mut summary, report.failure_reasons.iter().cloned());
+        report
+            .failure_reasons
+            .extend(joint_limit_failure(summary.joint_limits.as_ref()));
         summary.laser.lock_time_s = report.lock_time_s;
         // The summary covers the steady window, as the report does.
         summary.nees_mean = report.nees_mean;

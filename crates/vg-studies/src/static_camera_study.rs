@@ -12,8 +12,8 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use vg_core::{DeterministicRng, Pose2D};
 use vg_eval::{
-    OcclusionScore, ScenarioConfig, ScenarioId, run_object_follow, wilson_interval_95,
-    wilson_lower_95_one_sided,
+    OcclusionScore, ScenarioConfig, ScenarioId, joint_was_held, run_object_follow,
+    wilson_interval_95, wilson_lower_95_one_sided,
 };
 
 use crate::studies::{exact_sign_test_p_value, mean_ci_95};
@@ -86,6 +86,9 @@ pub struct StaticStudyTrial {
     pub cold_error_mm_deg: Option<[f64; 2]>,
     /// Confidently wrong cold start.
     pub cold_wrong: bool,
+    /// The simulator held a joint at its position limit, so the motion was not the commanded one.
+    #[serde(default)]
+    pub joint_held: bool,
     /// Measured object pose error at the last visible frame: position (mm), rotation, tilt
     /// and yaw (deg).
     pub object_mm_rot_tilt_yaw: Option<[f64; 4]>,
@@ -325,6 +328,7 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
             cold_ambiguous: cold.ambiguous,
             cold_error_mm_deg: cold_err,
             cold_wrong,
+            joint_held: joint_was_held(&out.log.summary),
             object_mm_rot_tilt_yaw: r
                 .measured
                 .map(|m| [m.pos_mm, m.rot_deg, m.tilt_deg, m.yaw_deg]),
@@ -376,6 +380,9 @@ fn summarize(
     let tool_mm: Vec<f64> = trials.iter().map(|t| t.final_tool_mm_deg[0]).collect();
     let tool_deg: Vec<f64> = trials.iter().map(|t| t.final_tool_mm_deg[1]).collect();
     let cold_wrong = trials.iter().filter(|t| t.cold_wrong).count();
+    // A trial that never looked for the part says nothing about a first detection.
+    let judged = |t: &&StaticStudyTrial| t.cold_ambiguous || t.cold_error_mm_deg.is_some();
+    let judged = trials.iter().filter(judged).count();
     let cold_ambiguous = trials.iter().filter(|t| t.cold_ambiguous).count();
     let hidden_at_end = trials.iter().filter(|t| t.true_hidden_at_end).count();
     let predicted_hidden_at_end = trials.iter().filter(|t| t.hidden_at_end).count();
@@ -393,7 +400,8 @@ fn summarize(
         nees_pos_filter_mean: mean(&nees_filter),
         cold_wrong,
         cold_ambiguous,
-        cold_wrong_upper_95_pct: (1.0 - wilson_lower_95_one_sided(n - cold_wrong, n)) * 100.0,
+        cold_wrong_upper_95_pct: (1.0 - wilson_lower_95_one_sided(judged - cold_wrong, judged))
+            * 100.0,
         hidden_at_end,
         predicted_hidden_at_end,
         hidden_ci95_pct: [hci[0] * 100.0, hci[1] * 100.0],
@@ -418,6 +426,7 @@ fn summarize(
         .filter(|t| t.object_mm_rot_tilt_yaw.is_some())
         .count();
     let measured_all = n_measured == n;
+    let held = r.trials.iter().filter(|t| t.joint_held).count();
     r.gates = vec![
         StaticStudyGate {
             name: "object position RMS (last visible frame)".into(),
@@ -438,10 +447,10 @@ fn summarize(
             name: "confidently wrong cold starts".into(),
             threshold: "0".into(),
             measured: format!(
-                "{}/{n} (one-sided 95 % bound ≤ {:.1} %)",
+                "{}/{judged} (one-sided 95 % bound ≤ {:.1} %)",
                 r.cold_wrong, r.cold_wrong_upper_95_pct
             ),
-            pass: r.cold_wrong == 0,
+            pass: r.cold_wrong == 0 && judged == n,
         },
         StaticStudyGate {
             name: "mean position NEES (3 DoF)".into(),
@@ -466,6 +475,12 @@ fn summarize(
                 r.final_tool_p95_mm, r.final_tool_rms_mm, r.final_tool_max_mm, r.final_tool_within
             ),
             pass: r.final_tool_p95_mm <= 1.5,
+        },
+        StaticStudyGate {
+            name: "trials with a joint held at its position limit".into(),
+            threshold: "0".into(),
+            measured: format!("{held}/{n}"),
+            pass: held == 0,
         },
     ];
     r
@@ -573,11 +588,14 @@ pub struct PairedOutcome {
     pub unit: String,
     /// Pairs with the outcome in both arms.
     pub n: usize,
-    /// Mean of `arm − baseline` (positive: the arm's error is larger).
-    pub mean_diff: f64,
+    /// Mean of `arm − baseline` (positive: the arm's error is larger). Absent without a pair, as
+    /// its interval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_diff: Option<f64>,
     /// 95 % interval of the mean difference (Student t, the normal quantile beyond 30 degrees
     /// of freedom, as every study here).
-    pub ci95: [f64; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci95: Option<[f64; 2]>,
     /// Pairs where the arm's error is larger.
     pub worse: usize,
     /// Pairs where the arm's error is smaller.
@@ -668,7 +686,7 @@ pub fn compare_static_studies(
                 .iter()
                 .filter_map(|(a, b)| Some(pick(b)? - pick(a)?))
                 .collect();
-            let (mean_diff, _, ci95) = mean_ci_95(&d);
+            let stats = mean_ci_95(&d);
             let worse = d.iter().filter(|&&v| v > 0.0).count();
             let better = d.iter().filter(|&&v| v < 0.0).count();
             let sign_p = exact_sign_test_p_value(worse, worse + better);
@@ -678,8 +696,8 @@ pub fn compare_static_studies(
                 name: (*name).to_owned(),
                 unit: "mm".to_owned(),
                 n: d.len(),
-                mean_diff,
-                ci95,
+                mean_diff: stats.map(|(mean, _)| mean),
+                ci95: stats.map(|(_, ci)| ci),
                 worse,
                 better,
                 ties: d.len() - worse - better,
@@ -708,19 +726,19 @@ pub fn format_static_comparison_markdown(c: &StaticStudyComparison) -> String {
         "| Outcome | n | Mean difference | 95 % CI (t; normal beyond 30 df) | Worse / better / tied | Sign test p | Bonferroni p |\n|---|---|---|---|---|---|---|\n",
     );
     for o in &c.outcomes {
+        let u = &o.unit;
+        let or_dash = |text: Option<String>| text.unwrap_or_else(|| "—".to_owned());
         out.push_str(&format!(
-            "| {} | {} | {:+.4} {u} | [{:+.4}, {:+.4}] {u} | {} / {} / {} | {:.3} | {:.3} |\n",
+            "| {} | {} | {} | {} | {} / {} / {} | {:.3} | {:.3} |\n",
             o.name,
             o.n,
-            o.mean_diff,
-            o.ci95[0],
-            o.ci95[1],
+            or_dash(o.mean_diff.map(|mean| format!("{mean:+.4} {u}"))),
+            or_dash(o.ci95.map(|[lo, hi]| format!("[{lo:+.4}, {hi:+.4}] {u}"))),
             o.worse,
             o.better,
             o.ties,
             o.sign_p,
             o.sign_p_bonferroni,
-            u = o.unit,
         ));
     }
     out
@@ -740,6 +758,7 @@ mod tests {
             cold_ambiguous: false,
             cold_error_mm_deg: None,
             cold_wrong: false,
+            joint_held: false,
             object_mm_rot_tilt_yaw: obj_mm.map(|v| [v, 0.0, 0.0, 0.0]),
             nees_pos: None,
             nees_pos_filter: None,
@@ -762,6 +781,25 @@ mod tests {
             ..StaticStudyConfig::new(ScenarioId::G8StaticGuideOccluded)
         };
         summarize(&config, [0.3, 0.02], trials)
+    }
+
+    #[test]
+    fn a_trial_without_a_first_detection_or_with_a_held_joint_does_not_pass() {
+        let gate = |r: &StaticStudyReport, name: &str| {
+            let gate = r.gates.iter().find(|g| g.name.contains(name));
+            gate.unwrap_or_else(|| panic!("{name}")).pass
+        };
+        let mut good = trial(1, 1.0, Some(0.5));
+        good.cold_error_mm_deg = Some([0.5, 0.1]);
+        let mut ambiguous = trial(2, 1.0, Some(0.5));
+        ambiguous.cold_ambiguous = true;
+        let r = report(vec![good.clone(), ambiguous], false);
+        assert!(gate(&r, "cold start") && gate(&r, "joint"));
+        let r = report(vec![good.clone(), trial(2, 1.0, Some(0.5))], false);
+        assert!(!gate(&r, "cold start"));
+        let mut held = good.clone();
+        held.joint_held = true;
+        assert!(!gate(&report(vec![good, held], false), "joint"));
     }
 
     #[test]
@@ -788,8 +826,9 @@ mod tests {
         assert!(c.arm.ends_with("no mask"), "{}", c.arm);
         let tool = &c.outcomes[0];
         assert_eq!((tool.n, tool.worse, tool.better, tool.ties), (10, 8, 2, 0));
-        assert!((tool.mean_diff - 0.06).abs() < 1e-12, "{}", tool.mean_diff);
-        assert!(tool.ci95[0] < tool.mean_diff && tool.mean_diff < tool.ci95[1]);
+        let (mean, ci) = (tool.mean_diff.unwrap(), tool.ci95.unwrap());
+        assert!((mean - 0.06).abs() < 1e-12, "{mean}");
+        assert!(ci[0] < mean && mean < ci[1]);
         // Exact two-sided sign test, 8 of 10: 2 · 56 / 1024.
         assert!(
             (tool.sign_p - 112.0 / 1024.0).abs() < 1e-12,

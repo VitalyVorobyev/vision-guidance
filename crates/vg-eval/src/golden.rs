@@ -99,7 +99,7 @@ pub const MOTION_FIELDS: [&str; 51] = [
 /// Everything else in a log: errors against the truth, stated uncertainties, texts, drawing and
 /// the summary. Where a stated uncertainty acts on the robot, its commands change. Hashing fails
 /// for a field that is in neither list.
-pub const REST_FIELDS: [&str; 37] = [
+pub const REST_FIELDS: [&str; 38] = [
     "schema_version",
     "scenario_id",
     "fidelity",
@@ -110,6 +110,7 @@ pub const REST_FIELDS: [&str; 37] = [
     "steps.assumed_calibration_version",
     "steps.manipulability",
     "steps.min_joint_margin_rad",
+    "steps.joint_limits",
     "steps.error",
     "steps.nees",
     "steps.nees_scale",
@@ -509,7 +510,11 @@ mod tests {
             },
             actuator_saturated: true,
             manipulability: 0.5,
-            min_joint_margin_rad: 0.5,
+            min_joint_margin_rad: Some(0.5),
+            joint_limits: Some(JointLimitsStep {
+                at_position: vec![1],
+                ..JointLimitsStep::default()
+            }),
             error: TaskError {
                 cross_track_mm: Some(0.5),
                 along_track_mm: 0.5,
@@ -760,13 +765,13 @@ mod tests {
             run.golden_hashes().unwrap()
         };
         let before = hashes(&out);
-        out.report.symmetry_flips += 1;
-        let flips = hashes(&out);
-        assert_eq!(before.motion, flips.motion);
-        assert_ne!(before.rest, flips.rest);
+        out.report.frames.total += 1;
+        let frames = hashes(&out);
+        assert_eq!(before.motion, frames.motion);
+        assert_ne!(before.rest, frames.rest);
         // The carrier of the workpiece, not the computer.
         out.report.platform.half_x_mm += 1.0;
-        assert_ne!(flips.rest, hashes(&out).rest);
+        assert_ne!(frames.rest, hashes(&out).rest);
     }
 
     #[test]
