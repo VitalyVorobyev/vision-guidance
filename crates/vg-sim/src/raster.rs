@@ -38,7 +38,7 @@ fn default_motion_blur_samples() -> usize {
 pub struct GlareSpot {
     /// Center in object plane XY (mm).
     pub center_obj_mm: [f64; 2],
-    /// Gaussian radius `sigma` on the object plane (mm).
+    /// Gaussian radius `sigma` on the object plane, at least 0.5 mm.
     pub radius_mm: f64,
     /// Additive peak intensity (DN).
     pub peak_dn: f64,
@@ -46,6 +46,11 @@ pub struct GlareSpot {
     /// away from the vertical. Absent: equally bright from every direction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub specular_lobe_rad: Option<f64>,
+}
+
+impl GlareSpot {
+    /// Smallest allowed [`Self::radius_mm`].
+    pub const MIN_RADIUS_MM: f64 = 0.5;
 }
 
 /// How [`render_planar_image`] turns the scene into grey levels.
@@ -489,7 +494,7 @@ fn add_texture_and_glare(
         let dx_g = px_mm - g.center_obj_mm[0];
         let dy_g = py_mm - g.center_obj_mm[1];
         let r_sq = dx_g * dx_g + dy_g * dy_g;
-        let two_sig_sq = 2.0 * g.radius_mm.max(0.5).powi(2);
+        let two_sig_sq = 2.0 * g.radius_mm.max(GlareSpot::MIN_RADIUS_MM).powi(2);
         let angular_atten = if let Some(lobe_rad) = g.specular_lobe_rad {
             let view_dist = (origin.x - px_m)
                 .hypot(origin.y - py_m)

@@ -60,10 +60,15 @@ part_elevation_mm | part_elevation_mm must be finite and within [-150, 150] mm
 part_tilt_deg | part_tilt_deg angles must be finite and within [-35, 35] deg
 pose_reach.start_box.z_mm | pose_reach.start_box.z_mm must be [min, max]
 render.edge_sigma_mm | render.edge_sigma_mm must be finite and >= 0.02 mm
+render.glare_spots.0.radius_mm | render.glare_spots[0].radius_mm must be finite and >= 0.5 mm
+render.glare_spots.1.radius_mm | render.glare_spots[1].radius_mm must be finite and >= 0.5 mm
+render.glare_spots.2.radius_mm | render.glare_spots[2].radius_mm must be finite and >= 0.5 mm
 render.noise_std_dn | render.noise_std_dn must be finite and >= 0
+render.photometric.ambient_w_m2 | render.photometric.ambient_w_m2 must be finite and >= 0 W/m²
 render.photometric.exposure_ms | render.photometric.exposure_ms must be finite and >= 0.05 ms
 render.photometric.f_number | render.photometric.f_number must be within [1.2, 22]
 render.photometric.focus_distance_m | render.photometric.focus_distance_m must be within [0.1, 5] m
+render.photometric.total_optical_power_w | render.photometric.total_optical_power_w must be finite and >= 0 W
 render.photometric.wavelength_nm | render.photometric.wavelength_nm must be within [380, 900] nm
 render.shading | object_follow renders with lit or photometric shading, not flat
 render_occlusion_window | render_occlusion_window must satisfy 0 <= start_s < end_s
@@ -90,6 +95,11 @@ timing.delay_s | timing.delay_s must be finite and >= 0
 timing.dropout_windows.0 | timing.dropout_windows[0] must satisfy 0 <= start_s < end_s
 timing.dropout_windows.1 | timing.dropout_windows[1] must satisfy 0 <= start_s < end_s
 timing.jitter_s | timing.jitter_s must be finite and >= 0
+timing.pipeline_latency.exposure_s | timing.pipeline_latency.exposure_s must be finite and >= 0 s
+timing.pipeline_latency.inference_jitter_s | timing.pipeline_latency.inference_jitter_s must be finite and >= 0 s
+timing.pipeline_latency.inference_mean_s | timing.pipeline_latency.inference_mean_s must be finite and >= 0 s
+timing.pipeline_latency.readout_transfer_s | timing.pipeline_latency.readout_transfer_s must be finite and >= 0 s
+timing.pipeline_latency.transport_s | timing.pipeline_latency.transport_s must be finite and >= 0 s
 timing.pixel_noise_std_px | timing.pixel_noise_std_px must be finite and >= 0
 timing.random_dropout_prob | timing.random_dropout_prob must be within [0.0, 1.0]
 tool_error_mm_deg | tool_error_mm_deg must be within [-50, 50] mm and [-20, 20] deg
