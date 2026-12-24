@@ -32,6 +32,7 @@ import { StepMarkers, TARGET_POINT_COLOR, TRAVELLED_COLOR } from "./StepMarkers"
 import { G7LegendRows, G7SceneLayer } from "./G7SceneLayer";
 import { G7StatusStrip } from "./G7StatusStrip";
 import { Scene3D } from "./Scene3D";
+import { DEMO } from "../lib/demo";
 
 const TARGET_COLOR = "#38bdf8"; // target / planned path
 /** Paths float this far above the work plane (the part's top face). */
@@ -462,7 +463,11 @@ function RunScene({ bare, runData }: { bare: boolean; runData: RunResponse | nul
         {!bare && <StalePill />}
         {!bare && (asset || hint || runData.scene_note) && (
           <div className="absolute top-2 left-2 flex max-w-[calc(100%-1rem)] flex-col items-start gap-1">
-        {asset && <G7StatusStrip run={runData} />}
+        {asset && (
+          <div className="max-w-full max-md:hidden">
+            <G7StatusStrip run={runData} />
+          </div>
+        )}
         {runData.scene_note && (
           <div
             className="max-w-md rounded-control border border-amber-500 bg-surface/85 px-2 py-1 text-[11px] leading-snug text-fg backdrop-blur-xs"
@@ -495,15 +500,16 @@ function RunScene({ bare, runData }: { bare: boolean; runData: RunResponse | nul
           </div>
         )}
         {asset ? (
-          // G7: two compact columns; the strip at the top carries the status.
+          // G7: two compact columns; the strip at the top carries the status. The hosted demo has no
+          // legend: on a laptop it covers the part, and the text above the run says what to watch.
           <div
-            className={`pointer-events-none absolute bottom-2 left-2 ${bare ? "hidden" : "grid"} max-w-[calc(100%-1rem)] grid-cols-2 gap-x-3 gap-y-0.5 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[10px] text-fg backdrop-blur-xs`}
+            className={`pointer-events-none absolute bottom-2 left-2 ${bare || DEMO ? "hidden" : "grid"} max-w-[calc(100%-1rem)] grid-cols-2 gap-x-3 gap-y-0.5 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[10px] text-fg backdrop-blur-xs`}
           >
             <G7LegendRows run={runData} />
           </div>
         ) : (
         <div
-          className={`pointer-events-none absolute bottom-2 left-2 ${bare ? "hidden" : "flex"} max-w-[calc(100%-1rem)] flex-col gap-1 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[11px] text-fg backdrop-blur-xs`}
+          className={`pointer-events-none absolute bottom-2 left-2 ${bare || DEMO ? "hidden" : "flex"} max-w-[calc(100%-1rem)] flex-col gap-1 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[11px] text-fg backdrop-blur-xs`}
         >
           {plannedPath.length >= 2 ? (
             <LegendRow

@@ -5,7 +5,7 @@ const PROJECT = "https://github.com/VitalyVorobyev/vision-guidance";
 /** What to watch in each run. The numbers are those of the recorded runs. */
 const WATCH: Record<string, string> = {
   g7_occlusion_reacquire:
-    "The part rides on a conveyor, turns and wobbles, and the camera on the wrist follows it. After 4 seconds something covers most of the view. The robot goes on for a moment with its prediction, then waits, and catches up when it sees the part again.",
+    "The part rides on a conveyor, turns and wobbles, and the camera on the wrist follows it. After 4 seconds something covers most of the view. The robot goes on for a moment with its prediction, then waits, and catches up when it sees the part again. The cyan outline is where it believes the part to be.",
   e4_eye_in_hand_contour_follow:
     "A ceiling camera looks once at a part it has never seen, then the camera on the wrist follows its edge. After 2 seconds the part jumps by several millimetres. The robot is back on the edge within half a second.",
   g1_pose_reach_nominal:
@@ -13,7 +13,7 @@ const WATCH: Record<string, string> = {
   e5_tilted_plane_laser:
     "A laser line falls across the seam, and the kink of the line in the image shows where the seam is. The robot follows it and keeps the tool upright on the panel, whose tilt it was not told.",
   g8_static_guide:
-    "A ceiling camera measures the part and guides the tool to a point 40 mm above it. The arm covers a part of the view on the way, and the robot knows which edges it hides itself.",
+    "A ceiling camera measures the part and guides the tool to a point 40 mm above it. The arm covers a part of the view on the way, and the robot knows which edges it hides itself. The cyan outline is where it believes the part to be.",
 };
 
 /** The header of the hosted demo: which recorded run is on screen, and what it is about. */

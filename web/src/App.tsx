@@ -41,8 +41,9 @@ const DOCK_DEFAULT = 340;
 function StudioMain() {
   const [dockH, setDockH] = useState<number>(() => {
     const saved = Number(window.localStorage.getItem(DOCK_KEY));
-    // Default: ~38% of the window so short screens keep room for the views.
-    const fallback = Math.max(240, Math.min(DOCK_DEFAULT, Math.round(window.innerHeight * 0.38)));
+    // Default: ~38% of the window so short screens keep room for the views. On a phone the two
+    // views need all of it.
+    const fallback = window.innerWidth < 768 ? TRANSPORT_H : Math.max(240, Math.min(DOCK_DEFAULT, Math.round(window.innerHeight * 0.38)));
     return Number.isFinite(saved) && saved >= TRANSPORT_H ? saved : fallback;
   });
   const open = dockH > TRANSPORT_H + 8;
@@ -69,7 +70,7 @@ function StudioMain() {
         maxSize="75%"
         aria-label="Resize timeline dock"
       >
-        <div className="grid h-full min-h-0 grid-cols-1 gap-px bg-line md:grid-cols-2">
+        <div className="grid h-full min-h-0 grid-cols-1 grid-rows-2 gap-px bg-line md:grid-cols-2 md:grid-rows-1">
           <div className="min-h-0 min-w-0 overflow-hidden">
             <Viewport3D />
           </div>

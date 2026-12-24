@@ -79,6 +79,13 @@ try {
     if (process.env.VG_DEMO_SHOTS) await page.screenshot({ path: join(process.env.VG_DEMO_SHOTS, `demo-${i}.png`) });
     await page.evaluate(() => window.__vgStore.getState().setPlaying(false));
   }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await runs.first().waitFor({ timeout: 30_000 });
+  await until(() => window.__vgStore.getState().stepIndex > 100);
+  const image = await page.getByTestId("camera-stage").boundingBox();
+  check(image && image.height > 150, `the camera image has room on a phone (${Math.round(image?.height ?? 0)} px)`);
+  if (process.env.VG_DEMO_SHOTS) await page.screenshot({ path: join(process.env.VG_DEMO_SHOTS, "demo-phone.png") });
   check(problems.length === 0, `no request to a server and no error${problems.map((p) => `\n    ${p}`).join("")}`);
 } finally {
   await browser.close();
