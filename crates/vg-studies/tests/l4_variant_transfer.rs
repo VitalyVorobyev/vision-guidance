@@ -98,8 +98,8 @@ fn l4_tier_c_variant_transfer_replays_deterministically_and_drives_g6() {
     let log = run_scenario(&cfg).expect("execute G6 closed-loop run");
     assert!(!log.steps.is_empty());
     assert!(
-        log.summary.tracking_coverage_pct > 50.0,
+        log.summary.tracking_coverage_pct.unwrap() > 50.0,
         "G6 follow should track transferred contour cleanly, got {:.1}%",
-        log.summary.tracking_coverage_pct
+        log.summary.tracking_coverage_pct.unwrap()
     );
 }

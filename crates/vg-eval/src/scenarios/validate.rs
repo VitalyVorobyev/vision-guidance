@@ -2,7 +2,10 @@
 //! validated before it runs (presets, editor configs, CLI files and request overrides).
 
 use vg_core::FidelityTier;
-use vg_sim::{GlareSpot, MotionValidationError, PhotometricConfig, RenderConfig, Surface3D};
+use vg_sim::{
+    GlareSpot, MotionValidationError, PhotometricConfig, RenderConfig, Shading, Surface3D,
+    TimingPerturbations,
+};
 
 use super::config::{AcceptanceGate, ScenarioConfig};
 use crate::runner::{RunnerKind, runner_kind};
@@ -68,6 +71,64 @@ impl ScenarioConfig {
             );
         }
         notes
+    }
+
+    /// Settings with another value than the default that the runner of this scenario never reads.
+    /// The run would be the same without them, so nobody should conclude anything from it.
+    fn ignored_settings(&self) -> Vec<ConfigError> {
+        let kind = runner_kind(self);
+        let renders = kind == RunnerKind::Laser || self.fidelity == FidelityTier::SyntheticImage;
+        let mut ignored = Vec::new();
+        if self.ignores_part_plane()
+            && (self.part_elevation_mm != 0.0 || self.part_tilt_deg != [0.0; 2])
+        {
+            let why = match kind {
+                RunnerKind::Laser => "a laser run, where surface_3d places the panel",
+                RunnerKind::ObjectFollow => {
+                    "a run with a 3D part, where object_motion and object_follow place it"
+                }
+                _ => "an analytical run, whose part lies flat on the table",
+            };
+            let text = format!(
+                "part_elevation_mm and part_tilt_deg have no effect in {why}: contour runs with \
+                 fidelity synthetic_image and pose reach use them"
+            );
+            // At the setting that a form has to show, so that it can be put back.
+            let path = if self.part_elevation_mm != 0.0 {
+                "part_elevation_mm"
+            } else {
+                "part_tilt_deg"
+            };
+            ignored.push(ConfigError::new(path, text));
+        }
+        let pixel_noise_px = TimingPerturbations::default().pixel_noise_std_px;
+        if renders && self.timing.pixel_noise_std_px != pixel_noise_px {
+            let rule = format!(
+                "has no effect in a run that renders images (leave it at {pixel_noise_px}): \
+                 render.noise_std_dn sets the noise of the image"
+            );
+            ignored.push(ConfigError::at("timing.pixel_noise_std_px", rule));
+        }
+        let render = RenderConfig::default();
+        if kind == RunnerKind::Laser {
+            if self.render.shading != render.shading {
+                ignored.push(ConfigError::at(
+                    "render.shading",
+                    "has no effect in a laser run, which has its own renderer: leave it at lit",
+                ));
+            }
+        } else if renders
+            && self.render.shading == Shading::Photometric
+            && self.render.noise_std_dn != render.noise_std_dn
+        {
+            let rule = format!(
+                "has no effect with photometric shading (leave it at {}): render.photometric sets \
+                 the noise of the sensor",
+                render.noise_std_dn
+            );
+            ignored.push(ConfigError::at("render.noise_std_dn", rule));
+        }
+        ignored
     }
 
     /// Validate configuration bounds and interval consistency before running or previewing.
@@ -339,16 +400,7 @@ impl ScenarioConfig {
                 "angles must be finite and within [-35, 35] deg",
             ));
         }
-        if self.part_lies_flat()
-            && (self.part_elevation_mm != 0.0 || self.part_tilt_deg != [0.0; 2])
-        {
-            errors.push(ConfigError::new(
-                "",
-                "part_elevation_mm and part_tilt_deg have no effect in an analytical run, \
-                 whose part lies flat on the table: contour runs with fidelity synthetic_image \
-                 and pose reach use them",
-            ));
-        }
+        errors.extend(self.ignored_settings());
         let m = &self.calibration_mismatch;
         if ![m.eih_dx_mm, m.eih_dy_mm, m.eih_dz_mm, m.eih_dyaw_deg]
             .iter()

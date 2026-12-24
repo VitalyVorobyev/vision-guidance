@@ -1,11 +1,35 @@
 //! How far a tool truly got along the true contour of a part.
 
-use vg_sim::ShapeOutline;
+use nalgebra::Isometry3;
+use vg_sim::{ObjectMotion, ShapeOutline};
+
+use crate::sim_loop::StepCtx;
 
 /// Furthest the closest contour point may move in one step (mm). A tool moves less than 1 mm per
-/// step and a disturbance shifts the part by a few millimetres at once; the limit keeps the
-/// closest point from jumping across the part. A larger shift is not counted.
+/// step; the limit keeps the closest point from jumping across the part.
 const MAX_STEP_MM: f64 = 10.0;
+
+/// The part of the last step. A part that jumps under the tool brings it to another place of the
+/// path, and the tool did not go there: the jump is no progress.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PartJump {
+    last: Option<(f64, Isometry3<f64>)>,
+}
+
+impl PartJump {
+    /// If the part jumped since the last step: the transform that takes a point from the frame of
+    /// the part now to the frame it had before.
+    pub(crate) fn since_last_step(
+        &mut self,
+        motion: &ObjectMotion,
+        s: &StepCtx,
+    ) -> Option<Isometry3<f64>> {
+        let (before_s, before) = self.last.replace((s.t_sim, s.true_world_se3_object))?;
+        motion
+            .jumps_between(before_s, s.t_sim)
+            .then(|| before.inverse() * s.true_world_se3_object)
+    }
+}
 
 /// Net travel of a tool along a closed contour, measured from where it started. It is counted
 /// step by step, so passing the start point of the loop neither resets nor completes it.
@@ -67,6 +91,15 @@ impl ContourTravel {
         self.travelled_mm
     }
 
+    /// The part jumped, which moved the tool from `before_mm` to `now_mm` in the frame of the part.
+    /// The travel stays and goes on from the contour point that is closest now.
+    pub(crate) fn part_jumped(&mut self, before_mm: [f64; 2], now_mm: [f64; 2]) {
+        let jump_mm = (now_mm[0] - before_mm[0]).hypot(now_mm[1] - before_mm[1]);
+        if let Some((_, at_mm, _)) = self.closest(now_mm, jump_mm + MAX_STEP_MM) {
+            self.at_mm = at_mm;
+        }
+    }
+
     /// Signed arc length from the current point to `at_mm`, the short way round.
     fn arc_from_here(&self, at_mm: f64) -> f64 {
         let length = self.loop_length_mm();
@@ -100,7 +133,10 @@ impl ContourTravel {
 
 #[cfg(test)]
 mod tests {
+    use vg_sim::ObjectMotion;
+
     use super::*;
+    use crate::{ScenarioConfig, ScenarioId, run_scenario};
 
     /// A 40 mm square, counter-clockwise from the origin, with a small square hole.
     fn square() -> ShapeOutline {
@@ -156,5 +192,49 @@ mod tests {
     fn a_run_on_a_hole_is_measured_on_the_hole() {
         let t = ContourTravel::new(square(), [20.0, 17.5], [1.0, 0.0]);
         assert_eq!(t.loop_length_mm(), 16.0);
+    }
+
+    #[test]
+    fn the_travel_goes_on_after_a_jump_of_the_part() {
+        for jump in [25.0, -15.0] {
+            let mut t = ContourTravel::new(square(), [16.0, -1.0], [1.0, 0.0]);
+            assert_eq!(t.advance_to([17.0, -1.0]), 1.0);
+            let now = [17.0 + jump, -1.0];
+            t.part_jumped([17.0, -1.0], now);
+            assert_eq!(t.advance_to(now), 1.0);
+            // On the first edge again it counts as before.
+            assert_eq!(
+                t.advance_to([now[0].min(39.0) - 1.0, -1.0]),
+                if jump > 0.0 { -1.0 } else { 0.0 }
+            );
+        }
+    }
+
+    /// The part jumps by 15 mm at 0.5 s. No runner may count that as a way of the tool, which
+    /// moves less than 1 mm per step.
+    #[test]
+    fn a_jump_of_the_part_is_no_progress_in_any_runner() {
+        for id in [
+            ScenarioId::E0LineFollowDisturbance,
+            ScenarioId::E4EyeInHandContourFollow,
+            ScenarioId::E5TiltedPlaneLaser,
+        ] {
+            for sign in [1.0, -1.0] {
+                let mut cfg = ScenarioConfig::preset(id);
+                cfg.object_motion = ObjectMotion::StepShift {
+                    at_s: 0.5,
+                    delta_x_mm: sign * 15.0,
+                    delta_y_mm: sign * 15.0,
+                    delta_yaw_deg: 0.0,
+                };
+                cfg.duration_s = 0.6;
+                let steps = run_scenario(&cfg).unwrap().steps;
+                let progress = |k: usize| steps[k].error.progress_frac.unwrap();
+                for k in 1..steps.len() {
+                    let gained = progress(k) - progress(k - 1);
+                    assert!(gained.abs() < 0.01, "{id:?} {sign}, step {k}: {gained:.3}");
+                }
+            }
+        }
     }
 }

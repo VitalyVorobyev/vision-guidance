@@ -18,12 +18,13 @@ use vg_perception::{
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
-    Cell, Surface3D, Workcell, render_laser_stripe_image_with_hazards,
+    Cell, ObjectMotion, Surface3D, Workcell, render_laser_stripe_image_with_hazards,
     render_surface_overhead_image, render_surface_stereo_view,
 };
 use vision_metrology::Image;
 
 use crate::calibration_fault::{fail_on, false_alarm, stripe_disagreement_px};
+use crate::contour_travel::PartJump;
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::metrics::summarize_scenario;
 use crate::run_files::RunFiles;
@@ -221,6 +222,7 @@ struct LaserMode {
     false_alarm: Option<String>,
     seam_lock_emitted: bool,
     travel: SeamTravel,
+    panel_jump: PartJump,
     p0_raw: Vector3<f64>,
     t0_raw: Vector3<f64>,
     // Per-step state.
@@ -296,6 +298,7 @@ impl LaserMode {
             false_alarm: None,
             seam_lock_emitted: false,
             travel: SeamTravel::new(path_start_u(cfg)),
+            panel_jump: PartJump::default(),
             p0_raw: Vector3::from_row_slice(&f0_raw.point_world_m),
             t0_raw: Vector3::from_row_slice(&f0_raw.tangent_world),
             world_se3_surface_delta: world_se3_surface_delta_0,
@@ -562,6 +565,7 @@ impl LaserMode {
     fn truth_error(
         &mut self,
         assumed_tool_se3_cam: &Isometry3<f64>,
+        motion: &ObjectMotion,
         s: &StepCtx,
     ) -> (TaskError, f64) {
         let surf_cfg = &self.surf_cfg;
@@ -601,6 +605,15 @@ impl LaserMode {
         let pose_rot_deg = desired_surface_camera_rotation(true_t, true_n)
             .angle_to(&tool.rotation)
             .to_degrees();
+        if let Some(before_se3_now) = self.panel_jump.since_last_step(motion, s) {
+            let origin = &self.world_se3_surf_origin;
+            let before = origin * before_se3_now * origin.inverse() * point_unmoved;
+            self.travel.panel_jumped(
+                &self.surface,
+                before.coords.into(),
+                point_unmoved.coords.into(),
+            );
+        }
         let travelled_m = self
             .travel
             .advance_to(&self.surface, point_unmoved.coords.into());
@@ -787,7 +800,7 @@ impl LoopMode for LaserMode {
             .inner()
             .eye_in_hand
             .parent_se3_camera;
-        let (error, normal_err_deg) = self.truth_error(tool_se3_cam, s);
+        let (error, normal_err_deg) = self.truth_error(tool_se3_cam, &k.cfg.object_motion, s);
         Ok(StepExtras {
             nees,
             recovery_event: self.step_recovery_event.take(),

@@ -76,6 +76,16 @@ export function heightIsDeclared(run: ShownRun): boolean {
   );
 }
 
+/**
+ * Share of the steps with a usable observation (%), absent for an open-loop run: its controller
+ * uses none. The log of an older version has 100 there.
+ */
+export function trackingCoverage(run: Pick<ShownRun, "log">): number | undefined {
+  const { config, summary } = run.log;
+  const openLoop = config.controller === "open_loop_baseline" && configFamily(config as ScenarioConfig) === "contour";
+  return openLoop ? undefined : (summary.tracking_coverage_pct ?? undefined);
+}
+
 export interface TimelineEvent {
   id: string;
   label: string;

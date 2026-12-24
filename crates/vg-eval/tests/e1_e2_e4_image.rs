@@ -18,6 +18,7 @@ fn e1_external_lsd_line_open_loop_succeeds() {
         ControllerStatus::Converged,
         "the run is long enough to reach the end of the path"
     );
+    assert_eq!(log.summary.tracking_coverage_pct, None);
 }
 
 #[test]
@@ -92,6 +93,12 @@ fn e4_eye_in_hand_contour_follow_beats_open_loop_under_disturbance() {
         "E4 yaw RMS {} deg >= 3.5 deg",
         e4_closed.summary.yaw_rms_deg.unwrap()
     );
+
+    // The open-loop run never uses the wrist camera, so it cannot claim to have seen the edge.
+    let open = &e4_open.summary;
+    assert_eq!((open.tracking_coverage_pct, open.lost_steps), (None, None));
+    assert_eq!((open.mean_latency_ms, open.p95_latency_ms), (None, None));
+    assert!(e4_closed.summary.tracking_coverage_pct.unwrap() > 90.0);
 
     let cmp = compare_logs(&e4_open, &e4_closed);
     assert!(

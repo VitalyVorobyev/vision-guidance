@@ -1,5 +1,5 @@
 use vg_core::{FidelityTier, StereoRigMode, StopCause};
-use vg_sim::Surface3D;
+use vg_sim::{Shading, Surface3D};
 
 use super::*;
 use crate::runner::{RunnerKind, runner_kind};
@@ -638,12 +638,14 @@ fn every_planar_contour_preset_with_a_yaw_limit_limits_the_tilt() {
     assert_eq!(n, 18);
 }
 
-/// The analytical runner has a flat part on the table, so a tilted one would pass unnoticed.
+/// A part that the runner places on its own would pass for a raised or tilted one.
 #[test]
-fn an_analytical_run_refuses_a_raised_or_tilted_part() {
+fn a_run_that_places_its_part_itself_refuses_a_raised_or_tilted_one() {
     for (id, refused) in [
         (ScenarioId::E0LineFollowDisturbance, true),
         (ScenarioId::E0PbvsConverge, true),
+        (ScenarioId::E5TiltedPlaneLaser, true),
+        (ScenarioId::G7HousingTurntable, true),
         (ScenarioId::E4EyeInHandContourFollow, false),
         (ScenarioId::G1PoseReachNominal, false),
     ] {
@@ -659,6 +661,50 @@ fn an_analytical_run_refuses_a_raised_or_tilted_part() {
                     .iter()
                     .all(|e| e.text.contains("pose reach use them"))
             );
+        }
+    }
+}
+
+/// One setting at a time, in a run that reads it and in one that does not.
+#[test]
+fn a_setting_that_the_runner_never_reads_is_refused() {
+    type Change = fn(&mut ScenarioConfig);
+    let pixels: Change = |c| c.timing.pixel_noise_std_px = 0.0;
+    let photometric: Change = |c| c.render.shading = Shading::Photometric;
+    let grey_levels: Change = |c| c.render.noise_std_dn = 5.0;
+    let both: Change = |c| {
+        c.render.shading = Shading::Photometric;
+        c.render.noise_std_dn = 5.0;
+    };
+    let line = ScenarioId::E0LineFollowDisturbance;
+    let contour = ScenarioId::E4EyeInHandContourFollow;
+    let laser = ScenarioId::E5TiltedPlaneLaser;
+    let part = ScenarioId::G7HousingTurntable;
+    for (id, change, refused) in [
+        (line, pixels, None),
+        (contour, pixels, Some("timing.pixel_noise_std_px")),
+        (laser, pixels, Some("timing.pixel_noise_std_px")),
+        (part, pixels, Some("timing.pixel_noise_std_px")),
+        (contour, photometric, None),
+        (part, photometric, None),
+        (laser, photometric, Some("render.shading")),
+        (contour, grey_levels, None),
+        (laser, grey_levels, None),
+        (part, grey_levels, None),
+        (contour, both, Some("render.noise_std_dn")),
+        (part, both, Some("render.noise_std_dn")),
+    ] {
+        let mut cfg = ScenarioConfig::preset(id);
+        change(&mut cfg);
+        let errors = cfg.validate().err().unwrap_or_default();
+        assert_eq!(
+            errors.len(),
+            usize::from(refused.is_some()),
+            "{id:?}: {errors:?}"
+        );
+        for (error, name) in errors.iter().zip(refused) {
+            assert_eq!(error.path, name, "{id:?}");
+            assert!(error.text.contains("has no effect"), "{id:?}: {error:?}");
         }
     }
 }

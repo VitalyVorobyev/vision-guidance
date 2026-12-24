@@ -1436,10 +1436,13 @@ pub struct RunSummary {
     /// joint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_joint_margin_rad: Option<f64>,
-    /// Percentage of steps with usable (`Valid`/`Delayed`) observations.
-    pub tracking_coverage_pct: f64,
+    /// Percentage of steps with usable (`Valid`/`Delayed`) observations. Absent, like
+    /// [`Self::lost_steps`] and the latencies, in a run whose controller uses no observation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracking_coverage_pct: Option<f64>,
     /// Count of steps with `Lost`, `Stale`, or `OutOfView` observations.
-    pub lost_steps: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_steps: Option<usize>,
     /// Mean observation age (ms) on usable steps. Absent without a usable step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mean_latency_ms: Option<f64>,
@@ -1754,8 +1757,8 @@ mod tests {
                 saturation_fraction: 0.0,
                 min_manipulability: 0.042,
                 min_joint_margin_rad: Some(1.5),
-                tracking_coverage_pct: 100.0,
-                lost_steps: 0,
+                tracking_coverage_pct: Some(100.0),
+                lost_steps: Some(0),
                 mean_latency_ms: Some(10.0),
                 p95_latency_ms: Some(10.0),
                 final_progress_frac: Some(1.0),

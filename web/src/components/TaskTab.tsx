@@ -3,7 +3,7 @@ import { ArrowDown, Check, Info, Minus, X } from "lucide-react";
 import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT, failureText, savedRunNotes } from "../lib/stale";
-import { gatesOf, heightIsDeclared, scenarioMeta } from "../lib/runModel";
+import { gatesOf, heightIsDeclared, scenarioMeta, trackingCoverage } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
 import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
 import {
@@ -955,9 +955,10 @@ function GoalCard({ run }: { run: ShownRun }) {
                 )}
                 <GateRow
                   label="Coverage"
-                  measured={sum.tracking_coverage_pct}
+                  measured={trackingCoverage(run)}
                   unit="%"
                   pass={null}
+                  hint="Share of the steps with a usable observation. An open-loop run uses none, so it has no coverage."
                 />
                 {laser && sum.lock_time_s != null && (
                   <tr className="border-t border-line/60">

@@ -262,6 +262,24 @@ A run that stops, or covers less than 15 % of the contour, has no error to score
 
 **E0 (2026-12-23, tier A).** The progress of the straight line was still the position of the tool. It is now the distance from the lowest position reached, divided by the 160 mm of the line. A run that starts inside the line loses the part that it did not travel: `e0_calibration_mismatch` 0.899 → 0.837 (starts at 10 mm, limit 0.8), `e0_lost_observation_stop` 0.350 → 0.225 (starts at 20 mm, no limit), `e0_line_follow_disturbance` unchanged. No verdict changes.
 
+**A jump of the part is no progress (2026-12-24).** The travel is measured along the part, so a part that jumped under the tool gave the tool progress, or took some away. The travel now goes on from the new place on the contour. A slow motion of the part still counts, because the tool has to follow it. The laser runs are counted in the same way; no preset has a jump there. The motion of the robots is the same, and no verdict changes. All presets with a jump, one run each (release, preset seeds):
+
+| Scenario | Before | Now |
+|---|---:|---:|
+| `e0_line_follow_disturbance` | 0.999 | 1.000 |
+| `e3_false_proposal_rejection` | 0.300 | 0.288 |
+| `e3_multirate_occlusion_recovery` | 0.233 | 0.235 |
+| `e4_eye_in_hand_contour_follow` | 0.302 | 0.290 |
+| `e4_harsh_photometric` | 0.303 | 0.291 |
+| `e4_open_loop_baseline` | 0.464 | 0.449 |
+| `e4_photometric_cross_polarized` | 0.302 | 0.290 |
+| `e4_photometric_metallic_glare` | 0.004 | 0.000 |
+| `e4_servo_lag_burst_loss` | 0.254 | 0.243 |
+
+The robot of `e4_photometric_metallic_glare` never moves: all of its progress was the jump.
+
+**A run that uses no observation has no coverage (2026-12-24).** `e1_external_line_open_loop`, both `e2` presets and `e4_open_loop_baseline` reported 100 % coverage, no lost step and 0 ms latency. These values are now absent, and a limit on the coverage fails with "not measured".
+
 ## E1 with the repaired line detector (2026-12-23, tier B)
 
 `vision-metrology` 0.4.2 repairs `LsdDetector` in two ways that matter here. It no longer drops a whole group of candidates at the first rejected region. It also tells the two sides of a bar apart: level lines have a direction, and the gradient floor scales with the image. Before, both edges and the weak shading between them could merge into one line along the middle. Only `e1_external_line_open_loop` uses the detector. Every other golden log hash is unchanged.
