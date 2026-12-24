@@ -181,20 +181,20 @@
       "rest": "b71f1f0a8769cabc"
     },
     "g7_occlusion_reacquire": {
-      "motion": "98d07a9c09384e7c",
-      "rest": "c5428abd0b73cfbd"
+      "motion": "88f122e7393214e1",
+      "rest": "bcfe786e3075445e"
     },
     "g7_snowflake_turntable_tilt": {
       "motion": "756c4441fa571100",
       "rest": "4f7cf46a7f13d8ea"
     },
     "g8_static_guide": {
-      "motion": "ba586cf71c0dd19c",
-      "rest": "a0b8a22c60af949e"
+      "motion": "6c0ee2ce8ef17132",
+      "rest": "a7403f136591f977"
     },
     "g8_static_guide_calib_error": {
-      "motion": "5aff0f80dd4f0cdf",
-      "rest": "24249deb33d2afa8"
+      "motion": "3ff9c116c803f952",
+      "rest": "141eb333febb39a0"
     },
     "g8_static_guide_joint_error": {
       "motion": "f0cec6f8c8c91ac0",
