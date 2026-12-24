@@ -4,7 +4,8 @@ use std::path::Path;
 use std::process::Command;
 
 /// What the programs are built from, relative to the root of the repository.
-const SOURCES: [&str; 5] = [
+const SOURCES: [&str; 6] = [
+    ".cargo",
     "crates",
     "assets",
     "Cargo.toml",
@@ -15,11 +16,14 @@ const SOURCES: [&str; 5] = [
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     // Whether there are changes depends on every source, and the commit on the files of git.
-    for source in SOURCES {
-        println!("cargo::rerun-if-changed={}", root.join(source).display());
+    // Cargo repeats the script in every build if it waits for a file that is not there. It also
+    // repeats it when a new `.cargo` changes a flag of the compiler.
+    for path in SOURCES.map(|s| root.join(s)) {
+        if path.exists() {
+            println!("cargo::rerun-if-changed={}", path.display());
+        }
     }
     for file in ["HEAD", "logs/HEAD"] {
-        // Cargo repeats the script in every build if it waits for a file that is not there.
         let path = git(&root, &["rev-parse", "--git-path", file]).map(|p| root.join(p));
         if let Some(path) = path.filter(|p| p.exists()) {
             println!("cargo::rerun-if-changed={}", path.display());
@@ -40,7 +44,8 @@ fn commit(root: &Path) -> Option<String> {
         return None;
     }
     let commit = git(root, &["rev-parse", "--short=12", "HEAD"])?;
-    let mut status = vec!["status", "--porcelain", "--untracked-files=no", "--"];
+    // Cargo takes a new `build.rs` or `src/bin/x.rs` without a change of any other file.
+    let mut status = vec!["status", "--porcelain", "--untracked-files=normal", "--"];
     status.extend(SOURCES);
     let changes = git(root, &status)?;
     let dirty = if changes.is_empty() { "" } else { "-dirty" };
