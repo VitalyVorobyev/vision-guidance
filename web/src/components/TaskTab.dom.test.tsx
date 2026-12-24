@@ -87,3 +87,20 @@ it("shows the joint limits apart, and one number for a log that does not tell th
   expect(before).toContain("Steps at any limit of the motion30.0 %");
   expect(before).not.toContain("Held at the position limit");
 });
+
+it("shows no distance to a joint limit for a replay, which moves no joint", async () => {
+  const run = structuredClone(g8) as unknown as RunResponse;
+  // A replay has no scenario in its configuration. Its log from before has pi in place of a distance.
+  delete (run.log.config as Partial<typeof run.log.config>).id;
+  delete run.log.summary.joint_limits;
+  run.log.summary.min_joint_margin_rad = Math.PI;
+  for (const step of run.log.steps) {
+    step.min_joint_margin_rad = Math.PI;
+    delete step.joint_limits;
+  }
+  const text = await textOf(run);
+  expect(text).toContain("Smallest distance to a limit of the robotnot measured");
+  expect(text).not.toContain("180.0°");
+  expect(text).not.toContain("margin 3.14");
+  expect(text).not.toContain("Steps at any limit of the motion");
+});
