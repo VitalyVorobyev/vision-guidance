@@ -20,7 +20,7 @@ use vg_sim::{
 
 use crate::frame_sink::{CancelFlag, EihFrameSink, RunOptions};
 use crate::laser_runner::{initial_wrist_camera_pose, panel_base_delta_iso, surface_for_scenario};
-use crate::metrics::{SweepPoint, compute_2d_nees, summarize_scenario};
+use crate::metrics::{SweepPoint, compute_2d_nees, summarize_contour};
 use crate::pose_reach::sample_draw;
 use crate::run_files::RunFiles;
 use crate::scenarios::{ControllerMode, ScenarioConfig};
@@ -749,7 +749,12 @@ impl LoopMode for AnalyticalMode {
     }
 
     fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<ExperimentLog> {
-        let mut summary = summarize_scenario(&steps, k.total_wall_ms(), k.cfg);
+        let mut summary = summarize_contour(
+            &steps,
+            k.total_wall_ms(),
+            k.cfg,
+            self.tip.as_ref().map(Tip::link_se3_real),
+        );
         if self.law.is_some() {
             add_tool_miss(&mut summary, k.cell, &self.object_se3_cam_goal, &steps);
         }

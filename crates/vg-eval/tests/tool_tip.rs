@@ -1,11 +1,11 @@
 //! Contour runs that bring the tip of the cell's tool to the edge. The expected numbers are worked
 //! out by hand from the pose of the tool.
 
-use nalgebra::{Rotation3, Vector3};
+use nalgebra::{Point3, Rotation3, Vector3};
 use serde_json::json;
-use vg_core::{ControllerStatus, ExperimentLog};
+use vg_core::{ControllerStatus, ExperimentLog, StereoRigMode};
 use vg_eval::golden::{RunHashes, ScenarioRun};
-use vg_eval::{RunOptions, ScenarioConfig, ScenarioId, preset_in, run_scenario_with};
+use vg_eval::{RunOptions, ScenarioConfig, ScenarioId, run_scenario_with};
 use vg_sim::Cell;
 
 mod tool_cell;
@@ -14,6 +14,14 @@ use tool_cell::{load, with_tool, with_turned_tool};
 /// Follows a given path along a straight edge.
 const LINE: ScenarioId = ScenarioId::E1ExternalLineOpenLoop;
 const CONTOUR: ScenarioId = ScenarioId::E4EyeInHandContourFollow;
+
+/// The preset for `cell` with a seed of its own. A tool is judged by the seed of the preset, so no
+/// test looks at that run.
+fn preset_in(cell: &Cell, id: ScenarioId) -> ScenarioConfig {
+    let mut cfg = vg_eval::preset_in(cell, id);
+    cfg.seed = 1;
+    cfg
+}
 
 fn run(cell: &Cell, cfg: &ScenarioConfig) -> ExperimentLog {
     run_scenario_with(cell, cfg, RunOptions::default()).expect("runs")
@@ -134,6 +142,48 @@ fn the_tip_follows_the_edge_wherever_the_camera_is() {
     }
 }
 
+/// All ways to measure the edge take the point nearest to the tip. With the point nearest to the
+/// camera each of these runs exceeds the limits of its preset.
+#[test]
+fn every_tracker_measures_the_edge_under_the_tip() {
+    let beside = |name: &str, frames: &str, id: &str, offset_m: [f64; 2]| {
+        load(name, |d| {
+            let frames = d["scene"][frames].as_array_mut().expect("frames");
+            let camera = frames.iter_mut().find(|f| f["id"] == id);
+            let mount = &mut camera.expect("on the wrist")["parent_se3_self"];
+            mount["translation"][0] = json!(offset_m[0]);
+            mount["translation"][1] = json!(offset_m[1]);
+            d["tools"] = json!([{
+                "id": "torch",
+                "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [0.0, 0.0, 0.385]},
+            }]);
+            d["uncertainty"]["tools"] = json!({"torch": null});
+        })
+    };
+    let camera = beside("near-camera", "cameras", "cam_eih", [0.0, -0.059]);
+    let pair = beside("near-pair", "rigs", "rig_eih", [-0.040, 0.0]);
+    for (what, cell, id, rig) in [
+        (
+            "one camera",
+            &camera,
+            ScenarioId::E6PriorGuidedAcquisitionScaled,
+            StereoRigMode::Mono,
+        ),
+        (
+            "a proposal of the overhead camera",
+            &camera,
+            ScenarioId::E3MultirateOcclusionRecovery,
+            StereoRigMode::Mono,
+        ),
+        ("the pair", &pair, CONTOUR, StereoRigMode::WristStereo),
+    ] {
+        let mut cfg = preset_in(cell, id);
+        cfg.stereo_rig = rig;
+        let summary = run(cell, &cfg).summary;
+        assert!(summary.success, "{what}: {:?}", summary.failure_reasons);
+    }
+}
+
 /// The robot program does not know that the wrist camera is not where the calibration says. So the
 /// run starts with the tip at the edge and with the camera beside its place, in both runners. An
 /// error of the tool itself puts the true tip beside the edge.
@@ -211,6 +261,57 @@ fn a_tip_that_touches_the_part_fails_the_run() {
         cfg.tool_error_mm_deg = Some([0.0, 0.0, down_mm, 0.0, 0.0, 0.0]);
         assert_eq!(touched(&cfg), expected, "{down_mm} of {gap_mm} mm");
     }
+}
+
+/// After the loss of the edge the arm turns while it brakes, so the tip goes further than the tool
+/// link. This stop is short enough at the link and too long at the tip.
+#[test]
+fn the_way_after_a_stop_is_that_of_the_true_tip() {
+    let tip_m = [0.150, -0.050, 0.360];
+    let cell = load("tip-stop", |d| {
+        let cameras = d["scene"]["cameras"].as_array_mut().expect("cameras");
+        let wrist = cameras.iter_mut().find(|c| c["id"] == "cam_eih");
+        wrist.expect("a wrist camera")["parent_se3_self"] = json!({
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "translation": [0.100, -0.050, 0.040],
+        });
+        d["tools"] = json!([{
+            "id": "torch",
+            "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": tip_m},
+        }]);
+        d["uncertainty"]["tools"] = json!({"torch": null});
+    });
+    let mut cfg = preset_in(&cell, ScenarioId::E0LostObservationStop);
+    cfg.seed = 131;
+    let lost_s = cfg.stop_event().expect("a stop").expect("judged").lost_s;
+    let way_mm = |log: &ExperimentLog, point_m: [f64; 3]| {
+        let places: Vec<_> = log
+            .steps
+            .iter()
+            .filter(|s| s.sim_time_s >= lost_s - 1e-9)
+            .map(|s| s.true_world_se3_tcp * Point3::from(point_m))
+            .collect();
+        let way: f64 = places.windows(2).map(|w| (w[1] - w[0]).norm()).sum();
+        1e3 * way
+    };
+    let log = run(&cell, &cfg);
+    let found = log.summary.stop_travel_mm.expect("a stop");
+    let (at_link, at_tip) = (way_mm(&log, [0.0; 3]), way_mm(&log, tip_m));
+    assert!(at_tip > at_link + 0.3, "{at_tip} and {at_link}");
+    assert!((found - at_tip).abs() < 1e-9, "{found} and not {at_tip}");
+    let reasons = &log.summary.failure_reasons;
+    assert!(
+        matches!(&reasons[..], [only] if only.starts_with("stop_travel_mm")),
+        "{reasons:?}"
+    );
+    // The robot does not know that its tool is shorter, but the way that counts is that of the
+    // true tool.
+    cfg.tool_error_mm_deg = Some([0.0, 0.0, -300.0, 0.0, 0.0, 0.0]);
+    let log = run(&cell, &cfg);
+    let found = log.summary.stop_travel_mm.expect("a stop");
+    let short = way_mm(&log, [0.150, -0.050, 0.060]);
+    assert!((found - short).abs() < 1e-9, "{found} and not {short}");
+    assert!((short - at_tip).abs() > 0.1, "{short} and {at_tip}");
 }
 
 /// The uncertainty of the tool is one more constant error at the tip. If it is not known, no
@@ -297,7 +398,13 @@ fn the_tilt_is_that_of_the_true_tip_along_its_travel() {
                 ];
                 let found = found.map(|deg| deg.expect("a contour run"));
                 let expected = [along, across, f64::hypot(along, across)];
-                let close = found.iter().zip(expected).all(|(f, e)| (f - e).abs() < 0.1);
+                // On a curve the measured direction is off by some degrees, and the two parts are
+                // off by the sine of that.
+                let within = if id == CONTOUR { 0.4 } else { 0.1 };
+                let close = found
+                    .iter()
+                    .zip(expected)
+                    .all(|(f, e)| (f - e).abs() < within);
                 assert!(close, "{what}, {}: {found:?} not {expected:?}", id.slug());
             }
         }

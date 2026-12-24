@@ -120,6 +120,11 @@ impl Tip {
         Point3::from(tip.translation.vector)
     }
 
+    /// Pose of the real tip in the tool link.
+    pub(crate) fn link_se3_real(&self) -> &Isometry3<f64> {
+        &self.real
+    }
+
     /// Pose of the real tip in the part, if the true tool link is at `part_se3_link`.
     pub(crate) fn real_at(&self, part_se3_link: &Isometry3<f64>) -> Isometry3<f64> {
         part_se3_link * self.real
