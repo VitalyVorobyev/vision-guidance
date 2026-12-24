@@ -214,3 +214,48 @@ pub(super) fn static_report(st: &StaticState) -> StaticGuideReport {
     r.failure_reasons = r.gate_failures(&st.spec.gates);
     r
 }
+
+#[cfg(test)]
+mod tests {
+    use nalgebra::Isometry3;
+    use vg_core::DeterministicRng;
+    use vg_sim::Cell;
+
+    use super::joint_error_effect;
+    use crate::run_files::RunFiles;
+    use crate::sim_loop::LoopKernel;
+    use crate::static_camera::without_joint_error;
+    use crate::wall_clock::WallClock;
+    use crate::{ScenarioConfig, ScenarioId};
+
+    /// Only the joint error that the scenario declares is taken out. One that the simulator applies
+    /// beyond it stays in the score and fails the run.
+    #[test]
+    fn a_joint_error_that_is_not_declared_stays_in_the_score() {
+        let cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideJointError);
+        let follow = cfg.object_follow.as_ref().unwrap();
+        let limit_mm = follow.static_camera.as_ref().unwrap().gates;
+        let limit_mm = limit_mm.max_tool_without_joint_error_mm.unwrap();
+        let file = Cell::built_in();
+        let cell = crate::scenario_workcell(file, &cfg).unwrap();
+        let mut k = LoopKernel::new(
+            &cfg,
+            &cell,
+            RunFiles::default(),
+            DeterministicRng::new(1),
+            file.home_q().to_vec(),
+            WallClock::start(),
+        );
+        let tool0_se3_tool = Isometry3::translation(0.0, 0.0, 0.1);
+        let mut left_mm = |applied: f64| {
+            let bias = &cfg.actuator.joint_bias_rad;
+            k.true_q = k.q.iter().zip(bias).map(|(q, b)| q + applied * b).collect();
+            let true_tool = cell.resolve_true_poses(&k.true_q).world_se3_tcp * tool0_se3_tool;
+            let (reported, with_error) = joint_error_effect(&k, &tool0_se3_tool).unwrap();
+            let rest = without_joint_error(&true_tool, &reported, &with_error);
+            (reported.inverse() * rest).translation.vector.norm() * 1e3
+        };
+        assert!(left_mm(1.0) < 1e-9);
+        assert!(left_mm(2.0) > limit_mm, "{}", left_mm(2.0));
+    }
+}
