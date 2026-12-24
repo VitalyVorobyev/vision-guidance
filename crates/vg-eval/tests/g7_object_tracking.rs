@@ -5,8 +5,8 @@
 
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use vg_core::{
-    AssumedCalibration, CameraCalibration, DeterministicRng, ObjectModel, ObjectTrackState,
-    WorkpieceAssetId,
+    AssumedCalibration, CameraCalibration, DeterministicRng, ObjectDetectRefusal, ObjectModel,
+    ObjectTrackState, WorkpieceAssetId,
 };
 use vg_perception::{ObjectTrackerConfig, SupportPlaneHint, detect_object_pose, track_object_pose};
 use vg_sim::{
@@ -312,4 +312,43 @@ fn cold_start_detection_is_right_or_honestly_ambiguous() {
         assert_eq!(wrong, 0, "{id:?}");
         assert!(right * 4 >= trials * 3, "{id:?}: {right}/{trials}");
     }
+}
+
+/// What tells the turns of the snowflake apart is its short end. If a cover lies on it, the image
+/// border is not the reason why the start is refused. If the end is outside the image, it is.
+#[test]
+fn a_covered_end_is_not_blamed_on_the_image_border() {
+    let rig = rig();
+    let cfg = ObjectTrackerConfig::default();
+    let model = ObjectModel::builtin(WorkpieceAssetId::BeadSnowflake);
+    let obj = world_se3_object(&rig, 0.0, 0.0, 20.0, 0.0);
+    let hint = SupportPlaneHint {
+        world_z_m: obj.translation.vector.z,
+        search_center_m: [obj.translation.vector.x, obj.translation.vector.y],
+        search_half_extent_m: [0.03, 0.03],
+        axes_yaw_rad: 0.0,
+    };
+    let detect = |img: &Image<u8>, cam: &Isometry3<f64>| {
+        let det = detect_object_pose(img, &rig.calib, model, cam, &hint, &cfg).unwrap();
+        assert_eq!(det.refusal, Some(ObjectDetectRefusal::PosesTie));
+        det.needs_more_in_view
+    };
+    let over_part = camera_over(&rig, model, &obj, 0.34);
+    let beside = over_part * Translation3::new(0.0, 0.048, 0.0);
+    assert!(detect(&render(&rig, model, &obj, &beside, 5), &beside));
+
+    // The same end in the image, under a disc of 36 px radius with the grey of the table.
+    let mut img = render(&rig, model, &obj, &over_part, 5);
+    let end = over_part.inverse() * (obj * Point3::new(0.0, 0.045, 0.0));
+    let u = [
+        320.0 + 1040.0 * end.x / end.z,
+        240.0 + 1040.0 * end.y / end.z,
+    ];
+    for (i, px) in img.data_mut().iter_mut().enumerate() {
+        let (x, y) = ((i % 640) as f64, (i / 640) as f64);
+        if (x - u[0]).hypot(y - u[1]) < 36.0 {
+            *px = 165;
+        }
+    }
+    assert!(!detect(&img, &over_part));
 }

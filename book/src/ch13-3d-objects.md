@@ -76,8 +76,10 @@ height.
 
 **Bring the whole part into view before the start.** With less than 75 % of the part's visible
 edges in the image the detector hardly ever starts, because the edges that are left can fit a wrong
-pose. The hold then says "part of the
-piece is outside the image".
+pose. The hold then says "too much of the part is outside the image". A part that needs one small
+feature to tell its turns apart, as the snowflake does, needs that feature in the image. If it is
+not, the hold says "the edges that could tell the poses apart are outside the image". A feature that is in
+the image but covered gives no such hint, because moving the camera would not help.
 
 **The score.** Take the edge image of the frame (gradient magnitude above a floor, thinned by
 non-maximum suppression) and split its edge pixels into four orientation bins of $45^{\circ}$
@@ -115,8 +117,10 @@ within 1.5 px (plus the model tolerance), otherwise it is a **miss**. Poses are 
 by their misses. A sample that cannot be checked, because it lies outside the image or behind
 the robot, counts with the highest miss rate that the checked ones allow (95 %).
 
-More starts follow from the best pose, because the seeds need not contain the right one. One
-is laid on the support plane: the tracker can settle one plate thickness too high. A
+More starts follow from the best pose, because the seeds need not contain the right one. The
+tracker can settle a few millimetres too high, on a neighbouring edge of the part or on the border of
+its shadow. So the model is laid over the image at 13 heights around the support plane, and each
+height that fits better than its neighbours gives a start. A
 near-cyclic model (the snowflake) has every near-symmetric copy refined and checked. A model
 with a weak yaw edge fraction is turned through the whole circle, and its eight best yaws
 are refined and checked in the same way.
@@ -261,7 +265,9 @@ The detector returns `ambiguous` unless **all** of the following hold:
   one of the two poses has and the other does not. Shared edges fit both and say nothing. The
   best pose must win with odds of at least 100 to 1. Few telling edges cannot reach these
   odds, whatever they show. Distinct means not related to the best by one of the model's
-  symmetry transforms and farther than 5 mm or 10° away (2° for a weak-yaw model);
+  symmetry transforms and farther than 5 mm or 10° away (2° for a weak-yaw model). The pose with
+  the fewest misses is judged, unless such a rival beats it by the same odds; then the next
+  pose that none beats is judged;
 - no second part of the same shape lies beside it. Two equal parts are both really there, so
   the edges cannot say which one is meant.
 

@@ -338,6 +338,9 @@ pub struct ObjectDetectOutcome {
     pub other_place_support: Option<f64>,
     /// Why the best pose is not accepted. `None` if it is, or if there is none.
     pub refusal: Option<ObjectDetectRefusal>,
+    /// The refusal comes from what lies outside the image: too much of the part for a clear fit, or
+    /// the edges that could tell the poses apart.
+    pub needs_more_in_view: bool,
     /// Chamfer hypotheses evaluated.
     pub hypotheses: usize,
     /// Hypotheses refined by the tracker (search seeds plus near-symmetric copies).
