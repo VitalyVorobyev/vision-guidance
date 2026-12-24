@@ -788,8 +788,8 @@ function GoalCard({ run }: { run: ShownRun }) {
           <div>
             {(poseReach || objectFollow) && (
               <p className="mb-1 text-[11px] text-fg-muted">
-                A saved log holds no report of the pose errors, only those of each step.{" "}
-                <em>Run simulation</em> computes the run again, with the report.
+                A saved log holds no report of the pose errors, only those of each step. Only a new run gives the
+                report.
               </p>
             )}
             <CameraGoal run={run} />
