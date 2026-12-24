@@ -156,6 +156,26 @@ async fn a_live_run_streams_every_step_and_caches_the_normal_run() {
     assert_eq!(status, StatusCode::OK);
 }
 
+/// The `start` event is sent before the run has read its files; the finished run names them.
+#[tokio::test]
+async fn a_finished_live_run_names_the_files_that_it_read() {
+    let app = build_router(AppState::new(), None);
+    let uri = "/api/scenarios/g7_clutter_learned/config";
+    let mut config = json(&app, "GET", uri, None).await;
+    config["duration_s"] = 0.2.into();
+    let req = serde_json::json!({ "config": config });
+    let started = json(&app, "POST", "/api/live", Some(&req)).await;
+    let (_, bytes) = call(&app, "GET", started["events_url"].as_str().unwrap(), None).await;
+    let events = parse_events(std::str::from_utf8(&bytes).unwrap());
+    let (name, done) = events.last().unwrap();
+    assert_eq!(name, "done", "{done}");
+    let uri = format!("/api/runs/{}", done["run_id"].as_str().unwrap());
+    let live = json(&app, "GET", &uri, None).await;
+    let normal = json(&app, "POST", "/api/run-config", Some(&req)).await;
+    assert_eq!(live["log"]["files"].as_array().unwrap().len(), 1);
+    assert_eq!(live["log"]["files"], normal["log"]["files"]);
+}
+
 #[tokio::test]
 async fn cancelling_mid_stream_stops_the_run_and_frees_the_entry() {
     let app = build_router(AppState::new(), None);
