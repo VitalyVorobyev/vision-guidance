@@ -525,6 +525,8 @@ export interface ObjectDetectEvidence {
   ambiguous: boolean;
   /** Absent with a winner, and in logs that do not say it. */
   refusal?: ObjectDetectRefusal;
+  /** The refusal comes from what lies outside the image: too much of the part for a clear fit, or the edges that could tell the poses apart. Absent if not, and in logs that do not say it. */
+  needs_more_in_view?: boolean;
   /** Share (0 to 1) of the best hypothesis' visible edges inside the image. Absent in logs that do not say it. */
   in_view_ratio?: number;
   /** Chamfer hypotheses searched. */

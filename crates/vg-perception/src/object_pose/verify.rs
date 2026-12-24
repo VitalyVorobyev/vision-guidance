@@ -33,9 +33,17 @@ struct EdgeSupport {
     supported: bool,
 }
 
-/// Dense check of a solved pose: its visible samples in the image, and the number of samples that
-/// cannot be checked, because they lie outside the image or a predicted occluder of `mask` hides
-/// them.
+/// Dense check of a solved pose.
+struct CheckedEdges {
+    /// The visible samples in the image.
+    inside: Vec<EdgeSupport>,
+    /// Where the visible samples outside the image lie.
+    outside: Vec<[f64; 2]>,
+    /// Samples in the image that a predicted occluder hides.
+    n_hidden: usize,
+}
+
+/// Check the visible samples of a solved pose against the image's edges.
 fn edge_support(
     img: &Image<u8>,
     cam: &Cam,
@@ -43,17 +51,18 @@ fn edge_support(
     pose: &Isometry3<f64>,
     cfg: &ObjectTrackerConfig,
     mask: Option<&OcclusionMask>,
-) -> (Vec<EdgeSupport>, usize) {
+) -> CheckedEdges {
     let dense = ObjectTrackerConfig {
         sample_spacing_px: cfg.verify_spacing_px,
         max_samples: 4000,
         ..*cfg
     };
     let (samples, _, masked) = visible_samples_masked(model, cam, pose, &dense, mask);
-    let mut n_unseen = masked.iter().filter(|&&u| cam.inside(u, 3.0)).count();
+    let n_hidden = masked.iter().filter(|&&u| cam.inside(u, 3.0)).count();
     let tol = ModelTolerance::of(model, cam.focal_px(), pose);
     let tolerance_px = widen(cfg.verify_tolerance_px, tol.px);
-    let mut out = Vec::with_capacity(samples.len());
+    let mut inside = Vec::with_capacity(samples.len());
+    let mut outside = Vec::new();
     for smp in &samples {
         let xc = pose.transform_vector(&smp.x_obj) + pose.translation.vector;
         let tc = pose.transform_vector(&smp.tangent_obj);
@@ -61,7 +70,7 @@ fn edge_support(
             continue;
         };
         if !cam.inside(u, 3.0) {
-            n_unseen += 1;
+            outside.push(u);
             continue;
         }
         let bright_c = smp.bright_obj.map(|b| pose.transform_vector(&b));
@@ -70,12 +79,16 @@ fn edge_support(
             search_normal(img, u, normal, tolerance_px + 1.0, cfg.min_gradient),
             polarity,
         );
-        out.push(EdgeSupport {
+        inside.push(EdgeSupport {
             px: u,
             supported: cands.iter().any(|c| c.0.abs() <= tolerance_px),
         });
     }
-    (out, n_unseen)
+    CheckedEdges {
+        inside,
+        outside,
+        n_hidden,
+    }
 }
 
 /// Share of a right pose's edges that have support in the image, and the share that a wrong pose's
@@ -142,6 +155,22 @@ fn telling_edges(pose: &[EdgeSupport], other: &[EdgeSupport], apart_px: f64) -> 
 fn odds_against(pose: &[EdgeSupport], other: &[EdgeSupport], apart_px: f64) -> f64 {
     telling_edges(pose, other, apart_px).log10_odds()
         - telling_edges(other, pose, apart_px).log10_odds()
+}
+
+/// log10 of the odds for `pose` against `other` that the edges outside the image would add if they
+/// were in it and all of them spoke for `pose`.
+fn most_odds_outside(pose: &CheckedEdges, other: &CheckedEdges, apart_px: f64) -> f64 {
+    let telling = |a: &CheckedEdges, b: &CheckedEdges, supported: bool| {
+        let samples = |edges: &[[f64; 2]]| -> Vec<EdgeSupport> {
+            edges
+                .iter()
+                .map(|&px| EdgeSupport { px, supported })
+                .collect()
+        };
+        let all_of_b = [b.inside.clone(), samples(&b.outside)].concat();
+        telling_edges(&samples(&a.outside), &all_of_b, apart_px).log10_odds()
+    };
+    telling(pose, other, true) - telling(other, pose, false)
 }
 
 /// The first of `n` poses that no other one beats. `None` if each is beaten.
@@ -368,9 +397,10 @@ pub(super) fn refine_and_verify(
     };
     let support_of = |pose: &Isometry3<f64>| edge_support(img, cam, model, pose, cfg, mask);
     let misses_of = |pose: &Isometry3<f64>| -> usize {
-        let (support, n_unseen) = support_of(pose);
-        let misses = support.iter().filter(|s| !s.supported).count();
-        rank_misses(support.len(), misses, n_unseen)
+        let edges = support_of(pose);
+        let misses = edges.inside.iter().filter(|s| !s.supported).count();
+        let n_unseen = edges.outside.len() + edges.n_hidden;
+        rank_misses(edges.inside.len(), misses, n_unseen)
     };
     // A refinement the occluders leave blind cannot be verified: it is counted and dropped
     // before the (dense, costly) verification.
@@ -488,14 +518,14 @@ pub(super) fn refine_and_verify(
     // from the right one: those are few, and all others count too. So the first pose is judged only
     // if no other pose at this place beats it on the edges that differ. If each is beaten
     // by another one, the verdict below refuses the first. Between two places the odds mean nothing.
-    let mut supports: Vec<OnceCell<Vec<EdgeSupport>>> = vec![OnceCell::new(); refined.len()];
+    let mut supports: Vec<OnceCell<CheckedEdges>> =
+        refined.iter().map(|_| OnceCell::new()).collect();
     let judged = first_unbeaten(refined.len(), |j, i| {
         let (a, b) = (&refined[j].0, &refined[i].0);
-        let at =
-            |k: usize| supports[k].get_or_init(|| support_of(&refined[k].0.camera_se3_object).0);
+        let at = |k: usize| supports[k].get_or_init(|| support_of(&refined[k].0.camera_se3_object));
         distinct_from(b, a)
             && apart_m(&a.camera_se3_object, &b.camera_se3_object) < beside_m
-            && odds_against(at(j), at(i), apart_px(&b.camera_se3_object))
+            && odds_against(&at(j).inside, &at(i).inside, apart_px(&b.camera_se3_object))
                 >= cfg.min_choice_log10_odds
     });
     if let Some(first) = judged {
@@ -513,6 +543,7 @@ pub(super) fn refine_and_verify(
             choice_log10_odds: None,
             other_place_support: None,
             refusal: None,
+            needs_more_in_view: false,
             hypotheses,
             refined: n_refined,
             occluded_refinements: n_occluded,
@@ -539,9 +570,11 @@ pub(super) fn refine_and_verify(
     // Two parts can both be there, and then the odds mean nothing. A pose far enough away to be a
     // part of its own is one if its edges are in the image.
     let apart_px = apart_px(&best.camera_se3_object);
-    let best_support = support_of(&best.camera_se3_object).0;
+    let best_edges = support_of(&best.camera_se3_object);
     let mut choice_log10_odds: Option<f64> = None;
     let mut other_place_support: Option<f64> = None;
+    // The edges outside the image could decide against every pose that ties with the best one.
+    let mut ties_outside = true;
     // The turned copies of a near-cyclic model count as they are: the tracker may have moved the
     // refined ones away.
     let copies = (1..near_cyclic).map(|k| best.camera_se3_object * turn(k, near_cyclic));
@@ -551,15 +584,19 @@ pub(super) fn refine_and_verify(
         .filter(|((o, _), _)| distinct(o))
         .map(|((o, _), support)| (o.camera_se3_object, support.into_inner()));
     for (other, support) in others.chain(copies.map(|pose| (pose, None))) {
-        let support = support.unwrap_or_else(|| support_of(&other).0);
-        let theirs = telling_edges(&support, &best_support, apart_px);
+        let edges = support.unwrap_or_else(|| support_of(&other));
+        let theirs = telling_edges(&edges.inside, &best_edges.inside, apart_px);
         if apart_m(&other, &best.camera_se3_object) >= beside_m
             && let Some(share) = theirs.support()
         {
             other_place_support = Some(other_place_support.map_or(share, |s| s.max(share)));
         }
-        let odds =
-            telling_edges(&best_support, &support, apart_px).log10_odds() - theirs.log10_odds();
+        let odds = telling_edges(&best_edges.inside, &edges.inside, apart_px).log10_odds()
+            - theirs.log10_odds();
+        if odds < cfg.min_choice_log10_odds {
+            let at_most = odds + most_odds_outside(&best_edges, &edges, apart_px);
+            ties_outside &= at_most >= cfg.min_choice_log10_odds;
+        }
         choice_log10_odds = Some(choice_log10_odds.map_or(odds, |o| o.min(odds)));
     }
     // A best fit that does not track cleanly (few inliers, high residual) sits in a local
@@ -573,6 +610,11 @@ pub(super) fn refine_and_verify(
     } else {
         None
     };
+    let needs_more_in_view = match refusal {
+        Some(ObjectDetectRefusal::FitUnclear) => best.in_view_ratio < cfg.degraded_in_view_ratio,
+        Some(ObjectDetectRefusal::PosesTie) => ties_outside,
+        Some(ObjectDetectRefusal::SecondPart) | None => false,
+    };
     best.state = ObjectTrackState::Detecting;
     ObjectDetectOutcome {
         best: Some(best),
@@ -583,6 +625,7 @@ pub(super) fn refine_and_verify(
         choice_log10_odds,
         other_place_support,
         refusal,
+        needs_more_in_view,
         hypotheses,
         refined: n_refined,
         occluded_refinements: n_occluded,
@@ -702,6 +745,31 @@ mod tests {
             judged(&['a', 'b', 'c'], &[('a', 'b'), ('b', 'c'), ('c', 'a')]),
             None
         );
+    }
+
+    /// Two turns of a part share a body in the image and differ in one arm of `n` samples each.
+    #[test]
+    fn only_edges_outside_the_image_can_still_add_odds() {
+        let turn = |arm_y_px: f64, n: usize, arm_outside: bool| {
+            let arm = row(arm_y_px, n, 0);
+            let (inside, outside) = if arm_outside {
+                (Vec::new(), arm.iter().map(|s| s.px).collect())
+            } else {
+                (arm, Vec::new())
+            };
+            CheckedEdges {
+                inside: [row(0.0, 100, 100), inside].concat(),
+                outside,
+                n_hidden: 0,
+            }
+        };
+        let most =
+            |n, outside| most_odds_outside(&turn(50.0, n, outside), &turn(90.0, n, outside), 3.0);
+        assert!(most(40, true) > 2.0);
+        // The arm is in the image, and something covers it.
+        assert_eq!(most(40, false), 0.0);
+        // Too few edges to decide, even in the image.
+        assert!(most(8, true) < 2.0);
     }
 
     #[test]

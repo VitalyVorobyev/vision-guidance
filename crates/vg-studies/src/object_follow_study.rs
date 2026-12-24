@@ -105,6 +105,10 @@ pub struct ColdStartTrial {
     /// Why the detection was refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal: Option<ObjectDetectRefusal>,
+    /// The refusal comes from what lies outside the image
+    /// ([`vg_perception::ObjectDetectOutcome::needs_more_in_view`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_more_in_view: bool,
     /// Highest share of supported edges at a place beside the best pose
     /// ([`vg_perception::ObjectDetectOutcome::other_place_support`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -272,6 +276,7 @@ pub fn run_cold_start_study(
             second_part_mm,
             outcome,
             refusal: det.refusal,
+            needs_more_in_view: det.needs_more_in_view,
             other_place_support: det.other_place_support,
             error_mm_deg: error,
             misses: (det.best_misses, det.runner_up_misses),
