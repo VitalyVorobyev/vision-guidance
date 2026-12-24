@@ -117,6 +117,46 @@ def scenes(preset, seed0, count):
             calm(cfg)
             yield f"{depth_mm} mm deep, moving", cfg["seed"], cfg
 
+        # The laser line first shows only a part of these grooves.
+        for kind, slug in (
+            ("search", "e5_blind_search_and_lock"),
+            ("overhead", "e5_overhead_guided_laser_lock"),
+        ):
+            for depth_mm in (3.5, 8, 12, 16):
+                cfg, _ = draw(slug, 9000, tilt_x_deg=15, tilt_y_deg=15)
+                deepen(cfg, depth_mm)
+                yield f"{kind}, {depth_mm:g} mm deep", cfg["seed"], cfg
+
+        for kind, slug, offset in (
+            ("groove", "e5_tilted_plane_laser", 10000),
+            ("lap joint", "e5_lap_joint_laser", 11000),
+            ("fillet", "e5_fillet_corner_laser", 12000),
+            ("overhead", "e5_overhead_guided_laser_lock", 13000),
+        ):
+            cfg, rng = draw(slug, offset, tilt_x_deg=10, tilt_y_deg=10)
+            hazards = preset("e5_spatter_and_moving_seam")["laser"]["hazards"]
+            cfg["laser"]["hazards"] = hazards
+            if kind != "overhead":
+                cfg["laser"]["panel_pose_offset_mm_deg"] = [rng.uniform(-a, a) for a in (2, 2, 3)]
+            if kind == "groove":
+                deepen(cfg, rng.uniform(3.5, 25))
+            yield f"{kind}, spatter", cfg["seed"], cfg
+
+        cfg, rng = draw("e5_tilted_plane_laser", 14000, tilt_x_deg=10, tilt_y_deg=10)
+        speed_m_s = rng.uniform(0.004, 0.012)
+        cfg["laser"]["control"]["nominal_speed_m_s"] = speed_m_s
+        cfg["duration_s"] = 0.08 / speed_m_s
+        yield "slow feed", cfg["seed"], cfg
+
+        # The noise of the stripe is up to three times what the cell file declares.
+        for kind, slug in (
+            ("search", "e5_blind_search_and_lock"),
+            ("overhead", "e5_overhead_guided_laser_lock"),
+        ):
+            cfg, rng = draw(slug, 15000, tilt_x_deg=8, tilt_y_deg=8)
+            cfg["render"]["noise_std_dn"] = rng.uniform(5, 30)
+            yield f"{kind}, noisy image", cfg["seed"], cfg
+
 
 def run(args):
     cell = ["--cell", str(Path(args.cell).resolve())] if args.cell else []
