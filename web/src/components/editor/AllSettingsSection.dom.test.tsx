@@ -159,6 +159,23 @@ describe("what a run does not read is not offered", () => {
   });
 });
 
+/** What `ScenarioConfig::ignored_settings` of `vg-eval` refuses when it is not at its default. */
+const photometric = (cfg: ScenarioConfig): ScenarioConfig => ({ ...cfg, render: { ...cfg.render, shading: "photometric" } });
+const lit = (cfg: ScenarioConfig): ScenarioConfig => ({ ...cfg, render: { ...cfg.render, shading: "lit", noise_std_dn: 2 }, timing: { ...cfg.timing, pixel_noise_std_px: 0.15 } });
+const PART = ["part_elevation_mm", "part_tilt_deg"];
+it.each<[string, ScenarioConfig, string[]]>([
+  ["contour", lit(contour), ["timing.pixel_noise_std_px"]],
+  ["contour, photometric", photometric(lit(contour)), ["timing.pixel_noise_std_px", "render.noise_std_dn"]],
+  ["contour, no images", { ...lit(contour), fidelity: "analytical" }, PART],
+  ["laser", lit(laser), ["timing.pixel_noise_std_px", "render.shading", ...PART]],
+  ["platform", lit(platform), ["timing.pixel_noise_std_px", ...PART]],
+  ["platform, photometric", photometric(lit(platform)), ["timing.pixel_noise_std_px", "render.noise_std_dn", ...PART]],
+])("a setting that the server refuses because nothing reads it is not offered, but can be put back: %s", (_, cfg, refused) => {
+  const unread = unreadSettings(schema, cfg);
+  expect(refused.filter((path) => !unread.includes(path))).toEqual([]);
+  for (const path of refused) expect(path in hiddenFields(schema, cfg, [{ path, text: `${path} has no effect` }])).toBe(false);
+});
+
 describe("a problem stands at its field", () => {
   const at = (cfg: ScenarioConfig, ...paths: string[]) => {
     const problems = paths.map((path) => ({ path, text: `<${path}>` }));
