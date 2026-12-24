@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H131, C42, F76.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H132, C42, F76.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -97,6 +97,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | F51 | Use the labelled calibration covariance on every path that reads a calibration sigma, add a source for the table height, and find out why DS8 is too cautious (NEES 0.161; 0.189 with the full robot covariance). ADR 0021, step 5; step 1 is done. | core | ✱ | [#169](https://github.com/VitalyVorobyev/vision-guidance/issues/169) |
 | H82 | The snowflake pose has a constant error of 0.53 mm and 0.42° that its covariance does not contain. | perception | ✱ | [#246](https://github.com/VitalyVorobyev/vision-guidance/issues/246) |
 | H130 | Some settings are still limited in silence, and two messages about settings are not exact. | eval | | [#337](https://github.com/VitalyVorobyev/vision-guidance/issues/337) |
+| H131 | Without WebGL the whole Studio goes blank, not only the 3D view. | web | | [#339](https://github.com/VitalyVorobyev/vision-guidance/issues/339) |
 | F52 | The contour follower loses parts that move at constant speed: 11 of 30 new scenes stop, 7 of them L-brackets. | control | ✱ | [#170](https://github.com/VitalyVorobyev/vision-guidance/issues/170) |
 | F53 | Compare BoundMPC with a nominal controller slowed to the same average speed. | eval |  | [#171](https://github.com/VitalyVorobyev/vision-guidance/issues/171) |
 | F70 | Let a scenario require a checked stereo rig. | eval |  | [#259](https://github.com/VitalyVorobyev/vision-guidance/issues/259) |
