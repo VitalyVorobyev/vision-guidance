@@ -102,5 +102,5 @@ Also, when the matching files change (exact commands in [`CONTRIBUTING.md`](CONT
 
 ## Tools
 
-- [`crates/vg-cli/README.md`](crates/vg-cli/README.md) — headless CLI reference (run, compare, sweep, Monte Carlo, benchmarks, L1 study, replay, log comparison) and `vg-server` options. Use it to reproduce and re-measure numbers in `docs/dev/results/`.
+- [`crates/vg-cli/README.md`](crates/vg-cli/README.md) — headless CLI reference (run, compare, sweep, Monte Carlo, benchmarks, L1 study, replay) and `vg-server` options. Use it to reproduce and re-measure numbers in `docs/dev/results/`.
 - [`docs/dev/system-design.md`](docs/dev/system-design.md) — crate purposes and dependency graph.

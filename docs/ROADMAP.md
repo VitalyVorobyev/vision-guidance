@@ -48,7 +48,7 @@ These wait until a task needs them:
 
 - **More rendering fidelity** (F16, F38–F41) and a second offline renderer (F28).
 - **Learned scene proposers and pose models** (F27, F29). On held-out tier B scenes the real proposer did not beat the classical search with an appearance check, at 3 to 4 times the latency ([study](research/g7-scene-identity-study.md)). The survey and proposal interface of [ADR 0017](dev/adr/0017-scene-understanding-before-metric-tracking.md) stays.
-- **Embedded i.MX95** ([ADR 0007](dev/adr/0007-replay-and-embedded-imx95-contract.md)). The log comparison exists; nothing has run on the device.
+- **Embedded i.MX95** ([ADR 0007](dev/adr/0007-replay-and-embedded-imx95-contract.md)). Nothing has run on the device.
 
 ## Out of scope
 

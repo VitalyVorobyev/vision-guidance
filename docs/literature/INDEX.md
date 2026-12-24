@@ -4,9 +4,9 @@ Compact onboarding registry (`< 150` lines). Protocol: [`README.md`](README.md).
 
 | ID | Year | Short Title | Area | Status | Maps To | Source / Card |
 |---|---|---|---|---|---|---|
-| `LIT-001` | 2026 | Self-Improvement Memory (SIM) | Methodology | `integrated` | `SIM` | [2026-sim-memory.md](papers/2026-sim-memory.md) |
+| `LIT-001` | 2026 | Self-Improvement Memory (SIM) | Methodology | `evaluated` | `SIM` | [2026-sim-memory.md](papers/2026-sim-memory.md) |
 | `LIT-002` | 2025 | Perception Encoder (Meta FAIR) | Foundation | `evaluated` | `L4, G6, L1` | [2025-perception-encoder.md](papers/2025-perception-encoder.md) |
-| `LIT-003` | 2026 | MEANDER & MapMaker (DeepMind) | VLM / Geometry | `integrated` | `supervisory-vlm, T3` | [2026-meander.md](papers/2026-meander.md) |
+| `LIT-003` | 2026 | MEANDER & MapMaker (DeepMind) | VLM / Geometry | `evaluated` | `supervisory-vlm, T3` | [2026-meander.md](papers/2026-meander.md) |
 | `LIT-004` | 2026 | The Flip Test (Video World Models) | Evaluation | `summarized` | `R2, thesis` | [2026-flip-test.md](papers/2026-flip-test.md) |
 | `LIT-005` | 2026 | ViewNeXt: Diffusion View Synthesis | View Synthesis | `summarized` | `R2` | [2026-viewnext-diffusion-nvs.md](papers/2026-viewnext-diffusion-nvs.md) |
 | `LIT-006` | 2026 | Video Models Are In-Context Learners | Foundation | `summarized` | `L3, L4` | [2026-video-models-icl.md](papers/2026-video-models-icl.md) |

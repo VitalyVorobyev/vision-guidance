@@ -47,3 +47,7 @@ Rules:
 ## Amendment (2026-12-22)
 
 Points that call tier C "not implemented" above predate the tier C work and are no longer true. Tier C data exists since 2026-12-07: `assets/datasets/{e4_tier_c_cycles, l3_occlusion_seq, l4_variant_tier_c, q9_stereo_tier_c}`, rendered offline with Blender Cycles and replayed in tests. No real (tier R) image has been processed at this date. Current state: [`status.md`](../status.md).
+
+## Amendment (2026-12-24): what is removed
+
+Point 7 no longer has code: the comparison of two logs is removed, because no device ever produced one ([ADR 0007](0007-replay-and-embedded-imx95-contract.md)). The tier C datasets `l3_occlusion_seq` and `l4_variant_tier_c` are removed with their studies; `e4_tier_c_cycles` and `q9_stereo_tier_c` stay.

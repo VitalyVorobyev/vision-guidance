@@ -1,6 +1,6 @@
 [package]
 name = "vg-studies"
-description = "Research studies (learned priors, sequence tracking, variant transfer, tier C export, benchmarks) over the vision-guidance scenario runners"
+description = "Research studies (learned priors, tier C export, benchmarks) over the vision-guidance scenario runners"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
