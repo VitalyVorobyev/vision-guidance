@@ -2,6 +2,7 @@
 //! `AssumedCalibration`. Ground truth never enters this crate.
 
 pub mod appearance;
+mod edge_fit;
 pub mod error;
 pub mod external;
 pub mod eye_in_hand;

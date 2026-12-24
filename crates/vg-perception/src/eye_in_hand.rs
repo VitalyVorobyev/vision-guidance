@@ -1,7 +1,7 @@
 //! Eye-in-hand local edge tracking over `vision-metrology::measure::EdgeTracker`
 //! using strictly `AssumedCalibration` and exposure-time camera pose.
 
-use nalgebra::{Point3, Vector3};
+use nalgebra::{Point3, Vector2, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
@@ -17,6 +17,7 @@ use vision_metrology::measure::{
 use vision_metrology::metric::{Plane3, pixel_to_plane};
 use vision_metrology::{Image, Point2f};
 
+use crate::edge_fit::fit_edge_at;
 use crate::error::Result;
 
 const GLARE_SATURATION_DN: u8 = 248;
@@ -352,24 +353,25 @@ pub(crate) fn track_edge_on_plane(
         points: station_points,
     };
 
+    let lost = |overlay, clean_points_px| CameraEdgeTrack {
+        outcome: LocalTrackOutcome {
+            status: ObservationStatus::Lost,
+            quality: f64::from(effective_support),
+            observation: None,
+            updated_s_mm: hint_s_mm,
+            overlay,
+        },
+        active_curve_px: None,
+        clean_points_px,
+        saturated_station_frac,
+        glare_station_frac,
+    };
     if tracked.summary.reject.is_some()
         || used_pts.len() < 4
         || effective_support < cfg.min_support * 0.7
         || tracked.summary.residual_rms > cfg.max_residual_rms_px
     {
-        return Ok(CameraEdgeTrack {
-            outcome: LocalTrackOutcome {
-                status: ObservationStatus::Lost,
-                quality: f64::from(effective_support),
-                observation: None,
-                updated_s_mm: hint_s_mm,
-                overlay,
-            },
-            active_curve_px: None,
-            clean_points_px,
-            saturated_station_frac,
-            glare_station_frac,
-        });
+        return Ok(lost(overlay, clean_points_px));
     }
 
     // Keep `tracked.curve` so continuous bending regularization prevents chord-cutting across glare gaps;
@@ -410,11 +412,17 @@ pub(crate) fn track_edge_on_plane(
         below_camera
     };
     let nearest = metric_local.nearest(focus_xy_mm, 2.0)?;
-    let cp = metric_local.at(nearest.s).unwrap_or_else(|| {
-        metric_local
-            .at(metric_local.length() * 0.5)
-            .expect("non-empty")
-    });
+    // The tracked curve is the prior moved onto the edge and keeps the corners of the prior. The
+    // direction therefore comes from the points found in the image.
+    let found_mm: Vec<Vector2<f64>> = used_pts
+        .iter()
+        .filter_map(|&p| pixel_to_plane(&vm_cam, &vm_pose, &Plane3::xy(), p))
+        .map(|p| Vector2::new(f64::from(p.x), f64::from(p.y)))
+        .collect();
+    let edge_point_mm = Vector2::new(f64::from(nearest.point.x), f64::from(nearest.point.y));
+    let Some(edge) = fit_edge_at(&found_mm, &edge_point_mm) else {
+        return Ok(lost(overlay, clean_points_px));
+    };
 
     // Curvature estimate via Curve::frames on the local segment.
     let frames = metric_local.frames(6.0)?;
@@ -434,8 +442,7 @@ pub(crate) fn track_edge_on_plane(
             mm_to_m(f64::from(nearest.point.y)),
             0.0,
         );
-    let t_world3 = world_se3_plane.rotation
-        * Vector3::new(f64::from(cp.tangent.x), f64::from(cp.tangent.y), 0.0);
+    let t_world3 = world_se3_plane.rotation * Vector3::new(edge.tangent.x, edge.tangent.y, 0.0);
     let t_norm = t_world3.x.hypot(t_world3.y).max(1e-12);
     let tangent_world = [t_world3.x / t_norm, t_world3.y / t_norm];
     let normal_world = [-tangent_world[1], tangent_world[0]];
@@ -486,9 +493,8 @@ pub(crate) fn track_edge_on_plane(
         local_pts
             .iter()
             .map(|p| {
-                f64::from(
-                    (p.x - nearest.point.x) * cp.tangent.x + (p.y - nearest.point.y) * cp.tangent.y,
-                )
+                let from_edge_point = Vector2::new(f64::from(p.x), f64::from(p.y)) - edge_point_mm;
+                from_edge_point.dot(&edge.tangent)
             })
             .sum::<f64>()
             / local_pts.len() as f64
