@@ -46,6 +46,22 @@ fn a_pose_far_from_every_hypothesis_is_found() {
     }
 }
 
+/// A snowflake whose short arm is in the image. A pose turned by 120° has the fewest missing edges,
+/// but of the 22 edges that only it has the image shows none, and 20 of the 23 of the right one.
+#[test]
+fn the_edges_that_differ_decide_which_pose_is_judged() {
+    let cfg = ColdStartConfig {
+        trials: 1,
+        base_seed: 2_110_640,
+        in_view: Some([0.75, 0.9]),
+        ..ColdStartConfig::new(ScenarioId::G7SnowflakeTurntableTilt)
+    };
+    let r = run_cold_start_study(&cfg, &WorkpieceLibrary::default()).expect("study");
+    let t = &r.trials[0];
+    let [mm, deg] = t.error_mm_deg.expect("a first pose");
+    assert!(mm < 1.5 && deg < 1.0, "{t:?}");
+}
+
 /// A dome partly outside the image. The additional starts also settle on poses that lie mostly
 /// outside it. Such a pose has few edges that can be missing. This guards the ranking: if edges
 /// outside the image cost nothing, one of these poses ranks first here and the start is refused.
