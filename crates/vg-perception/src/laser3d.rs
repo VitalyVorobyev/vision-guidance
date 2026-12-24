@@ -90,6 +90,8 @@ pub struct LaserTrackOutcome {
     pub quality: f64,
     /// 3D surface seam observation when valid.
     pub observation: Option<LocalSurfaceSeamObservation>,
+    /// Why there is no observation although a part of a groove is seen.
+    pub groove_cut: Option<GrooveCut>,
     /// Pixel-space 2D overlay (`"laser_stripe"` + seam marker).
     pub overlay: OverlaySnapshot2D,
     /// Number of scan samples rejected due to grazing incidence.
@@ -276,16 +278,92 @@ impl SeamProfileFit {
     }
 }
 
+/// A profile in the plane of the light sheet: `s` along a line in it, `h` above that line.
 struct LaserProfileProjection<'a> {
     pts_w: &'a [Vector3<f64>],
     samples: &'a [&'a LaserProfilePoint],
+    /// Unit direction from the surface to the camera.
+    toward: Vector3<f64>,
+    /// Unit normal of the light sheet.
+    sheet_normal: Vector3<f64>,
+    /// Unit direction of the line, across the seam.
     e1: Vector3<f64>,
+    /// Unit direction square to the line, away from the surface.
     e2: Vector3<f64>,
-    p_left: Vector3<f64>,
-    s_vals: &'a [f64],
-    h_vals: &'a [f64],
+    /// Point of the line at `s` = 0.
+    origin: Vector3<f64>,
+    s_vals: Vec<f64>,
+    h_vals: Vec<f64>,
     /// From [`sheet_lean`].
     lean: Vector3<f64>,
+}
+
+impl<'a> LaserProfileProjection<'a> {
+    /// `None` when `direction` has no length or the light sheet gives no place for a height.
+    fn new(
+        pts_w: &'a [Vector3<f64>],
+        samples: &'a [&'a LaserProfilePoint],
+        toward: Vector3<f64>,
+        sheet_normal: Vector3<f64>,
+        origin: Vector3<f64>,
+        direction: &Vector3<f64>,
+    ) -> Option<Self> {
+        let e1 = direction.try_normalize(1e-5)?;
+        let e2 = (toward - e1 * toward.dot(&e1))
+            .try_normalize(1e-6)
+            .unwrap_or(toward);
+        let lean = sheet_lean(&sheet_normal, &e1, &e2)?;
+        let along = |axis: Vector3<f64>| pts_w.iter().map(|p| (p - origin).dot(&axis)).collect();
+        Some(Self {
+            pts_w,
+            samples,
+            toward,
+            sheet_normal,
+            e1,
+            e2,
+            origin,
+            s_vals: along(e1),
+            h_vals: along(e2),
+            lean,
+        })
+    }
+
+    /// The profile between its two ends.
+    fn between_the_ends(
+        pts_w: &'a [Vector3<f64>],
+        samples: &'a [&'a LaserProfilePoint],
+        toward: Vector3<f64>,
+        sheet_normal: Vector3<f64>,
+    ) -> Option<Self> {
+        let k = (pts_w.len() / 5).max(3).min(pts_w.len());
+        let mean = |p: &[Vector3<f64>]| p.iter().sum::<Vector3<f64>>() / p.len().max(1) as f64;
+        let left = mean(&pts_w[..k]);
+        let chord = mean(&pts_w[pts_w.len() - k..]) - left;
+        Self::new(pts_w, samples, toward, sheet_normal, left, &chord)
+    }
+
+    /// The same profile along the best line through the points `on_line`.
+    fn along(&self, on_line: &[usize]) -> Option<Self> {
+        let n = on_line.len() as f64;
+        let mean_s = on_line.iter().map(|&k| self.s_vals[k]).sum::<f64>() / n;
+        let mean = on_line.iter().map(|&k| self.pts_w[k]).sum::<Vector3<f64>>() / n;
+        let direction: Vector3<f64> = on_line
+            .iter()
+            .map(|&k| (self.pts_w[k] - mean) * (self.s_vals[k] - mean_s))
+            .sum();
+        let spread: f64 = on_line
+            .iter()
+            .map(|&k| (self.s_vals[k] - mean_s).powi(2))
+            .sum();
+        Self::new(
+            self.pts_w,
+            self.samples,
+            self.toward,
+            self.sheet_normal,
+            mean,
+            &(direction / spread),
+        )
+    }
 }
 
 /// Smallest part of the unit normal of the light sheet that points out of the plane of `e1` and
@@ -309,43 +387,232 @@ fn sheet_lean(
     (across.abs() >= MIN_SHEET_ACROSS).then(|| out * (-normal.dot(e2) / across))
 }
 
-fn fit_v_groove_seam(
-    proj: &LaserProfileProjection<'_>,
-    min_prominence_m: f64,
-) -> Option<SeamProfileFit> {
-    let m = proj.pts_w.len();
-    let flank_k = (m / 5).max(3);
-    let h_left = proj.h_vals[..flank_k].iter().sum::<f64>() / flank_k as f64;
-    let h_right = proj.h_vals[(m - flank_k)..].iter().sum::<f64>() / flank_k as f64;
-    let s_left = proj.s_vals[..flank_k].iter().sum::<f64>() / flank_k as f64;
-    let s_right = proj.s_vals[(m - flank_k)..].iter().sum::<f64>() / flank_k as f64;
-    let s_span = (s_right - s_left).max(1e-6);
+/// Why a profile that shows a part of a groove gives no point of the seam.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrooveCut {
+    /// The groove reaches over one end of the laser line.
+    AtOneEnd,
+    /// The groove reaches over both ends of the laser line.
+    AtBothEnds,
+}
 
-    let h_base = |s: f64| -> f64 { h_left + (h_right - h_left) * ((s - s_left) / s_span) };
-
-    // Downward depression into the V-groove (opposite camera-facing e2).
-    let mut deps = vec![0.0_f64; m];
-    for i in 0..m {
-        deps[i] = h_base(proj.s_vals[i]) - proj.h_vals[i];
-    }
-
-    let i_start = m / 5;
-    let i_end = (4 * m) / 5;
-    let mut best_idx = m / 2;
-    let mut best_dep = f64::NEG_INFINITY;
-    for (i, &d) in deps.iter().enumerate().take(i_end).skip(i_start) {
-        if d > best_dep {
-            best_dep = d;
-            best_idx = i;
+impl GrooveCut {
+    /// The reason for a log or a user.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::AtOneEnd => "the groove is only partly in the laser line",
+            Self::AtBothEnds => "the groove is wider than the laser line",
         }
     }
+}
 
-    if !best_dep.is_finite() || best_dep < min_prominence_m {
-        return None;
+/// A point belongs to the surface beside a groove when it is within this many sigma of its line.
+const SURFACE_SIGMAS: f64 = 3.0;
+
+/// Shortest surface that has to be seen on each side of a groove (m), and the same in units of the
+/// distance within which a point belongs to it. On this length a flank steeper than 1:6 against the
+/// surface differs from it by more than that distance.
+const MIN_SURFACE_M: f64 = 0.003;
+const MIN_SURFACE_TOLERANCES: f64 = 6.0;
+
+/// Longest surface that is used on each side of a groove (m). On this length a panel with a radius
+/// of 180 mm, seen by a tool that is turned by 15 degrees, is straight to 0.05 mm.
+const MAX_SURFACE_M: f64 = 0.015;
+
+/// Smallest share of the points beside a groove that have to lie on the line of the surface. The
+/// others may be spatter.
+const MIN_SURFACE_SHARE: f64 = 0.7;
+
+/// Most places of a profile that are tried as ends of the line of the surface.
+const MAX_LINE_ENDS: usize = 60;
+
+/// Noise of the heights of a profile (m, 1 sigma), from the bends between neighbouring points.
+fn height_noise(h_vals: &[f64]) -> f64 {
+    let mut bends: Vec<f64> = h_vals
+        .windows(3)
+        .map(|h| (h[0] - 2.0 * h[1] + h[2]).abs())
+        .collect();
+    if bends.is_empty() {
+        return 0.0;
+    }
+    // The median of the sizes as a sigma, and the variance 1 + 4 + 1 of a bend.
+    1.4826 * upper_median_in_place(&mut bends) / 6.0_f64.sqrt()
+}
+
+/// The deepest place of a profile. A single point deeper than both neighbours does not count.
+fn deepest(depth: impl Fn(usize) -> f64, places: std::ops::Range<usize>) -> Option<usize> {
+    let shared = |k: usize| depth(k).min(depth(k - 1).max(depth(k + 1)));
+    (places.start + 1..places.end.saturating_sub(1)).max_by(|&i, &k| {
+        let by_depth = depth(i).total_cmp(&depth(k));
+        shared(i).total_cmp(&shared(k)).then(by_depth)
+    })
+}
+
+/// The points of the surface on both sides of a groove at least `min_depth_m` deep, in order. The
+/// line through them passes the points of both sides within `tolerance_m`.
+///
+/// `None` when no line has surface on both sides of a groove. `Some(GrooveCut)` in the error says
+/// that a part of a groove is seen.
+fn surface_beside_groove(
+    proj: &LaserProfileProjection<'_>,
+    tolerance_m: f64,
+    min_depth_m: f64,
+) -> std::result::Result<Vec<usize>, Option<GrooveCut>> {
+    let (s, h) = (&proj.s_vals, &proj.h_vals);
+    let m = s.len();
+    let min_length_m = MIN_SURFACE_M.max(MIN_SURFACE_TOLERANCES * tolerance_m);
+    let max_length_m = MAX_SURFACE_M.max(2.0 * min_length_m);
+    let mut best = (0.0, Vec::new());
+    let ends: Vec<usize> = (0..m).step_by(m / MAX_LINE_ENDS + 1).collect();
+    for (i, &a) in ends.iter().enumerate() {
+        for &b in &ends[i + 1..] {
+            let slope = (h[b] - h[a]) / (s[b] - s[a]);
+            if !slope.is_finite() {
+                continue;
+            }
+            let depth = |k: usize| h[a] + slope * (s[k] - s[a]) - h[k];
+            let Some(bottom) = deepest(depth, 0..m) else {
+                continue;
+            };
+            if depth(bottom) < min_depth_m || bottom <= a || bottom >= b {
+                continue;
+            }
+            // The surface from the edge of the groove outwards.
+            let side = |outwards: &mut dyn Iterator<Item = usize>| {
+                let mut outwards = outwards.skip_while(|&k| depth(k) > tolerance_m).peekable();
+                let edge_s = s[*outwards.peek()?];
+                let near: Vec<usize> = outwards
+                    .take_while(|&k| (s[k] - edge_s).abs() <= max_length_m)
+                    .collect();
+                let on_line: Vec<usize> = near
+                    .iter()
+                    .copied()
+                    .filter(|&k| depth(k).abs() <= tolerance_m)
+                    .collect();
+                let length_m = (s[*on_line.last()?] - s[*on_line.first()?]).abs();
+                let share = on_line.len() as f64 / near.len() as f64;
+                // A flank that crosses the line gets from one side of it to the other.
+                let mean = |part: &[usize]| {
+                    part.iter().map(|&k| depth(k)).sum::<f64>() / part.len().max(1) as f64
+                };
+                let (inner, outer) = on_line.split_at(on_line.len() / 2);
+                (length_m >= min_length_m
+                    && share >= MIN_SURFACE_SHARE
+                    && (mean(outer) - mean(inner)).abs() <= 0.5 * tolerance_m)
+                    .then_some(on_line)
+            };
+            let Some(left) = side(&mut (0..bottom).rev()) else {
+                continue;
+            };
+            let Some(right) = side(&mut (bottom + 1..m)) else {
+                continue;
+            };
+            let on_line: Vec<usize> = left.into_iter().rev().chain(right).collect();
+            // Many points close to the line.
+            let score: f64 = on_line
+                .iter()
+                .map(|&k| 1.0 - (depth(k) / tolerance_m).powi(2))
+                .sum();
+            if score > best.0 {
+                best = (score, on_line);
+            }
+        }
+    }
+    if best.1.is_empty() {
+        Err(groove_cut(proj, tolerance_m, min_depth_m))
+    } else {
+        Ok(best.1)
+    }
+}
+
+/// How the ends of the laser line cut a groove that has no surface on both sides. `None` when the
+/// profile shows no groove.
+fn groove_cut(
+    proj: &LaserProfileProjection<'_>,
+    tolerance_m: f64,
+    min_depth_m: f64,
+) -> Option<GrooveCut> {
+    let (s, h) = (&proj.s_vals, &proj.h_vals);
+    let m = s.len();
+    // The line between the ends of the profile themselves.
+    let k = 5.min(m);
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / k as f64;
+    let (s0, h0) = (mean(&s[..k]), mean(&h[..k]));
+    let slope = (mean(&h[m - k..]) - h0) / (mean(&s[m - k..]) - s0);
+    let depth = |k: usize| h0 + slope * (s[k] - s0) - h[k];
+    let (mut deepest, mut highest) = (0.0_f64, 0.0_f64);
+    for k in 0..m {
+        deepest = deepest.max(depth(k));
+        highest = highest.max(-depth(k));
+    }
+    (deepest >= min_depth_m).then_some(if highest > tolerance_m {
+        // The edge between surface and flank stands out.
+        GrooveCut::AtOneEnd
+    } else {
+        GrooveCut::AtBothEnds
+    })
+}
+
+/// Part of its depth between which a flank of a groove is used: not its edge and not the bottom,
+/// which the width of the line rounds off.
+const FLANK_DEPTHS: std::ops::Range<f64> = 0.1..0.95;
+
+/// Fewest points of a flank that give a line.
+const MIN_FLANK_POINTS: usize = 4;
+
+/// The place where the flanks meet counts as the bottom when it is this close to the deepest point,
+/// in widths and in depths of the groove. It is not in a groove with a flat or a crooked bottom.
+const MAX_BOTTOM_SHIFT: f64 = 0.15;
+const MAX_DEPTH_CHANGE: f64 = 0.25;
+
+/// Where the lines through the two flanks of a groove meet (`s` and depth, m).
+fn flanks_meet(
+    s: &[f64],
+    deps: &[f64],
+    flanks: &[std::ops::Range<usize>; 2],
+    noise_m: f64,
+) -> Option<(f64, f64)> {
+    let line = |flank: &std::ops::Range<usize>| {
+        let deepest_m = deps[flank.clone()].iter().copied().fold(0.0, f64::max);
+        let used = |k: &usize| FLANK_DEPTHS.contains(&(deps[*k] / deepest_m));
+        let (s, h): (Vec<f64>, Vec<f64>) =
+            flank.clone().filter(used).map(|k| (s[k], deps[k])).unzip();
+        (s.len() >= MIN_FLANK_POINTS)
+            .then(|| parallel_lines(&s, &h, s.len(), noise_m))
+            .flatten()
+    };
+    let (slope_a, [at_a, _]) = line(&flanks[0])?;
+    let (slope_b, [at_b, _]) = line(&flanks[1])?;
+    let s = (at_b - at_a) / (slope_a - slope_b);
+    let depth = at_a + slope_a * s;
+    (s.is_finite() && depth.is_finite()).then_some((s, depth))
+}
+
+/// The groove in a profile whose points have a noise of at least `noise_m` (m, 1 sigma). It needs
+/// surface on both sides, since without it neither the bottom nor the depth is sure.
+fn fit_v_groove_seam(
+    proj: &LaserProfileProjection<'_>,
+    noise_m: f64,
+    min_prominence_m: f64,
+) -> std::result::Result<SeamProfileFit, Option<GrooveCut>> {
+    let noise_m = noise_m.max(height_noise(&proj.h_vals)).max(MIN_NOISE_M);
+    let tolerance_m = SURFACE_SIGMAS * noise_m;
+    let surface = surface_beside_groove(proj, tolerance_m, min_prominence_m)?;
+    let proj = proj.along(&surface).ok_or(None)?;
+    let (Some(&first), Some(&last)) = (surface.first(), surface.last()) else {
+        return Err(None);
+    };
+    // Downward from the surface.
+    let deps: Vec<f64> = proj.h_vals.iter().map(|h| -h).collect();
+    let best_idx = deepest(|k| deps[k], first..last + 1).ok_or(None)?;
+    let mut best_dep = deps[best_idx];
+    if best_dep.is_nan() || best_dep < min_prominence_m {
+        return Err(None);
     }
 
     let mut best_s = proj.s_vals[best_idx];
-    if best_idx > i_start && best_idx + 1 < i_end {
+    if best_idx > first && best_idx < last {
         let y0 = deps[best_idx - 1];
         let y1 = deps[best_idx];
         let y2 = deps[best_idx + 1];
@@ -367,7 +634,7 @@ fn fit_v_groove_seam(
         w_left -= 1;
     }
     let mut w_right = best_idx;
-    while w_right + 1 < m && deps[w_right] >= thresh {
+    while w_right + 1 < deps.len() && deps[w_right] >= thresh {
         w_right += 1;
     }
     let groove_width_mm = m_to_mm((proj.s_vals[w_right] - proj.s_vals[w_left]).abs());
@@ -378,8 +645,17 @@ fn fit_v_groove_seam(
         area_m2 += 0.5 * (d0 + d1) * (proj.s_vals[k + 1] - proj.s_vals[k]).abs();
     }
 
-    let surface_pt = proj.p_left + proj.e1 * best_s + proj.e2 * h_base(best_s);
-    Some(SeamProfileFit {
+    // The deepest point has the noise of one point. The flanks have many.
+    let flanks = [w_left..best_idx + 1, best_idx..w_right + 1];
+    if let Some((s, depth)) = flanks_meet(&proj.s_vals, &deps, &flanks, noise_m) {
+        let off = (s - best_s).abs() / mm_to_m(groove_width_mm);
+        if off < MAX_BOTTOM_SHIFT && (depth / best_dep - 1.0).abs() < MAX_DEPTH_CHANGE {
+            (best_s, best_dep) = (s, depth);
+        }
+    }
+
+    let surface_pt = proj.origin + proj.e1 * best_s;
+    Ok(SeamProfileFit {
         lit_pt: surface_pt - (proj.e2 + proj.lean) * best_dep,
         surface_pt,
         on_seam: false,
@@ -391,121 +667,118 @@ fn fit_v_groove_seam(
     })
 }
 
-fn fit_lap_step_seam(
-    proj: &LaserProfileProjection<'_>,
-    min_prominence_m: f64,
-) -> Option<SeamProfileFit> {
-    let m = proj.h_vals.len();
-    let flank_k = (m / 5).max(4);
-    let i_start = m / 5;
-    let i_end = (4 * m) / 5;
-    if i_end <= i_start + 1 || m < 2 * flank_k {
-        return None;
-    }
+/// Smallest noise (m) of a point in a fit. It keeps the weights finite for exact points.
+const MIN_NOISE_M: f64 = 1e-6;
 
-    // Estimate the shared plateau slope from both outer flanks (each demeaned independently so
-    // the vertical step between sheets does not bias the sheet orientation).
-    let mean_sh = |range: std::ops::Range<usize>| -> (f64, f64) {
-        let n = range.len() as f64;
-        let ms = proj.s_vals[range.clone()].iter().sum::<f64>() / n;
-        let mh = proj.h_vals[range].iter().sum::<f64>() / n;
-        (ms, mh)
-    };
-    let (ms_l, mh_l) = mean_sh(0..flank_k);
-    let (ms_r, mh_r) = mean_sh((m - flank_k)..m);
-    let mut num = 0.0_f64;
-    let mut den = 0.0_f64;
-    for i in 0..flank_k {
-        let ds = proj.s_vals[i] - ms_l;
-        num += ds * (proj.h_vals[i] - mh_l);
-        den += ds * ds;
-    }
-    for i in (m - flank_k)..m {
-        let ds = proj.s_vals[i] - ms_r;
-        num += ds * (proj.h_vals[i] - mh_r);
-        den += ds * ds;
-    }
-    let sheet_slope = if den > 1e-12 {
-        (num / den).clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    let mut e1_sheet = (proj.e1 + proj.e2 * sheet_slope).normalize();
-    let mut e2_sheet = (proj.e2 - proj.e1 * sheet_slope).normalize();
-    if e2_sheet.dot(&proj.e2) < 0.0 {
-        e2_sheet = -e2_sheet;
-        e1_sheet = -e1_sheet;
-    }
-    let s_sheet: Vec<f64> = proj
-        .pts_w
-        .iter()
-        .map(|p| (p - proj.p_left).dot(&e1_sheet))
-        .collect();
-    let h_sheet: Vec<f64> = proj
-        .pts_w
-        .iter()
-        .map(|p| (p - proj.p_left).dot(&e2_sheet))
-        .collect();
+/// A point with a residual of this many sigma counts half in a fit (Cauchy weights).
+const HALF_WEIGHT_SIGMA: f64 = 2.385;
 
-    let mut pref_h = vec![0.0_f64; m + 1];
-    let mut pref_h2 = vec![0.0_f64; m + 1];
-    for i in 0..m {
-        pref_h[i + 1] = pref_h[i] + h_sheet[i];
-        pref_h2[i + 1] = pref_h2[i] + h_sheet[i] * h_sheet[i];
-    }
-    let total_h = pref_h[m];
-    let total_h2 = pref_h2[m];
-
-    let mut best_k = m / 2;
-    let mut best_sse = f64::INFINITY;
-    let mut best_hl = 0.0_f64;
-    let mut best_hr = 0.0_f64;
-    for k in i_start..=i_end {
-        let nl = k as f64;
-        let nr = (m - k) as f64;
-        let sl = pref_h[k];
-        let sr = total_h - sl;
-        let sse_l = pref_h2[k] - (sl * sl) / nl;
-        let sse_r = (total_h2 - pref_h2[k]) - (sr * sr) / nr;
-        let sse = sse_l + sse_r;
-        if sse < best_sse {
-            best_sse = sse;
-            best_k = k;
-            best_hl = sl / nl;
-            best_hr = sr / nr;
+/// Two parallel lines, one through the points before `k` and one through the others, if there are
+/// any: their slope and their heights at `s` = 0. Points far from their line, such as spatter, hardly count.
+fn parallel_lines(s: &[f64], h: &[f64], k: usize, noise_m: f64) -> Option<(f64, [f64; 2])> {
+    let sides = [0..k, k..s.len()];
+    let mut weights = vec![1.0; s.len()];
+    let mut lines = None;
+    for _ in 0..8 {
+        // Each side about its own mean, so that the step does not turn the lines.
+        let mut means = [(0.0, 0.0); 2];
+        let (mut num, mut den) = (0.0, 0.0);
+        for (side, mean) in sides.iter().zip(&mut means) {
+            if side.is_empty() {
+                continue;
+            }
+            let total: f64 = weights[side.clone()].iter().sum();
+            let average = |v: &[f64]| side.clone().map(|i| weights[i] * v[i]).sum::<f64>() / total;
+            *mean = (average(s), average(h));
+            for i in side.clone() {
+                let ds = s[i] - mean.0;
+                num += weights[i] * ds * (h[i] - mean.1);
+                den += weights[i] * ds * ds;
+            }
+        }
+        let slope = num / den;
+        let heights = means.map(|(s, h)| h - slope * s);
+        if !slope.is_finite() || heights.iter().any(|h| !h.is_finite()) {
+            return None;
+        }
+        lines = Some((slope, heights));
+        let residual = |i: usize| (h[i] - slope * s[i] - heights[usize::from(i >= k)]).abs();
+        let mut sizes: Vec<f64> = (0..s.len()).map(residual).collect();
+        let typical = (1.4826 * upper_median_in_place(&mut sizes)).max(noise_m);
+        for (i, w) in weights.iter_mut().enumerate() {
+            *w = 1.0 / (1.0 + (residual(i) / (HALF_WEIGHT_SIGMA * typical)).powi(2));
         }
     }
+    lines
+}
 
-    let step_height = (best_hr - best_hl).abs();
+/// The step between two parallel sheets in a profile whose points have a noise of at least `noise_m`
+/// (m, 1 sigma).
+fn fit_lap_step_seam(
+    proj: &LaserProfileProjection<'_>,
+    noise_m: f64,
+    min_prominence_m: f64,
+) -> Option<SeamProfileFit> {
+    let (s, h) = (&proj.s_vals, &proj.h_vals);
+    let m = s.len();
+    let noise_m = noise_m.max(height_noise(h)).max(MIN_NOISE_M);
+    // The slope of the sheets, from the outer parts of the profile, and with it the first guess of
+    // the step.
+    let flank_k = (m / 5).max(4);
+    if m < 2 * flank_k + 2 {
+        return None;
+    }
+    let outer = |v: &[f64]| [&v[..flank_k], &v[m - flank_k..]].concat();
+    let (mut slope, mut heights) = parallel_lines(&outer(s), &outer(h), flank_k, noise_m)?;
+    let mut step_k = m / 2;
+    for _ in 0..2 {
+        // Where the points change from one line to the other. No point counts for more than half a
+        // step, so that spatter does not decide.
+        let most = 0.5 * (heights[1] - heights[0]).abs();
+        let off = |k: usize, side: usize| (h[k] - slope * s[k] - heights[side]).abs().min(most);
+        let mut sum: f64 = (0..flank_k).map(|k| off(k, 0)).sum::<f64>()
+            + (flank_k..m).map(|k| off(k, 1)).sum::<f64>();
+        let mut best = f64::INFINITY;
+        for k in flank_k..=m - flank_k {
+            if sum < best {
+                (best, step_k) = (sum, k);
+            }
+            sum += off(k, 0) - off(k, 1);
+        }
+        (slope, heights) = parallel_lines(s, h, step_k, noise_m)?;
+    }
+
+    let e1_sheet = (proj.e1 + proj.e2 * slope).normalize();
+    let e2_sheet = (proj.e2 - proj.e1 * slope).normalize();
+    // Distance of the sheets, square to them.
+    let square = 1.0 / slope.hypot(1.0);
+    let step_height = (heights[1] - heights[0]).abs() * square;
     if step_height < min_prominence_m {
         return None;
     }
 
-    // Refine step transition coordinate around `best_k` via linear interpolation at mid-height.
-    let h_mid = 0.5 * (best_hl + best_hr);
-    let win_lo = best_k.saturating_sub(4);
-    let win_hi = (best_k + 4).min(m - 1);
-    let mut s_step = s_sheet[best_k.min(m - 1)];
-    for k in win_lo..win_hi {
-        let a = h_sheet[k] - h_mid;
-        let b = h_sheet[k + 1] - h_mid;
-        if a * b <= 0.0 && (h_sheet[k + 1] - h_sheet[k]).abs() > 1e-9 {
-            let t = ((h_mid - h_sheet[k]) / (h_sheet[k + 1] - h_sheet[k])).clamp(0.0, 1.0);
-            s_step = s_sheet[k] + t * (s_sheet[k + 1] - s_sheet[k]);
+    // The place where the profile passes half of the step.
+    let middle = 0.5 * (heights[0] + heights[1]);
+    let above = |k: usize| h[k] - slope * s[k] - middle;
+    let mut s_step = s[step_k];
+    for k in step_k.saturating_sub(4)..(step_k + 4).min(m - 1) {
+        let (a, b) = (above(k), above(k + 1));
+        if a * b <= 0.0 && (b - a).abs() > 1e-9 {
+            s_step = s[k] + a / (a - b) * (s[k + 1] - s[k]);
             break;
         }
     }
 
     // The step is a wall along the seam: its middle and its root have the same place across the seam,
     // turned tool or not, so the lean of the sheet does not enter.
-    let h_root = best_hl.min(best_hr);
-    let seam_pt = proj.p_left + e1_sheet * s_step + e2_sheet * h_root;
+    let on_middle = proj.origin + proj.e1 * s_step + proj.e2 * (slope * s_step + middle);
+    let seam_pt = on_middle - e2_sheet * (0.5 * step_height);
     let step_mm = m_to_mm(step_height);
     Some(SeamProfileFit {
         lit_pt: seam_pt,
         surface_pt: seam_pt,
         on_seam: true,
-        seam_px: proj.samples[best_k.min(m - 1)].pixel,
+        seam_px: proj.samples[step_k.min(m - 1)].pixel,
         cross_dir: e1_sheet,
         norm_ref_dir: e2_sheet,
         groove_width_mm: step_mm,
@@ -535,15 +808,8 @@ fn fit_line_ols_stats(
     Some((a, b, sse))
 }
 
-fn fit_fillet_corner_seam(
-    samples: &[&LaserProfilePoint],
-    e1: Vector3<f64>,
-    e2: Vector3<f64>,
-    p_left: Vector3<f64>,
-    lean: Vector3<f64>,
-    s_vals: &[f64],
-    h_vals: &[f64],
-) -> Option<SeamProfileFit> {
+fn fit_fillet_corner_seam(proj: &LaserProfileProjection<'_>) -> Option<SeamProfileFit> {
+    let (s_vals, h_vals) = (&proj.s_vals, &proj.h_vals);
     let m = s_vals.len();
     let k_lo = m / 4;
     let k_hi = (3 * m) / 4;
@@ -624,17 +890,17 @@ fn fit_fillet_corner_seam(
         bis = -bis;
     }
 
-    let norm_ref_dir = (e1 * bis.x + e2 * bis.y).normalize();
+    let norm_ref_dir = (proj.e1 * bis.x + proj.e2 * bis.y).normalize();
     // Cross direction in laser plane perpendicular to bisector (`cross_2d = (bis.y, -bis.x)`).
-    let cross_dir = (e1 * bis.y - e2 * bis.x).normalize();
+    let cross_dir = (proj.e1 * bis.y - proj.e2 * bis.x).normalize();
 
-    let seam_pt = p_left + e1 * s_int + (e2 + lean) * h_int;
+    let seam_pt = proj.origin + proj.e1 * s_int + (proj.e2 + proj.lean) * h_int;
     let half_rad = (180.0 - dihedral_deg).clamp(10.0, 120.0).to_radians() * 0.5;
     Some(SeamProfileFit {
         lit_pt: seam_pt,
         surface_pt: seam_pt,
         on_seam: true,
-        seam_px: samples[best_k.min(m - 1)].pixel,
+        seam_px: proj.samples[best_k.min(m - 1)].pixel,
         cross_dir,
         norm_ref_dir,
         groove_width_mm: 8.0,
@@ -744,6 +1010,7 @@ impl LaserSeamTracker {
                 status: ObservationStatus::Lost,
                 quality: 0.0,
                 observation: None,
+                groove_cut: None,
                 overlay,
                 grazing_rejected,
             });
@@ -772,66 +1039,48 @@ impl LaserSeamTracker {
                 status: ObservationStatus::Lost,
                 quality: 0.0,
                 observation: None,
+                groove_cut: None,
                 overlay,
                 grazing_rejected,
             });
         }
 
-        let m = pts_w.len();
-        let flank_k = (m / 5).max(3);
-        let p_left = pts_w[..flank_k].iter().sum::<Vector3<f64>>() / flank_k as f64;
-        let p_right = pts_w[(m - flank_k)..].iter().sum::<Vector3<f64>>() / flank_k as f64;
-        let chord = p_right - p_left;
-        if chord.norm_squared() < 1e-10 {
-            return Ok(LaserTrackOutcome {
-                status: ObservationStatus::Lost,
-                quality: 0.0,
-                observation: None,
-                overlay,
-                grazing_rejected,
-            });
-        }
-
-        // Camera-facing outward direction (-Z_cam in world) determines intrinsic normal polarity.
-        let cam_forward = assumed_world_se3_cam_at_capture.rotation * Vector3::z();
-        let cam_toward = -cam_forward;
-        let e1 = chord.normalize();
-        let n_proj = cam_toward - e1 * cam_toward.dot(&e1);
-        let e2 = if n_proj.norm_squared() > 1e-12 {
-            n_proj.normalize()
-        } else {
-            cam_toward
-        };
+        // The side of the camera decides which way the normal points.
+        let toward = -(assumed_world_se3_cam_at_capture.rotation * Vector3::z());
         let sheet_normal = assumed_world_se3_cam_at_capture.rotation
             * Vector3::from_row_slice(&laser_plane.normal_cam);
-        let Some(lean) = sheet_lean(&sheet_normal, &e1, &e2) else {
+        let Some(proj) =
+            LaserProfileProjection::between_the_ends(&pts_w, &clean_samples, toward, sheet_normal)
+        else {
             return Ok(LaserTrackOutcome {
                 status: ObservationStatus::Lost,
                 quality: 0.0,
                 observation: None,
+                groove_cut: None,
                 overlay,
                 grazing_rejected,
             });
         };
-        let s_vals: Vec<f64> = pts_w.iter().map(|p| (p - p_left).dot(&e1)).collect();
-        let h_vals: Vec<f64> = pts_w.iter().map(|p| (p - p_left).dot(&e2)).collect();
-
-        let proj = LaserProfileProjection {
-            pts_w: &pts_w,
-            samples: &clean_samples,
-            e1,
-            e2,
-            p_left,
-            s_vals: &s_vals,
-            h_vals: &h_vals,
-            lean,
-        };
+        let mean_mm_per_px = clean_samples
+            .iter()
+            .map(|s| f64::from(s.mm_per_px))
+            .sum::<f64>()
+            / clean_samples.len() as f64;
+        let sigma_meas_mm = mean_mm_per_px * self.cfg.pixel_sigma_px;
+        let mut groove_cut = None;
         let fit_opt = match self.cfg.joint_kind {
-            LaserJointKind::VGroove => fit_v_groove_seam(&proj, self.cfg.min_seam_prominence_m),
-            LaserJointKind::LapStep => fit_lap_step_seam(&proj, self.cfg.min_seam_prominence_m),
-            LaserJointKind::FilletCorner => {
-                fit_fillet_corner_seam(&clean_samples, e1, e2, p_left, lean, &s_vals, &h_vals)
+            LaserJointKind::VGroove => {
+                let min_prominence_m = self.cfg.min_seam_prominence_m;
+                fit_v_groove_seam(&proj, mm_to_m(sigma_meas_mm), min_prominence_m)
+                    .map_err(|cut| groove_cut = cut)
+                    .ok()
             }
+            LaserJointKind::LapStep => fit_lap_step_seam(
+                &proj,
+                mm_to_m(sigma_meas_mm),
+                self.cfg.min_seam_prominence_m,
+            ),
+            LaserJointKind::FilletCorner => fit_fillet_corner_seam(&proj),
         };
 
         let Some(fit) = fit_opt else {
@@ -839,6 +1088,7 @@ impl LaserSeamTracker {
                 status: ObservationStatus::Lost,
                 quality: 0.0,
                 observation: None,
+                groove_cut,
                 overlay,
                 grazing_rejected,
             });
@@ -850,12 +1100,6 @@ impl LaserSeamTracker {
             valid: true,
         });
 
-        let mean_mm_per_px = clean_samples
-            .iter()
-            .map(|s| f64::from(s.mm_per_px))
-            .sum::<f64>()
-            / clean_samples.len() as f64;
-        let sigma_meas_mm = mean_mm_per_px * self.cfg.pixel_sigma_px;
         let unc = &assumed.inner().uncertainty;
         // A hand-eye rotation error moves the point by its lever arm, the camera distance.
         let lever_mm =
@@ -919,6 +1163,7 @@ impl LaserSeamTracker {
                 groove_width_mm: fit.groove_width_mm,
                 spatter_rejected,
             }),
+            groove_cut: None,
             overlay,
             grazing_rejected,
         })
@@ -1411,29 +1656,13 @@ mod tests {
             mm_per_px: 0.7,
         };
         let samples = vec![&point; pts_w.len()];
-        let flank = pts_w.len() / 5;
-        let mean = |p: &[Vector3<f64>]| p.iter().sum::<Vector3<f64>>() / p.len() as f64;
-        let p_left = mean(&pts_w[..flank]);
-        let e1 = (mean(&pts_w[pts_w.len() - flank..]) - p_left).normalize();
         let toward = cam.rotation * -Vector3::z();
-        let e2 = (toward - e1 * toward.dot(&e1)).normalize();
-        let along = |axis: Vector3<f64>| -> Vec<f64> {
-            pts_w.iter().map(|p| (p - p_left).dot(&axis)).collect()
-        };
-        let seam = fit(&LaserProfileProjection {
-            pts_w: &pts_w,
-            samples: &samples,
-            e1,
-            e2,
-            p_left,
-            s_vals: &along(e1),
-            h_vals: &along(e2),
-            lean: sheet_lean(&normal, &e1, &e2).expect("an inclined sheet"),
-        })
-        .expect("a seam")
-        .seam(Some(&Vector3::x()))
-        .expect("a direction gives a point")
-        .0;
+        let proj = LaserProfileProjection::between_the_ends(&pts_w, &samples, toward, normal);
+        let seam = fit(&proj.expect("an inclined sheet"))
+            .expect("a seam")
+            .seam(Some(&Vector3::x()))
+            .expect("a direction gives a point")
+            .0;
         [m_to_mm(seam.y), m_to_mm(seam.z)]
     }
 
@@ -1457,7 +1686,7 @@ mod tests {
     fn a_turned_tool_measures_the_groove_on_the_seam() {
         // The pitch makes the plate slope along the seam, as a curved one does ahead of the tool.
         let off_mm = worst_of_all_turns(&[-4.0, 0.0, 4.0], GROOVE, |proj| {
-            fit_v_groove_seam(proj, 0.0005)
+            fit_v_groove_seam(proj, 0.000_1, 0.0005).ok()
         });
         assert!(off_mm < 0.02, "{off_mm:.3} mm from the seam");
     }
@@ -1561,10 +1790,7 @@ mod tests {
 
     #[test]
     fn a_turned_tool_measures_the_fillet_on_the_seam() {
-        let off_mm = worst_of_all_turns(&[-4.0, 0.0, 4.0], FILLET, |proj| {
-            let (s, h) = (proj.s_vals, proj.h_vals);
-            fit_fillet_corner_seam(proj.samples, proj.e1, proj.e2, proj.p_left, proj.lean, s, h)
-        });
+        let off_mm = worst_of_all_turns(&[-4.0, 0.0, 4.0], FILLET, fit_fillet_corner_seam);
         assert!(off_mm < 0.05, "{off_mm:.3} mm from the seam");
     }
 
@@ -1572,8 +1798,207 @@ mod tests {
     fn a_turned_tool_measures_the_lap_joint_on_the_seam_without_the_lean() {
         // The lean of the sheet must stay out of this fit: with it the point is 0.3 to 0.4 mm off
         // at 15 degrees.
-        let off_mm = worst_of_all_turns(&[0.0], LAP, |proj| fit_lap_step_seam(proj, 0.0005));
+        let off_mm =
+            worst_of_all_turns(&[0.0], LAP, |proj| fit_lap_step_seam(proj, 0.000_1, 0.0005));
         assert!(off_mm < 0.05, "{off_mm:.3} mm from the seam");
+    }
+
+    /// Farthest seen place of the groove (mm) from the true one, over grooves of `depth_m` at
+    /// `centres_mm` across the lit line, which is 120 mm long; and the centres that gave a place.
+    fn grooves_along_the_line(
+        depth_m: f64,
+        centres_mm: std::ops::RangeInclusive<i32>,
+    ) -> (f64, Vec<i32>) {
+        let assumed = test_calibration();
+        let cam = camera_over_the_seam(0.0);
+        let half_width_m = 0.0055 + 1.1 * (depth_m - 0.0035);
+        let (mut worst_mm, mut seen) = (0.0_f64, Vec::new());
+        for centre_mm in centres_mm.step_by(2) {
+            let centre_m = mm_to_m(f64::from(centre_mm));
+            let height_m = |v: f64| -depth_m * (1.0 - (v - centre_m).abs() / half_width_m).max(0.0);
+            let img = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
+            let out = LaserSeamTracker::new(LaserSeamTrackerConfig::default())
+                .extract(&img, &assumed, &cam, Some(&ALONG_X))
+                .unwrap();
+            let Some(obs) = out.observation else { continue };
+            seen.push(centre_mm);
+            for (place, z_m) in [
+                (obs.lit_point_world_m, -depth_m),
+                (obs.surface_point_world_m, 0.0),
+            ] {
+                worst_mm = worst_mm.max(m_to_mm((place[1] - centre_m).hypot(place[2] - z_m)));
+            }
+        }
+        (worst_mm, seen)
+    }
+
+    /// `height_m` with a piece of 3 mm around `at_m` that spatter shows `off_m` higher.
+    fn with_spatter(height_m: f64, v_m: f64, at_m: f64, off_m: f64) -> f64 {
+        if (v_m - at_m).abs() < 0.0015 {
+            height_m + off_m
+        } else {
+            height_m
+        }
+    }
+
+    #[test]
+    fn a_dip_from_spatter_is_not_the_groove() {
+        // A groove 24 mm deep and 56 mm wide. A dip in the surface beside it or in a flank looks like
+        // a small groove in a plane.
+        let assumed = test_calibration();
+        let cam = camera_over_the_seam(0.0);
+        let (mut seen, mut all, mut wrong) = (0, 0, Vec::new());
+        for at_mm in (-52..=52).step_by(2).filter(|at: &i32| at.abs() > 4) {
+            for dip_mm in [1.5, 2.0, 3.0] {
+                // Spatter on the surface too, and a panel that leans to the side by 5.7 degrees.
+                let height_m = |v: f64| {
+                    let groove = 0.1 * v - 0.024 * (1.0 - v.abs() / 0.028).max(0.0);
+                    let flank =
+                        with_spatter(groove, v, mm_to_m(f64::from(at_mm)), -mm_to_m(dip_mm));
+                    with_spatter(flank, v, 0.032, 0.004)
+                };
+                let img = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
+                let out = LaserSeamTracker::new(LaserSeamTrackerConfig::default())
+                    .extract(&img, &assumed, &cam, Some(&ALONG_X))
+                    .unwrap();
+                all += 1;
+                let Some(obs) = out.observation else { continue };
+                seen += 1;
+                let [_, y, z] = obs.lit_point_world_m;
+                let off_mm = m_to_mm(y.hypot(z + 0.024));
+                if off_mm > 0.6 {
+                    wrong.push((at_mm, dip_mm, off_mm));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "place, dip, error (mm): {wrong:.1?}");
+        assert!(
+            10 * seen >= 9 * all,
+            "{seen} of {all} profiles give the groove"
+        );
+    }
+
+    #[test]
+    fn a_raised_plate_beside_a_groove_does_not_hide_it() {
+        // A groove 8 mm deep and 20 mm wide. The plate starts 10 mm beside its edge.
+        let assumed = test_calibration();
+        let cam = camera_over_the_seam(0.0);
+        for (sign, plate_m) in [(1.0, 0.002), (1.0, 0.01), (-1.0, 0.01)] {
+            let height_m = |v: f64| {
+                let groove = -0.008 * (1.0 - v.abs() / 0.01).max(0.0);
+                if sign * v > 0.02 { plate_m } else { groove }
+            };
+            let img = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
+            let out = LaserSeamTracker::new(LaserSeamTrackerConfig::default())
+                .extract(&img, &assumed, &cam, Some(&ALONG_X))
+                .unwrap();
+            let [_, y, z] = out.observation.expect("a groove").lit_point_world_m;
+            let off_mm = m_to_mm(y.hypot(z + 0.008));
+            assert!(off_mm < 0.3, "plate {plate_m} m: {off_mm:.2} mm");
+        }
+    }
+
+    #[test]
+    fn spatter_beside_a_lap_joint_does_not_change_the_step() {
+        let assumed = test_calibration();
+        let cam = camera_over_the_seam(0.0);
+        for (left_m, right_m) in [
+            (0.004, -0.0035),
+            (-0.004, 0.0),
+            (0.0, 0.005),
+            (0.004, 0.004),
+        ] {
+            let height_m = |v: f64| {
+                let step = with_spatter(LAP(v), v, -0.04, left_m);
+                with_spatter(step, v, 0.05, right_m)
+            };
+            let img = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
+            let obs = LaserSeamTracker::new(LaserSeamTrackerConfig {
+                joint_kind: LaserJointKind::LapStep,
+                ..LaserSeamTrackerConfig::default()
+            })
+            .extract(&img, &assumed, &cam, None)
+            .unwrap()
+            .observation
+            .expect("the joint");
+            let [_, y, z] = obs.lit_point_world_m.map(m_to_mm);
+            let step_mm = obs.groove_width_mm;
+            assert!(
+                y.abs() < 0.3 && z.abs() < 0.15 && (step_mm - 4.0).abs() < 0.15,
+                "{left_m} m, {right_m} m: step of {step_mm:.2} mm at {y:.2} mm, {z:.2} mm high"
+            );
+        }
+    }
+
+    #[test]
+    fn noise_in_the_image_hardly_moves_the_bottom_of_a_groove() {
+        // Noise of 25 DN moves a point of the stripe by about 0.35 px, 0.24 mm on the surface.
+        let assumed = test_calibration();
+        let cam = camera_over_the_seam(0.0);
+        for (depth_m, limit_mm) in [(0.0035, 0.22), (0.008, 0.2), (0.016, 0.2)] {
+            let half_width_m = 0.0055 + 1.1 * (depth_m - 0.0035);
+            let height_m = |v: f64| -depth_m * (1.0 - v.abs() / half_width_m).max(0.0);
+            let clean = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
+            let (mut squares, mut seen) = (0.0, 0);
+            for seed in 0..40 {
+                let mut rng = vg_core::DeterministicRng::new(seed);
+                let noisy = clean.data().iter().map(|&dn| {
+                    (f64::from(dn) + rng.normal(0.0, 25.0))
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                });
+                let img = Image::from_vec(clean.width(), clean.height(), noisy.collect()).unwrap();
+                let out = LaserSeamTracker::new(LaserSeamTrackerConfig::default())
+                    .extract(&img, &assumed, &cam, None)
+                    .unwrap();
+                let Some(obs) = out.observation else { continue };
+                seen += 1;
+                squares += m_to_mm(obs.lit_point_world_m[1]).powi(2);
+            }
+            let rms_mm = (squares / f64::from(seen)).sqrt();
+            println!("{depth_m} m deep: {rms_mm:.3} mm to the side, {seen} of 40 seen");
+            assert!(seen >= 36, "{depth_m} m deep: {seen} of 40 seen");
+            assert!(
+                rms_mm < limit_mm,
+                "{depth_m} m deep: {rms_mm:.3} mm to the side"
+            );
+        }
+    }
+
+    #[test]
+    fn a_groove_that_the_line_cuts_says_so() {
+        let assumed = test_calibration();
+        let cam = camera_over_the_seam(0.0);
+        // Centre and half width of a groove 16 mm deep, under a line from -60 to 60 mm.
+        for (centre_m, half_width_m, cut) in [
+            (0.0, 0.02, None),
+            (0.055, 0.02, Some(GrooveCut::AtOneEnd)),
+            (-0.055, 0.02, Some(GrooveCut::AtOneEnd)),
+            (0.0, 0.08, Some(GrooveCut::AtBothEnds)),
+        ] {
+            let height_m = |v: f64| -0.016 * (1.0 - (v - centre_m).abs() / half_width_m).max(0.0);
+            let img = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
+            let out = LaserSeamTracker::new(LaserSeamTrackerConfig::default())
+                .extract(&img, &assumed, &cam, Some(&ALONG_X))
+                .unwrap();
+            assert_eq!(out.groove_cut, cut, "{centre_m} m, {half_width_m} m");
+            assert_eq!(out.observation.is_some(), cut.is_none());
+        }
+    }
+
+    #[test]
+    fn a_groove_at_the_end_of_the_line_is_measured_right_or_not_at_all() {
+        for depth_mm in [3.5, 8.0, 12.0, 16.0] {
+            let (worst_mm, seen) = grooves_along_the_line(mm_to_m(depth_mm), -60..=60);
+            assert!(
+                worst_mm < 0.5,
+                "{depth_mm} mm deep: {worst_mm:.2} mm off, seen at {seen:?} mm"
+            );
+            // The middle of the line shows even the widest of these with 30 mm of surface beside it.
+            for centre_mm in [-10, 0, 10] {
+                assert!(seen.contains(&centre_mm), "{depth_mm} mm deep: {seen:?}");
+            }
+        }
     }
 
     #[test]

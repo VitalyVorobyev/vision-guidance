@@ -30,8 +30,9 @@ pub use keypoints::{
     EdgePeak, SnappedKeypoints, extract_subpixel_edge_peaks, snap_transferred_keypoints,
 };
 pub use laser3d::{
-    CrossSensorWatchdogReading, LaserSeamTracker, LaserSeamTrackerConfig, LaserTrackOutcome,
-    OverheadSeamPrior, check_overhead_stripe_consistency, localize_surface_from_overhead,
+    CrossSensorWatchdogReading, GrooveCut, LaserSeamTracker, LaserSeamTrackerConfig,
+    LaserTrackOutcome, OverheadSeamPrior, check_overhead_stripe_consistency,
+    localize_surface_from_overhead,
 };
 pub use object_pose::{
     DETECT_CANDIDATES, DetectHypothesis, ObjectDetectOutcome, ObjectPoseOverlay,

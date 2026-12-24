@@ -8,12 +8,13 @@ use vg_control::{
 };
 use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
-    DeterministicRng, ExperimentLog, LocalSurfaceSeamObservation, ObservationSummary,
-    OverlaySnapshot2D, Pose2D, RecoveryEvent, RecoveryEventKind, RobotCommand, SeamDirectionSource,
-    SeamPointBasis, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
+    ControllerStatus, DeterministicRng, ExperimentLog, LocalSurfaceSeamObservation,
+    ObservationSummary, OverlaySnapshot2D, Pose2D, RecoveryEvent, RecoveryEventKind, RobotCommand,
+    SeamDirectionSource, SeamPointBasis, StepRecord, StereoPitchVerdict, StereoRigMode,
+    StereoStepExt, TaskError,
 };
 use vg_perception::{
-    LaserSeamTracker, LaserSeamTrackerConfig, check_overhead_stripe_consistency,
+    GrooveCut, LaserSeamTracker, LaserSeamTrackerConfig, check_overhead_stripe_consistency,
     localize_surface_from_overhead, localize_surface_from_stereo_overhead,
 };
 use vg_sim::workcell::ResolvedCellPoses;
@@ -227,6 +228,8 @@ struct LaserMode {
     world_se3_surface_delta: Isometry3<f64>,
     surface_delta_inv: Isometry3<f64>,
     step_overlay: Option<OverlaySnapshot2D>,
+    /// How the newest profile cuts the groove, when that is why it gives no seam point.
+    groove_cut: Option<GrooveCut>,
     step_profile_3d: Vec<[f64; 3]>,
     step_est_normal: Option<[f64; 3]>,
     step_seam_basis: Option<SeamPointBasis>,
@@ -307,6 +310,7 @@ impl LaserMode {
             world_se3_surface_delta: world_se3_surface_delta_0,
             surface_delta_inv: world_se3_surface_delta_0.inverse(),
             step_overlay: None,
+            groove_cut: None,
             step_profile_3d: Vec::new(),
             step_est_normal: None,
             step_seam_basis: None,
@@ -706,6 +710,7 @@ impl LoopMode for LaserMode {
         )?;
         self.total_grazing_rejected += outcome.grazing_rejected;
         self.step_overlay = Some(outcome.overlay);
+        self.groove_cut = outcome.groove_cut;
         if let Some(ref obs) = outcome.observation {
             self.total_spatter_rejected += obs.spatter_rejected;
             self.step_profile_3d = obs.profile_points_world_m.clone();
@@ -750,7 +755,7 @@ impl LoopMode for LaserMode {
     fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
         let cell = k.cell;
         let prev_phase = self.controller.phase();
-        let command = self.controller.step(
+        let mut command = self.controller.step(
             s.t_sim,
             cell.robot(),
             &k.q,
@@ -759,6 +764,14 @@ impl LoopMode for LaserMode {
             self.channel.latest(),
         )?;
         let next_phase = self.controller.phase();
+        if let Some(cut) = self.groove_cut
+            && command.status != ControllerStatus::Tracking
+        {
+            command.reason = Some(match command.reason.take() {
+                Some(reason) => format!("{reason}: {}", cut.reason()),
+                None => cut.reason().to_owned(),
+            });
+        }
         if prev_phase != LaserGuidancePhase::Tracking
             && next_phase == LaserGuidancePhase::Tracking
             && !self.seam_lock_emitted
@@ -809,7 +822,11 @@ impl LoopMode for LaserMode {
             estimated_normal_world: self.step_est_normal.take(),
             seam_direction_source: direction_source,
             seam_direction: self.controller.seam_direction().copied(),
-            seam_point_basis: self.step_seam_basis.take(),
+            // After a stop there is no direction any more, although this frame was measured with it.
+            seam_point_basis: self.step_seam_basis.take().filter(|basis| {
+                *basis != SeamPointBasis::WithDirection
+                    || direction_source == Some(SeamDirectionSource::Measured)
+            }),
             groove_area_mm2: self.step_groove_area.take(),
             commanded_feed_mm_s: self.commanded_feed_mm_s.take(),
             cross_sensor_residual_px: self.step_watchdog_residual.take(),
