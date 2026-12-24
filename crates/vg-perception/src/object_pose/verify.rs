@@ -2,6 +2,7 @@
 //! re-checked with dense edge samples (without those a predicted occluder hides), ranked,
 //! and the ambiguity verdict.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
@@ -135,6 +136,17 @@ fn telling_edges(pose: &[EdgeSupport], other: &[EdgeSupport], apart_px: f64) -> 
         out.supported += usize::from(s.supported);
     }
     out
+}
+
+/// log10 of the odds that `pose` is there rather than `other`, from the edges only one of them has.
+fn odds_against(pose: &[EdgeSupport], other: &[EdgeSupport], apart_px: f64) -> f64 {
+    telling_edges(pose, other, apart_px).log10_odds()
+        - telling_edges(other, pose, apart_px).log10_odds()
+}
+
+/// The first of `n` poses that no other one beats. `None` if each is beaten.
+fn first_unbeaten(n: usize, beats: impl Fn(usize, usize) -> bool) -> Option<usize> {
+    (0..n).find(|&i| (0..n).all(|j| j == i || !beats(j, i)))
 }
 
 /// The model's edge samples laid over the distance map of the image's edges. Hidden edges are not
@@ -437,6 +449,48 @@ pub(super) fn refine_and_verify(
     }
     refined.retain(|(o, _)| accept(o));
 
+    let sym = model.symmetry_transforms();
+    // Two poses a few degrees apart are the same detection, unless the yaw is weakly pinned:
+    // then a competing yaw is exactly the alternative the verdict must weigh.
+    let distinct_deg = if weak_yaw {
+        WEAK_YAW_DISTINCT_DEG
+    } else {
+        10.0
+    };
+    let distinct_from = |a: &ObjectTrackOutcome, o: &ObjectTrackOutcome| {
+        sym.iter().all(|s| {
+            let d = (a.camera_se3_object * s).inverse() * o.camera_se3_object;
+            d.translation.vector.norm() > 0.005 || d.rotation.angle() > distinct_deg.to_radians()
+        })
+    };
+    let beside_m = least_distance_of_two_parts_m(model);
+    let apart_m = |a: &Isometry3<f64>, b: &Isometry3<f64>| {
+        (a.translation.vector - b.translation.vector).norm()
+    };
+    // Closer than twice the tolerance, one image edge would support the edges of both poses.
+    let apart_px = |pose: &Isometry3<f64>| {
+        let tol = ModelTolerance::of(model, cam.focal_px(), pose);
+        2.0 * widen(cfg.verify_tolerance_px, tol.px)
+    };
+    // The fewest missing edges can belong to a pose that lacks exactly the edges that would tell it
+    // from the right one: those are few, and all others count too. So the first pose is judged only
+    // if no other pose at this place beats it on the edges that differ. If each is beaten
+    // by another one, the verdict below refuses the first. Between two places the odds mean nothing.
+    let mut supports: Vec<OnceCell<Vec<EdgeSupport>>> = vec![OnceCell::new(); refined.len()];
+    let judged = first_unbeaten(refined.len(), |j, i| {
+        let (a, b) = (&refined[j].0, &refined[i].0);
+        let at =
+            |k: usize| supports[k].get_or_init(|| support_of(&refined[k].0.camera_se3_object).0);
+        distinct_from(b, a)
+            && apart_m(&a.camera_se3_object, &b.camera_se3_object) < beside_m
+            && odds_against(at(j), at(i), apart_px(&b.camera_se3_object))
+                >= cfg.min_choice_log10_odds
+    });
+    if let Some(first) = judged {
+        refined[..=first].rotate_right(1);
+        supports[..=first].rotate_right(1);
+    }
+
     let Some((mut best, best_misses)) = refined.first().cloned() else {
         return ObjectDetectOutcome {
             best: None,
@@ -451,20 +505,6 @@ pub(super) fn refine_and_verify(
             refined: n_refined,
             occluded_refinements: n_occluded,
         };
-    };
-    let sym = model.symmetry_transforms();
-    // Two poses a few degrees apart are the same detection, unless the yaw is weakly pinned:
-    // then a competing yaw is exactly the alternative the verdict must weigh.
-    let distinct_deg = if weak_yaw {
-        WEAK_YAW_DISTINCT_DEG
-    } else {
-        10.0
-    };
-    let distinct_from = |a: &ObjectTrackOutcome, o: &ObjectTrackOutcome| {
-        sym.iter().all(|s| {
-            let d = (a.camera_se3_object * s).inverse() * o.camera_se3_object;
-            d.translation.vector.norm() > 0.005 || d.rotation.angle() > distinct_deg.to_radians()
-        })
     };
     let distinct = |o: &ObjectTrackOutcome| distinct_from(&best, o);
     let mut candidates: Vec<DetectHypothesis> = Vec::with_capacity(DETECT_CANDIDATES);
@@ -483,16 +523,11 @@ pub(super) fn refine_and_verify(
     let runner_up_misses = runner.map(|(_, m)| *m);
     // Two poses of one part share most edges, and shared edges say nothing about which one is
     // right, so the odds come from the edges only one of them has. Few such edges cannot give high
-    // odds, whatever they show. Closer than twice the tolerance, one image edge would support both.
+    // odds, whatever they show.
     // Two parts can both be there, and then the odds mean nothing. A pose far enough away to be a
     // part of its own is one if its edges are in the image.
-    let apart_px = 2.0
-        * widen(
-            cfg.verify_tolerance_px,
-            ModelTolerance::of(model, cam.focal_px(), &best.camera_se3_object).px,
-        );
-    let (best_support, _) = support_of(&best.camera_se3_object);
-    let beside_m = least_distance_of_two_parts_m(model);
+    let apart_px = apart_px(&best.camera_se3_object);
+    let best_support = support_of(&best.camera_se3_object).0;
     let mut choice_log10_odds: Option<f64> = None;
     let mut other_place_support: Option<f64> = None;
     // The turned copies of a near-cyclic model count as they are: the tracker may have moved the
@@ -500,14 +535,13 @@ pub(super) fn refine_and_verify(
     let copies = (1..near_cyclic).map(|k| best.camera_se3_object * turn(k, near_cyclic));
     let others = refined
         .iter()
-        .map(|(o, _)| o)
-        .filter(|o| distinct(o))
-        .map(|o| o.camera_se3_object);
-    for other in others.chain(copies) {
-        let (support, _) = support_of(&other);
+        .zip(supports)
+        .filter(|((o, _), _)| distinct(o))
+        .map(|((o, _), support)| (o.camera_se3_object, support.into_inner()));
+    for (other, support) in others.chain(copies.map(|pose| (pose, None))) {
+        let support = support.unwrap_or_else(|| support_of(&other).0);
         let theirs = telling_edges(&support, &best_support, apart_px);
-        let apart_m = (other.translation.vector - best.camera_se3_object.translation.vector).norm();
-        if apart_m >= beside_m
+        if apart_m(&other, &best.camera_se3_object) >= beside_m
             && let Some(share) = theirs.support()
         {
             other_place_support = Some(other_place_support.map_or(share, |s| s.max(share)));
@@ -637,6 +671,25 @@ mod tests {
         assert!(odds(&with_tip(50.0, 8, 8), &with_tip(90.0, 8, 0)) < 2.0);
         // Both there: no choice.
         assert!(odds(&with_tip(50.0, 24, 16), &with_tip(90.0, 24, 16)).abs() < 1e-9);
+    }
+
+    /// The first pose that no other one beats, in whatever order they stand. Three that beat each
+    /// other in a circle have none.
+    #[test]
+    fn a_pose_that_another_one_beats_is_not_judged() {
+        let judged = |order: &[char], pairs: &[(char, char)]| {
+            first_unbeaten(order.len(), |j, i| pairs.contains(&(order[j], order[i])))
+                .map(|k| order[k])
+        };
+        assert_eq!(judged(&['a', 'b', 'c'], &[]), Some('a'));
+        let chain = [('c', 'b'), ('b', 'a')];
+        for order in [['a', 'b', 'c'], ['b', 'a', 'c'], ['c', 'b', 'a']] {
+            assert_eq!(judged(&order, &chain), Some('c'), "{order:?}");
+        }
+        assert_eq!(
+            judged(&['a', 'b', 'c'], &[('a', 'b'), ('b', 'c'), ('c', 'a')]),
+            None
+        );
     }
 
     #[test]
