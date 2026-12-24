@@ -14,6 +14,10 @@ use super::ScenarioConfig;
 /// The number field of `@vitavision/forms` drops a value outside a range of the schema when the
 /// user leaves the field, and its message with it. Without a range the value stays, and the
 /// message of [`ScenarioConfig::validate`] says what is allowed.
+///
+/// The settings are in alphabetical order: that of the structs needs `preserve_order` of
+/// `serde_json`, which holds for the whole build and so also for the logs whose hash is compared.
+/// A form gives its groups an order of its own.
 #[must_use]
 pub fn scenario_schema() -> Value {
     let no_ranges = RecursiveTransform(|schema: &mut schemars::Schema| {

@@ -85,8 +85,8 @@ pub struct DistractorSpec {
     /// Multiplier on every material albedo (`1` = as modelled; another value makes a finish
     /// variant: the same geometry, a different appearance). Simulation only.
     pub albedo_scale: f64,
-    /// Region around the station these instances are drawn in first (mm; default: the
-    /// scene's clutter region). Falls back to the clutter region when nothing fits.
+    /// Half extents of the region around the station in which these instances are drawn first (mm).
+    /// Absent, or when nothing fits: `clutter_region_half_mm` of the scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region_half_mm: Option<[f64; 2]>,
     /// Optional printed stripe marking (a marking variant: the same geometry and mean
@@ -173,13 +173,14 @@ pub enum ProposalSource {
     /// No proposals: the classical baseline searches the whole region for the target model.
     #[default]
     None,
-    /// Truth-derived proposals for every visible instance.
+    /// Proposals made from the true poses, for every instance that is at least a quarter in view.
     Simulated(SimulatedProposals),
     /// Recorded proposals from a file, matched to the image of the survey.
     ///
     /// Replay of a [`SceneProposalFile`] keyed by the survey-frame fingerprint.
     Frozen {
-        /// Path relative to the working directory or the workspace root, or absolute.
+        /// Path of the file: absolute, or relative to the working directory or the data folder of the
+        /// program.
         path: String,
         /// Modelled proposer latency (s); `None` uses the inference time the file records.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,7 +236,8 @@ impl Default for UnderstandCost {
 pub struct AppearanceCheckSpec {
     /// What is compared, and the bounds.
     pub check: AppearanceCheckConfig,
-    /// Teach pose of the target relative to the station on the table `[x mm, y mm, yaw deg]`.
+    /// Pose of the target in the teach image, relative to the station on the table: `[x, y, yaw]`
+    /// (mm, deg). At most 40 mm in x and y, or it is not found and the run fails.
     pub teach_offset_mm_deg: [f64; 3],
     /// Seed of the teach image's sensor noise (the teach image does not depend on the
     /// scenario seed: it is taken once).

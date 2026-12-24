@@ -75,15 +75,17 @@ pub enum Shading {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct RenderConfig {
-    /// Background intensity (DN, 0..255).
+    /// Grey level of the background (DN, 0 to 255). Not used with `photometric` shading.
     pub bg_dn: f64,
-    /// Foreground workpiece intensity (DN, 0..255).
+    /// Grey level of the part (DN, 0 to 255). Not used with `photometric` shading.
     pub fg_dn: f64,
-    /// Width `sigma` of the blur of the edges, on the plane of the part (mm).
+    /// Width `sigma` of the blur of the edges, on the plane of the part (mm). At least 0.02.
     pub edge_sigma_mm: f64,
-    /// Smooth linear illumination tilt across the field (DN/m).
+    /// Change of the brightness along the X axis of the part (DN/m). Not used with `photometric`
+    /// shading.
     pub grad_x_dn_per_m: f64,
-    /// Seeded additive Gaussian readout noise standard deviation (DN).
+    /// Random error of every pixel, as a standard deviation (DN). Not used with `photometric`
+    /// shading.
     pub noise_std_dn: f64,
     /// Rectangle of the image that is hidden during the whole run, `[u_min, v_min, u_max, v_max]`
     /// (px).
@@ -97,10 +99,11 @@ pub struct RenderConfig {
     /// Spatial frequency for procedural surface texture (cycles / mm).
     #[serde(default = "default_texture_freq")]
     pub texture_freq_per_mm: f64,
-    /// Glare spots on the part.
+    /// Glare spots on the part. Not used with `photometric` shading.
     #[serde(default)]
     pub glare_spots: Vec<GlareSpot>,
-    /// Number of images that are averaged over the exposure to show motion blur (1 = none).
+    /// Number of images that are averaged over the exposure to show motion blur (1 = none). Only
+    /// the shift of the camera blurs the image, not its rotation or the motion of the part.
     #[serde(default = "default_motion_blur_samples")]
     pub motion_blur_samples: usize,
     /// How the scene becomes grey levels.

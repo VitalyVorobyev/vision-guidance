@@ -80,7 +80,8 @@ pub struct Motion6Dof {
     pub wobble_pitch_phase_deg: f64,
     /// Height of the wobble pivot above the object underside (mm).
     pub pivot_height_mm: f64,
-    /// Duration of the smooth wobble ramp-in after `start_s` (s, `0` = none).
+    /// Time after `start_s` in which the wobble grows smoothly to its full size (s, 0 = at once).
+    /// With 0 and a pitch phase the part is tilted from the first step.
     pub ramp_s: f64,
     /// Vertical heave amplitude (mm).
     pub heave_amp_mm: f64,
@@ -405,7 +406,7 @@ impl ObjectMotion {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PipelineLatencyModel {
-    /// Camera sensor exposure time (s).
+    /// Exposure time (s). It sets the motion blur, not the brightness; half of it counts as delay.
     #[serde(default)]
     pub exposure_s: f64,
     /// Sensor readout and frame transfer time (s).
@@ -417,7 +418,8 @@ pub struct PipelineLatencyModel {
     /// Uniform half-range jitter of inference time (s).
     #[serde(default)]
     pub inference_jitter_s: f64,
-    /// Command/observation transport delay (s).
+    /// Time from the end of the computation to the arrival of the result at the controller (s).
+    /// Commands have their own delay, `command_delay_steps`.
     #[serde(default)]
     pub transport_s: f64,
 }
@@ -458,7 +460,7 @@ impl Default for BurstDropModel {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TimingPerturbations {
-    /// Camera capture rate (Hz).
+    /// Images per second, from 1 to 200 Hz. A run takes at most one image per simulation step.
     pub camera_fps: f64,
     /// Mean transport/processing delay from capture to controller arrival (s).
     pub delay_s: f64,
@@ -468,7 +470,8 @@ pub struct TimingPerturbations {
     pub dropout_windows: Vec<(f64, f64)>,
     /// Independent per-frame random dropout probability in `[0, 1]`.
     pub random_dropout_prob: f64,
-    /// Gaussian pixel coordinate / sensor noise standard deviation (px).
+    /// Random error of every measured image point, as a standard deviation (px). Only runs without
+    /// images use it; images have `noise_std_dn`.
     pub pixel_noise_std_px: f64,
     /// Delay in stages, from the exposure to the arrival of the result. It replaces `delay_s` and
     /// `jitter_s`.
@@ -529,14 +532,14 @@ pub struct CalibrationMismatch {
     /// (deg), applied after the yaw.
     #[serde(default, skip_serializing_if = "is_zero2")]
     pub eih_dtilt_deg: [f64; 2],
-    /// True position of the external camera relative to the assumed one, along the X, Y, Z of the
-    /// assumed camera (mm).
+    /// True position of the overhead camera relative to the assumed one, along the X, Y, Z of the
+    /// assumed camera (mm). Only for runs that use the single overhead camera.
     ///
     /// `true = assumed · Δ` for `world_se3_camera`.
     #[serde(default, skip_serializing_if = "is_zero3")]
     pub ext_d_mm: [f64; 3],
-    /// True eye-to-hand rotation offset about the assumed camera's X, Y, Z (deg, applied as
-    /// a rotation vector in the camera frame).
+    /// True rotation of the overhead camera relative to the assumed one, as a rotation vector about
+    /// the X, Y, Z of the assumed camera (deg). Only for runs that use the single overhead camera.
     #[serde(default, skip_serializing_if = "is_zero3")]
     pub ext_drot_deg: [f64; 3],
 }
@@ -634,21 +637,29 @@ fn perturb_stereo_rig(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StereoCalibrationMismatch {
-    /// Wrist stereo baseline error along baseline axis (mm).
+    /// Distance between the cameras of the wrist pair, true minus assumed (mm). Only when that pair
+    /// is used.
     pub eih_baseline_mm: f64,
-    /// Wrist stereo vergence/yaw error around right camera Y axis (deg).
+    /// Turn of the right camera of the wrist pair about its Y axis, true minus assumed (deg). Only
+    /// when that pair is used.
     pub eih_vergence_deg: f64,
-    /// Wrist stereo pitch error around right camera X axis (deg, breaks epipolar rows).
+    /// Turn of the right camera of the wrist pair about its X axis, true minus assumed (deg). It
+    /// shifts the rows of the two images against each other. Only when that pair is used.
     pub eih_pitch_deg: f64,
-    /// Wrist stereo roll error around right camera Z axis (deg).
+    /// Turn of the right camera of the wrist pair about its Z axis, true minus assumed (deg). Only
+    /// when that pair is used.
     pub eih_roll_deg: f64,
-    /// Ceiling stereo baseline error along baseline axis (mm).
+    /// Distance between the cameras of the overhead pair, true minus assumed (mm). Only when that
+    /// pair is used.
     pub ext_baseline_mm: f64,
-    /// Ceiling stereo vergence/yaw error around right camera Y axis (deg).
+    /// Turn of the right camera of the overhead pair about its Y axis, true minus assumed (deg).
+    /// Only when that pair is used.
     pub ext_vergence_deg: f64,
-    /// Ceiling stereo pitch error around right camera X axis (deg, breaks epipolar rows).
+    /// Turn of the right camera of the overhead pair about its X axis, true minus assumed (deg). It
+    /// shifts the rows of the two images against each other. Only when that pair is used.
     pub ext_pitch_deg: f64,
-    /// Ceiling stereo roll error around right camera Z axis (deg).
+    /// Turn of the right camera of the overhead pair about its Z axis, true minus assumed (deg).
+    /// Only when that pair is used.
     pub ext_roll_deg: f64,
 }
 
@@ -687,8 +698,8 @@ pub struct LaserCalibrationMismatch {
     /// Angle by which the true laser plane is turned about the camera's Y axis against the assumed
     /// one (deg).
     pub normal_tilt_deg: f64,
-    /// Distance by which the true laser plane is shifted along its normal against the assumed one
-    /// (mm).
+    /// How much farther the true laser plane lies from the optical centre of the camera than the
+    /// assumed one (mm).
     pub offset_mm: f64,
     /// Replace the laser plane by one that is almost parallel to the viewing rays (within 2 deg at
     /// the stand-off of 0.35 m), so that the stripe cannot be measured safely. `normal_tilt_deg`

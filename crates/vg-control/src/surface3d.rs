@@ -88,50 +88,59 @@ pub struct Surface3dControlConfig {
     pub max_linear_m_s: f64,
     /// Maximum commanded angular velocity magnitude (rad/s).
     pub max_angular_rad_s: f64,
-    /// Safety hold/stop thresholds.
+    /// Has no effect: a laser run uses `safety` of `contour`.
     pub safety: SafetyConfig,
-    /// How the motion of the camera becomes joint velocities.
+    /// Has no effect: a laser run uses `dls` of `contour`.
     pub dls: DlsConfig,
-    /// Distance by which the tool trails the laser line along the seam (m). Absent: 0.
+    /// Distance by which the tool trails the optical axis of the wrist camera along the seam (m).
+    /// Absent: 0.
     ///
     /// The value that is used comes from [`Self::lookahead_m`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_lookahead_m: Option<f64>,
-    /// Modulate feed speed inversely with measured groove area (`v ∝ A_nom / A_meas`).
+    /// Feed slower in a wide groove and faster in a narrow one, by a factor of 0.45 to 2.2.
     #[serde(default)]
     pub adaptive_speed_enabled: bool,
-    /// Nominal groove cross-sectional area corresponding to `nominal_speed_m_s` (mm^2).
+    /// Cross-section of the groove at which the feed has the speed `nominal_speed_m_s` (mm²). Only
+    /// with `adaptive_speed_enabled`.
     #[serde(default = "default_nominal_groove_area_mm2")]
     pub nominal_groove_area_mm2: f64,
-    /// Minimum adaptive feed speed floor (m/s).
+    /// Lowest feed speed (m/s). Only with `adaptive_speed_enabled`.
     #[serde(default = "default_min_speed_m_s")]
     pub min_speed_m_s: f64,
-    /// Maximum adaptive feed speed ceiling (m/s).
+    /// Highest feed speed (m/s). Only with `adaptive_speed_enabled`.
     #[serde(default = "default_max_speed_m_s")]
     pub max_speed_m_s: f64,
-    /// Start in wrist-only blind search mode instead of immediate tracking.
+    /// Search for the seam with the wrist camera and the laser at the start, instead of following
+    /// it at once. Not used when the overhead view guides the arm.
     #[serde(default)]
     pub search_enabled: bool,
-    /// Half-amplitude of lateral wrist search raster sweep (m).
+    /// How far the search sweeps to each side (m). At least 0.01 m is used.
     #[serde(default = "default_search_sweep_amp_m")]
     pub search_sweep_amp_m: f64,
-    /// Peak lateral sweep speed during search (m/s).
+    /// Highest sideways speed of the sweep during the search (m/s). At least 0.01 m/s sets the
+    /// period of the sweep.
     #[serde(default = "default_search_sweep_speed_m_s")]
     pub search_sweep_speed_m_s: f64,
     /// Maximum time each acquisition phase (overhead approach, then wrist search) may take before
     /// latching `Stopped`, counted from the start of that phase (s).
     #[serde(default = "default_search_timeout_s")]
     pub search_timeout_s: f64,
-    /// Consecutive fresh valid seam observations required to latch tracking lock.
+    /// Number of measurements in a row, with the camera within 5 mm of its place, before the arm
+    /// follows the seam (at least 1).
     #[serde(default = "default_lock_frames_required")]
     pub lock_frames_required: usize,
-    /// Overhead cross-sensor pixel residual threshold before flagging calibration fault (px).
+    /// Difference between the laser stripe in the overhead image and where it is expected, above
+    /// which the calibration counts as faulty (px). Only when the overhead camera checks the laser.
     #[serde(default = "default_watchdog_max_residual_px")]
     pub watchdog_max_residual_px: f64,
-    /// Consecutive over-threshold watchdog readings required before latching `Stopped`.
+    /// Number of overhead images in a row above `watchdog_max_residual_px` that stop the arm. An
+    /// image that cannot be judged does not start the count again. Only when the overhead camera
+    /// checks the laser.
     #[serde(default = "default_watchdog_fault_frames")]
     pub watchdog_fault_frames: usize,
-    /// Maximum allowable propagated 3D seam position 1-sigma before holding (mm).
+    /// Largest uncertainty (1σ, three axes together) of the seam position at which the arm still
+    /// moves (mm). Checked only while it follows the seam.
     #[serde(default = "default_max_pos_sigma_mm")]
     pub max_pos_sigma_mm: f64,
 }

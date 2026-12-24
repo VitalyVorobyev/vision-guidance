@@ -67,7 +67,8 @@ pub struct FollowGoal {
     pub standoff_m: f64,
     /// Viewing elevation above the object XY plane (deg, 90 = straight down).
     pub elevation_deg: f64,
-    /// Viewing azimuth about the object `+Z` (deg).
+    /// Direction from the object to the camera, seen from above, from the +X axis of the object
+    /// (deg). No effect when the camera looks straight down.
     pub azimuth_deg: f64,
 }
 
@@ -120,16 +121,16 @@ pub struct FollowOccluder {
 #[serde(default)]
 pub struct ObjectFollowGates {
     /// Largest RMS of the position error with which the camera follows the object, after
-    /// `steady_after_lock_s` (mm).
+    /// `steady_after_lock_s` (mm). With a fixed camera: the error of the tool from its goal.
     pub max_follow_rms_mm: Option<f64>,
     /// Largest RMS of the rotation error with which the camera follows the object, after
-    /// `steady_after_lock_s` (deg).
+    /// `steady_after_lock_s` (deg). With a fixed camera: the error of the tool from its goal.
     pub max_follow_rms_deg: Option<f64>,
     /// Largest 95th percentile of the position error with which the camera follows the object,
-    /// after `steady_after_lock_s` (mm).
+    /// after `steady_after_lock_s` (mm). With a fixed camera: the error of the tool from its goal.
     pub max_follow_p95_mm: Option<f64>,
     /// Largest 95th percentile of the rotation error with which the camera follows the object,
-    /// after `steady_after_lock_s` (deg).
+    /// after `steady_after_lock_s` (deg). With a fixed camera: the error of the tool from its goal.
     pub max_follow_p95_deg: Option<f64>,
     /// Largest RMS of the error of the estimated object position, after `steady_after_lock_s` (mm).
     pub max_est_rms_mm: Option<f64>,
@@ -143,12 +144,13 @@ pub struct ObjectFollowGates {
     /// Largest number of changes of the estimate to another symmetric copy of the object, after the
     /// lock-on.
     pub max_symmetry_flips: Option<usize>,
-    /// Longest time from the end of the occlusion to the next accepted measurement (s).
+    /// Longest time from the end of the occlusion to the next accepted measurement (s). Needs
+    /// `occluder`.
     pub max_reacquire_s: Option<f64>,
-    /// The run fails if the controller stops.
+    /// The run fails if the controller stops. A run without `expect_stopped` fails then anyway.
     pub forbid_stop: bool,
-    /// Largest number of simulation steps in which the object is outside the image while the
-    /// controller tracks it.
+    /// Largest number of simulation steps in which the centre of the object is outside the image
+    /// while the controller tracks it.
     pub max_fov_exit_steps: Option<usize>,
     /// Smallest share of the frames in which the true pose lies within the 95 % bounds of the
     /// estimate (%).
@@ -168,19 +170,21 @@ pub struct ObjectFollowSpec {
     pub asset: WorkpieceRef,
     /// Carrier platform under the workpiece.
     pub platform: PlatformSpec,
-    /// Desired camera pose relative to the object.
+    /// Desired camera pose relative to the object. Not used with a fixed camera.
     pub goal: FollowGoal,
     /// Offset of the camera from its goal at the start: `[x, y, z, roll]` in the axes of the
-    /// camera, `z` positive away from the object, `roll` about the optical axis (mm, deg).
+    /// camera, `z` positive away from the object, `roll` about the optical axis (mm, deg). Not used
+    /// with a scene or a fixed camera.
     pub start_offset_mm_deg: [f64; 4],
     /// Resolution of the wrist camera over that of the cell, in each direction, with the same field
-    /// of view (2 doubles the width and the height).
+    /// of view (2 doubles the width and the height). Not used with a fixed camera.
     pub eih_scale: f64,
     /// Cast panel shadows in the render.
     pub shadows: bool,
     /// Worker threads of the renderer (0 = all cores). The images do not depend on it.
     pub render_threads: usize,
-    /// Half extent of the detection search box around the expected position (mm).
+    /// Half extent of the detection search box around the expected position (mm). Not used with a
+    /// fixed camera.
     pub detect_half_extent_mm: f64,
     /// Number of lost frames in a row after which the object is searched for anew.
     pub redetect_after_lost: usize,

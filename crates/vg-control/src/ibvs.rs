@@ -19,7 +19,9 @@ use crate::safety::{SafetyConfig, SafetyMonitor, not_the_wrist_camera};
 pub struct IbvsConfig {
     /// Visual servoing gain `lambda` (1/s).
     pub gain: f64,
-    /// Distance along the optical axis to the target that is assumed when none is measured (m).
+    /// Has no effect in a run, which uses the height of the goal above the target (m).
+    ///
+    /// Depth of the points of an observation that has none.
     pub assumed_depth_m: f64,
     /// Damping `d` of the interaction matrix when it is inverted (`LᵀL + d²·I`). The matrix mixes
     /// metres and radians, so it has no single unit.

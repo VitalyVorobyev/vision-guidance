@@ -63,13 +63,14 @@ pub struct ObjectTrackerConfig {
     pub max_samples: usize,
     /// Half length of the first normal search (px).
     pub search_radius_px: f64,
-    /// Half length of the last (re-sampled) normal search (px); passes in between halve the
-    /// radius from `search_radius_px` down to this.
+    /// Smallest half length of the search across an edge (px). Each pass halves the length,
+    /// starting at `search_radius_px`, but not below this.
     pub refine_radius_px: f64,
     /// Search passes (each re-samples the visible edges at the current pose). At least one runs,
     /// also when this is 0.
     pub passes: usize,
-    /// Minimum gradient magnitude of an edge candidate (DN/px).
+    /// Minimum gradient magnitude of an edge candidate (DN/px). The detection uses 1.5 times this
+    /// value.
     pub min_gradient: f64,
     /// Gauss–Newton iterations per search pass.
     pub iterations: usize,
@@ -113,7 +114,7 @@ pub struct ObjectTrackerConfig {
     pub detect_step_m: f64,
     /// Detection: yaw hypotheses per symmetry period.
     pub detect_yaw_steps: usize,
-    /// Detection: hypotheses refined by the tracker.
+    /// Detection: hypotheses refined by the tracker. A scene has `search_refine_top` for this.
     pub detect_refine_top: usize,
     /// Detection: image spacing of the dense verification samples (px).
     pub verify_spacing_px: f64,
@@ -123,7 +124,8 @@ pub struct ObjectTrackerConfig {
     /// Detection: log10 of the odds with which the best pose must beat every other one, or the
     /// result is ambiguous.
     pub min_choice_log10_odds: f64,
-    /// Detection: leave out the edges that the object itself hides from the camera. Off by default.
+    /// Detection: leave out the edges that the object itself hides from the camera. Always on with
+    /// a fixed camera, otherwise off by default.
     ///
     /// Hidden-line removal of the chamfer samples at the search centre, for each yaw hypothesis.
     /// The wrist camera looks down at the object, where the top-surface samples are all visible; a

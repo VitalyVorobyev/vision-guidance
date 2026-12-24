@@ -72,7 +72,7 @@ pub struct PartPoseConfig {
     /// Registration residual RMS (mm) above which the measurement is rejected.
     pub max_residual_rms_mm: f64,
     /// Largest accepted difference of the apparent part size from nominal, as a fraction (0.06 = 6
-    /// %).
+    /// %). With stereo 0.35 (wrist) or 0.40 (overhead) is used instead.
     pub max_scale_deviation: f64,
 }
 
