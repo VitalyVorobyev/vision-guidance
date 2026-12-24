@@ -497,6 +497,7 @@ export default {
       }
     },
     "fidelity": "synthetic_image",
+    "host_platform": "aarch64-macos",
     "planned_path_world_m": [
       [-0.508172796610431,-0.08094953617910439,0.09789999997265963],
       [-0.50568816507204,-0.08070793232778603,0.09789999997265963],

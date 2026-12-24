@@ -70,7 +70,10 @@ pub use replay_dataset::{
     ReplayDatasetProvenance, ReplayFrameEntry, compare_replay_logs, load_gray_png,
     run_replay_dataset, save_gray_png, write_synthetic_replay_dataset,
 };
-pub use run_files::{FileDoubt, content_hash_here, doubtful_files, file_note, program_note};
+pub use run_files::{
+    FileDoubt, MAX_CONFIG_FILE_BYTES, RunFiles, content_hash_here, doubtful_files, file_note,
+    program_note,
+};
 pub use runner::{
     InitialSceneState, RunnerKind, UPSTREAM_CRATE_PINS, UPSTREAM_GIT_PINS, UPSTREAM_PINS,
     editable_preset, resolve_initial_scene, run_scenario, run_scenario_with, run_sweep,

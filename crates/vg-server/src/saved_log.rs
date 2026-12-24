@@ -11,8 +11,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vg_core::{CellId, ExperimentLog};
 use vg_eval::{
-    ContentRef, ExternalPriorMode, FileDoubt, MAX_RUN_STEPS, ScenarioConfig, UPSTREAM_PINS,
-    doubtful_files, file_note, program_note, run_memory,
+    ContentRef, ExternalPriorMode, FileDoubt, MAX_RUN_STEPS, RunFiles, ScenarioConfig,
+    UPSTREAM_PINS, doubtful_files, file_note, program_note, run_memory,
 };
 use vg_program::PROGRAM;
 use vg_sim::Cell;
@@ -126,10 +126,13 @@ impl AppState {
             .and_then(|(cell, cfg)| {
                 let refused = check_config(self, &cell.cell, &cfg).err();
                 let refused = refused.map(|e| refusal(&cfg, &e.error));
+                let files = RunFiles::of(&cfg, Some(&self.workpieces))
+                    .map_err(|e| format!("The scene of the log cannot be built: {e:#}."))?;
                 let run = build_cached_run(
                     &cell.cell,
                     cfg,
                     log.clone(),
+                    &files,
                     Vec::new(),
                     RunReports::default(),
                     Arc::clone(&self.workpieces),
@@ -266,38 +269,36 @@ fn no_repeat(
     reasons
 }
 
-/// What the 3D view and the images of a saved run can show wrongly.
+/// What the 3D view and the images of a saved run can show wrongly. Frozen proposals are drawn from
+/// the log.
 fn scene_note(cfg: &ScenarioConfig, files: &[(ContentRef<'_>, FileDoubt)]) -> Option<String> {
-    let drawn = |file: &ContentRef<'_>| match file {
-        ContentRef::Workpiece(id) => Some(format!("the local workpiece `{id}`")),
-        // The path that it gives is drawn. Frozen proposals are drawn from the log.
-        ContentRef::File(path) => {
-            let prior = &cfg.external_prior_mode;
-            let is_prior =
-                matches!(prior, ExternalPriorMode::FrozenJsonPrior { path: p } if p == path);
-            is_prior.then(|| format!("the outline from the file `{path}`"))
-        }
+    let note = |file: &ContentRef<'_>, doubt: &FileDoubt| {
+        let shown = match file {
+            ContentRef::Workpiece(id) => {
+                format!("The 3D view and the camera images show the local workpiece `{id}`")
+            }
+            // The path in the 3D view is that of the log.
+            ContentRef::File(path) => {
+                let ExternalPriorMode::FrozenJsonPrior { path: prior } = &cfg.external_prior_mode
+                else {
+                    return None;
+                };
+                if prior != path {
+                    return None;
+                }
+                format!("The image of the external camera shows the outline from the file `{path}`")
+            }
+        };
+        let then = match doubt {
+            FileDoubt::Changed { .. } => "The run had another content.",
+            FileDoubt::NotInLog => "The log does not say which content the run had.",
+            FileDoubt::Unreadable(_) => return None,
+        };
+        Some(format!(
+            "{shown} with the content that this server has now. {then}"
+        ))
     };
-    let of = |wanted: fn(&FileDoubt) -> bool, then: &str| {
-        let shown = files.iter().filter(|(_, doubt)| wanted(doubt));
-        let shown: Vec<_> = shown.filter_map(|(file, _)| drawn(file)).collect();
-        (!shown.is_empty()).then(|| {
-            format!(
-                "The 3D view and the camera images show {} with the content that this server has \
-                 now. {then}",
-                shown.join(" and ")
-            )
-        })
-    };
-    let changed = of(
-        |d| matches!(d, FileDoubt::Changed { .. }),
-        "The run had another content.",
-    );
-    let unknown = of(
-        |d| matches!(d, FileDoubt::NotInLog),
-        "The log does not say which content the run had.",
-    );
-    let notes: Vec<_> = changed.into_iter().chain(unknown).collect();
+    let notes: Vec<_> = files.iter().filter_map(|(f, d)| note(f, d)).collect();
     (!notes.is_empty()).then(|| notes.join(" "))
 }
 

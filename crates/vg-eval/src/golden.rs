@@ -6,9 +6,10 @@
 //! change of the scoring alone therefore leaves the motion hash as it is.
 //!
 //! Hashed per preset: the canonical `ExperimentLog` JSON with host wall-clock fields zeroed and
-//! the echoed inputs `config`, `cell`, `tool` and `files` and the names `upstream_pins` and `program`
-//! removed and a fixed schema version (a schema or version change is not a result change;
-//! `tests/upstream_pins.rs` checks the pins), plus the pose-reach or object-follow report or the laser diagnostics. Floating-point
+//! the echoed inputs `config`, `cell`, `tool` and `files` and the names `upstream_pins`, `program`
+//! and `host_platform` removed and a fixed schema version (a schema or version change is not a
+//! result change; `tests/upstream_pins.rs` checks the pins), plus the pose-reach or object-follow
+//! report or the laser diagnostics. The same names are removed from a report. Floating-point
 //! results can differ between platforms (system `libm`), so [`GoldenHashes`] stores them per
 //! platform key (`<arch>-<os>`).
 //!
@@ -281,6 +282,7 @@ fn canonical<T: Serialize>(x: &T) -> Result<Value> {
         map.remove("files");
         map.remove("upstream_pins");
         map.remove("program");
+        map.remove("host_platform");
         // The recorded hashes hold a 1 here, so a new schema version alone changes no hash.
         if let Some(version) = map.get_mut("schema_version") {
             *version = Value::from(1);
@@ -575,6 +577,7 @@ mod tests {
             seed: 7,
             upstream_pins: "a".to_owned(),
             program: Some("a".to_owned()),
+            host_platform: Some("a".to_owned()),
             cell: Some(Cell::built_in().id().clone()),
             tool: None,
             config: Value::Null,
@@ -712,12 +715,18 @@ mod tests {
         else {
             panic!("object-follow run");
         };
-        let before = ScenarioRun::ObjectFollow(out.clone()).golden_hashes();
+        let hashes = |out: &ObjectFollowOutcome| {
+            let run = ScenarioRun::ObjectFollow(Box::new(out.clone()));
+            run.golden_hashes().unwrap()
+        };
+        let before = hashes(&out);
         out.report.symmetry_flips += 1;
-        let after = ScenarioRun::ObjectFollow(out).golden_hashes().unwrap();
-        let before = before.unwrap();
-        assert_eq!(before.motion, after.motion);
-        assert_ne!(before.rest, after.rest);
+        let flips = hashes(&out);
+        assert_eq!(before.motion, flips.motion);
+        assert_ne!(before.rest, flips.rest);
+        // The carrier of the workpiece, not the computer.
+        out.report.platform.half_x_mm += 1.0;
+        assert_ne!(flips.rest, hashes(&out).rest);
     }
 
     #[test]
@@ -736,7 +745,7 @@ mod tests {
         let log = |wall: f64, pins: &str, x: f64| {
             serde_json::json!({
                 "config": {"seed": wall}, "upstream_pins": pins, "cell": {"name": pins}, "tool": pins,
-                "program": pins, "files": [{"name": pins, "content_hash": pins}],
+                "program": pins, "host_platform": pins, "files": [{"name": pins, "content_hash": pins}],
                 "steps": [{"wall_step_ms": wall, "stage_wall_ms": {"control": wall}, "x": x}],
             })
         };

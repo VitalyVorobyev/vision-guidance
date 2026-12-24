@@ -17,7 +17,8 @@ use axum::response::{IntoResponse, Response};
 use tokio::sync::Semaphore;
 use vg_core::WorkpieceLibrary;
 use vg_eval::{
-    CancelFlag, ContentRef, InstallRoot, ScenarioConfig, content_hash_here, install_root,
+    CancelFlag, ContentRef, InstallRoot, MAX_CONFIG_FILE_BYTES, ScenarioConfig, content_hash_here,
+    install_root,
 };
 
 use crate::error::ApiError;
@@ -36,9 +37,6 @@ const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; \
 
 /// Host names a request may be addressed to and come from, whatever the port.
 pub(crate) const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
-
-/// Largest prior or proposal file a configuration may name.
-pub const MAX_CONFIG_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Simulations that run at the same time (live runs have their own limit).
 pub const MAX_CONCURRENT_JOBS: usize = 2;
@@ -156,7 +154,15 @@ fn check_file(workpieces: &WorkpieceLibrary, content: &ContentRef<'_>) -> Result
             Ok(_) => Ok(()),
             Err(e) => Err(ApiError::bad_request(e.to_string())),
         },
-        ContentRef::File(path) => check_asset_file(install_root(), path),
+        ContentRef::File(path) => {
+            check_asset_file(install_root(), path)?;
+            let file = install_root().resolve(path);
+            let private = workpieces.local_dir();
+            if private.is_some_and(|dir| is_inside(&file, dir)) {
+                return Err(refused_file(path, NOT_BY_PATH));
+            }
+            Ok(())
+        }
     }
 }
 
@@ -169,8 +175,26 @@ pub(crate) fn checked_hash(
     content_hash_here(content, workpieces).map_err(|e| e.to_string())
 }
 
+/// Folder under `assets/` for local workpieces that are in no repository and in no release.
+const PRIVATE_WORKPIECES: &str = "privatepieces";
+
+const NOT_BY_PATH: &str =
+    "a local workpiece is named by its slug, and its files are not read by a path";
+
+fn refused_file(path: &str, why: &str) -> ApiError {
+    ApiError::bad_request(format!("file `{path}`: {why}"))
+}
+
+/// Whether both exist and `file` is in `dir`, with symbolic links followed.
+fn is_inside(file: &Path, dir: &Path) -> bool {
+    match (file.canonicalize(), dir.canonicalize()) {
+        (Ok(file), Ok(dir)) => file.starts_with(dir),
+        _ => false,
+    }
+}
+
 fn check_asset_file(root: &InstallRoot, path: &str) -> Result<(), ApiError> {
-    let refuse = |why: &str| Err(ApiError::bad_request(format!("file `{path}`: {why}")));
+    let refuse = |why: &str| Err(refused_file(path, why));
     let mut parts = Path::new(path).components();
     let under_assets = parts.next() == Some(Component::Normal("assets".as_ref()))
         && parts.all(|c| matches!(c, Component::Normal(_)));
@@ -191,6 +215,12 @@ fn check_asset_file(root: &InstallRoot, path: &str) -> Result<(), ApiError> {
         .any(|r| file.starts_with(r));
     if !inside {
         return refuse("no such file");
+    }
+    if roots
+        .iter()
+        .any(|r| is_inside(&file, &r.join(PRIVATE_WORKPIECES)))
+    {
+        return refuse(NOT_BY_PATH);
     }
     match file.metadata() {
         Ok(m) if m.is_file() && m.len() <= MAX_CONFIG_FILE_BYTES => Ok(()),
@@ -304,6 +334,37 @@ mod tests {
             assert!(check_asset_file(install_root(), bad).is_err(), "{bad}");
         }
         assert!(check_asset_file(install_root(), CHECKOUT_FILE).is_ok());
+    }
+
+    /// A private part has no licence to be read by its path: neither a run nor its hash.
+    #[test]
+    fn the_folder_of_the_private_workpieces_is_not_read_by_a_path() {
+        let dir = std::env::temp_dir().join(format!("vg-guard-private-{}", std::process::id()));
+        for (name, text) in [
+            ("assets/vision-guidance-release.json", "{}"),
+            ("assets/privatepieces/part/model.json", "{}"),
+            ("assets/private/own.json", "{}"),
+            ("vg-server", ""),
+        ] {
+            let file = dir.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let root = InstallRoot::of_executable(Some(&dir.join("vg-server")));
+        assert!(check_asset_file(&root, "assets/private/own.json").is_ok());
+        let mut bad = vec![
+            "assets/privatepieces/part/model.json",
+            "assets/PrivatePieces/part/model.json",
+        ];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("privatepieces/part", dir.join("assets/link")).unwrap();
+            bad.push("assets/link/model.json");
+        }
+        for path in bad {
+            assert!(check_asset_file(&root, path).is_err(), "{path}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The assets of a package replace those of the checkout, and nothing outside them is read.

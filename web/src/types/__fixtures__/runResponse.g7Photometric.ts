@@ -710,6 +710,7 @@ export default {
       }
     },
     "fidelity": "synthetic_image",
+    "host_platform": "aarch64-macos",
     "program": "0.1.0 (0123456789ab)",
     "scenario_id": "g7_housing_turntable_photometric",
     "schema_version": 2,

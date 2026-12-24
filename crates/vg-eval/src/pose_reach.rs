@@ -757,7 +757,7 @@ fn run_with_sensor<const IMAGE: bool>(
         .as_ref()
         .context("scenario has no pose-reach specification")?;
     let run_clock = WallClock::start();
-    let files = RunFiles::of(cfg, opts.workpieces)?;
+    let files = RunFiles::for_run(cfg, opts.files, opts.workpieces)?;
     let cell = scenario_workcell(cell, cfg)?;
     let draw = sample_draw(spec, cfg.seed, &cell)?;
     // Sensor/actuator noise stream: independent of the draw and of the law.

@@ -613,10 +613,12 @@ pub fn generate_frozen_prior_assets(cell: &Cell, out_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Extract the initial 640×480 external-camera overlay snapshot for Studio UI display.
+/// Extract the initial 640×480 external-camera overlay snapshot for Studio UI display. `files` are
+/// those of the run.
 pub fn extract_external_overlay_for_run(
     cell: &Cell,
     cfg: &ScenarioConfig,
+    files: &RunFiles,
 ) -> Result<vg_core::OverlaySnapshot2D> {
     let cell = scenario_workcell(cell, cfg)?;
     let poses = cell.resolve_true_poses(cell.home_q());
@@ -651,7 +653,7 @@ pub fn extract_external_overlay_for_run(
     } else {
         let acq = acquire_external_contour_for_mode(
             &cfg.external_prior_mode,
-            &RunFiles::of(cfg, None)?,
+            files,
             &ext_img,
             cell.assumed_calibration(),
             &assumed_ext_cam,

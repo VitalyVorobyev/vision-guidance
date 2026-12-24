@@ -425,7 +425,7 @@ pub fn run_object_follow_with(
         .validate(&spec.platform)
         .map_err(|e| anyhow::anyhow!("object motion: {e}"))?;
     let run_clock = WallClock::start();
-    let files = RunFiles::of(cfg, Some(workpieces))?;
+    let files = RunFiles::for_run(cfg, opts.files, Some(workpieces))?;
     let cell = scenario_workcell(cell, cfg)?;
     let layout = object_scene_layout(cfg)?;
     let distractors = match &layout {

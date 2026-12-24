@@ -80,7 +80,8 @@ pub fn print_summary(log: &ExperimentLog) {
         println!("  file={} hash={}", file.name, file.content_hash);
     }
     if let Some(program) = &log.program {
-        println!("  program={program}");
+        let platform = log.host_platform.as_deref().unwrap_or("not in the log");
+        println!("  program={program} platform={platform}");
     }
     println!(
         "  cross_track: rms={} p95={} max={} | yaw: rms={} max={} | standoff_rms={} standoff_final={}",

@@ -1828,6 +1828,11 @@ async fn a_saved_log_says_that_a_file_it_names_can_have_another_content() {
         note.contains("the outline from the file `assets/"),
         "{note}"
     );
+    // The path in the 3D view is the one that the log holds.
+    assert!(
+        note.starts_with("The image of the external camera shows "),
+        "{note}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

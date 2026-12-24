@@ -34,7 +34,8 @@ use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use vg_core::{ExperimentLog, OverlaySnapshot2D, RunSummary, StageWallMs, StepRecord};
-use vg_eval::{CancelFlag, StepSink, fit_to_tool};
+use vg_eval::golden::GoldenHashes;
+use vg_eval::{CancelFlag, RunFiles, StepSink, fit_to_tool};
 use vg_program::PROGRAM;
 use vg_sim::Cell;
 use vision_metrology::Image;
@@ -211,6 +212,7 @@ fn skeleton(
         seed: cfg.seed,
         upstream_pins: String::new(),
         program: Some(PROGRAM.to_owned()),
+        host_platform: Some(GoldenHashes::platform_key()),
         cell: Some(cell.id().clone()),
         tool: cell.tool().map(|t| t.id.clone()),
         config: serde_json::to_value(cfg.clone().with_stereo_height_limit())
@@ -220,10 +222,12 @@ fn skeleton(
         summary: empty_summary(),
         planned_path_world_m: Vec::new(),
     };
+    let files = RunFiles::of(cfg, Some(&state.workpieces)).map_err(|e| ApiError::from_run(&e))?;
     let cached = build_cached_run(
         cell,
         cfg.clone(),
         log,
+        &files,
         Vec::new(),
         RunReports::default(),
         Arc::clone(&state.workpieces),
