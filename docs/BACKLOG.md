@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H132, C42, F76.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H133, C42, F76.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -20,7 +20,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H69 | Staleness hysteresis (0.02 s) is narrower than one camera period (0.04 s), so tracking and hold may alternate at a constant delay near the limit. Not yet seen in a run. | control | ✱ | [#217](https://github.com/VitalyVorobyev/vision-guidance/issues/217) |
 | H71 | Further holds never end in a stop: too few correspondences, failed ray-plane intersection, failed look, degenerate homography, resolver holds. | control |  | [#221](https://github.com/VitalyVorobyev/vision-guidance/issues/221) |
 | H73 | One good frame resets the loss timer, so an intermittent loss never ends in a stop. Pull-in and seam lock ignore the position sigma. | control | ✱ | [#224](https://github.com/VitalyVorobyev/vision-guidance/issues/224) |
-| H75 | The first 14 mm of a laser seam get an invented direction, and the tangent of a moving seam is biased. Two presets fail their rotation limit, and a third its tilt limit. The point of a V-groove is off to the side with a turned tool, by 0.28 mm at 6°. | perception | ✱ | [#226](https://github.com/VitalyVorobyev/vision-guidance/issues/226) |
+| H75 | The first 14 mm of a laser seam get an invented direction, and the tangent of a moving seam is biased. Two presets fail their rotation limit, and a third its tilt limit. The point of a V-groove is off to the side with a turned tool, by 0.28 mm at 6°. A plate beside the groove shifts it by up to 5.7 mm without a sign. #310 repairs most of this and is parked: two raised plates still give a wrong point. | perception | ✱ | [#226](https://github.com/VitalyVorobyev/vision-guidance/issues/226) |
 | H83 | A stereo pitch error of 0.1° tilts the measured part pose by up to 5°, and its covariance does not say so. | perception | ✱ | [#248](https://github.com/VitalyVorobyev/vision-guidance/issues/248) |
 | H88 | The cold start refuses right poses: with three quarters or more of the snowflake in the image it loses 36 of 189 starts that were right before. Whether it refuses can depend on noise, so a camera at rest can be refused again and again. | perception | ✱ | [#258](https://github.com/VitalyVorobyev/vision-guidance/issues/258) |
 | H89 | The start of part following accepted a wrong pose of the dome at the edge of the image in 4 of about 3,820 starts, by 3.1 to 3.9 mm. With the new starts none of these scenes is wrong. With a lamp in another place wrong poses of 3.3 to 3.7 mm remain; the final test has not run. | perception | ✱ | [#257](https://github.com/VitalyVorobyev/vision-guidance/issues/257) |
@@ -96,6 +96,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H129 | Contour runs reach the limit of the joint acceleration along the whole path. | control | | [#335](https://github.com/VitalyVorobyev/vision-guidance/issues/335) |
 | H130 | Some settings are still limited in silence, and two messages about settings are not exact. | eval | | [#337](https://github.com/VitalyVorobyev/vision-guidance/issues/337) |
 | H131 | Without WebGL the whole Studio goes blank, not only the 3D view. | web | | [#339](https://github.com/VitalyVorobyev/vision-guidance/issues/339) |
+| H132 | On a closed contour the progress can be too low after the part has jumped. | eval | ✱ | [#340](https://github.com/VitalyVorobyev/vision-guidance/issues/340) |
 | F52 | The contour follower loses parts that move at constant speed: 11 of 30 new scenes stop, 7 of them L-brackets. | control | ✱ | [#170](https://github.com/VitalyVorobyev/vision-guidance/issues/170) |
 | F53 | Compare BoundMPC with a nominal controller slowed to the same average speed. | eval |  | [#171](https://github.com/VitalyVorobyev/vision-guidance/issues/171) |
 | F70 | Let a scenario require a checked stereo rig. | eval |  | [#259](https://github.com/VitalyVorobyev/vision-guidance/issues/259) |
