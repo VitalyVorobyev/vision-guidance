@@ -228,7 +228,7 @@ export function App() {
     },
   ];
 
-  if (PRESENT.present) return <PresentView shape={PRESENT.shape} />;
+  if (PRESENT.present) return <PresentView shape={PRESENT.shape} short={PRESENT.shortCaption} />;
 
   return (
     <TooltipProvider>

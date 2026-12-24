@@ -39,8 +39,8 @@ const STATIC_CAMERA_CAPTION = {
   ext: "Static camera",
 } as const;
 
-/** `shape`: the workpiece asked for in the address. */
-export function PresentView({ shape }: { shape?: ShapePreset | undefined }) {
+/** `shape`: the workpiece asked for in the address. `short`: a caption that can be read in a small image. */
+export function PresentView({ shape, short }: { shape?: ShapePreset | undefined; short?: boolean | undefined }) {
   const runData = useGuidanceStore((s) => s.runData);
   const follow = measuredStats(runData?.object_follow?.follow);
   const frame = useGuidanceStore((s) => s.frameData);
@@ -82,7 +82,15 @@ export function PresentView({ shape }: { shape?: ShapePreset | undefined }) {
         />
       )}
 
-      {sc && runData && (
+      {sc && runData && short && (
+        <div className="pointer-events-none absolute top-4 left-4 rounded-control bg-black/55 px-4 py-2.5 text-white">
+          <div className="text-[26px] leading-tight font-semibold tracking-tight">{sc.title}</div>
+          <div className="mt-0.5 text-[18px] text-white/85">
+            Simulated{tierB && ", with images drawn by a program"}
+          </div>
+        </div>
+      )}
+      {sc && runData && !short && (
         <div
           className={`pointer-events-none absolute top-4 left-4 ${runData.object_follow?.scene ? "max-w-[64%]" : "max-w-[46%]"} rounded-control bg-black/45 px-3 py-2 text-white backdrop-blur-sm`}
         >
@@ -130,7 +138,9 @@ export function PresentView({ shape }: { shape?: ShapePreset | undefined }) {
               scene={frameScene(runData, frame)}
             />
           </div>
-          <figcaption className="flex items-center justify-between bg-black/80 px-2 py-1 text-[11px] text-white/85">
+          <figcaption
+            className={`flex items-center justify-between bg-black/80 px-2 py-1 text-white/85 ${short ? "text-[18px]" : "text-[11px]"}`}
+          >
             <span>{(staticCam ? STATIC_CAMERA_CAPTION : CAMERA_CAPTION)[frame.camera]} · what perception sees</span>
             <span className="font-mono text-white/60">t {(frame.sim_time_s ?? 0).toFixed(2)} s</span>
           </figcaption>

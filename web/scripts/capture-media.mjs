@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * Regenerates the README media in `docs/media/`: a hero still and short looping clips of
- * scenario runs, captured from the Studio's presentation mode (`?present=1`).
+ * Regenerates the README media in `docs/media/`: a chart from two run logs, and short
+ * looping clips of scenario runs, captured from the Studio's presentation mode (`?present=1`).
  *
  * Deterministic: the playhead is stepped through the run frame by frame, and each screenshot
  * waits for that step's camera image and a rendered 3D frame, so nothing depends on timing.
  *
  * Needs: `bun run build` (web/dist), `cargo build --release -p vg-server`, the robot meshes
  * (`scripts/fetch-robot-meshes.sh`), Playwright's Chromium (`bunx playwright install chromium`),
- * ffmpeg and libwebp's `img2webp` / `cwebp` on PATH.
+ * ffmpeg and libwebp's `img2webp` on PATH.
  *
- * Usage (from web/):  node scripts/capture-media.mjs [--only hero,e1,e4,g1,g7,g7_clutter] [--mp4]
+ * Usage (from web/):  node scripts/capture-media.mjs [--only feedback,g7,e4,g1,e5] [--mp4]
  * MP4 copies (for a release asset; not committed) go to ../target/media/.
  *
  * Optional environment: `VG_ROBOT_ASSETS_DIR` (robot meshes elsewhere, e.g. a git worktree
@@ -19,7 +19,7 @@
  */
 
 import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, statSync, existsSync, readdirSync } from "node:fs";
+import { mkdirSync, rmSync, statSync, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -44,16 +44,11 @@ const CLIP_BUDGET_BYTES = 3 * 1024 * 1024;
  * more densely (story beats that would otherwise flash by).
  */
 const SHOTS = [
-  { id: "hero", kind: "still", query: "scenario=e1_external_line_open_loop&shape=plate_with_hole", at: 0.55 },
-  { id: "e1", kind: "clip", query: "scenario=e1_external_line_open_loop&shape=plate_with_hole", from: 0, to: 1, frames: 96, fps: 16, orbitDeg: 50 },
-  { id: "e4", kind: "clip", query: "scenario=e4_eye_in_hand_contour_follow", from: 0, to: 1, frames: 112, fps: 16, orbitDeg: 20 },
-  { id: "g1", kind: "clip", query: "scenario=g1_pose_reach_nominal", from: 0, to: 1, frames: 96, fps: 16, orbitDeg: 20 },
-  // G7: detect (cold start), track and follow the dome on a conveyor; an occluder hides it,
+  // The front page: detect, track and follow the dome on a conveyor; an occluder hides it,
   // detection stays ambiguous, then re-acquires. Slowed at the cold start and the occlusion.
   {
     id: "g7",
-    kind: "clip",
-    query: "scenario=g7_occlusion_reacquire",
+    query: "caption=short&scenario=g7_occlusion_reacquire",
     from: 0,
     to: 1,
     frames: 128,
@@ -61,22 +56,17 @@ const SHOTS = [
     orbitDeg: 30,
     slow: [[0, 0.08], [0.49, 0.66]],
   },
-  // G7 cluttered table: survey frame with labelled proposals, then the target and not its
-  // brighter twin is followed (the verdict chip says "right part"). Built-in parts only.
-  // Slowed over the survey and its hold.
-  {
-    id: "g7_clutter",
-    kind: "clip",
-    query: "scenario=g7_clutter_proposals",
-    from: 0,
-    to: 1,
-    frames: 112,
-    fps: 16,
-    orbitDeg: 20,
-    slow: [[0, 0.12]],
-  },
+  { id: "e4", query: "caption=short&scenario=e4_eye_in_hand_contour_follow", from: 0, to: 1, frames: 112, fps: 16, orbitDeg: 20 },
+  { id: "g1", query: "caption=short&scenario=g1_pose_reach_nominal", from: 0, to: 0.7, frames: 96, fps: 16, orbitDeg: 20 },
+  { id: "e5", query: "caption=short&scenario=e5_tilted_plane_laser", from: 0, to: 1, frames: 96, fps: 16, orbitDeg: 20 },
 ];
 const SLOW = 4;
+
+/** The chart: one contour, the same jump of the part, with and without camera feedback. */
+const FEEDBACK = [
+  { scenario: "e4_open_loop_baseline", name: "without camera feedback", colour: "#f47230" },
+  { scenario: "e4_eye_in_hand_contour_follow", name: "with camera feedback", colour: "#257de0" },
+];
 
 /** Run fraction of clip frame `t` in [0, 1]: uniform, except `slow` windows get SLOW× the frames. */
 function warp(t, slow = []) {
@@ -132,6 +122,10 @@ async function startServer() {
 async function openRun(page, query) {
   await page.goto(`${BASE}/?present=1&${query}`);
   await page.waitForSelector('[data-present-ready="1"]', { timeout: 120_000 });
+  // The run is ready before the robot's meshes and the textures are: without them the first
+  // pictures would show no robot.
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(1500);
   return page.evaluate(() => window.__vgStore.getState().runData.log.steps.length);
 }
 
@@ -160,14 +154,50 @@ function sizeOf(path) {
   return statSync(path).size;
 }
 
-async function captureStill(page, shot) {
-  const steps = await openRun(page, shot.query);
-  await seek(page, Math.round((steps - 1) * shot.at));
-  const png = join(TMP, `${shot.id}.png`);
-  await page.screenshot({ path: png });
-  const out = join(OUT, `${shot.id}.webp`);
-  execFileSync("cwebp", ["-quiet", "-q", "86", "-m", "6", png, "-o", out]);
-  console.log(`${shot.id}: ${out} (${(sizeOf(out) / 1024).toFixed(0)} KiB)`);
+/** Error across the edge over time, with its sign, for both runs of `FEEDBACK`, from their logs. */
+async function drawFeedback() {
+  const runs = [];
+  for (const { scenario, name, colour } of FEEDBACK) {
+    const body = JSON.stringify({ scenario });
+    const r = await fetch(`${BASE}/api/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    if (!r.ok) throw new Error(`${scenario}: ${await r.text()}`);
+    const { log, events } = await r.json();
+    const points = log.steps.filter((s) => s.error).map((s) => [s.sim_time_s, s.error.cross_track_mm]);
+    runs.push({ name, colour, points, jump: events[0].t_start_s });
+  }
+  const [W, H, L, R, T, B] = [960, 420, 56, 230, 78, 48];
+  const end = Math.ceil(runs[0].points.at(-1)[0] * 2) / 2;
+  const [low, top] = [-3, 4];
+  const x = (s) => L + (s / end) * (W - L - R);
+  const y = (mm) => H - B - ((mm - low) / (top - low)) * (H - T - B);
+  const text = (px, py, s, more = "") => `<text x="${px.toFixed(1)}" y="${py.toFixed(1)}" fill="#666" font-size="15" ${more}>${s}</text>`;
+  const out = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" font-family="Helvetica, Arial, sans-serif" role="img">`,
+    `<title>Error across the edge over time, with and without camera feedback</title>`,
+    `<rect width="${W}" height="${H}" rx="6" fill="#fff"/>`,
+    text(20, 32, "The part jumps. The robot that keeps looking returns to the edge.", 'font-weight="bold" style="fill:#191919;font-size:20px"'),
+    text(20, 54, "How far the robot is beside the edge, in mm. Simulated, one run each."),
+  ];
+  for (let mm = low; mm <= top; mm++) {
+    out.push(`<path d="M${L} ${y(mm)}H${W - R}" stroke="${mm ? "#e7e7e7" : "#8a8a8a"}"/>`, text(L - 10, y(mm) + 5, mm > 0 ? `+${mm}` : mm < 0 ? `−${-mm}` : "0", 'text-anchor="end"'));
+  }
+  for (let s = 0; s <= end; s++) out.push(text(x(s), H - B + 22, s ? `${s} s` : "0", 'text-anchor="middle"'));
+  const { jump } = runs[0];
+  out.push(
+    `<path d="M${x(jump)} ${T}V${H - B}" stroke="#666" stroke-width="1.5" stroke-dasharray="6 4"/>`,
+    text(x(jump) - 8, T + 14, "the part jumps", 'text-anchor="end"'),
+  );
+  for (const { name, colour, points } of runs) {
+    const [s, mm] = points.at(-1);
+    out.push(
+      `<path d="M${points.map((p) => `${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("L")}" fill="none" stroke="${colour}" stroke-width="2.5" stroke-linejoin="round"/>`,
+      `<circle cx="${x(s)}" cy="${y(mm)}" r="5" fill="${colour}" stroke="#fff" stroke-width="2"/>`,
+      text(x(s) + 12, y(mm) - 2, `${Math.abs(mm).toFixed(1)} mm off`, 'style="fill:#191919" font-weight="bold"'),
+      text(x(s) + 12, y(mm) + 16, name),
+    );
+  }
+  writeFileSync(join(OUT, "feedback.svg"), [...out, "</svg>", ""].join("\n"));
+  console.log("feedback: docs/media/feedback.svg");
 }
 
 async function captureClip(page, shot, mp4) {
@@ -210,7 +240,7 @@ async function captureClip(page, shot, mp4) {
 }
 
 async function main() {
-  ["ffmpeg", "img2webp", "cwebp"].forEach(need);
+  ["ffmpeg", "img2webp"].forEach(need);
   const only = arg("--only")?.split(",");
   const mp4 = process.argv.includes("--mp4");
   mkdirSync(OUT, { recursive: true });
@@ -222,12 +252,12 @@ async function main() {
     args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"],
   });
   try {
+    if (!only || only.includes("feedback")) await drawFeedback();
     const page = await browser.newPage({ viewport: VIEW, deviceScaleFactor: 1 });
     page.on("pageerror", (e) => console.error("page error:", e.message));
     for (const shot of SHOTS) {
       if (only && !only.includes(shot.id)) continue;
-      if (shot.kind === "still") await captureStill(page, shot);
-      else await captureClip(page, shot, mp4);
+      await captureClip(page, shot, mp4);
     }
   } finally {
     await browser.close();

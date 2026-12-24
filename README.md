@@ -1,29 +1,26 @@
 # vision-guidance
 
-A simulation-first research platform for industrial visual robot guidance. A robot-mounted camera finds a part, an edge or a seam, and steers the robot along it at a set position and orientation, correcting continuously from what it sees.
+A simulated robot arm that is guided by its cameras: it finds a part, an edge or a weld seam, follows it, and corrects its path from every new image.
 
-It is a platform for comparing classical computer vision, learned perception and hybrid methods under controlled, reproducible conditions. It is not a general-purpose robotics stack.
+**[Try it in the browser](https://vitalyvorobyev.github.io/vision-guidance/demo/)**: five recorded runs, nothing to install.
 
-![The Guidance Studio: a UR5e in a lit workcell above a plate with a hole; inset, the overhead camera's synthetic image with the detected edge](docs/media/hero.webp)
+[![A robot arm follows a dome on a moving plate. Something covers the camera, the robot waits, and it catches up when it sees the part again. The inset shows the camera image with the edges that were found](docs/media/g7.webp)](https://vitalyvorobyev.github.io/vision-guidance/demo/)
 
-*Simulated cell and synthetic (tier B) camera image, not a real camera. The overhead camera finds the plate's edge; the robot follows the path planned from it.*
+*Simulated: no real robot and no real camera. Follow a moving part while something hides it for 0.6 seconds. Cyan is where the robot believes the part to be.*
 
-## See it run
+## What the camera corrects
 
-| Wrist camera follows an unknown contour | Reach a pose from the detected part | Plan a path from an overhead image |
+![Two lines over time. When the part jumps after 2 seconds, both robots are about 2 and 3 mm beside the edge. With camera feedback the error is back near zero after half a second. Without it, the robot ends 3.3 mm beside the edge](docs/media/feedback.svg)
+
+Both robots plan the same path from one image of the ceiling camera. Then the part jumps by 4.5 mm and turns by 2°. The robot that keeps looking corrects itself; the other follows the old plan. *(Tier B simulation, seed 401, one run each.)*
+
+| Follow a contour | Reach a pose above a part | Follow a weld seam |
 |---|---|---|
-| ![E4: the wrist camera image tracks the kidney-shaped part's edge while the arm moves](docs/media/e4.webp) | ![G1: the wrist camera sees the L-shaped part rotated; error lines shrink as the camera reaches the goal pose](docs/media/g1.webp) | ![E1: the overhead image of a plate with a hole and the edge found in it, while the view turns around the cell](docs/media/e1.webp) |
-| E4 · tier B · seed 401 | G1 · tier B · seed 702 | E1 · tier B · seed 201 |
+| ![The camera on the wrist follows the edge of a curved part](docs/media/e4.webp) | ![The camera image shows a turned part; the robot moves until the part lies where it should](docs/media/g1.webp) | ![A laser line falls across a seam on a tilted panel, and the kink of the line shows where the seam is](docs/media/e5.webp) |
 
-![G7: the wrist camera detects the dome fixture (rejected hypotheses fade), tracks and follows it on a conveyor, loses it behind an occluder (ambiguous detections in violet) and re-acquires it; the cyan wireframe is the tracker's estimate on the solid true part](docs/media/g7.webp)
+Every picture is a run of the Studio, the web application of this project. The inset is the image that the robot worked from.
 
-*G7 · tier B · seed 771: follow a moving 3D workpiece. The solid part is the true pose, the cyan edges the tracker's estimate.*
-
-![G7 on a cluttered table: the robot surveys from above, labelled proposals mark the parts, and it approaches and follows the dome fixture and not its brighter twin](docs/media/g7_clutter.webp)
-
-*G7 · tier B · seed 776: which part is the target? A CAD-edge search cannot tell a part from a same-geometry twin with a brighter finish, so without help the robot does not start. Here simulated proposals (a stand-in for a model) name the right one.*
-
-Each clip is a deterministic run replayed in the Studio's presentation mode. The inset is the image perception processed, at the playhead.
+The project compares classical computer vision, learned models and mixtures of both under conditions that can be repeated exactly. It is not a general robotics stack.
 
 ## What exists today
 
