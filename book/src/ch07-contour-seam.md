@@ -614,14 +614,14 @@ the robot goes on; the log marks these frames.
 | `e5_variable_gap_adaptive_speed` | groove depth 2.0–4.8 mm, speed follows the cross-section | 0.386 mm | 0.045 mm |
 | `e5_blind_search_and_lock` | starts 92 mm beside the seam; the wrist sweeps until the laser finds it, locked after 0.97 s | 0.398 mm | 0.122 mm |
 | `e5_overhead_guided_laser_lock` | seam outside the wrist view; the overhead camera gives the start, locked after 1.22 s | 0.174 mm | 0.042 mm |
-| `e5_spatter_and_moving_seam` | the seam moves at 5 mm/s and turns; spatter and a ghost reflection | 2.328 mm | 0.419 mm |
+| `e5_spatter_and_moving_seam` | the seam moves at 5 mm/s and turns; spatter and a ghost reflection | 2.495 mm | 0.401 mm |
 
 (Tier B, seeds 506–510 and 512, one run each.) A search that finds nothing within its time
 limit stops the robot. The moving seam is followed without a velocity estimate, so it lags as
 equation (7.7) says.
 
 The moving seam exceeds its limits on the cross-track error and on the yaw about the normal
-(7.4° RMS, limit 3.5°). The direction is fitted to places that the stripe has passed. When the
+(8.0° RMS, limit 3.5°). The direction is fitted to places that the stripe has passed. When the
 seam moves sideways, the older ones no longer lie on it, so the fitted line is turned.
 
 **A seam that starts beside the tool costs path error until the tool has closed the distance.** In

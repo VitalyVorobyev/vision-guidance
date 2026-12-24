@@ -82,7 +82,7 @@
     },
     "e5_blind_search_and_lock": {
       "motion": "9086d17ea49921ac",
-      "rest": "41c786e11e58b821"
+      "rest": "eadcd7a4cccbf512"
     },
     "e5_cross_sensor_calib_watchdog": {
       "motion": "a8a80d9b7d2e2de4",
@@ -110,11 +110,11 @@
     },
     "e5_overhead_guided_laser_lock": {
       "motion": "7e3a2c311ffb1634",
-      "rest": "67f54ddc752916a4"
+      "rest": "ee7ff12a77d7a177"
     },
     "e5_spatter_and_moving_seam": {
-      "motion": "c1f8bc83eff6fe4d",
-      "rest": "c4cdd7670465f660"
+      "motion": "1bafa95d7f4e9768",
+      "rest": "c24ddb2923f6fc86"
     },
     "e5_tilted_plane_laser": {
       "motion": "f66390c01a1c7e4f",

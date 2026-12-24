@@ -248,7 +248,7 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 | `e5_blind_search_and_lock` | 0.695 / 0.398 | 0.089 / 0.122 | 0.066 / 0.037 | 2.475 / 0.170 | 1.00 / 1.00 | yes / yes |
 | `e5_overhead_guided_laser_lock` | 0.113 / 0.174 | 0.032 / 0.042 | 0.111 / 0.098 | 0.237 / 0.065 | 0.86 / 0.61 | yes / yes |
 | `e5_cross_sensor_calib_watchdog` | 0.061 / 0.187 | 4.405 / 3.833 | 0.024 / 0.070 | 0.003 / 0.010 | 0.02 / 0.02 | yes / yes |
-| `e5_spatter_and_moving_seam` | 2.966 / 2.328 | 0.535 / 0.419 | 1.244 / 1.213 | 8.636 / 7.352 | 0.87 / 1.00 | no / no |
+| `e5_spatter_and_moving_seam` | 2.966 / 2.495 | 0.535 / 0.401 | 1.244 / 1.296 | 8.636 / 7.970 | 0.87 / 0.89 | no / no |
 
 `e5_grazing_ray_guard` does not change.
 

@@ -39,7 +39,7 @@ Tracking and control:
 - **A stereo pair checks only its own pitch**, not under glare. Other rig errors need a known target.
 - **The laser watchdog takes any thin bright line for the stripe.**
 - **After an overhead look a torch can hit a leaning panel**, 37 mm too low (H125, [laser-seam.md](results/laser-seam.md)).
-- **A moving laser seam fails** (7.4° of 3.5°).
+- **A moving laser seam fails** (8.0° of 3.5°).
 - **BoundMPC and the delay filter at constant speed miss their gates** on new scenes per seed. Most older multi-seed tables use one scene with many noise draws.
 
 Uncertainty:
