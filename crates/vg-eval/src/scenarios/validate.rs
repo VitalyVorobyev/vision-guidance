@@ -75,7 +75,8 @@ impl ScenarioConfig {
 
     /// Settings with another value than the default that the runner of this scenario never reads.
     /// The run would be the same without them, so nobody should conclude anything from it.
-    fn ignored_settings(&self) -> Vec<ConfigError> {
+    #[must_use]
+    pub fn ignored_settings(&self) -> Vec<ConfigError> {
         let kind = runner_kind(self);
         let renders = kind == RunnerKind::Laser || self.fidelity == FidelityTier::SyntheticImage;
         let mut ignored = Vec::new();
@@ -132,7 +133,23 @@ impl ScenarioConfig {
     }
 
     /// Validate configuration bounds and interval consistency before running or previewing.
+    ///
+    /// # Errors
+    /// Returns one message for each fault, see also [`Self::ignored_settings`].
     pub fn validate(&self) -> Result<(), Vec<ConfigError>> {
+        self.check(self.ignored_settings())
+    }
+
+    /// [`Self::validate`] for a run that was made already and is only drawn: a setting that the
+    /// runner never reads does not change what is shown.
+    ///
+    /// # Errors
+    /// Returns one message for each fault.
+    pub fn validate_to_draw(&self) -> Result<(), Vec<ConfigError>> {
+        self.check(Vec::new())
+    }
+
+    fn check(&self, ignored_settings: Vec<ConfigError>) -> Result<(), Vec<ConfigError>> {
         let mut errors = Vec::new();
         // The log copies the tier, so it must be the one the runner produces.
         match self.fidelity {
@@ -400,7 +417,7 @@ impl ScenarioConfig {
                 "angles must be finite and within [-35, 35] deg",
             ));
         }
-        errors.extend(self.ignored_settings());
+        errors.extend(ignored_settings);
         let m = &self.calibration_mismatch;
         if ![m.eih_dx_mm, m.eih_dy_mm, m.eih_dz_mm, m.eih_dyaw_deg]
             .iter()
