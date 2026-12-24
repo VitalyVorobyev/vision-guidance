@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use vg_core::frames::m_to_mm;
 use vg_core::{
-    ControllerStatus, ExperimentLog, LaserSummaryExt, NeesScale, RecoveryEventKind, RunSummary,
-    StageWallMs, StepRecord, StereoPitchVerdict, StereoSummaryExt, StopCause, TaskError,
-    TimingSummaryExt,
+    ControllerStatus, ExperimentLog, LaserSummaryExt, NeesScale, ObservationStatus,
+    RecoveryEventKind, RunSummary, StageWallMs, StepRecord, StereoPitchVerdict, StereoSummaryExt,
+    StopCause, TaskError, TimingSummaryExt,
 };
 
 use crate::scenarios::{AcceptanceGate, BEFORE_EVENT_S, ScenarioConfig, StopEvent};
@@ -746,20 +746,33 @@ fn speed_before(steps: &[StepRecord], event: &StopEvent) -> f64 {
 }
 
 /// Whether the robot held in the last [`BEFORE_EVENT_S`] of `before`, the steps before the loss,
-/// and its view explains the hold: missing, too old, or good for only a moment.
+/// and its view explains the hold: missing, too old, or good for only a moment. While the delay
+/// filter bridges lost frames the robot goes on, so they explain no hold and do not begin the
+/// moment after one.
 fn held_for_its_view(before: &[StepRecord], event: &StopEvent) -> bool {
     let rule = event.view_explains_hold;
+    let mut seen_s = None;
     let mut good_since_s = None;
     before.iter().any(|s| {
         let view = &s.observation;
-        let good = view.status.is_usable() && view.age_ms * 1e-3 <= rule.fresh_s + TIME_EPS_S;
-        if good {
+        let age_s = view.age_ms * 1e-3;
+        // A good frame that has become too old is logged as stale, and the filter stops for it.
+        let has_frame = view.status.is_usable() || view.status == ObservationStatus::Stale;
+        if has_frame {
+            seen_s = Some(s.sim_time_s - age_s);
+        }
+        let bridged = !has_frame
+            && rule
+                .bridges_s
+                .zip(seen_s)
+                .is_some_and(|(bridges_s, seen_s)| s.sim_time_s - seen_s < bridges_s - TIME_EPS_S);
+        if view.status.is_usable() && age_s <= rule.fresh_s + TIME_EPS_S {
             good_since_s.get_or_insert(s.sim_time_s);
-        } else {
+        } else if !bridged {
             good_since_s = None;
         }
-        let explained =
-            good_since_s.is_none_or(|t| s.sim_time_s - t <= rule.good_for_s + TIME_EPS_S);
+        let explained = !bridged
+            && good_since_s.is_none_or(|t| s.sim_time_s - t <= rule.good_for_s + TIME_EPS_S);
         explained
             && s.command.status == ControllerStatus::Hold
             && s.sim_time_s > event.lost_s - BEFORE_EVENT_S
@@ -954,9 +967,7 @@ pub struct SweepPoint {
 #[cfg(test)]
 mod tests {
     use nalgebra::Isometry3;
-    use vg_core::{
-        LaserStepExt, ObservationStatus, ObservationSummary, RobotCommand, TaskError, TimingStepExt,
-    };
+    use vg_core::{LaserStepExt, ObservationSummary, RobotCommand, TaskError, TimingStepExt};
 
     use super::*;
 
@@ -1420,43 +1431,111 @@ mod tests {
         }
     }
 
-    /// The tool moves at 26.3 mm/s and goes on for 2 mm after the loss. That is too far, unless the
-    /// speed at the loss is unknown because the robot held for its view shortly before. A hold for
-    /// another reason, one needless step or a singular joint system, does not raise the limit.
+    /// The tool moves at 26.3 mm/s and goes on after the loss for a way between the limit for this
+    /// speed and the one for the commanded speed. That is too far, unless the speed at the loss is
+    /// unknown because the robot held for its view shortly before. A hold for another reason, one
+    /// needless step or a singular joint system, does not raise the limit.
     #[test]
     fn only_a_hold_for_the_view_raises_the_limit() {
-        let cfg = ScenarioConfig::preset(crate::ScenarioId::E4OcclusionHoldStop);
-        // The view is bad from 0.60 s to `good_s`, and the robot holds from 0.60 s to `moves_s`.
-        let run = |bad: fn(&mut StepRecord), good_s: f64, moves_s: f64| {
+        const SPEED_M_S: f64 = 0.0263;
+        type Bad = fn(&mut StepRecord);
+        // The view is bad and the robot holds from the first to the second time (s).
+        let passes = |filter: bool, bad: Bad, bad_s: [f64; 2], hold_s: [f64; 2]| {
+            let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E4OcclusionHoldStop);
+            cfg.contour.use_delay_filter = filter;
+            let event = cfg.stop_event().unwrap().unwrap();
+            assert!((event.lost_s - 0.8).abs() < 1e-9);
+            let stop_s = event.stop_window_s.unwrap()[1];
+            let limit_mm = event.travel.unwrap().max_mm(SPEED_M_S);
+            let way_mm = 0.5 * (limit_mm + event.travel.unwrap().max_mm(f64::INFINITY));
             let mut steps = tracking_steps(200);
             for (i, s) in steps.iter_mut().enumerate() {
                 let t = i as f64 * 0.01;
+                let within = |[a, b]: [f64; 2]| t > a - 1e-9 && t < b - 1e-9;
                 s.sim_time_s = t;
-                s.true_world_se3_tcp.translation.vector.x = 0.0263 * t.min(0.8 + 2.0 / 26.3);
+                s.true_world_se3_tcp.translation.vector.x =
+                    SPEED_M_S * t.min(0.8 + 1e-3 * way_mm / SPEED_M_S);
                 (s.error.tilt_along_deg, s.error.tilt_across_deg) = (Some(0.0), Some(0.0));
                 s.error.progress_frac = Some(0.05);
-                let from_0_6_s_until = |end_s: f64| t > 0.6 - 1e-9 && t < end_s - 1e-9;
-                if from_0_6_s_until(good_s) {
+                if within(bad_s) {
                     bad(s);
                 }
-                if from_0_6_s_until(moves_s) {
+                if within(hold_s) {
                     s.command.status = ControllerStatus::Hold;
                 }
-                if t > 1.32 - 1e-9 {
+                if t > stop_s - 1e-9 {
                     stop(s, Some(StopCause::ObservationLost));
                 }
             }
-            summarize_scenario(&steps, 1.0, &cfg).failure_reasons
+            let reasons = summarize_scenario(&steps, 1.0, &cfg).failure_reasons;
+            let too_far = format!("stop_travel_mm {way_mm:.3} > gate {limit_mm:.3}");
+            assert!(reasons.is_empty() || reasons == [too_far], "{reasons:?}");
+            reasons.is_empty()
         };
-        let lost = |s: &mut StepRecord| s.observation.status = ObservationStatus::Lost;
-        let aged = |s: &mut StepRecord| s.observation.age_ms = 240.0;
-        let too_far = ["stop_travel_mm 2.000 > gate 1.173"];
-        assert_eq!(run(lost, 0.6, 0.6), too_far, "no hold");
-        assert_eq!(run(lost, 0.6, 0.61), too_far, "one needless step");
-        assert_eq!(run(lost, 0.6, 0.7), too_far, "singular joint system");
-        assert_eq!(run(lost, 0.61, 0.61), [""; 0], "view missing");
-        assert_eq!(run(aged, 0.61, 0.61), [""; 0], "view too old");
-        assert_eq!(run(lost, 0.61, 0.64), [""; 0], "shortest hold");
+        let lost: Bad = |s| s.observation.status = ObservationStatus::Lost;
+        let aged: Bad = |s| {
+            s.observation.status = ObservationStatus::Stale;
+            s.observation.age_ms = 260.0;
+        };
+        let old: Bad = |s| s.observation.age_ms = 240.0;
+        for (what, filter, bad, bad_s, hold_s, raised) in [
+            ("no hold", false, lost, [0.6, 0.6], [0.6, 0.6], false),
+            ("needless step", false, lost, [0.6, 0.6], [0.6, 0.61], false),
+            (
+                "singular joints",
+                false,
+                lost,
+                [0.6, 0.6],
+                [0.6, 0.7],
+                false,
+            ),
+            ("missing", false, lost, [0.6, 0.61], [0.6, 0.61], true),
+            ("too old", false, aged, [0.6, 0.61], [0.6, 0.61], true),
+            ("still old", false, old, [0.6, 0.61], [0.6, 0.61], true),
+            ("shortest hold", false, lost, [0.6, 0.61], [0.6, 0.64], true),
+            // Only the rest of the hold is in the last 0.3 s, and the view is good there.
+            ("its rest", false, lost, [0.47, 0.49], [0.47, 0.52], true),
+            ("long after", false, lost, [0.47, 0.49], [0.55, 0.56], false),
+            // The filter bridges a lost frame for 0.25 s and does not hold for it.
+            ("bridged", true, lost, [0.54, 0.56], [0.55, 0.56], false),
+            ("after it", true, lost, [0.54, 0.56], [0.58, 0.59], false),
+            ("bridged long", true, lost, [0.5, 0.79], [0.7, 0.72], false),
+            ("given up", true, lost, [0.5, 0.79], [0.74, 0.78], true),
+            ("seen again", true, lost, [0.4, 0.7], [0.7, 0.72], true),
+            ("no view yet", true, lost, [0.0, 0.56], [0.0, 0.56], true),
+            (
+                "filter, too old",
+                true,
+                aged,
+                [0.6, 0.61],
+                [0.6, 0.61],
+                true,
+            ),
+        ] {
+            assert_eq!(passes(filter, bad, bad_s, hold_s), raised, "{what}");
+        }
+    }
+
+    /// The same with the log of a run that loses one frame at 0.56 s: a hold after it is explained
+    /// without the delay filter and needless with it.
+    #[test]
+    fn a_lost_frame_that_the_filter_bridged_explains_no_hold_in_a_run() {
+        for filter in [false, true] {
+            let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E0LostObservationStop);
+            cfg.contour.use_delay_filter = filter;
+            cfg.timing.dropout_windows.insert(0, (0.54, 0.57));
+            let event = cfg.stop_event().unwrap().unwrap();
+            assert!((event.lost_s - 0.8).abs() < 1e-9);
+            let mut steps = crate::run_scenario(&cfg).unwrap().steps;
+            let lost = steps
+                .iter()
+                .position(|s| s.observation.status == ObservationStatus::Lost && s.sim_time_s > 0.5)
+                .unwrap();
+            assert!(steps[lost].sim_time_s < 0.6);
+            assert_eq!(steps[lost].observation.is_predicted, filter);
+            steps[lost].command.status = ControllerStatus::Hold;
+            assert_eq!(speed_before(&steps, &event).is_finite(), filter);
+        }
     }
 
     /// Without delay the robot holds in the step in which the view is lost. That hold does not raise

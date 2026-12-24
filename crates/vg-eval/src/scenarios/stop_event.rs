@@ -30,13 +30,16 @@ pub struct StopEvent {
     pub view_explains_hold: ViewExplainsHold,
 }
 
-/// The view explains a hold while it is missing or too old, and for a moment after that.
+/// The view explains a hold while it is missing or too old, and for a moment after that. A lost
+/// frame that the delay filter bridges explains none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewExplainsHold {
     /// A view that is at most this old is fresh, also after a hold for an old one (s).
     pub fresh_s: f64,
     /// Time for which the hold may go on after the view is good again (s).
     pub good_for_s: f64,
+    /// How long the delay filter bridges lost frames, from the exposure of the last good one (s).
+    pub bridges_s: Option<f64>,
 }
 
 /// How far the tool may move after the first frame without a view.
@@ -235,6 +238,7 @@ impl ScenarioConfig {
                     fresh_s: safety.max_stale_s - safety.stale_clear_margin_s,
                     // One step, because rounding can decide about the last one.
                     good_for_s: safety.min_hold_s + dt_s,
+                    bridges_s: watch.bridges_s,
                 },
             });
         }
