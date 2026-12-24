@@ -153,7 +153,8 @@ pub struct ObjectFollowGates {
     /// while the controller tracks it.
     pub max_fov_exit_steps: Option<usize>,
     /// Smallest share of the frames in which the true pose lies within the 95 % bounds of the
-    /// estimate (%).
+    /// estimate (%). Counted are frames with a usable measurement from `steady_after_lock_s` on,
+    /// without the occlusion and the 0.5 s after it.
     pub min_coverage_95_pct: Option<f64>,
 }
 

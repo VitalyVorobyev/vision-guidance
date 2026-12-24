@@ -68,8 +68,9 @@ pub struct ContourControlConfig {
     ///
     /// Counted along the normal of the observed edge.
     pub desired_lateral_offset_mm: f64,
-    /// Desired height of the camera above the assumed worktable (m). Absent: 0.35 m, or the height
-    /// that the tool of the cell gives. A cell with a tool refuses a value here.
+    /// Desired height of the camera above the assumed worktable (m); with a wrist stereo pair, above
+    /// the measured part. Absent: 0.35 m, or the height that the tool of the cell gives. A cell with
+    /// a tool refuses a value here.
     ///
     /// The controllers do not read it: whoever starts them gives them a [`GuidedPoint`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
