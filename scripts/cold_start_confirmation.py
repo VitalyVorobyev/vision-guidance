@@ -240,9 +240,10 @@ def judge(out: Path) -> str:
                     lo, hi = wilson(lost, len(before))
                     worse = sum(bins["old"][k] == "right" and bins[v][k] == "small" for k in keys)
                     line += f" | lost {lost} of {len(before)} [{100 * lo:.2f}, {100 * hi:.2f}] %"
-                    line += f", right before and small now {worse}"
+                    gained = sum(bins["old"][k] == "refused" and bins[v][k] == "right" for k in keys)
+                    line += f", gained {gained}, right before and small now {worse}"
                     if limit is not None:
-                        line += f" | limit {100 * limit:.0f} %: {'met' if hi <= limit else 'MISSED'}"
+                        line += f" | limit {100 * limit:g} %: {'met' if hi <= limit else 'MISSED'}"
                         if hi > limit:
                             missed.append(label)
                 print(line)
