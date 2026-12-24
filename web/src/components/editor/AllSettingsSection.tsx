@@ -167,7 +167,9 @@ export function AllSettingsSection({
   return (
     <div
       className="flex flex-col gap-2"
-      onInputCapture={() => setRefused(null)}
+      // Not in the capture phase: a browser lets React draw between the phases, which puts the old
+      // text back before the field hears of the new one. A dom test does not show this.
+      onInput={() => setRefused(null)}
       onBlurCapture={(e) => (emptied.current = isEmptied(e.target))}
       onBlur={() => (emptied.current = false)}
       onKeyDownCapture={(e) => (emptied.current = e.key === "Enter" && isEmptied(e.target))}
