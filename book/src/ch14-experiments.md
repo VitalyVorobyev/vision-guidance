@@ -333,8 +333,8 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Goal** | Make the occlusion prediction wrong the way a real arm's is: the encoder angles that predict the robot are not the angles the robot is drawn at |
 | **Setup** | as `g8_static_guide_occluded`, plus a hidden bias of 5 mrad on every joint (alternating signs) and 0.2 mrad (1σ) of per-step repeatability; seed 885 |
 | **Command** | `vg-cli run g8_static_guide_joint_error` |
-| **Gate** | measured pose ≤ 1.0 mm / 0.5°; part hidden by the robot at the end (truth). The final tool error is reported, not gated |
-| **Result** | measured 0.123 mm / 0.019°; the mask removed 99.8 % of the samples the true robot hid and 15.6 % of what it removed was visible (12.4 % without the bias); blind 68 % of the captures after lock (truth 63 %); hidden at the end. Final tool 3.699 mm / 0.694°: the joint bias moves the tool, and the static camera does not see the tool. **Tier B, seed 885, one run** |
+| **Gate** | measured pose ≤ 1.0 mm / 0.5°; part hidden by the robot at the end (truth); final tool ≤ 1.5 mm / 0.5° without the effect of the declared joint error. The full error is reported |
+| **Result** | measured 0.123 mm / 0.019°; the mask removed 99.8 % of the samples the true robot hid and 15.6 % of what it removed was visible (12.4 % without the bias); blind 68 % of the captures after lock (truth 63 %); hidden at the end. Final tool 3.699 mm / 0.694°: the joint bias moves the tool, and the static camera does not see the tool. Without the effect of the bias 0.333 mm / 0.074°. **Tier B, seed 885, one run** |
 | **Known defects** | One bias vector. The Studio redraws the arm at the encoder angles, so it shows the predicted robot, not the drawn one |
 | **Used in** | chapter 13 |
 
