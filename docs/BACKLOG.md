@@ -70,7 +70,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | F54 | Replace the closed list of scenarios by a task type ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), step 3). An ABB IRB 1200 [runs](dev/results/other-robots.md) with the cameras of the UR5e cell; with cameras of its own 26 of 52 presets pass. | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
 | F67 | Draw the laser of a cell file. | sim |  | [#241](https://github.com/VitalyVorobyev/vision-guidance/issues/241) |
 | F68 | State the pose and lens uncertainty of a stereo pair in the cell file. | core |  | [#242](https://github.com/VitalyVorobyev/vision-guidance/issues/242) |
-| F55 | Editor generated from the configuration schema. | web |  | [#195](https://github.com/VitalyVorobyev/vision-guidance/issues/195) |
+| F55 | A form for cell files, generated from their schema. Scenarios have one. | web |  | [#195](https://github.com/VitalyVorobyev/vision-guidance/issues/195) |
 | F56 | Import a part from the Studio. | web |  | [#196](https://github.com/VitalyVorobyev/vision-guidance/issues/196) |
 | F57 | Sweeps, trials and export for any scenario. | server |  | [#197](https://github.com/VitalyVorobyev/vision-guidance/issues/197) |
 | C3 | Browser smoke tests for the Studio and the book demos run locally only. | web |  | [#40](https://github.com/VitalyVorobyev/vision-guidance/issues/40) |
