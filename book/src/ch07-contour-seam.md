@@ -639,6 +639,12 @@ depth of the groove makes no difference.
 
 ## Limitations and failure modes
 
+- **After an overhead look, a torch can hit a leaning panel before the laser has seen the seam.** The
+  overhead look does not know the tilt of the panel, and the tool goes to the seam as if the panel were
+  level. In simulated scenes the point where the tool works came up to 7 mm below the surface with a
+  tilt of up to 5°, up to 22 mm with 10° and up to 37 mm with 15° (tier B, 180 scenes per robot). The
+  run does not report it, because only the part after the lock is scored. Let the
+  approach end higher by at least that much.
 - **Simulation at tiers A and B, one seed per result.** The E5 rows in particular are single
   runs on a rendered stripe without ambient light, texture or speckle. Real laser stripes on
   metal are dominated by exactly those effects.
@@ -669,10 +675,6 @@ depth of the groove makes no difference.
   image noise of 0.6 px (`uncertainty.pixel_noise_floor_px`, 0.15 px by default); at 0.75 px the robot
   stops. With spatter on a moving seam it already stops at 0.3 px. A longer focal length allows more
   noise.
-- **An approach from an overhead look can go lower than planned.** Until the direction is known, the
-  slope of the panel along the seam is not known either. On a panel that leans by up to 10° the tool
-  came up to 4 mm lower than at its first sight of the seam, by up to 15° up to 7 mm. Plan that
-  height as a reserve.
 - **An overhead look at a leaning panel can stop.** The way of the tool from the side counts in the
   18 mm. With a tilt of up to 15° about one run in five stopped before it reached the seam.
 - **Roll is the error of the camera's mount that matters most at the start.** At one sigma of the

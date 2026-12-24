@@ -38,12 +38,13 @@ Tracking and control:
 - **Staleness needs synchronised clocks.** A camera clock ahead shows only beyond latency plus 40 ms.
 - **A stereo pair checks only its own pitch**, not under glare. Other rig errors need a known target.
 - **The laser watchdog takes any thin bright line for the stripe.**
-- **Three laser presets fail**: rotation 7.0° of 4.5° and 8.5° of 3.5°, tilt 3.6° of 3.5° (curved panel): [laser-seam.md](results/laser-seam.md).
+- **After an overhead look a torch can hit a leaning panel**, 37 mm too low (H125, [laser-seam.md](results/laser-seam.md)).
+- **A moving laser seam fails** (7.4° of 3.5°).
 - **BoundMPC and the delay filter at constant speed miss their gates** on new scenes per seed. Most older multi-seed tables use one scene with many noise draws.
 
 Uncertainty:
 
-- **The reported covariance is not calibrated.** From one run per preset (1 is consistent): the E3 and E4 presets without strong glare give 0.009 to 0.05 (too cautious), `e4_specular_glare` 0.80. The covariance is too small in `e5_variable_gap_adaptive_speed` (2.15, 65.5 % coverage, exact calibration) and far too small for a worse-than-declared calibration (197 in `e0_calibration_mismatch`). No planar contour law uses it for its gain or speed.
+- **The reported covariance is not calibrated.** From one run per preset (1 is consistent): the E3 and E4 presets without strong glare give 0.009 to 0.05 (too cautious), `e4_specular_glare` 0.80. The covariance is far too small for a worse-than-declared calibration (197 in `e0_calibration_mismatch`). No planar contour law uses it for its gain or speed.
 - **A constant hand-eye error is filtered as noise.** With the errors of two real arms following stays at 0.38 to 0.42 mm, but the part's position in the robot's frame is off by 1.2 and 3.7 mm.
 
 Simulation:

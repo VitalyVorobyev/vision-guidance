@@ -231,6 +231,8 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 
 ## The start of a seam, and one estimate of its direction (2026-12-23, tier B)
 
+**Limit of the whole start: after an overhead look at a leaning panel, a torch can hit the panel before the laser has seen the seam.** The point where a torch would work goes below the surface: by at most 7.3 mm with a tilt of up to 5°, 21.9 mm up to 10° and 36.6 mm up to 15°. A torch that works 10 mm above the surface would touch in 45 of 180 runs on the UR5e and 44 on the ABB. 25 and 23 of these runs pass, because only the part after the lock is scored. This was the same before this change (H125, [#329](https://github.com/VitalyVorobyev/vision-guidance/issues/329)). The camera itself stays about 290 mm away or more (calculated). [Numbers and what to do](#the-height-after-an-overhead-look).
+
 [ADR 0023](../adr/0023-one-profile-one-measurement.md) gives the rules. A profile no longer states a direction. The follower fits direction and normal once, to all samples, and says with a sigma when it knows them. Until then the stated travel direction only aims the tool. All values are measured with fixed development seeds.
 
 **Presets**, one run each, UR5e cell, before / after:
@@ -250,9 +252,15 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 
 `e5_grazing_ray_guard` does not change.
 
-- **`e5_overhead_guided_laser_lock` gets less far**, 0.61 instead of 0.86 (limit 0.40). It locks 37 mm before the start of the seam instead of 15 mm, because the advance ends when the direction is known, so more of the run time goes into the part before the start. The progress of a run is the place that the tool reaches, so it counts the advance. In the ABB cell its cross-track error also grows, by 0.17 mm to 0.27 mm (limit 0.90 mm).
-- **`e5_cross_sensor_calib_watchdog`**: the tool is 0.004 mm beside the seam when it stops and 0.198 mm while the joints brake, one of them within 10 ms and another in 50 ms. A stop is not delayed for a better path.
-- **`e5_lap_joint_laser` gets 0.09 mm worse across the seam.** The step is one image row high in the profile, so its measured place moves by up to 0.05 mm while the tool moves over the rows. Before, this preset happened to stay on one row.
+- **`e5_overhead_guided_laser_lock` gets less far**, 0.61 instead of 0.86 (limit 0.40). It locks 37 mm before the start of the seam instead of 15 mm, because the advance ends when the direction is known, so more of the run time goes into the part before the start. The progress of a run is the place that the tool reaches, so it counts the advance.
+- **Three presets get worse across the seam, by up to 0.17 mm.** Two stay far inside their limits; the watchdog has no limit across the seam. The condition set beforehand was at most 0.1 mm. It is missed for two of them, the watchdog and the overhead lock. The architect accepted this on 2026-12-24, against more than 300 runs per cell that pass now and failed before.
+
+  | Preset | Before / after, UR5e (mm) | Before / after, ABB (mm) | Limit (mm) | Cause |
+  |---|---:|---:|---:|---|
+  | `e5_cross_sensor_calib_watchdog` | 0.061 / 0.187 | 0.086 / 0.148 | none | Measured: the tool is 0.004 mm beside the seam when it stops and 0.198 mm while the joints brake, one of them within 10 ms and another in 50 ms (UR5e). A stop is not delayed for a better path. |
+  | `e5_overhead_guided_laser_lock` | 0.113 / 0.174 | 0.100 / 0.274 | 0.90 | Measured: the score begins at the lock, while the tool still comes to the seam, and there it is 1.58 mm beside instead of 0.89 mm (ABB); 99 % of the squared error lies in the first 0.5 s. Probable: before, the tool advanced meanwhile in a wrong direction that happened to lead towards the seam. |
+  | `e5_lap_joint_laser` | 0.007 / 0.098 | 0.026 / 0.098 | 0.75 | Measured: the step is one image row high in the profile, so its measured place moves by up to 0.05 mm while the tool moves over the rows. Before, this preset happened to stay on one row. |
+
 - **`e5_laser_calib_mismatch` stops after 0.7 s**: direction of the seam not known after 18 mm. This is not a check of the calibration. With 0.85 of its error, or with all of it and the opposite sign, the run goes on (chapter 7 of the book).
 
 **Scenes.** `scripts/seam_scenes.py`, 30 of each kind and 11 presets in each cell, development seeds 70000 to 85029, before / after. Of 1181 runs per cell 555 passed on the UR5e and 539 on the ABB, now 864 and 869.
@@ -308,7 +316,24 @@ The largest values belong to runs that stop while the tool is still far from the
 
 - The same stop, in runs that failed before too, ends 27 of the other 178 overhead runs on the UR5e and 2 of the 30 moving seams with spatter.
 - **Counting only the commanded advance instead of the way of the tool is not better.** It saves 6 of 120 overhead runs in a clean image and loses 6 of 30 with spatter (tried once with a simple version, UR5e).
-- **Runs that pass before and after got worse in places**, inside their limits. The largest differences are in the overhead look at a groove 16 mm deep: cross-track 0.57 mm, tilt 0.63° (at 3.5 mm), stand-off 0.35 mm (at 8 mm, ABB), rotation 0.40° (with spatter). In the search they are 0.41 mm across the seam and 0.25 mm in stand-off. A deep groove is measured later now, because the profile first has to show both of its edges.
+- **Runs that pass before and after got worse in places**, inside their limits. The largest differences are in the overhead look at a groove 16 mm deep: cross-track 0.57 mm, tilt 0.63° (at 3.5 mm), stand-off 0.35 mm (at 8 mm, ABB), rotation 0.40° (with spatter). In the search they are 0.41 mm across the seam and 0.25 mm in stand-off. A deep groove is measured later now, because the profile first has to show both of its edges. Most runs got better; the change of the RMS error from before to after, median (95 % of the runs are below):
+
+  | Runs that pass before and after | UR5e / ABB | Cross-track (mm), UR5e | ABB | Stand-off (mm), UR5e | ABB | Tilt (deg), UR5e | ABB | Rotation (deg), UR5e | ABB |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | All | 553 / 538 | −0.06 (+0.14) | −0.07 (+0.08) | 0.00 (+0.06) | 0.00 (+0.07) | −0.03 (+0.06) | −0.03 (+0.08) | −0.25 (+0.04) | −0.26 (+0.03) |
+  | Presets | 7 / 7 | +0.02 (+0.13) | 0.00 (+0.17) | 0.00 (+0.03) | 0.00 (+0.04) | 0.00 (+0.05) | −0.01 (+0.02) | 0.00 (+0.07) | 0.00 (+0.04) |
+  | Variable gap | 20 / 20 | −0.40 (−0.17) | −0.41 (−0.17) | +0.01 (+0.02) | 0.00 (+0.02) | +0.01 (+0.06) | +0.01 (+0.07) | −1.85 (−0.32) | −1.86 (−0.32) |
+  | Curved panel | 60 / 60 | 0.00 (0.00) | −0.02 (−0.01) | −0.01 (0.00) | −0.01 (0.00) | −0.88 (−0.53) | −0.88 (−0.53) | −0.01 (0.00) | −0.01 (0.00) |
+  | Moving seam | 43 / 43 | −0.09 (−0.02) | −0.09 (−0.02) | 0.00 (+0.02) | 0.00 (+0.02) | +0.02 (+0.06) | +0.02 (+0.06) | −0.05 (+0.07) | −0.06 (+0.08) |
+  | Misplaced panel, lap joint, fillet | 35 / 34 | −0.01 (+0.04) | −0.03 (+0.03) | 0.00 (+0.02) | −0.01 (+0.03) | 0.00 (+0.07) | 0.00 (+0.07) | −0.04 (+0.01) | −0.04 (+0.01) |
+  | Turned groove | 42 / 46 | 0.00 (+0.02) | 0.00 (+0.02) | +0.01 (+0.02) | 0.00 (+0.03) | −0.02 (+0.08) | −0.03 (+0.08) | −0.26 (−0.23) | −0.26 (−0.24) |
+  | Wrist only, spatter | 93 / 93 | −0.07 (+0.02) | −0.07 (+0.02) | 0.00 (+0.06) | 0.00 (+0.06) | −0.05 (+0.01) | −0.05 (+0.01) | −0.20 (0.00) | −0.20 (0.00) |
+  | Slow feed | 30 / 30 | 0.00 (+0.02) | 0.00 (+0.02) | +0.02 (+0.04) | +0.02 (+0.04) | +0.02 (+0.03) | +0.02 (+0.03) | −0.01 (0.00) | −0.01 (0.00) |
+  | Search | 109 / 96 | −0.29 (+0.29) | −0.28 (+0.20) | +0.01 (+0.07) | +0.04 (+0.11) | −0.03 (+0.03) | −0.02 (+0.04) | −2.27 (+0.15) | −2.24 (+0.16) |
+  | Search, noisy image | 28 / 28 | −0.31 (−0.26) | −0.29 (−0.25) | +0.05 (+0.20) | +0.04 (+0.20) | −0.01 (+0.02) | −0.01 (+0.02) | −2.28 (−2.03) | −2.25 (−1.99) |
+  | Overhead look | 51 / 46 | −0.16 (+0.50) | −0.25 (+0.16) | −0.13 (+0.09) | −0.08 (+0.15) | −0.20 (+0.38) | −0.17 (+0.32) | −1.04 (+0.09) | −1.27 (+0.07) |
+  | Overhead look, spatter | 14 / 14 | −0.17 (+0.13) | +0.01 (+0.15) | −0.03 (+0.11) | +0.01 (+0.16) | −0.29 (+0.22) | +0.02 (+0.21) | −1.79 (+0.40) | −0.78 (+0.22) |
+  | Overhead look, noisy image | 21 / 21 | −0.24 (−0.08) | −0.22 (−0.11) | −0.07 (+0.01) | −0.05 (+0.02) | −0.63 (+0.17) | −0.65 (+0.34) | −1.52 (−1.20) | −1.59 (−0.94) |
 - **The tilt on curved panels** falls from 5.88° to 2.50° in the median at a radius of 180 mm and from 3.64° to 1.53° at 280 mm.
 - **Grooves turned by 6° miss only the cross-track limit of 0.60 mm.** The reason is the distance and not the angle: the turn is about the table's origin, so the seam starts 5.6 mm beside the tool, and the way to it counts. In the flat preset with this turn the error over the run is 1.17 mm and from 0.5 s on 0.10 mm. At 3° the seam starts 2.8 mm beside, and the grooves pass just inside the limit.
 
@@ -342,7 +367,7 @@ The largest values belong to runs that stop while the tool is still far from the
 | 30 | 0.890 / 0.030 | 1.794 / 0.030 | 11.038 / 0.000 |
 
 - **The correction cannot follow itself.** The direction is fitted to the lit points, and those are the same bit by bit with one direction, with another and with none (`what_the_profile_shows_does_not_depend_on_the_direction`).
-- **A moving seam is not solved.** Its measured point got worse: 0.38 to 0.47 mm with spatter, 0.29 to 0.38 mm without, 0.37 to 0.41 mm in a groove 8 mm deep and 0.57 to 0.62 mm at 12 mm (median RMS). In these scenes 98 % of the frames or more are within 1.96 sigma. In two harder scenes of an independent test, deep grooves that move, only 58 % and 31 % were.
+- **A moving seam is not solved.** Its measured point got worse: 0.38 to 0.47 mm with spatter, 0.29 to 0.38 mm without, 0.37 to 0.41 mm in a groove 8 mm deep and 0.57 to 0.62 mm at 12 mm (median RMS). In each of these kinds of scenes 97.5 % of the frames or more are within 1.96 sigma. In two harder scenes of an independent test, deep grooves that move, only 58 % and 31 % were.
 
 **The height of the tool while the direction is unknown.** It does not come below the height that it had at the first sample, over the surface *as the samples show it*. How the surface slopes along the seam is not known then, so over the true surface it can come lower. Height at the first sample minus the lowest height, 344 runs, both cells:
 
@@ -353,8 +378,23 @@ The largest values belong to runs that stop while the tool is still far from the
 | Overhead look | up to 10° | 119 | 43 | 4.0 mm |
 | Overhead look | up to 15° | 29 | 21 | 7.0 mm |
 
-- **Plan this much more height for the overhead look**: 0.3 mm for a panel that is level to 5°, 4 mm for 10° and 7 mm for 15°.
-- **The first sample itself can be far too low or too high.** The overhead look does not know the tilt, and the tool comes from 90 mm beside the seam. At the first sample it was between 28 mm above and 26 mm below the plane of the panel. This was so before too.
+### The height after an overhead look
+
+**The approach does not know the tilt of the panel.** The overhead camera gives the place of the seam, and the tool goes there as if the panel were level. The panel reaches 65 mm to either side of the seam, and the tool comes from 90 mm beside it. So it can arrive below the surface, at the edge of the panel.
+
+No run of a laser seam has a torch yet. What is scored is the point where its tip would work, 350 mm in front of the camera. A torch that works at a distance of *g* mm from the surface touches the panel where this point is more than *g* mm below it. Lowest height over the true panel in the development scenes with an overhead look, over the whole run:
+
+| Tilt, larger of the two angles | Runs per cell | Lowest, UR5e / ABB (mm) | Below −5 mm | Below −10 mm | Below −15 mm | Below −20 mm |
+|---|---:|---:|---:|---:|---:|---:|
+| up to 5° | 38 | −7.3 / −7.1 | 3 / 3 | 0 / 0 | 0 / 0 | 0 / 0 |
+| 5 to 10° | 98 | −21.9 / −20.0 | 35 / 34 | 17 / 16 | 2 / 2 | 1 / 0 |
+| 10 to 15° | 44 | −36.6 / −35.7 | 28 / 28 | 28 / 28 | 28 / 28 | 24 / 24 |
+
+- **A torch with a distance of 10 mm would touch in 45 of 180 runs on the UR5e and 44 on the ABB.** In 36 and 31 of them it is already that low before the first sample of the seam. The first sample itself is between 36 mm below and 29 mm above the plane.
+- **The run does not show it.** Only the part after the lock is scored, and nothing in the simulator checks for contact. Of these runs 25 pass on the UR5e and 23 on the ABB.
+- **It is not new.** On the UR5e the same scenes gave 49 runs below −10 mm before this change, with the same lowest value.
+- **The search from the wrist does not do this.** Its lowest height is that of its own start, −7.6 mm in these scenes.
+- **What to do on a robot:** let the overhead look end higher, by at least the lowest value of the table: 8 mm for a tilt of up to 5°, 22 mm for 10° and 37 mm for 15°. These numbers hold for this panel and this way to it. A start that is raised by them is not tested, and the presets do not do it.
 
 **How good the first known direction is.** The limit of 1° is the sigma in the middle of the samples. At the stripe the curvature that is not known adds to it, and the stated sigma is 1.3°. Error there, 60 runs per row (flat panel, search, overhead look), UR5e, declared noise 0.15 px:
 
