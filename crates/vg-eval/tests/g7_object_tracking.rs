@@ -314,6 +314,55 @@ fn cold_start_detection_is_right_or_honestly_ambiguous() {
     }
 }
 
+/// The world of a cell is an arbitrary frame. The same image gives the same pose in the camera
+/// frame when the camera, the table and its axes are given in a world that is turned and moved.
+#[test]
+fn a_start_does_not_depend_on_the_axes_of_the_world() {
+    let rig = rig();
+    let cfg = ObjectTrackerConfig::default();
+    let other_world = Isometry3::from_parts(
+        Translation3::new(0.37, -0.61, 0.23),
+        UnitQuaternion::from_axis_angle(&Vector3::z_axis(), 37.0_f64.to_radians()),
+    );
+    let mut rng = DeterministicRng::new(4711);
+    for id in [
+        WorkpieceAssetId::DomeFixture,
+        WorkpieceAssetId::BeadSnowflake,
+    ] {
+        let model = ObjectModel::builtin(id);
+        let station = world_se3_object(&rig, 0.0, 0.0, 0.0, 0.0);
+        let cam = camera_over(&rig, model, &station, 0.34);
+        for trial in 0..4 {
+            let [x, y] = [0, 1].map(|_| rng.uniform_range(-20.0, 20.0));
+            let obj = world_se3_object(&rig, x, y, rng.uniform_range(0.0, 360.0), 0.0);
+            let img = render(&rig, model, &obj, &cam, 900 + trial);
+            let detect = |to_world: &Isometry3<f64>, axes_yaw_rad: f64| {
+                let at = to_world * Point3::from(station.translation.vector);
+                let hint = SupportPlaneHint {
+                    world_z_m: at.z,
+                    search_center_m: [at.x, at.y],
+                    search_half_extent_m: [0.03, 0.03],
+                    axes_yaw_rad,
+                };
+                let det =
+                    detect_object_pose(&img, &rig.calib, model, &(to_world * cam), &hint, &cfg);
+                det.unwrap().best.expect("a hypothesis").camera_se3_object
+            };
+            let here = detect(&Isometry3::identity(), 0.0);
+            let there = detect(&other_world, 37.0_f64.to_radians());
+            let apart = here.inverse() * there;
+            let (mm, rad) = (
+                apart.translation.vector.norm() * 1e3,
+                apart.rotation.angle(),
+            );
+            assert!(
+                mm < 1e-6 && rad < 1e-6,
+                "{id:?} {trial}: {mm:.1e} mm, {rad:.1e} rad"
+            );
+        }
+    }
+}
+
 /// What tells the turns of the snowflake apart is its short end. If a cover lies on it, the image
 /// border is not the reason why the start is refused. If the end is outside the image, it is.
 #[test]
