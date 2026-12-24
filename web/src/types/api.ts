@@ -701,8 +701,9 @@ export interface RunSummary {
   min_manipulability: number;
   /** Absent in a replay. */
   min_joint_margin_rad?: number;
-  tracking_coverage_pct: number;
-  lost_steps: number;
+  /** Absent in a run whose controller uses no observation; 100 or 0 in such a log of an older version. */
+  tracking_coverage_pct?: number;
+  lost_steps?: number;
   mean_latency_ms?: number;
   p95_latency_ms?: number;
   final_progress_frac?: number;
@@ -2187,8 +2188,9 @@ export interface SupervisorAction {
 }
 
 export interface MapMakerTelemetryDigest {
-  usable_obs_pct: number;
-  lost_or_clipped_pct: number;
+  /** Absent in a run whose controller uses no observation. */
+  usable_obs_pct?: number;
+  lost_or_clipped_pct?: number;
   /** Quality and age count the steps with a camera frame, and are absent without one. */
   mean_quality?: number;
   min_quality?: number;

@@ -401,10 +401,14 @@ fn g2_wrist_stereo_keeps_its_place_across_the_start_of_the_contour() {
         s.cross_track_rms_mm.unwrap(),
         s.yaw_rms_deg.unwrap(),
         s.final_progress_frac.unwrap(),
-        s.tracking_coverage_pct,
+        s.tracking_coverage_pct.unwrap(),
         s.failure_reasons
     );
-    assert!(s.tracking_coverage_pct > 90.0, "{:?}", s.failure_reasons);
+    assert!(
+        s.tracking_coverage_pct.unwrap() > 90.0,
+        "{:?}",
+        s.failure_reasons
+    );
     assert!((0.15..0.35).contains(&s.final_progress_frac.unwrap()));
 
     // Known defect: glare moves the height that the pair measures by up to 6.4 mm while both eyes

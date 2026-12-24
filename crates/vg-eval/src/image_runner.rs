@@ -32,7 +32,7 @@ use vision_metrology::curve::Curve;
 use vision_metrology::{Image, Point2f};
 
 use crate::calibration_fault::{fail_on, false_alarm, right_eye_shift_across_px};
-use crate::contour_travel::ContourTravel;
+use crate::contour_travel::{ContourTravel, PartJump};
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
 use crate::metrics::{compute_2d_nees, summarize_contour};
@@ -663,6 +663,7 @@ struct ImageMode {
     hint_s_mm: f64,
     /// True travel along the true contour, from the first scored step on.
     travel: Option<ContourTravel>,
+    part_jump: PartJump,
     /// First tangent of the path (world XY) and its length if it is not a closed contour (mm).
     path_start_tangent: [f64; 2],
     open_path_len_mm: Option<f64>,
@@ -814,6 +815,7 @@ impl ImageMode {
             stereo_edge_tracker,
             hint_s_mm: 0.0,
             travel: None,
+            part_jump: PartJump::default(),
             path_start_tangent,
             open_path_len_mm,
             prev_cam_pos: None,
@@ -1372,6 +1374,12 @@ impl ImageMode {
             let outline = self.scene_shape.primary.outline_mm(0.1);
             ContourTravel::new(outline, tcp_xy_mm, [start_in_obj.x, start_in_obj.y])
         });
+        if let Some(before_se3_now) = self.part_jump.since_last_step(&cfg.object_motion, s) {
+            let before = before_se3_now * Point3::from(eval_pose_obj.translation.vector);
+            let before_mm = [m_to_mm(before.x), m_to_mm(before.y)];
+            travel.advance_to(before_mm);
+            travel.part_jumped(before_mm, tcp_xy_mm);
+        }
         let travelled_mm = travel.advance_to(tcp_xy_mm);
         let path_len_mm = self
             .open_path_len_mm

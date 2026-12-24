@@ -9,6 +9,8 @@ use vg_sim::Surface3D;
 pub(crate) struct SeamTravel {
     path_start_u: f64,
     lowest_u: f64,
+    /// How far jumps of the panel moved the tool along the seam.
+    jumped_u: f64,
 }
 
 impl SeamTravel {
@@ -17,17 +19,29 @@ impl SeamTravel {
         Self {
             path_start_u,
             lowest_u: f64::INFINITY,
+            jumped_u: 0.0,
         }
     }
 
     /// Seam length from the lowest position to the seam point closest to the tool (metres);
     /// negative before the start of the path. The tool position is given in the frame `surface`
-    /// is drawn in, so travel is relative to the panel: a panel that moves under a tool that
-    /// stands still makes travel.
+    /// is drawn in, so travel is relative to the panel: a panel that drifts under a tool that
+    /// stands still makes travel. A jump makes none, see [`Self::panel_jumped`].
     pub(crate) fn advance_to(&mut self, surface: &Surface3D, tool_m: [f64; 3]) -> f64 {
-        let u = surface.nearest_seam_parameter(tool_m);
+        let u = surface.nearest_seam_parameter(tool_m) - self.jumped_u;
         self.lowest_u = self.lowest_u.min(u).max(self.path_start_u);
         surface.seam_length_m(self.lowest_u, u)
+    }
+
+    /// The panel jumped, which moved the tool from `before_m` to `now_m` in the frame of the panel.
+    pub(crate) fn panel_jumped(
+        &mut self,
+        surface: &Surface3D,
+        before_m: [f64; 3],
+        now_m: [f64; 3],
+    ) {
+        self.jumped_u +=
+            surface.nearest_seam_parameter(now_m) - surface.nearest_seam_parameter(before_m);
     }
 }
 

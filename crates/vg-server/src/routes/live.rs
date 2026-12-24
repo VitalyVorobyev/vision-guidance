@@ -191,7 +191,6 @@ pub(crate) fn empty_summary() -> RunSummary {
     let zero = serde_json::json!({
         "total_steps": 0, "total_sim_time_s": 0.0, "total_wall_time_ms": 0.0,
         "saturation_fraction": 0.0, "min_manipulability": 0.0,
-        "tracking_coverage_pct": 0.0, "lost_steps": 0,
         "success": false, "failure_reasons": [],
     });
     serde_json::from_value(zero).expect("zero summary")

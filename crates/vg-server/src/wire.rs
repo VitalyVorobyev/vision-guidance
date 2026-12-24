@@ -839,7 +839,7 @@ impl ScenarioSettings {
         // An object-follow scenario has a motion and a camera of its own.
         let table = object_follow.is_none();
         let planar = table && pose_reach.is_none() && !cfg.id.is_e5_laser();
-        let raised = table && !cfg.part_lies_flat();
+        let raised = !cfg.ignores_part_plane();
         Self {
             seed: cfg.seed,
             shape_preset: cfg.draws_shape_preset().then_some(cfg.shape_preset),

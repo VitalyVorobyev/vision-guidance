@@ -1,4 +1,4 @@
-import { verdictText } from "../lib/runModel";
+import { trackingCoverage, verdictText } from "../lib/runModel";
 import { useMemo } from "react";
 import { LineChart, type Series } from "@vitavision/charts";
 import { Badge, Button, ReadoutStrip, Table, type Column } from "@vitavision/ui";
@@ -174,6 +174,7 @@ export function ComparePanel() {
     const b = compareData.candidate.log.summary;
     const d = compareData.comparison;
     const dYaw = d.delta_yaw_rms_deg;
+    const [covA, covB] = [trackingCoverage(compareData.baseline), trackingCoverage(compareData.candidate)];
     // Only a laser run measures the angle to the surface normal.
     const laser = a.normal_rms_deg != null || b.normal_rms_deg != null;
     const dNormal =
@@ -251,9 +252,9 @@ export function ComparePanel() {
       {
         key: "cov",
         metric: "Tracking Coverage (%)",
-        baseline: a.tracking_coverage_pct.toFixed(1),
-        candidate: b.tracking_coverage_pct.toFixed(1),
-        delta: `${(b.tracking_coverage_pct - a.tracking_coverage_pct).toFixed(1)}%`,
+        baseline: covA?.toFixed(1) ?? "—",
+        candidate: covB?.toFixed(1) ?? "—",
+        delta: covA != null && covB != null ? `${(covB - covA).toFixed(1)}%` : "—",
         improved: null,
       },
       {

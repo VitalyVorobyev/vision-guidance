@@ -91,7 +91,7 @@ export function MapMakerTab() {
         <div className="grid grid-cols-2 gap-1.5 text-[11px]">
           <div className="rounded border border-line bg-panel px-2 py-1">
             <span className="text-ink-dim">Usable Obs</span>
-            <div className="font-mono font-medium">{d.usable_obs_pct.toFixed(1)}%</div>
+            <div className="font-mono font-medium">{fixed(d.usable_obs_pct, 1, "%")}</div>
           </div>
           <div className="rounded border border-line bg-panel px-2 py-1">
             <span className="text-ink-dim">Mean / Min Quality</span>

@@ -110,7 +110,7 @@ pub fn summarize_run(
     total_wall_time_ms: f64,
     gate: &AcceptanceGate,
 ) -> RunSummary {
-    summarize(steps, total_wall_time_ms, gate, None, None)
+    summarize(steps, total_wall_time_ms, gate, true, None, None)
 }
 
 /// [`summarize_run`] of a run of `cfg`, whose stop has to follow the event that causes it.
@@ -134,6 +134,7 @@ pub(crate) fn summarize_contour(
         steps,
         total_wall_time_ms,
         &cfg.gate,
+        cfg.uses_observations(),
         cfg.stop_event(),
         link_se3_tip,
     )
@@ -148,11 +149,13 @@ fn scored_point(step: &StepRecord, link_se3_tip: Option<&Isometry3<f64>>) -> Vec
     })
 }
 
-/// `event`: [`ScenarioConfig::stop_event`]. `link_se3_tip`: as in [`summarize_contour`].
+/// `observed`: [`ScenarioConfig::uses_observations`]. `event`: [`ScenarioConfig::stop_event`].
+/// `link_se3_tip`: as in [`summarize_contour`].
 fn summarize(
     steps: &[StepRecord],
     total_wall_time_ms: f64,
     gate: &AcceptanceGate,
+    observed: bool,
     event: Option<Result<StopEvent, &'static str>>,
     link_se3_tip: Option<&Isometry3<f64>>,
 ) -> RunSummary {
@@ -287,15 +290,13 @@ fn summarize(
 
     let usable_latencies: Vec<f64> = steps
         .iter()
-        .filter(|s| s.observation.status.is_usable())
+        .filter(|s| observed && s.observation.status.is_usable())
         .map(|s| s.observation.age_ms)
         .collect();
-    let tracking_coverage_pct = if total_steps > 0 {
-        100.0 * usable_latencies.len() as f64 / total_steps as f64
-    } else {
-        0.0
-    };
-    let lost_steps = total_steps.saturating_sub(usable_latencies.len());
+    let observed = observed && total_steps > 0;
+    let tracking_coverage_pct =
+        observed.then(|| 100.0 * usable_latencies.len() as f64 / total_steps as f64);
+    let lost_steps = observed.then(|| total_steps - usable_latencies.len());
     let has_latency = !usable_latencies.is_empty();
     let mean_latency_ms =
         has_latency.then(|| usable_latencies.iter().sum::<f64>() / usable_latencies.len() as f64);
@@ -649,12 +650,16 @@ fn summarize(
             }
         }
     }
-    if let Some(min) = gate.min_tracking_coverage_pct
-        && tracking_coverage_pct < min
-    {
-        failure_reasons.push(format!(
-            "tracking_coverage_pct {tracking_coverage_pct:.1} < gate {min:.1}"
-        ));
+    if let Some(min) = gate.min_tracking_coverage_pct {
+        match tracking_coverage_pct {
+            Some(v) if v >= min => {}
+            Some(v) => {
+                failure_reasons.push(format!("tracking_coverage_pct {v:.1} < gate {min:.1}"))
+            }
+            None => {
+                failure_reasons.push(format!("tracking_coverage_pct not measured, gate {min:.1}"))
+            }
+        }
     }
     if let Some(min) = gate.min_watchdog_evaluated_frac
         && cross_sensor_evaluated_frac.is_none_or(|f| f < min)
@@ -1328,6 +1333,27 @@ mod tests {
     fn stop(step: &mut StepRecord, cause: Option<StopCause>) {
         step.command.status = ControllerStatus::Stopped;
         step.command.stop_cause = cause;
+    }
+
+    #[test]
+    fn a_run_that_uses_no_observation_has_no_coverage() {
+        let steps = tracking_steps(5);
+        let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E0LineFollowDisturbance);
+        cfg.gate = AcceptanceGate {
+            min_tracking_coverage_pct: Some(50.0),
+            ..AcceptanceGate::NONE
+        };
+        let closed = summarize_scenario(&steps, 1.0, &cfg);
+        assert_eq!(closed.tracking_coverage_pct, Some(100.0));
+        assert_eq!(closed.lost_steps, Some(0));
+        assert!(closed.success, "{:?}", closed.failure_reasons);
+
+        cfg.controller = crate::ControllerMode::OpenLoopBaseline;
+        let open = summarize_scenario(&steps, 1.0, &cfg);
+        assert_eq!((open.tracking_coverage_pct, open.lost_steps), (None, None));
+        assert_eq!((open.mean_latency_ms, open.p95_latency_ms), (None, None));
+        let why = "tracking_coverage_pct not measured, gate 50.0";
+        assert_eq!(open.failure_reasons, [why]);
     }
 
     #[test]

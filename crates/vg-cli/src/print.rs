@@ -144,10 +144,11 @@ pub fn print_summary(log: &ExperimentLog) {
         }
     }
     println!(
-        "  coverage={:.1}%{} lost_steps={} hold={:.3} progress={} mean_lat={} min_manip={:.5} sat={:.1}% final_pos={}",
-        s.tracking_coverage_pct,
+        "  coverage={}{} lost_steps={} hold={:.3} progress={} mean_lat={} min_manip={:.5} sat={:.1}% final_pos={}",
+        measured(s.tracking_coverage_pct, 1, "%"),
         required_coverage(&log.config),
-        s.lost_steps,
+        s.lost_steps
+            .map_or_else(|| "-".to_owned(), |n| n.to_string()),
         s.hold_fraction,
         measured(s.final_progress_frac, 3, ""),
         measured(s.mean_latency_ms, 1, "ms"),

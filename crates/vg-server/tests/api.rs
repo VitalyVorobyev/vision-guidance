@@ -1683,7 +1683,7 @@ async fn preview_scene_lists_every_validation_error() {
     let (_, raw) = get_json(&app, "/api/scenarios/g7_dome_conveyor_wobble/config").await;
     let mut config: Value = serde_json::from_slice(&raw).unwrap();
     config["object_motion"] = serde_json::json!({ "type": "static" });
-    config["part_elevation_mm"] = serde_json::json!(151.0);
+    config["part_elevation_mm"] = serde_json::json!(15.0);
     let (status, body) = post_json(
         &app,
         "/api/preview-scene",

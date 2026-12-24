@@ -18,6 +18,7 @@ use vg_sim::{
     project_target_points_with_calib,
 };
 
+use crate::contour_travel::PartJump;
 use crate::frame_sink::{CancelFlag, EihFrameSink, RunOptions};
 use crate::laser_runner::{initial_wrist_camera_pose, panel_base_delta_iso, surface_for_scenario};
 use crate::metrics::{SweepPoint, compute_2d_nees, summarize_contour};
@@ -423,6 +424,9 @@ struct AnalyticalMode {
     /// Lowest position of the tool on the line so far, from which the progress counts (m). The way
     /// before the start of the line is no progress.
     lowest_x_m: f64,
+    part_jump: PartJump,
+    /// How far jumps of the part moved the tool along the line (m).
+    jumped_x_m: f64,
 }
 
 impl AnalyticalMode {
@@ -502,6 +506,8 @@ impl AnalyticalMode {
             pt: ObsChannel::new(),
             edge: ObsChannel::new(),
             lowest_x_m: f64::INFINITY,
+            part_jump: PartJump::default(),
+            jumped_x_m: 0.0,
         };
         Ok((mode, q0))
     }
@@ -610,7 +616,12 @@ impl AnalyticalMode {
             };
             // The line lies along x of the object.
             let [along_deg, across_deg] = tool_tilt_deg(&tcp_in_obj.rotation, Vector2::x());
-            let x_m = tcp_in_obj.translation.vector.x;
+            let position = Point3::from(tcp_in_obj.translation.vector);
+            let jump = self.part_jump.since_last_step(&cfg.object_motion, s);
+            if let Some(before_se3_now) = jump {
+                self.jumped_x_m += position.x - (before_se3_now * position).x;
+            }
+            let x_m = position.x - self.jumped_x_m;
             self.lowest_x_m = self.lowest_x_m.min(x_m).max(LINE_START_X_M);
             let progress_frac = ((x_m - self.lowest_x_m) / LINE_LENGTH_M).clamp(0.0, 1.0);
             TaskError {

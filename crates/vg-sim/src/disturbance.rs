@@ -361,6 +361,12 @@ impl Motion6Dof {
 }
 
 impl ObjectMotion {
+    /// Whether the object jumps after `before_s` and not later than `now_s`.
+    #[must_use]
+    pub fn jumps_between(&self, before_s: f64, now_s: f64) -> bool {
+        matches!(*self, Self::StepShift { at_s, .. } if before_s < at_s && at_s <= now_s)
+    }
+
     /// Evaluate `table_se3_object(t)` given `initial_pose` in the table plane.
     #[must_use]
     pub fn table_se3_object(&self, initial_pose: &Pose2D, t_s: f64) -> Isometry3<f64> {

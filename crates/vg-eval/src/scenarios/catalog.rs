@@ -383,20 +383,14 @@ impl ScenarioConfig {
             }
         }
 
-        // Frame-drop windows are applied by the observation queue of every runner
-        // whenever the eye-in-hand camera is in the loop.
-        let eih_in_loop = match kind {
-            RunnerKind::Laser | RunnerKind::PoseReach | RunnerKind::ObjectFollow => true,
-            RunnerKind::Image => self.controller == ControllerMode::ContourClosedLoop,
-            RunnerKind::Analytical => self.controller != ControllerMode::OpenLoopBaseline,
-        };
         // Runners that render the eye-in-hand image honour the full-occlusion window.
         let renders_eih = match kind {
             RunnerKind::Image | RunnerKind::Laser | RunnerKind::ObjectFollow => true,
             RunnerKind::PoseReach => self.fidelity == FidelityTier::SyntheticImage,
             RunnerKind::Analytical => false,
         };
-        if eih_in_loop {
+        // The observation queue of every runner applies the frame-drop windows.
+        if self.uses_observations() {
             for &(start_s, stop_s) in &self.timing.dropout_windows {
                 if start_s <= end_s {
                     events.push(ScenarioEvent {
@@ -422,6 +416,19 @@ impl ScenarioConfig {
 
         events.sort_by(|a, b| a.t_start_s.total_cmp(&b.t_start_s));
         events
+    }
+}
+
+impl ScenarioConfig {
+    /// Whether the controller steers by what a camera sees during the run. An open-loop run follows
+    /// the path that was found before the start, or a path that it is given.
+    #[must_use]
+    pub fn uses_observations(&self) -> bool {
+        match runner_kind(self) {
+            RunnerKind::Laser | RunnerKind::PoseReach | RunnerKind::ObjectFollow => true,
+            RunnerKind::Image => self.controller == ControllerMode::ContourClosedLoop,
+            RunnerKind::Analytical => self.controller != ControllerMode::OpenLoopBaseline,
+        }
     }
 }
 

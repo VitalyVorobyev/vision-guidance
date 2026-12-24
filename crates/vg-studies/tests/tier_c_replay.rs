@@ -40,9 +40,9 @@ fn tier_c_blender_cycles_fixture_replays_and_compares_with_tier_b() {
         tier_c_log.summary.failure_reasons
     );
     assert!(
-        tier_c_log.summary.tracking_coverage_pct >= 85.0,
+        tier_c_log.summary.tracking_coverage_pct.unwrap() >= 85.0,
         "expected >= 85% coverage on Tier C Cycles, got {:.1}%",
-        tier_c_log.summary.tracking_coverage_pct
+        tier_c_log.summary.tracking_coverage_pct.unwrap()
     );
     assert!(
         tier_c_log.summary.cross_track_rms_mm.unwrap() < 1.0,
