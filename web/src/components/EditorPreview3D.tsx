@@ -6,7 +6,6 @@ import {
   FrameAxes,
   FrameTree,
   type PlayheadSource,
-  SceneCanvas,
   SceneColorsProvider,
 } from "@vitavision/three-react";
 import {
@@ -29,6 +28,7 @@ import {
   WristCameraBody,
   Workpiece,
 } from "./cell/CellScene";
+import { Scene3D } from "./Scene3D";
 
 const STATIC_PLAYHEAD: PlayheadSource = { get: () => 0 };
 
@@ -55,7 +55,7 @@ export function EditorPreview3D({ preview }: { preview: PreviewSceneResponse }) 
 
   return (
     <SceneColorsProvider colors={{}}>
-      <SceneCanvas
+      <Scene3D
         // The opening view is read once, and another cell has its table elsewhere.
         key={cellKey(preview.cell.id)}
         className="h-full w-full"
@@ -112,7 +112,7 @@ export function EditorPreview3D({ preview }: { preview: PreviewSceneResponse }) 
             scale={1.35}
           />
         )}
-      </SceneCanvas>
+      </Scene3D>
     </SceneColorsProvider>
   );
 }

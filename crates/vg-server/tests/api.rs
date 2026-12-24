@@ -699,6 +699,30 @@ async fn scenario_config_endpoint_returns_editable_preset_with_surface_3d() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// What a run logs for drawing is in the pixels of the wrist camera. On the image of the ceiling
+/// camera it would lie beside the part.
+#[tokio::test]
+async fn the_ceiling_image_does_not_carry_the_drawing_of_the_wrist_image() {
+    let app = build_router(AppState::new(), None);
+    for scenario in ["g1_pose_reach_nominal", "e5_tilted_plane_laser"] {
+        let (status, run) = post_json(
+            &app,
+            "/api/run",
+            serde_json::json!({ "scenario": scenario }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let id = run["run_id"].as_str().unwrap();
+        for (camera, drawn) in [("eih", true), ("ext", false)] {
+            let uri = format!("/api/runs/{id}/frame/100?camera={camera}");
+            let (_, frame) = get_json(&app, &uri).await;
+            let frame: Value = serde_json::from_slice(&frame).unwrap();
+            let lines = frame["overlay"]["polylines"].as_array().unwrap();
+            assert_eq!(!lines.is_empty(), drawn, "{scenario} {camera}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn preview_scene_returns_mesh_and_frames_for_custom_e5_and_planar() {
     let app = build_router(AppState::new(), None);

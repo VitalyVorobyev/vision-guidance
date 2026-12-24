@@ -12,12 +12,10 @@ import { useViewStore } from "../store/useViewStore";
 import {
   FIDELITY_NAME,
   FIDELITY_TAG,
-  experimentOf,
   filterScenarios,
   flatOrder,
   groupScenarios,
   moveHighlight,
-  shortTitle,
 } from "../lib/scenarioBrowser";
 import { stageLabel } from "../lib/robotScene";
 import type { ScenarioDescriptor } from "../types/api";
@@ -48,10 +46,10 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
     <div className="flex flex-col gap-3 text-[12px] leading-snug">
       <div>
         <div className="flex items-center gap-2">
-          <span className="font-mono text-[11px] text-fg-muted">{experimentOf(sc)}</span>
           <Badge tone="info">{FIDELITY_NAME[sc.fidelity] ?? sc.fidelity}</Badge>
+          <span className="truncate font-mono text-[11px] text-fg-muted">{sc.slug}</span>
         </div>
-        <h3 className="mt-1 text-sm font-semibold text-fg">{shortTitle(sc)}</h3>
+        <h3 className="mt-1 text-sm font-semibold text-fg">{sc.title}</h3>
       </div>
 
       <ScenarioSchematic sc={sc} />
@@ -160,7 +158,7 @@ export function ScenarioBrowser() {
       open={open}
       onOpenChange={setOpen}
       title="Scenarios"
-      description="Choose a guidance showcase."
+      description="Each one is a simulated run. Start with the first five."
       className="w-[min(960px,94vw)] max-w-none"
       footer={
         <>
@@ -205,7 +203,7 @@ export function ScenarioBrowser() {
               <p className="p-3 text-[12px] text-fg-muted">No scenario matches “{query}”.</p>
             )}
             {groups.map((g) => (
-              <div key={g.experiment} role="group" aria-label={g.heading}>
+              <div key={g.key} role="group" aria-label={g.heading}>
                 <div className="sticky top-0 z-10 border-b border-line bg-surface px-2.5 py-1 text-[11px] font-semibold text-fg">
                   {g.heading}
                 </div>
@@ -229,7 +227,7 @@ export function ScenarioBrowser() {
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="flex items-baseline gap-2">
                           <span className="min-w-0 flex-1 truncate text-[12px] leading-snug font-medium">
-                            {shortTitle(sc)}
+                            {sc.title}
                           </span>
                           {onScreen && (
                             <span className={`text-[10px] ${hi ? "text-white/80" : "text-fg-muted"}`}>
@@ -274,8 +272,7 @@ export function ScenarioButton() {
       title="Browse scenarios"
       aria-haspopup="dialog"
     >
-      <span className="font-mono text-[11px] text-fg-muted">{sc ? experimentOf(sc) : "…"}</span>
-      <span className="truncate font-medium">{sc ? shortTitle(sc) : "Scenarios"}</span>
+      <span className="truncate font-medium">{sc ? sc.title : "Scenarios"}</span>
       <span className="text-fg-muted" aria-hidden>
         ▾
       </span>

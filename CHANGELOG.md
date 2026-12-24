@@ -13,6 +13,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - **Open work is only in the GitHub issues.** `docs/BACKLOG.md` is gone, and the roadmap is one page: the goal, this phase and the next. What nobody plans is closed with the label `later`.
+- **The Studio can be read without knowing its codes.** Scenarios have plain titles, and five runs to start with are at the top of the list. The slugs stay, and a link or a saved run may name any scenario, also one that the list does not offer.
+- The three laser seam scenarios that fail are no longer offered as showcases: `e5_curved_surface_seam`, `e5_variable_gap_adaptive_speed` and `e5_spatter_and_moving_seam`.
+
+### Fixed
+
+- **Without WebGL only the 3D view is replaced by a message (#339).** Before, the whole page went blank.
+- **The image of the ceiling camera no longer carries lines of the wrist image**, which lay beside the part in laser runs, pose reach and part following.
 
 ## [0.1.0] - 2026-12-24
 

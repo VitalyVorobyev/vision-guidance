@@ -404,7 +404,7 @@
     },
     {
       "id": "e5_curved_surface_seam",
-      "category": "showcase",
+      "category": "regression",
       "seed": 502,
       "passed": false,
       "wall_ms": 190.923167,
@@ -502,7 +502,7 @@
     },
     {
       "id": "e5_variable_gap_adaptive_speed",
-      "category": "showcase",
+      "category": "regression",
       "seed": 508,
       "passed": false,
       "wall_ms": 242.003375,
@@ -584,7 +584,7 @@
     },
     {
       "id": "e5_spatter_and_moving_seam",
-      "category": "showcase",
+      "category": "regression",
       "seed": 512,
       "passed": false,
       "wall_ms": 196.703208,

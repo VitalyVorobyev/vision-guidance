@@ -6,7 +6,6 @@ import {
   CameraFrustum,
   FrameAxes,
   FrameTree,
-  SceneCanvas,
   SceneColorsProvider,
 } from "@vitavision/three-react";
 import { CAMERA_FRAME, OBJECT_FRAME, TCP_FRAME, bakeRunFrames, fallbackHint, robotDrawing } from "../lib/robotScene";
@@ -32,6 +31,7 @@ import { LegendRow, PLAYHEAD } from "./SceneParts";
 import { StepMarkers, TARGET_POINT_COLOR, TRAVELLED_COLOR } from "./StepMarkers";
 import { G7LegendRows, G7SceneLayer } from "./G7SceneLayer";
 import { G7StatusStrip } from "./G7StatusStrip";
+import { Scene3D } from "./Scene3D";
 
 const TARGET_COLOR = "#38bdf8"; // target / planned path
 /** Paths float this far above the work plane (the part's top face). */
@@ -288,7 +288,7 @@ function RunScene({ bare, runData }: { bare: boolean; runData: RunResponse | nul
           </span>
         </div>
         <div className="relative min-h-0 flex-1 bg-ground">
-        <SceneCanvas
+        <Scene3D
           // A new viewpoint is a new opening view (the orbit eye is read once).
           // G7 frames each scenario's part, so a new G7 scenario is a new opening view too, and
           // another cell has its table and cameras elsewhere.
@@ -451,7 +451,7 @@ function RunScene({ bare, runData }: { bare: boolean; runData: RunResponse | nul
               )}
             </group>
           )}
-        </SceneCanvas>
+        </Scene3D>
         {/* Labels of 3D points (G7) are placed in here by the scene; React renders nothing into it. */}
         <div ref={tagPortal} className="pointer-events-none absolute inset-0 overflow-hidden" />
 

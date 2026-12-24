@@ -364,11 +364,8 @@ pub(crate) fn overlay_for_step(
             .find_map(|s| s.overlay.clone())
             .unwrap_or_else(empty_overlay)
     } else {
-        cached
-            .ext_overlay
-            .clone()
-            .or_else(|| cached.log.steps.first().and_then(|s| s.overlay.clone()))
-            .unwrap_or_else(empty_overlay)
+        // The overlays of the steps are in the pixels of the wrist camera.
+        cached.ext_overlay.clone().unwrap_or_else(empty_overlay)
     }
 }
 

@@ -382,6 +382,18 @@ function showWithItsSettings(run: ShownRun): void {
   requestFrame();
 }
 
+/**
+ * Whether there is a scenario of this name. One that the Studio does not offer joins the list when
+ * an address or a saved run names it, so that its title and its known failure can be shown.
+ */
+async function isKnown(slug: string): Promise<boolean> {
+  const listed = () => useGuidanceStore.getState().scenarios.some((d) => d.slug === slug);
+  if (listed()) return true;
+  const found = (await api.allScenarios().catch(() => [])).find((d) => d.slug === slug);
+  if (found && !listed()) useGuidanceStore.setState((s) => ({ scenarios: [...s.scenarios, found] }));
+  return found !== undefined;
+}
+
 export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   workspaceTab: "studio",
   setWorkspaceTab: (workspaceTab) => set({ workspaceTab }),
@@ -725,7 +737,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     } catch {
       // Initial scenarios fetch failure surfaces on first run.
     }
-    if (opts?.scenario && get().scenarios.some((d) => d.slug === opts.scenario)) applyScenario(opts.scenario);
+    if (opts?.scenario && (await isKnown(opts.scenario))) applyScenario(opts.scenario);
     const own = settingsOf(get().scenarios, get().activeScenario);
     get().changeSettings({
       ...(opts?.shape && own?.shape_preset !== null ? { shape_preset: opts.shape } : {}),
@@ -737,7 +749,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     try {
       const saved = opts?.scenario ? null : await api.savedRun();
       // The list says which cell is the built-in one.
-      if (saved) await cells;
+      if (saved) await Promise.all([cells, isKnown(saved.log.scenario_id)]);
       if (!signal.aborted) {
         if (saved) {
           set({ savedRunId: saved.run_id });

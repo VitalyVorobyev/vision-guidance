@@ -9,7 +9,7 @@ import { useEffect } from "react";
 import { useCellStore } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
-import { FIDELITY_NAME, experimentOf, shortTitle } from "../lib/scenarioBrowser";
+import { FIDELITY_NAME } from "../lib/scenarioBrowser";
 import { seedText } from "../lib/runModel";
 import { FrameView } from "./CameraInset";
 import { frameScene } from "../lib/frameOverlay";
@@ -87,7 +87,7 @@ export function PresentView({ shape }: { shape?: ShapePreset | undefined }) {
           className={`pointer-events-none absolute top-4 left-4 ${runData.object_follow?.scene ? "max-w-[64%]" : "max-w-[46%]"} rounded-control bg-black/45 px-3 py-2 text-white backdrop-blur-sm`}
         >
           <div className="text-[13px] font-semibold tracking-tight">
-            {experimentOf(sc)} · {shortTitle(sc)}
+            {sc.title}
           </div>
           <div className="mt-0.5 text-[11px] text-white/80">
             {FIDELITY_NAME[runData.log.fidelity] ?? runData.log.fidelity}

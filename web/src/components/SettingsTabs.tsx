@@ -2,7 +2,7 @@ import { Badge, Button, Field, NumberInput, Section, Slider, Switch, Tooltip } f
 import { Info, Shuffle, SlidersHorizontal } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useEditorStore } from "../store/useEditorStore";
-import { FIDELITY_NAME, FIDELITY_TAG, experimentOf, shortTitle } from "../lib/scenarioBrowser";
+import { FIDELITY_NAME, FIDELITY_TAG } from "../lib/scenarioBrowser";
 import { useViewStore } from "../store/useViewStore";
 import { lawColour } from "../lib/poseReach";
 import { familyFlags, scenarioFamily, staticCameraScenario } from "../lib/runFamily";
@@ -237,8 +237,7 @@ function ScenarioHeaderRow() {
         <div className="flex items-center gap-1.5">
           {meta ? (
             <>
-              <span className="font-mono text-[10px] text-fg-muted">{experimentOf(meta)}</span>
-              <span className="truncate text-xs font-semibold text-fg">{shortTitle(meta)}</span>
+              <span className="truncate text-xs font-semibold text-fg">{meta.title}</span>
               <span
                 className="shrink-0 font-mono text-[10px] text-fg-muted"
                 title={FIDELITY_NAME[meta.fidelity]}

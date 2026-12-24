@@ -5,7 +5,14 @@
 import type { ScenarioDescriptor } from "../types/api";
 import { experimentOf } from "./runModel";
 
-export { experimentOf };
+/** The runs that show best what the camera corrects, in the order to try them. */
+export const FEATURED: readonly string[] = [
+  "g7_occlusion_reacquire",
+  "e4_eye_in_hand_contour_follow",
+  "g1_pose_reach_nominal",
+  "e5_tilted_plane_laser",
+  "g8_static_guide",
+];
 
 /** Short evidence-tier tag (ADR 0008). */
 export const FIDELITY_TAG: Record<string, string> = {
@@ -24,31 +31,26 @@ export const FIDELITY_NAME: Record<string, string> = {
   live_physical: "Tier L · live hardware",
 };
 
-/** The title without its "E4: " prefix (the group shows it). */
-export function shortTitle(sc: ScenarioDescriptor): string {
-  return sc.title.replace(/^[A-Z]\d+:\s*/, "");
-}
-
 export interface ScenarioGroup {
-  experiment: string;
-  /** "E4 · Wrist camera following a contour", or just "E4" from an older server. */
+  /** The experiment, or "featured". */
+  key: string;
   heading: string;
   items: ScenarioDescriptor[];
 }
 
-/** Scenarios grouped by experiment, groups in natural order (E0, E1, …, E10, G1). */
+/** The featured runs first, then the others by experiment in natural order (E0, E1, …, E10, G1). */
 export function groupScenarios(scenarios: readonly ScenarioDescriptor[]): ScenarioGroup[] {
+  const featured = FEATURED.flatMap((slug) => scenarios.filter((sc) => sc.slug === slug));
   const map = new Map<string, ScenarioDescriptor[]>();
   for (const sc of scenarios) {
+    if (featured.includes(sc)) continue;
     const g = experimentOf(sc);
     (map.get(g) ?? map.set(g, []).get(g)!).push(sc);
   }
-  return [...map.entries()]
+  const others = [...map.entries()]
     .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
-    .map(([experiment, items]) => {
-      const title = items.find((i) => i.experiment_title)?.experiment_title;
-      return { experiment, heading: title ? `${experiment} · ${title}` : experiment, items };
-    });
+    .map(([key, items]) => ({ key, heading: items[0]!.experiment_title || key, items }));
+  return featured.length > 0 ? [{ key: "featured", heading: "Start here", items: featured }, ...others] : others;
 }
 
 function haystack(sc: ScenarioDescriptor): string {
