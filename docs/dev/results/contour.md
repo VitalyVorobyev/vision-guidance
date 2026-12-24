@@ -307,8 +307,8 @@ Fewer than five control steps before the event are not judged but count as not m
 
 - The event is the exposure of the first frame without a view. Gaps with no frame between them are one gap, and a gap between two frames is none.
 - The robot holds when the lost frame arrives, or when its last good frame is older than `max_stale_s` if that is earlier. With the delay filter it holds when the last good frame is older than the longer one of `max_predict_s` and `max_stale_s`.
-- It stops `max_dropout_s` after the start of the hold. The window is one control step wider on each side, because rounding decides whether the controller acts in the step of a limit or in one beside it. The jitter of the delay widens it further.
-- A view that returns for less than `min_hold_s` does not end the hold.
+- It stops `max_dropout_s` after the start of the hold. The window is one control step wider on each side, because rounding decides whether the controller acts in the step of a limit or in one beside it. The jitter of the delay widens it further. With a fast camera the last good frame and the first lost one can then arrive in the same control step. The robot uses only the newer one, so the frame before counts as the last good one.
+- A view that returns for less than `min_hold_s` does not end the hold. Before the first good frame of a run there is no shortest hold.
 - A gap that the robot survives is not the event. The first gap that it cannot survive is.
 - The settings are those of the controller that runs.
 
@@ -321,7 +321,7 @@ In `e4_photometric_metallic_glare` and `e5_grazing_ray_guard` the scene hides th
 
 Some scenarios of a user do not determine the time: random losses, frames that arrive too late, a camera so slow that the robot stops between two images, a view that returns just before the stop, or a controller with rules of its own for a lost view. Then only the reason of the stop is judged, and neither its time nor the path before it. With a wrong clock of the camera only the time and the way are not judged. The success criteria and the summary (`stop_not_judged`) say why, and `vg-cli run`, `vg-cli sweep` and the Studio show such a run as "passed, time of the stop not judged".
 
-The rules were checked with runs of `e0_lost_observation_stop`: random camera rates (3 to 60 images/s), delays, limits, speeds and accelerations; 1620 runs with round values (20, 25 and 30 images/s) and 60 times of the loss; and 600 runs with two gaps. Every run whose time is judged passes. With a dropout limit that is three control steps longer, every run of the random set fails.
+The rules were checked with runs of `e0_lost_observation_stop`: random camera rates (3 to 60 images/s), delays, limits, speeds and accelerations; 1620 runs with round values (20, 25 and 30 images/s) and 60 times of the loss; and 600 runs with two gaps. Every run whose time is judged passes. With a dropout limit that is three control steps longer, every run of the random set fails. At 60 images/s with the delay filter, a delay of 50 ms and a jitter of 5 ms, all of 200 runs pass; 8 of them failed while the window did not know of two frames in one control step.
 
 **What the runs give** (built-in cell, one run each):
 
