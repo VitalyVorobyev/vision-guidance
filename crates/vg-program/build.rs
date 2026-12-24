@@ -16,8 +16,9 @@ const SOURCES: [&str; 6] = [
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     // Whether there are changes depends on every source, and the commit on the files of git.
-    // Cargo repeats the script in every build if it waits for a file that is not there. It also
-    // repeats it when a new `.cargo` changes a flag of the compiler.
+    // Cargo repeats the script in every build if it waits for a file that is not there. That is
+    // why the repository has a `.cargo/config.toml` without settings. Not seen are settings
+    // outside the repository: in a folder above it, in the home folder, or in the environment.
     for path in SOURCES.map(|s| root.join(s)) {
         if path.exists() {
             println!("cargo::rerun-if-changed={}", path.display());
