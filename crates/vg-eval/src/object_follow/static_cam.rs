@@ -175,7 +175,7 @@ impl ObjectFollowMode<'_> {
 /// Truth-side report of the static camera (G8).
 pub(super) fn static_report(st: &StaticState) -> StaticGuideReport {
     let share_of_captures = |blind: usize| {
-        (st.captures_after_lock > 0).then(|| blind as f64 / st.captures_after_lock as f64)
+        (st.captures_after_lock > 0).then_some(blind as f64 / st.captures_after_lock as f64)
     };
     let mut r = StaticGuideReport {
         resolution: st.spec.resolution,

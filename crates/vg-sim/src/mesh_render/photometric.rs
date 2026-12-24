@@ -395,7 +395,7 @@ impl PhotoFrame {
         self.visibility(frame, at, vis);
         let (d, s) = self.radiance(at, vis);
         let rho = diffuse_reflectance(at, self.wavelength_nm);
-        (d + s, (rho > 1e-9).then(|| d / rho), s)
+        (d + s, (rho > 1e-9).then_some(d / rho), s)
     }
 }
 

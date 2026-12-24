@@ -516,7 +516,7 @@ impl OcclusionScore {
     #[must_use]
     pub fn true_hidden_fraction(&self) -> Option<f64> {
         #[allow(clippy::cast_precision_loss)]
-        (self.n_samples > 0).then(|| self.n_true_hidden as f64 / self.n_samples as f64)
+        (self.n_samples > 0).then_some(self.n_true_hidden as f64 / self.n_samples as f64)
     }
 
     /// Share of the truly hidden samples that the mask removed (recall).
@@ -524,7 +524,7 @@ impl OcclusionScore {
     pub fn recall(&self) -> Option<f64> {
         #[allow(clippy::cast_precision_loss)]
         (self.n_true_hidden > 0)
-            .then(|| self.n_masked_true_hidden as f64 / self.n_true_hidden as f64)
+            .then_some(self.n_masked_true_hidden as f64 / self.n_true_hidden as f64)
     }
 
     /// Share of the masked samples that were truly visible (over-masking, `1 − precision`).
