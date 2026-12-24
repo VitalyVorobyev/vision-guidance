@@ -162,6 +162,8 @@ Below 0.6 in the image neither program started. The brightness check and the sim
 - *new:* also each height that fits better than its neighbours;
 - *reference:* also every one of the 13 heights. It shows what is left if the right pose is among the candidates.
 
+Every scene has the lamp of the built-in cell: 0.8 × 0.6 m, 1.3 m above the table. The table says nothing about other lamps, also not for the reference.
+
 | Scenes | Number | Wrong: today, new, reference | Refused | Small errors |
 |---|---:|---:|---:|---:|
 | Dome, 0.75 to 0.9 in the image | 3,000 | 1, 0, 0 | 54, 43, 46 | 8, 2, 1 |
@@ -179,9 +181,9 @@ Wrong today, by scene: 2110460 (3.69 mm), 2110562 (3.21 mm), 2111758 (3.15 mm), 
 - *The proposal finds the right pose wherever the reference does.* In 18 scenes only the reference has the right pose first (11 domes, 7 snowflakes). Both refuse all 18. 16 scenes start only with the reference, 27 only with the proposal.
 - *No start that is right today is lost.* 4 are: 2114921, 2114954, 2115304 and housing 2110425. The pose moves by hundredths of a millimetre, and the share of the part in the image falls from 0.751–0.756 to 0.744–0.749, below the limit of 0.75. All four poses are right. 19 starts are gained; in 10 of them the first pose was 2.5 to 4.9 mm off before.
 
-The other two hold: the reference has no wrong pose, and no right start becomes a small error (6 small errors become right).
+The other two hold with this lamp: the reference has no wrong pose, and no right start becomes a small error (6 small errors become right).
 
-**Decision, 2026-12-24:** the new starts are used all the same. They turn 4 wrong poses into none. What is lost are refusals right at the limit of 0.75, never a wrong pose, and a refusal is the cheap error. The limit stays.
+**Decision, 2026-12-24:** the new starts are used all the same. With the lamp of the built-in cell they turn 4 wrong poses into none. What is lost are right starts at the limit of 0.75, which are refused now, and a refusal is the cheap error. The limit stays.
 
 **Against the program before this change** (commit `a6950edb`; the new one also has the rule for the edges that differ) on 600 other scenes per part, first seed 2,116,000, 0.75 to 0.9 in the image: the housing loses and gains no start (592 of 600). The snowflake loses 4 of 341 right starts and gains 4. All 4 lost poses are right. One of the gained ones comes from the rule, the rest from the starts.
 
@@ -189,7 +191,23 @@ The other two hold: the reference has no wrong pose, and no right start becomes 
 
 **Fewer missing edges do not mean a more accurate pose.** They separate a wrong pose from a right one. Between two right poses, a few hundredths of a millimetre apart, they do not. The median and the 95 % value of the error change by at most 0.006 mm and 0.003° in every row, except the 95 % value of the snowflake at the edge (90 starts, 0.43° to 0.44°). Where the pose changed for the housing at the edge (24 starts), it is 0.018 mm farther from the truth on average, 95 % interval 0.003 to 0.036 mm.
 
-**Poses close to each other are still not compared.** The rule treats poses within 5 mm and 10° as one. With the new starts 835 accepted domes at the edge have such a neighbour more than 1.5 mm or 1° away. In 3 of them the odds between the two are below 100 to 1, and all 3 are right. A finer comparison would refuse these 3 and find no wrong pose.
+**Poses close to each other are still not compared.** The rule treats poses within 5 mm and 10° as one. With the new starts 835 accepted domes at the edge have such a neighbour more than 1.5 mm or 1° away. In 3 of them the odds between the two are below 100 to 1, and all 3 are right. With the lamp of the built-in cell a finer comparison would only refuse these 3; with other lamps it is needed.
+
+**Other lamps: wrong poses remain.** An independent review ran the new detector (commit `22e58a79`) on scenes that were not used before. With the lamp of the built-in cell it accepted 2,173 poses in 2,200 scenes, none of them wrong. The table shows domes with 0.75 to 0.9 in the image, a plane of the right height and other lamps. Their places and sizes were chosen by the reviewer, so the totals are no rate for a real cell. Centres are in the frame of the table; the panel faces down.
+
+| Lamp: centre; size (m) | Scenes | Accepted | Wrong |
+|---|---:|---:|---|
+| (0.7, 0.18, 1.3); 0.8 × 0.6 | 1,200 | 1,181 | 1: 2911039 (3.65 mm) |
+| (−0.7, 0.18, 1.3); 0.8 × 0.6 | 600 | 585 | 2: 2932384 (3.32 mm), 2932427 (3.33 mm) |
+| (0.5, 0.5, 1.0); 0.1 × 0.1 | 800 | 784 | 1: 2911103 (3.56 mm) |
+| seven others, 0.3 to 1.2 m wide, 0.5 to 1.3 m high | 1,600 | 1,578 | 0 |
+
+- *Without the right pose among the candidates.* In 2911039, 2911103 and 2932384 the cost falls steadily past the true height, so no height there fits better than its neighbours, and the right pose is no candidate.
+- *With the right pose among them.* In 2932427 the wrong pose ranks first with 376 missing edges against 379, and the two are too close together to be compared.
+- *More starts alone are no remedy.* With a start at each of the 13 heights, scene 2932030 gets a pose 3.25 mm off, which is right today. That holds for the *reference* above too: it has no wrong pose with the lamp of the built-in cell only.
+- *The new starts still help.* With the lamp at x = −0.7 a single start gives 11 wrong poses in the 600 scenes, the new ones 2.
+
+**The final test has not run.** Its scenes, from 2,720,000 on, are unused. They are kept for the change that also handles other lamps ([#257](https://github.com/VitalyVorobyev/vision-guidance/issues/257)).
 
 **Time.** CPU time of one start before and with the new starts, median / worst of 200 ordinary scenes, both programs alternating scene by scene, the smallest of three runs on a busy laptop: dome 148 / 196 and 149 / 192 ms, snowflake 186 / 234 and 191 / 223 ms, housing 450 / 557 and 453 / 540 ms. The median grows by 0.6 to 2.9 %.
 
@@ -197,7 +215,7 @@ The other two hold: the reference has no wrong pose, and no right start becomes 
 
 ### Cold start with a wrong support plane
 
-The height of the support plane that the search assumes is 5 mm off. 400 scenes per part, first seed 2,100,000, on which the rules were also chosen. Both programs are those of the section above with a changed plane height, and *wrong*, *small error* and *lost* mean the same.
+The height of the support plane that the search assumes is 5 mm off. 400 scenes per part, first seed 2,100,000, on which the rules were also chosen. *Old* and *full* are the two programs of the [confirmation](#cold-start-wrong-and-refused-poses-h88-h89) with a changed plane height, so the full one still has a single start near the support plane. *Wrong*, *small error* and *lost* mean the same as there.
 
 | Plane | Part | Old: wrong / refused | Full: wrong / refused | Lost |
 |---|---|---:|---:|---:|
@@ -209,6 +227,8 @@ The height of the support plane that the search assumes is 5 mm off. 400 scenes 
 | 5 mm too high | housing | 3 / 2 | 0 / 0 | 0 |
 
 The farthest accepted pose of the full program is 0.76 mm off. It has one small error in each snowflake and each housing row, the largest 2.1° (snowflake, plane too high).
+
+**Limit of use: a plane assumed 8 mm or more too high gives wrong poses.** The starts reach 6 mm above and below the assumed plane. In the review above, with the new starts, the lamp of the built-in cell and 150 domes with 0.75 to 0.9 in the image per height, 3 were wrong at 8 mm too high and 14 at 9 mm. None was at 5 or 7 mm too high, nor at 5, 7 or 9 mm too low.
 
 ### Cold start in the closed loop
 
