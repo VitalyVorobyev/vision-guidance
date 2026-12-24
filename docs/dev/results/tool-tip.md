@@ -229,7 +229,7 @@ The causes are those of the [development runs](#what-misses-the-criteria). At 90
 
 - **Reference fails, 12 runs.** Each misses the same limit as its reference, or stops for the same reason. `e2_hybrid_textured_ablation`: T0, T10, T59 and T90 at 9001, M at the seed of the preset. `e6_prior_guided_acquisition_moved`: T0, T10 and T90 at 9002. `e3_dynamic_constant_velocity`: N at all four seeds; it stops at 4.12 to 4.16 s.
 - **The opposite, 2 runs** that pass where the reference fails: `e6_prior_guided_acquisition_moved` in T59 and M at 9002. They are no gain of the tool.
-- **Named in advance, 12 runs:** `e4_photometric_metallic_glare` in T59, M and N. The glare does not stop the run, and it works: cross-track RMS 0.47 to 0.51 mm, yaw RMS 0.95 to 2.07 deg. Its yaw is above that of the reference by 0.62 to 1.71 deg, which is the exemption that was noticed late.
+- **Named in advance, 12 runs:** `e4_photometric_metallic_glare` in T59, M and N. The glare does not stop the run, and it works: cross-track RMS 0.46 to 0.51 mm, yaw RMS 0.95 to 2.07 deg. Its yaw is above that of the reference by 0.62 to 1.71 deg, which is the exemption that was noticed late.
 - **Refused, 4 runs:** `e6_prior_guided_acquisition_scaled` in N, with the expected text.
 
 ### What the misses mean for the merge

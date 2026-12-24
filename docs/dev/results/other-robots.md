@@ -89,7 +89,30 @@ The other failures are known from the first ABB cell: `e0_ibvs_converge`, `e5_cu
 
 **One preset passes here and not in the first ABB cell.** `e5_variable_gap_adaptive_speed` has a yaw error of 2.67 deg here and 7.03 deg there (limit 4.5 deg). A wrist camera that is only shifted by 55 mm brings the pass; the tilt, the lens and the overhead camera do not (measured). In both cells the tool first turns the wrong way. In this cell it turns back after 0.5 s, at 6.3 deg, in the first one after 1.2 s, at 16.7 deg (read from the logs). Why it does so earlier is not known, so this pass says nothing in favour of such a mount. Before the seam direction came from 14 mm of samples, the tool turned away from the seam in this cell (76.6 deg).
 
-`crates/vg-eval/tests/other_robot.rs` checks only that this cell loads and that its note names the 59 mm. No list of exceptions is kept.
+### With a stated tool (2026-12-24)
+
+**The 11 seam runs are refused here, because their controller does not steer the tip of a tool yet** (step 3 of [ADR 0022](../adr/0022-tool-point.md)). So the number of passes of all 52 presets says nothing about whether a tool helps. The contour runs do.
+
+The tables above are of 2026-12-23. The cell file had no tool then, and every run brought the camera to the edge. It now states a straight torch, 374 mm long, whose tip was measured. Each preset ran once more, at its own seed, with no change to a preset, limit or gain:
+
+| Runs | Before: camera over the edge | Now without a tool | Now with the tool |
+|---|---|---|---|
+| 20 contour runs | 2 pass, 17 fail, 1 refused | 20 refused | **16 pass, 3 fail, 1 refused** |
+| 11 seam runs | 7 pass, 4 fail | 7 pass, 4 fail | 11 refused |
+| 21 others: pose reach, part following, static guide | 17 pass, 4 fail | 17 pass, 4 fail | 17 pass, 4 fail, the same numbers |
+
+**15 of the 17 contour runs that ran beside the edge pass now.** Their cross-track RMS is inside the limits of the presets, which are 0.5 to 7.5 mm, instead of 19 to 59 mm. `e4_open_loop_baseline` passes as before, now 1.475 mm beside the edge and not 25.3 mm. These four do not pass:
+
+| Preset | Result | Cause |
+|---|---|---|
+| `e3_dynamic_constant_velocity` | loses the edge, stop at 4.16 s | The search window of 22 px is only 9 mm wide with this lens (`H108`), as before |
+| `e4_photometric_cross_polarized` | does not find the edge, stop at 0.50 s | [Too little light](tool-tip.md#what-misses-the-criteria) from a ring light through crossed filters, seen from the side |
+| `e4_photometric_metallic_glare` | works, 0.465 mm and 0.98 deg | The gate expects that the glare stops the run, and 59 mm beside the ring light nothing glares. It passed before only because it stopped |
+| `e6_prior_guided_acquisition_scaled` | refused | The frozen contour belongs to another overhead camera (`H100`), as before |
+
+The contour runs of this cell at other seeds, and against a reference, are on [the page of the tool](tool-tip.md).
+
+`crates/vg-eval/tests/other_robot.rs` runs `e4_eye_in_hand_contour_follow` in this cell: with the tool it passes, and without it the run is refused with the 59 mm. No list of exceptions is kept.
 
 ## A cell turned as a whole
 
