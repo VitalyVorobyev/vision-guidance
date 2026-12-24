@@ -54,7 +54,8 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 
 | ID | Item | Area | ✱ | Issue |
 |---|---|---|---|---|
-| H98 | Contour following guides the camera, not the tool. With the camera beside the tool, runs are off by 26 to 59 mm. The cell file needs a tool point. | control | ✱ | [#276](https://github.com/VitalyVorobyev/vision-guidance/issues/276) |
+| H98 | Laser seam runs guide the point of the built-in torch, not the tool of the cell file, and are refused in a cell with a tool. Contour runs guide the tip (ADR 0022, steps 3 and 4 are open). | control | ✱ | [#276](https://github.com/VitalyVorobyev/vision-guidance/issues/276) |
+| H124 | No run can show a wrong table pose: the true table is always where the cell file says. | sim |  | [#325](https://github.com/VitalyVorobyev/vision-guidance/issues/325) |
 | H97 | The overhead localisation drops a panel that the image border cuts, and does not say so. | perception | ✱ | [#273](https://github.com/VitalyVorobyev/vision-guidance/issues/273) |
 | H100 | Frozen prior and proposal files belong to the overhead camera of the built-in cell and do not say so. | eval | ✱ | [#281](https://github.com/VitalyVorobyev/vision-guidance/issues/281) |
 | H123 | Contour following becomes inaccurate with a tool tip ahead of its axis: 1.2 mm with 40 mm. After H118. | control | ✱ | [#323](https://github.com/VitalyVorobyev/vision-guidance/issues/323) |
