@@ -120,6 +120,13 @@ pub struct StaticGates {
     pub max_final_tool_mm: Option<f64>,
     /// Final rotation error of the controlled tool frame (deg).
     pub max_final_tool_deg: Option<f64>,
+    /// Final position error of the tool without the effect of the declared joint error (mm); see
+    /// [`ToolWithoutJointError`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tool_without_joint_error_mm: Option<f64>,
+    /// The same for the rotation (deg).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tool_without_joint_error_deg: Option<f64>,
     /// The object must be hidden by the robot at the end: at the last capture the true robot
     /// hides more than `1 − mask.min_visible_fraction` of the true object's samples (scored
     /// on truth, not on the tracker's own verdict).
@@ -702,6 +709,32 @@ pub struct StaticColdStart {
     pub rot_deg: Option<f64>,
 }
 
+/// The error of the tool without the effect of the joint error that the scenario declares.
+///
+/// A static camera does not see the tool, so nothing can correct a joint error at the tool. It is
+/// no error of the guidance, and a robot with it is still off by the full error of the tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ToolWithoutJointError {
+    /// Position error that is left (mm).
+    pub pos_mm: f64,
+    /// Rotation error that is left (deg).
+    pub rot_deg: f64,
+    /// Distance by which the declared joint error moves the tool (mm).
+    pub effect_mm: f64,
+    /// Angle by which it turns the tool (deg).
+    pub effect_deg: f64,
+}
+
+/// `true_tool` without the effect of a joint error, which moves the tool from `reported` to
+/// `with_error`. The effect is taken out as a pose in the frame of the tool.
+pub(crate) fn without_joint_error(
+    true_tool: &Isometry3<f64>,
+    reported: &Isometry3<f64>,
+    with_error: &Isometry3<f64>,
+) -> Isometry3<f64> {
+    true_tool * with_error.inverse() * reported
+}
+
 /// Truth-side report of a static-camera run (evaluation only).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StaticGuideReport {
@@ -782,6 +815,10 @@ pub struct StaticGuideReport {
     pub final_tool_mm: f64,
     /// Final rotation error (deg).
     pub final_tool_deg: f64,
+    /// The final error of the tool without the effect of the declared joint error. Only in a run
+    /// with such an error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_without_joint_error: Option<ToolWithoutJointError>,
     /// Static gate failures (empty = pass).
     pub failure_reasons: Vec<String>,
 }
@@ -826,6 +863,25 @@ impl StaticGuideReport {
                 "final tool error {:.2}° > {m}°",
                 self.final_tool_deg
             ));
+        }
+        let judged = [
+            (g.max_tool_without_joint_error_mm, "mm"),
+            (g.max_tool_without_joint_error_deg, "°"),
+        ];
+        // Without a joint error there is nothing to take out.
+        let [mm, deg] = self
+            .tool_without_joint_error
+            .map_or([self.final_tool_mm, self.final_tool_deg], |t| {
+                [t.pos_mm, t.rot_deg]
+            });
+        for ((limit, unit), value) in judged.into_iter().zip([mm, deg]) {
+            if let Some(m) = limit
+                && exceeds(value, m)
+            {
+                out.push(format!(
+                    "final tool error without the joint error {value:.2} {unit} > {m} {unit}"
+                ));
+            }
         }
         if g.require_hidden_at_end && !self.true_hidden_at_end {
             out.push("the part was still visible at the end (truth)".to_owned());
@@ -877,6 +933,71 @@ mod tests {
             ..StaticGuideReport::default()
         };
         assert_eq!(undefined.gate_failures(&gates).len(), 4);
+    }
+
+    /// The full error has no say in the limit for the rest, and the rest none in the other one.
+    #[test]
+    fn the_error_without_the_joint_error_has_its_own_limit() {
+        let gates = StaticGates {
+            max_tool_without_joint_error_mm: Some(1.5),
+            max_tool_without_joint_error_deg: Some(0.5),
+            ..StaticGates::default()
+        };
+        let report = |pos_mm: f64, rot_deg: f64| StaticGuideReport {
+            final_tool_mm: 4.0,
+            final_tool_deg: 0.7,
+            tool_without_joint_error: Some(ToolWithoutJointError {
+                pos_mm,
+                rot_deg,
+                ..ToolWithoutJointError::default()
+            }),
+            ..StaticGuideReport::default()
+        };
+        assert_eq!(report(1.4, 0.4).gate_failures(&gates), Vec::<String>::new());
+        assert_eq!(
+            report(1.6, 0.6).gate_failures(&gates),
+            [
+                "final tool error without the joint error 1.60 mm > 1.5 mm",
+                "final tool error without the joint error 0.60 ° > 0.5 °"
+            ]
+        );
+        assert_eq!(report(f64::NAN, f64::NAN).gate_failures(&gates).len(), 2);
+        // Without a declared joint error the full error is judged.
+        let none = StaticGuideReport {
+            tool_without_joint_error: None,
+            ..report(0.0, 0.0)
+        };
+        assert_eq!(none.gate_failures(&gates).len(), 2);
+    }
+
+    /// A guidance that brings the reported tool to its goal has no error left, whatever the joint
+    /// error does. One that is 3 mm off has 3 mm left, in any direction.
+    #[test]
+    fn only_the_joint_error_is_taken_out() {
+        let pose = |x: f64, y: f64, z: f64, angle: f64| {
+            Isometry3::from_parts(
+                Translation3::new(x, y, z),
+                UnitQuaternion::from_euler_angles(angle, 0.5 * angle, -angle),
+            )
+        };
+        let goal = pose(0.5, -0.1, 0.2, 3.0);
+        let effect = pose(0.003, -0.002, 0.001, 0.007);
+        let left = |guidance: Isometry3<f64>| {
+            let reported = goal * guidance;
+            let with_error = reported * effect;
+            let rest = without_joint_error(&with_error, &reported, &with_error);
+            (goal.inverse() * rest).translation.vector.norm() * 1e3
+        };
+        assert!(left(Isometry3::identity()) < 1e-9);
+        for off in [[3e-3, 0.0, 0.0], [0.0, -3e-3, 0.0], [0.0, 0.0, 3e-3]] {
+            let mm = left(pose(off[0], off[1], off[2], 0.0));
+            assert!((mm - 3.0).abs() < 1e-9, "{mm}");
+        }
+        // A simulated error that is twice the declared one is not taken out in full.
+        let twice = goal * effect * effect;
+        let rest = without_joint_error(&twice, &goal, &(goal * effect));
+        let mm = (goal.inverse() * rest).translation.vector.norm() * 1e3;
+        assert!(mm > 3.5, "{mm}");
     }
 
     #[test]

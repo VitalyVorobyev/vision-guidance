@@ -651,6 +651,8 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         goal: "Exercise the occlusion mask with a prediction that is wrong in the way a real arm's is: the measured part pose must stay clean while the arm and plate are mispredicted, and the part must still be hidden at the end. The final tool error carries the arm's kinematic error, which eye-to-hand guidance without observing the tool cannot correct.",
         extra_criteria: &[
             "Measured object pose within 1 mm / 0.5° of the truth at the last visible frame",
+            "Final tool error without the effect of the declared joint error within 1.5 mm / 0.5°",
+            "The full final tool error is reported and has no limit: a robot with this joint error is really off by that much",
             "The part is hidden by the robot at the end (scored on truth)",
         ],
         preset: g8::static_guide_joint_error,

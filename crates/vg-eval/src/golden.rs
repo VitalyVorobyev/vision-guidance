@@ -96,7 +96,7 @@ pub const MOTION_FIELDS: [&str; 48] = [
 /// Everything else in a log: errors against the truth, stated uncertainties, texts, drawing and
 /// the summary. Where a stated uncertainty acts on the robot, its commands change. Hashing fails
 /// for a field that is in neither list.
-pub const REST_FIELDS: [&str; 30] = [
+pub const REST_FIELDS: [&str; 32] = [
     "schema_version",
     "scenario_id",
     "fidelity",
@@ -126,6 +126,8 @@ pub const REST_FIELDS: [&str; 30] = [
     "steps.object_pose.object_in_view",
     "steps.object_pose.static_view.true_hidden_fraction",
     "steps.object_pose.static_view.tool_err_mm",
+    "steps.object_pose.static_view.tool_err_without_joint_error_deg",
+    "steps.object_pose.static_view.tool_err_without_joint_error_mm",
     "steps.object_pose.static_view.tool_err_deg",
 ];
 
@@ -564,6 +566,8 @@ mod tests {
                     goal_world_se3_tool: Some(pose),
                     tool_err_mm: Some(0.5),
                     tool_err_deg: Some(0.5),
+                    tool_err_without_joint_error_mm: Some(0.5),
+                    tool_err_without_joint_error_deg: Some(0.5),
                 }),
             }),
             timing: TimingStepExt {

@@ -1122,6 +1122,13 @@ pub struct StaticViewStep {
     /// Truth: rotation error of the controlled tool frame to the true goal (deg).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_err_deg: Option<f64>,
+    /// Truth: `tool_err_mm` without the effect of the joint error that the scenario declares. Only
+    /// in a run with such an error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_err_without_joint_error_mm: Option<f64>,
+    /// The same for `tool_err_deg`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_err_without_joint_error_deg: Option<f64>,
 }
 
 /// Complete record of a single simulation step.

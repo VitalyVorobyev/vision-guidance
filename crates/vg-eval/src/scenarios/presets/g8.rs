@@ -162,6 +162,7 @@ pub(crate) fn static_guide_occluded() -> ScenarioConfig {
             max_final_tool_mm: Some(1.5),
             max_final_tool_deg: Some(0.5),
             require_hidden_at_end: true,
+            ..StaticGates::default()
         }),
     )
 }
@@ -174,8 +175,9 @@ pub const G8_JOINT_REPEATABILITY_RAD: f64 = 2e-4;
 
 /// The occluded guide with a hidden joint bias and repeatability: the occluders predicted
 /// from the encoder angles are not where the robot is drawn (ADR 0018 amendment). The mask
-/// is gated through the measured pose and the true hidden-at-end; the final tool error carries
-/// the joint error itself (the static camera does not see the tool) and is reported, not gated.
+/// is gated through the measured pose and the true hidden-at-end. The static camera does not see
+/// the tool, so the final tool error is judged without the effect of the bias, with the limits of
+/// the occluded guide, and reported in full.
 pub(crate) fn static_guide_joint_error() -> ScenarioConfig {
     let mut cfg = base_g8(
         ScenarioId::G8StaticGuideJointError,
@@ -184,6 +186,8 @@ pub(crate) fn static_guide_joint_error() -> ScenarioConfig {
         plate_camera(StaticGates {
             max_object_pos_mm: Some(1.0),
             max_object_rot_deg: Some(0.5),
+            max_tool_without_joint_error_mm: Some(1.5),
+            max_tool_without_joint_error_deg: Some(0.5),
             require_hidden_at_end: true,
             ..StaticGates::default()
         }),

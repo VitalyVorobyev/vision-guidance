@@ -98,6 +98,7 @@ impl<'a> ObjectFollowMode<'a> {
                     last_hidden: (None, None),
                     mask_score: OcclusionScore::default(),
                     final_tool: (f64::NAN, f64::NAN),
+                    tool_left: None,
                 })
             }
         };

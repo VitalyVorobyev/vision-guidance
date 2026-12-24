@@ -443,9 +443,6 @@ pub(crate) const fn why_no_error_limit(id: ScenarioId) -> Option<&'static str> {
         ScenarioId::E5CrossSensorCalibWatchdog => {
             "No limit on the path error: the calibration is wrong on purpose, so the tool is off"
         }
-        ScenarioId::G8StaticGuideJointError => {
-            "Final tool error reported, not gated: it carries the uncorrected joint error"
-        }
         _ => return None,
     })
 }

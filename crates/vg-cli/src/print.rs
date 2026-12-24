@@ -158,6 +158,21 @@ pub fn print_summary(log: &ExperimentLog) {
             "mm"
         )
     );
+    let view = log
+        .steps
+        .last()
+        .and_then(|st| st.object_pose.as_ref()?.static_view.as_ref());
+    if let Some(v) = view
+        && v.tool_err_without_joint_error_mm.is_some()
+    {
+        println!(
+            "  final tool error: {} {}, a robot with this joint error is really off by that much | without the effect of the joint error, as judged: {} {}",
+            measured(v.tool_err_mm, 3, "mm"),
+            measured(v.tool_err_deg, 3, "deg"),
+            measured(v.tool_err_without_joint_error_mm, 3, "mm"),
+            measured(v.tool_err_without_joint_error_deg, 3, "deg")
+        );
+    }
     if s.tool_miss_if_goal_from_part_mm.is_some() {
         println!(
             "  the goal is a camera pose, and the camera is scored; for a goal given in part coordinates the tool would miss by {} {} (not scored)",

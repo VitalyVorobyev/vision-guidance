@@ -449,6 +449,7 @@ function InfoRow({ label, value, hint, testId }: { label: string; value: string;
 function StaticGuideResult({ run }: { run: ShownRun }) {
   const rep = run.object_follow!;
   const sg = rep.static_guide!;
+  const left = sg.tool_without_joint_error;
   const g = run.log.config?.object_follow?.static_camera?.gates ?? {};
   const lockGate = objectFollowGates(run).max_lock_time_s;
   const m = sg.measured;
@@ -512,6 +513,16 @@ function StaticGuideResult({ run }: { run: ShownRun }) {
             <>
               <GateRow label="Final tool position" measured={sg.final_tool_mm} limit={g.max_final_tool_mm ?? undefined} unit="mm" pass={le(sg.final_tool_mm, g.max_final_tool_mm)} hint="True tool frame vs the true goal above the part at the end of the run." />
               <GateRow label="Final tool rotation" measured={sg.final_tool_deg} limit={g.max_final_tool_deg ?? undefined} unit="°" pass={le(sg.final_tool_deg, g.max_final_tool_deg)} />
+              {left && (
+                <>
+                  <GateRow label="Without the joint error" measured={left.pos_mm} limit={g.max_tool_without_joint_error_mm} unit="mm" pass={le(left.pos_mm, g.max_tool_without_joint_error_mm)} hint="Final tool error after the effect of the declared joint error is taken out. The camera does not see the tool, so it cannot correct that part." />
+                  <GateRow label="Without the joint error" measured={left.rot_deg} limit={g.max_tool_without_joint_error_deg} unit="°" pass={le(left.rot_deg, g.max_tool_without_joint_error_deg)} />
+                  <p className="mt-1 text-[11px] text-fg-muted">
+                    The joint error moves the tool by {fmtN(left.effect_mm)} mm and {fmtN(left.effect_deg)}°. A robot with this joint error is
+                    really off by the full {fmtN(sg.final_tool_mm)} mm and {fmtN(sg.final_tool_deg)}°.
+                  </p>
+                </>
+              )}
             </>
           )}
           <GateRow
