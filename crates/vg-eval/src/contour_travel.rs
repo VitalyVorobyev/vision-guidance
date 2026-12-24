@@ -10,7 +10,7 @@ use crate::sim_loop::StepCtx;
 const MAX_STEP_MM: f64 = 10.0;
 
 /// The part of the last step. A part that jumps under the tool brings it to another place of the
-/// path, and the tool did not go there: the jump is no progress.
+/// path, and the tool did not go there: the jump is no progress, see [`followed`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PartJump {
     last: Option<(f64, Isometry3<f64>)>,
@@ -31,6 +31,27 @@ impl PartJump {
     }
 }
 
+/// How much of the path from `path[0]` to `path[1]` the tool followed on `stretches`, given as
+/// `[from, to]` along the path. A stretch counts once, what a jump skipped does not count, and
+/// neither does what lies outside the path. `length` measures a piece of the path.
+pub(crate) fn followed(
+    stretches: impl IntoIterator<Item = [f64; 2]>,
+    path: [f64; 2],
+    length: impl Fn(f64, f64) -> f64,
+) -> f64 {
+    let mut stretches: Vec<[f64; 2]> = stretches.into_iter().collect();
+    stretches.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let (mut end, mut total) = (path[0], 0.0);
+    for [from, to] in stretches {
+        let (from, to) = (from.max(end), to.min(path[1]));
+        if from < to {
+            total += length(from, to);
+            end = to;
+        }
+    }
+    total
+}
+
 /// Net travel of a tool along a closed contour, measured from where it started. It is counted
 /// step by step, so passing the start point of the loop neither resets nor completes it.
 #[derive(Clone, Debug)]
@@ -43,7 +64,11 @@ pub(crate) struct ContourTravel {
     at_mm: f64,
     /// `1` when the path runs in the vertex order, `-1` against it.
     direction: f64,
-    travelled_mm: f64,
+    /// Place on the path, from where the tool started (mm).
+    place_mm: f64,
+    /// The stretches before each jump of the part, and where the present one starts (mm).
+    before_jumps: Vec<[f64; 2]>,
+    since_mm: f64,
 }
 
 impl ContourTravel {
@@ -61,7 +86,9 @@ impl ContourTravel {
                 arc_mm,
                 at_mm: 0.0,
                 direction: 1.0,
-                travelled_mm: 0.0,
+                place_mm: 0.0,
+                before_jumps: Vec::new(),
+                since_mm: 0.0,
             };
             let Some((distance, at_mm, tangent)) = travel.closest(start_mm, f64::INFINITY) else {
                 continue;
@@ -82,22 +109,34 @@ impl ContourTravel {
         *self.arc_mm.last().expect("never empty")
     }
 
-    /// Net travel after the tool moved to `p_mm`; negative behind the start (mm).
-    pub(crate) fn advance_to(&mut self, p_mm: [f64; 2]) -> f64 {
-        if let Some((_, at_mm, _)) = self.closest(p_mm, MAX_STEP_MM) {
-            self.travelled_mm += self.direction * self.arc_from_here(at_mm);
+    /// Net travel on a path of `path_len_mm` after the tool moved to `p_mm`; negative behind the
+    /// start (mm).
+    pub(crate) fn advance_to(&mut self, path_len_mm: f64, p_mm: [f64; 2]) -> f64 {
+        self.move_to(p_mm, MAX_STEP_MM);
+        if self.before_jumps.is_empty() {
+            return self.place_mm;
+        }
+        self.since_mm = self.since_mm.min(self.place_mm);
+        let now = [self.since_mm, self.place_mm];
+        let stretches = self.before_jumps.iter().copied().chain([now]);
+        followed(stretches, [0.0, path_len_mm], |from, to| to - from)
+    }
+
+    fn move_to(&mut self, p_mm: [f64; 2], reach_mm: f64) {
+        if let Some((_, at_mm, _)) = self.closest(p_mm, reach_mm) {
+            self.place_mm += self.direction * self.arc_from_here(at_mm);
             self.at_mm = at_mm;
         }
-        self.travelled_mm
     }
 
     /// The part jumped, which moved the tool from `before_mm` to `now_mm` in the frame of the part.
-    /// The travel stays and goes on from the contour point that is closest now.
+    /// A new stretch starts at the contour point that is closest now.
     pub(crate) fn part_jumped(&mut self, before_mm: [f64; 2], now_mm: [f64; 2]) {
+        self.move_to(before_mm, MAX_STEP_MM);
+        self.before_jumps.push([self.since_mm, self.place_mm]);
         let jump_mm = (now_mm[0] - before_mm[0]).hypot(now_mm[1] - before_mm[1]);
-        if let Some((_, at_mm, _)) = self.closest(now_mm, jump_mm + MAX_STEP_MM) {
-            self.at_mm = at_mm;
-        }
+        self.move_to(now_mm, jump_mm + MAX_STEP_MM);
+        self.since_mm = self.place_mm;
     }
 
     /// Signed arc length from the current point to `at_mm`, the short way round.
@@ -162,8 +201,8 @@ mod tests {
         // Start next to the first vertex, where the arc length wraps from 160 to 0.
         for (start, along) in [(0.2, [1.0, 0.0]), (159.8, [0.0, -1.0]), (60.0, [0.0, 1.0])] {
             let mut t = ContourTravel::new(square(), outside(start), along);
-            assert_eq!(t.advance_to(outside(start)), 0.0);
-            let behind = t.advance_to(outside(start - 2.0));
+            assert_eq!(t.advance_to(160.0, outside(start)), 0.0);
+            let behind = t.advance_to(160.0, outside(start - 2.0));
             assert!((behind + 2.0).abs() < 1.1, "start {start}: {behind}");
             assert!(behind < 0.0);
         }
@@ -175,7 +214,7 @@ mod tests {
             let mut t = ContourTravel::new(square(), outside(20.0), direction);
             let mut travelled = 0.0;
             for i in 0..=320 {
-                travelled = t.advance_to(outside(20.0 + sign * 0.5 * f64::from(i)));
+                travelled = t.advance_to(160.0, outside(20.0 + sign * 0.5 * f64::from(i)));
             }
             assert!((travelled - 160.0).abs() < 1e-9, "{travelled}");
         }
@@ -185,7 +224,7 @@ mod tests {
     fn the_closest_point_never_jumps_across_the_part() {
         let mut t = ContourTravel::new(square(), [20.0, -1.0], [1.0, 0.0]);
         // The far side is closer, but it is 80 mm of contour away.
-        assert!(t.advance_to([20.0, 39.0]).abs() <= MAX_STEP_MM);
+        assert!(t.advance_to(160.0, [20.0, 39.0]).abs() <= MAX_STEP_MM);
     }
 
     #[test]
@@ -194,47 +233,91 @@ mod tests {
         assert_eq!(t.loop_length_mm(), 16.0);
     }
 
+    /// The part jumps along a side of 200 mm, on which the path has the 160 mm from 40 mm on.
     #[test]
-    fn the_travel_goes_on_after_a_jump_of_the_part() {
-        for jump in [25.0, -15.0] {
-            let mut t = ContourTravel::new(square(), [16.0, -1.0], [1.0, 0.0]);
-            assert_eq!(t.advance_to([17.0, -1.0]), 1.0);
-            let now = [17.0 + jump, -1.0];
-            t.part_jumped([17.0, -1.0], now);
-            assert_eq!(t.advance_to(now), 1.0);
-            // On the first edge again it counts as before.
-            assert_eq!(
-                t.advance_to([now[0].min(39.0) - 1.0, -1.0]),
-                if jump > 0.0 { -1.0 } else { 0.0 }
-            );
+    fn a_stretch_counts_once_and_a_skipped_one_does_not() {
+        let side = 200.0;
+        let outline = ShapeOutline {
+            outer: vec![[0.0, 0.0], [side, 0.0], [side, side], [0.0, side]],
+            holes: Vec::new(),
+        };
+        for (jumps, at_the_corner) in [
+            // The tool never follows 60 mm of the path, and what comes after it does not count.
+            (vec![(120.0, 60.0)], 100.0),
+            (vec![(120.0, -60.0)], 160.0),
+            // Back again, the tool follows what it had skipped, except for 10 or 40 mm.
+            (vec![(120.0, 60.0), (190.0, -60.0)], 150.0),
+            (vec![(120.0, 60.0), (190.0, -30.0)], 120.0),
+        ] {
+            // Along the first side and, on a path the other way round, against it.
+            for direction in [1.0, -1.0] {
+                let x = |way: f64| [0.5 * side + direction * (way - 0.5 * side), -1.0];
+                let mut t = ContourTravel::new(outline.clone(), x(40.0), [direction, 0.0]);
+                let mut way = 40.0;
+                let mut travel = 0.0;
+                for &(at, jump) in jumps.iter().chain(&[(side, 0.0)]) {
+                    while way < at {
+                        way += 1.0;
+                        travel = t.advance_to(160.0, x(way));
+                    }
+                    t.part_jumped(x(way), x(way + jump));
+                    way += jump;
+                    assert!((t.advance_to(160.0, x(way)) - travel).abs() < 1e-9);
+                }
+                assert!((travel - at_the_corner).abs() < 1e-9, "{jumps:?}: {travel}");
+                let past_the_end = t.advance_to(160.0, [x(side)[0] + direction, 8.0]);
+                assert!((past_the_end - travel).abs() < 1e-9, "{past_the_end}");
+            }
         }
     }
 
-    /// The part jumps by 15 mm at 0.5 s. No runner may count that as a way of the tool, which
-    /// moves less than 1 mm per step.
+    /// The part jumps by 60 mm along and against the path. No runner may count that as a way of
+    /// the tool, which moves less than 1 mm per step.
     #[test]
     fn a_jump_of_the_part_is_no_progress_in_any_runner() {
-        for id in [
-            ScenarioId::E0LineFollowDisturbance,
-            ScenarioId::E4EyeInHandContourFollow,
-            ScenarioId::E5TiltedPlaneLaser,
+        for (id, at_s) in [
+            (ScenarioId::E0LineFollowDisturbance, 2.0),
+            (ScenarioId::E4EyeInHandContourFollow, 3.0),
+            (ScenarioId::E5TiltedPlaneLaser, 3.0),
         ] {
-            for sign in [1.0, -1.0] {
+            for (x, y) in [(60.0, 0.0), (-60.0, 0.0), (0.0, 60.0), (0.0, -60.0)] {
                 let mut cfg = ScenarioConfig::preset(id);
                 cfg.object_motion = ObjectMotion::StepShift {
-                    at_s: 0.5,
-                    delta_x_mm: sign * 15.0,
-                    delta_y_mm: sign * 15.0,
+                    at_s,
+                    delta_x_mm: x,
+                    delta_y_mm: y,
                     delta_yaw_deg: 0.0,
                 };
-                cfg.duration_s = 0.6;
+                cfg.duration_s = at_s + 0.1;
                 let steps = run_scenario(&cfg).unwrap().steps;
                 let progress = |k: usize| steps[k].error.progress_frac.unwrap();
                 for k in 1..steps.len() {
                     let gained = progress(k) - progress(k - 1);
-                    assert!(gained.abs() < 0.01, "{id:?} {sign}, step {k}: {gained:.3}");
+                    assert!(gained.abs() < 0.01, "{id:?} {x} {y}, step {k}: {gained:.3}");
                 }
             }
+        }
+    }
+
+    /// The line jumps 60 mm ahead, and the tool has no time to reach its end. Or it jumps back, and
+    /// the tool never follows 60 mm of it, but runs past its end.
+    #[test]
+    fn a_run_that_does_not_follow_its_whole_path_fails() {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E0LineFollowDisturbance);
+        let ObjectMotion::StepShift { at_s, .. } = cfg.object_motion else {
+            panic!("{:?}", cfg.object_motion)
+        };
+        for delta_x_mm in [60.0, -60.0] {
+            cfg.object_motion = ObjectMotion::StepShift {
+                at_s,
+                delta_x_mm,
+                delta_y_mm: 0.0,
+                delta_yaw_deg: 0.0,
+            };
+            let summary = run_scenario(&cfg).unwrap().summary;
+            let progress = summary.final_progress_frac.unwrap();
+            assert!((progress - 0.62).abs() < 0.02, "{delta_x_mm}: {progress}");
+            assert!(!summary.success, "{delta_x_mm}: {progress}");
         }
     }
 }
