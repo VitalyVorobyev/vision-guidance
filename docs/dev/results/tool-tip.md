@@ -166,6 +166,8 @@ A tool that is mounted with a tilt has both errors, because the tip then moves w
 
 **36 of the 480 runs in the six cells are misses, 27 of them expected and 9 not; 432 of the 480 keep the limits of their preset.** They ran once and were judged once, by the script above. Mac, release build of a26ada59.
 
+The program that was merged is a later one, on a newer `main`, so it has another checksum. 94 of the 723 runs were made again with it: each of the 20 presets once at its own seed, spread over the six cells and the UR5e reference; all 72 runs of the two presets that have to stop, `e0_lost_observation_stop` and `e4_occlusion_hold_stop`, because `main` changed how a stop is judged; and four runs at the shared seeds, one of them in the ABB cell with its own tool. Every log is the same number for number, with the same verdict, except for the measured computing times and the fields that `main` has added (program, platform, files).
+
 What it means for a user:
 
 - **The tip follows the edge, wherever the camera is.** Except for the runs that stop because they do not find the edge, the cross-track RMS is at most 0.12 mm above that with the camera on the tool axis. Without the tool in the cell file the error was the whole distance between the two, 19 to 59 mm.
