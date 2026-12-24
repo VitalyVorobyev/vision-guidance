@@ -32,11 +32,12 @@ pub enum Surface3D {
         /// takes the table's `+X` as the direction of travel.
         #[serde(default, skip_serializing_if = "is_zero")]
         yaw_deg: f64,
-        /// Roll around local `+X` axis (deg).
+        /// Turn about the local `+X` axis (deg): positive raises the `+Y` side.
         tilt_x_deg: f64,
-        /// Pitch around local `+Y` axis (deg).
+        /// Turn about the local `+Y` axis (deg): positive lowers the `+X` end.
         tilt_y_deg: f64,
-        /// Valid seam parameter span `[-half_len, +half_len]` (m).
+        /// Half length of the seam (m). The run starts 0.055 m before the middle, 0.085 m with
+        /// `adaptive_speed_enabled`, so give more than that.
         seam_half_length_m: f64,
         /// Depth of central V-groove seam (m, positive downward into surface).
         groove_depth_m: f64,
@@ -54,9 +55,10 @@ pub enum Surface3D {
         yaw_deg: f64,
         /// Cylinder curvature radius in `(u, z)` plane (m).
         radius_m: f64,
-        /// Cross-seam roll tilt around `+X` (deg).
+        /// Turn about the local `+X` axis (deg): positive raises the `+Y` side.
         roll_deg: f64,
-        /// Valid seam arc half-length (m).
+        /// Half length of the seam along the arc (m). The run starts 0.055 m before the middle,
+        /// 0.085 m with `adaptive_speed_enabled`, so give more than that.
         seam_half_length_m: f64,
         /// Depth of central V-groove seam (m).
         groove_depth_m: f64,
@@ -72,11 +74,12 @@ pub enum Surface3D {
         /// takes the table's `+X` as the direction of travel.
         #[serde(default, skip_serializing_if = "is_zero")]
         yaw_deg: f64,
-        /// Roll around local `+X` axis (deg).
+        /// Turn about the local `+X` axis (deg): positive raises the `+Y` side.
         tilt_x_deg: f64,
-        /// Pitch around local `+Y` axis (deg).
+        /// Turn about the local `+Y` axis (deg): positive lowers the `+X` end.
         tilt_y_deg: f64,
-        /// Valid seam parameter span `[-half_len, +half_len]` (m).
+        /// Half length of the seam (m). The run starts 0.055 m before the middle, 0.085 m with
+        /// `adaptive_speed_enabled`, so give more than that.
         seam_half_length_m: f64,
         /// Upper sheet overlap step height (m, positive `+Z` for `v > 0`).
         step_height_m: f64,
@@ -90,13 +93,14 @@ pub enum Surface3D {
         /// takes the table's `+X` as the direction of travel.
         #[serde(default, skip_serializing_if = "is_zero")]
         yaw_deg: f64,
-        /// Roll around local `+X` axis (deg).
+        /// Turn about the local `+X` axis (deg): positive raises the `+Y` side.
         tilt_x_deg: f64,
-        /// Pitch around local `+Y` axis (deg).
+        /// Turn about the local `+Y` axis (deg): positive lowers the `+X` end.
         tilt_y_deg: f64,
-        /// Valid seam parameter span `[-half_len, +half_len]` (m).
+        /// Half length of the seam (m). The run starts 0.055 m before the middle, 0.085 m with
+        /// `adaptive_speed_enabled`, so give more than that.
         seam_half_length_m: f64,
-        /// Interior dihedral angle between the two plates (deg, e.g. 90..150).
+        /// Angle between the two plates, from 85 to 150 deg.
         dihedral_deg: f64,
     },
     /// Planar workpiece with an S-curved V-groove seam whose depth and width vary along `u`.
@@ -108,11 +112,12 @@ pub enum Surface3D {
         /// takes the table's `+X` as the direction of travel.
         #[serde(default, skip_serializing_if = "is_zero")]
         yaw_deg: f64,
-        /// Roll around local `+X` axis (deg).
+        /// Turn about the local `+X` axis (deg): positive raises the `+Y` side.
         tilt_x_deg: f64,
-        /// Pitch around local `+Y` axis (deg).
+        /// Turn about the local `+Y` axis (deg): positive lowers the `+X` end.
         tilt_y_deg: f64,
-        /// Valid seam parameter span `[-half_len, +half_len]` (m).
+        /// Half length of the seam (m). The run starts 0.055 m before the middle, 0.085 m with
+        /// `adaptive_speed_enabled`, so give more than that.
         seam_half_length_m: f64,
         /// Lateral S-curve sinusoidal amplitude in `v` (m).
         lateral_amp_m: f64,
@@ -721,10 +726,10 @@ impl Surface3D {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LaserRenderHazards {
-    /// Relative intensity `[0.0, 1.0]` of a secondary ghost reflection stripe.
+    /// Brightness of a second, false stripe: 0 = none, 1 = 150 DN (the true stripe has 208 DN).
     #[serde(default)]
     pub ghost_reflection_strength: f64,
-    /// Horizontal pixel offset of the ghost reflection stripe (px).
+    /// Distance of the false stripe from the true one (px), positive to the right in the image.
     #[serde(default = "default_ghost_offset_px")]
     pub ghost_offset_px: f64,
     /// Number of bright spots of weld spatter near the laser stripe.

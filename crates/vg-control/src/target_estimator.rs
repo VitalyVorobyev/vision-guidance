@@ -28,7 +28,7 @@ use crate::safety::{TimeGuard, not_the_wrist_camera};
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TargetFilterConfig {
-    /// Blend weight of a new measurement in `(0, 1]` (1 = no smoothing).
+    /// Weight of a new measurement, from 0.001 to 1 (1 = no smoothing).
     pub alpha: f64,
     /// Position jump (mm) beyond which the filter re-initialises on the new measurement.
     pub reset_pos_mm: f64,

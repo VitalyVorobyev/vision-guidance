@@ -224,7 +224,7 @@ fn default_table_material() -> PhotometricMaterialPreset {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PhotometricConfig {
-    /// Material of the part in a contour run.
+    /// Material of the part in contour and pose-reach runs.
     #[serde(default)]
     pub part_material: PhotometricMaterialPreset,
     /// Material of the table.
@@ -245,8 +245,8 @@ pub struct PhotometricConfig {
     /// Wavelength of the light, from 380 to 900 nm.
     #[serde(default = "default_wavelength_nm")]
     pub wavelength_nm: f64,
-    /// Exposure time that sets the brightness of the image (ms). Motion blur has its own,
-    /// `exposure_s` of the staged delay.
+    /// Exposure time that sets the brightness of the image (ms). At least 0.05. Motion blur has its
+    /// own, `exposure_s` of the staged delay.
     #[serde(default = "default_exposure_ms")]
     pub exposure_ms: f64,
     /// Aperture of the lens as f-number (no unit). A larger one gives a darker image that is sharp

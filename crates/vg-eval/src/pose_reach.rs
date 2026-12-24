@@ -216,7 +216,8 @@ pub struct PoseReachSpec {
     pub goal_yaw_deg: f64,
     /// Box of part poses on the table.
     pub part_box: PartPoseBox,
-    /// Box of start poses relative to the goal.
+    /// Box of start poses relative to the goal. A draw that does not show the whole part is
+    /// repeated.
     pub start_box: StartPoseBox,
     /// Errors at the end within which the pose counts as reached.
     pub tolerance: PoseTolerance,
@@ -224,9 +225,9 @@ pub struct PoseReachSpec {
     pub look_then_move: LookThenMoveConfig,
     /// Settings of the hybrid law.
     pub hybrid: Hybrid25dConfig,
-    /// Filter of the measured pose of the part.
+    /// Filter of the measured pose of the part. Only with `use_estimator`.
     pub filter: TargetFilterConfig,
-    /// Settings of the measurement of the part in the image.
+    /// Settings of the measurement of the part in the image. Only for runs on images.
     pub perception: PartPoseConfig,
     /// Keeps the part in the image during the motion.
     #[serde(default)]

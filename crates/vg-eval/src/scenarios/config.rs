@@ -85,7 +85,8 @@ pub enum ShapePreset {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum ExternalPriorMode {
-    /// Threshold the image, take the contour of the part and refine it on the image edges.
+    /// Threshold the image, take the contour of the part and refine it on the image edges. The
+    /// overhead image then has the default look, not that of `render`.
     #[default]
     Otsu,
     /// Use a simulated coarse contour (the true one, disturbed) without refinement.
@@ -103,7 +104,8 @@ pub enum ExternalPriorMode {
     /// A `PriorProposal` in JSON. The bundled files under `assets/priors/` hold the same simulated
     /// prior, not model output.
     FrozenJsonPrior {
-        /// Path relative to workspace root or absolute path to JSON fixture.
+        /// Path of the file: absolute, or relative to the working directory or the data folder of the
+        /// program.
         path: String,
     },
     /// Take the coarse contour of this configuration and refine it on the image edges.
@@ -178,7 +180,7 @@ fn expected_stop<'de, D: Deserializer<'de>>(de: D) -> Result<Option<StopCause>, 
 pub struct AcceptanceGate {
     /// Maximum acceptable cross-track RMS (mm).
     pub max_cross_track_rms_mm: Option<f64>,
-    /// Maximum acceptable final position error (mm) for setpoint tasks.
+    /// Largest position error at the end of the run (mm).
     pub max_final_pos_mm: Option<f64>,
     /// Maximum acceptable yaw RMS (deg): the rotation about the path normal.
     pub max_yaw_rms_deg: Option<f64>,
@@ -394,7 +396,8 @@ pub(super) fn default_false_proposal_times_s() -> Vec<f64> {
 pub struct ScenarioConfig {
     /// Scenario preset identifier.
     pub id: ScenarioId,
-    /// Evidence fidelity tier.
+    /// How the measurements are made: computed points (`analytical`) or rendered images
+    /// (`synthetic_image`). The other values are refused.
     pub fidelity: FidelityTier,
     /// Deterministic RNG seed.
     pub seed: u64,
@@ -402,14 +405,16 @@ pub struct ScenarioConfig {
     pub dt_s: f64,
     /// Total simulated duration (seconds).
     pub duration_s: f64,
-    /// Controller mode.
+    /// How the arm is guided in an analytical or contour run. On images only the two contour modes
+    /// work.
     pub controller: ControllerMode,
     /// Offset of the camera from its goal at the start: `[x, y, z, yaw]` along and about the axes
     /// of the object (mm, deg). Only analytical runs use it.
     pub initial_offset_mm_deg: [f64; 4],
-    /// Initial object pose relative to the worktable frame.
+    /// Pose of the part on the table at the start (m, rad). Laser and pose-reach runs ignore it. In
+    /// a scene it is the middle of the region in which the object starts.
     pub initial_object_pose: Pose2D,
-    /// Workpiece motion / disturbance profile.
+    /// Motion of the part in the frame of the table; in a laser run along the axes of the panel.
     pub object_motion: ObjectMotion,
     /// Timing / delay / dropout / noise perturbations.
     pub timing: TimingPerturbations,
@@ -432,10 +437,13 @@ pub struct ScenarioConfig {
     /// `contour` is the distance that the arm holds, so give both the same value.
     #[serde(default)]
     pub contour_offset_mm: f32,
-    /// Time `[start, end]` in which the image of the wrist camera is hidden (s).
+    /// Time `[start, end]` in which the image that measures the part is hidden (s). In a pose-reach
+    /// run with overhead stereo only a part of the image is. Runs without images ignore it; they
+    /// have `dropout_windows`.
     #[serde(default)]
     pub render_occlusion_window: Option<(f64, f64)>,
-    /// Look of the rendered images.
+    /// Look of the rendered images. Laser runs use only `noise_std_dn`. Object-follow runs ignore
+    /// textures, glare, the hidden rectangle and motion blur.
     #[serde(default)]
     pub render: RenderConfig,
     /// Rate of the slow search in the overhead image that finds the workpiece again (Hz, 0 = off).
@@ -450,7 +458,8 @@ pub struct ScenarioConfig {
     /// Times of the wrong results of `inject_false_proposals`, in increasing order (s).
     #[serde(default = "default_false_proposal_times_s")]
     pub false_proposal_times_s: Vec<f64>,
-    /// How the contour is found in the overhead image at the start.
+    /// How the contour is found in the overhead image at the start. Not used with overhead stereo
+    /// or in the straight-line scenario.
     #[serde(default)]
     pub external_prior_mode: ExternalPriorMode,
     /// Error of the calibration of the laser plane that the controller does not know.
@@ -469,17 +478,19 @@ pub struct ScenarioConfig {
     /// Sensors, control and hazards of a laser run.
     #[serde(default)]
     pub laser: LaserRunConfig,
-    /// Which cameras are stereo pairs.
+    /// Which cameras are stereo pairs. Only for runs on images, not for object-follow runs. A laser
+    /// run uses only the overhead pair, and only when the overhead view guides the arm.
     #[serde(default)]
     pub stereo_rig: StereoRigMode,
     /// Errors of the stereo calibration that the controller does not know.
     #[serde(default)]
     pub stereo_mismatch: StereoCalibrationMismatch,
-    /// Height of the plane of the workpiece above the table (mm).
+    /// Height of the plane of the workpiece above the table (mm). Only for contour and pose-reach
+    /// runs.
     #[serde(default)]
     pub part_elevation_mm: f64,
     /// Tilt `[roll, pitch]` of the plane of the workpiece about the X and Y axes of the table
-    /// (deg).
+    /// (deg). Only for contour and pose-reach runs.
     #[serde(default)]
     pub part_tilt_deg: [f64; 2],
     /// Leave out the edge points that lie in saturated glare. On by default.
@@ -495,8 +506,8 @@ pub struct ScenarioConfig {
     /// `pbvs` or `ibvs` (m). Absent: the stand-off of `contour`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_point_height_m: Option<f64>,
-    /// Distance from the tip of the cell's tool to the part (mm). Contour and seam runs need it in
-    /// a cell with a tool, and no other run has it.
+    /// Distance from the tip of the cell's tool to the part (mm). A contour run in a cell with a
+    /// tool needs it. Seam runs are refused in such a cell, and every other run refuses this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_gap_mm: Option<f64>,
     /// How the true tip lies in the tip that the cell states: `[x, y, z, roll, pitch, yaw]` (mm,
@@ -504,7 +515,8 @@ pub struct ScenarioConfig {
     /// with `tool_gap_mm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_error_mm_deg: Option<[f64; 6]>,
-    /// Limits that the run has to meet.
+    /// Limits that the run has to meet. A limit on something that the run does not measure fails
+    /// it.
     pub gate: AcceptanceGate,
 }
 

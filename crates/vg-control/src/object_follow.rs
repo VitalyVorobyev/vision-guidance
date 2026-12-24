@@ -57,7 +57,8 @@ pub struct ObjectFollowConfig {
     pub degraded_cov_inflation: f64,
     /// Filter of the measured poses of the object.
     pub filter: Se3FilterConfig,
-    /// Keeps the object in the image. On by default, because a moving object must stay in view.
+    /// Keeps the object in the image of the wrist camera. On by default, because a moving object
+    /// must stay in view. Not used with a fixed camera.
     pub fov: FovGovernorConfig,
     /// How the motion of the camera becomes joint velocities.
     pub dls: DlsConfig,

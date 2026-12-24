@@ -22,7 +22,7 @@ pub enum PlanarShape {
         width_mm: f64,
         /// Full height along Y (mm).
         height_mm: f64,
-        /// Corner fillet radius (mm).
+        /// Radius of the corners (mm), at most half the shorter side.
         corner_radius_mm: f64,
     },
     /// Smooth, non-convex kidney shape.
@@ -34,7 +34,7 @@ pub enum PlanarShape {
         /// Half angular span of centerline arc (rad).
         half_angle_rad: f64,
     },
-    /// Concave L-bracket with sharp/filleted inner corner.
+    /// L-shaped bracket. The inner corner is always sharp.
     BracketL {
         /// Outer width along X (mm).
         outer_w_mm: f64,
@@ -42,7 +42,7 @@ pub enum PlanarShape {
         outer_h_mm: f64,
         /// Arm thickness (mm).
         arm_mm: f64,
-        /// Corner fillet radius (mm).
+        /// Radius of the outer corners (mm), at most half the arm thickness.
         fillet_mm: f64,
     },
     /// Rectangular plate containing an internal circular hole (topology test).
@@ -548,7 +548,7 @@ fn sdf_rounded_box(p: [f64; 2], half_extents: [f64; 2], radius: f64) -> f64 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PartRenderStyle {
-    /// Added to the grey level of the part, `fg_dn` (DN).
+    /// Added to the grey level of the part, `fg_dn` (DN). Not used with `photometric` shading.
     #[serde(default)]
     pub fg_dn_offset: f64,
     /// Order of drawing: above 0 the distractor covers the primary part, below 0 it lies behind.

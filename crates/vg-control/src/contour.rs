@@ -81,21 +81,22 @@ pub struct ContourControlConfig {
     /// Orientation alignment gain (1/s).
     pub gain_yaw: f64,
     /// Slows the motion on curves: the speed is divided by 1 + this length × the curvature of the
-    /// path (mm). 0 keeps the nominal speed.
+    /// path (mm). 0 keeps the nominal speed. Not used in open loop.
     pub curvature_slowdown_mm: f64,
     /// Predict the edge to the present time with a Kalman filter, against the delay of the camera,
-    /// and feed its velocity forward.
+    /// and feed its velocity forward. Not used in open loop.
     #[serde(default, alias = "use_ekf_delay_comp")]
     pub use_delay_filter: bool,
     /// Settings of the filter that `use_delay_filter` switches on.
     #[serde(default, alias = "ekf")]
     pub delay_filter: EdgeFilterConfig,
-    /// Governor that keeps the tool in a corridor around the path.
+    /// Governor that keeps the tool in a corridor around the path. Not used in open loop.
     #[serde(default)]
     pub bound_mpc: BoundMpcConfig,
-    /// Safety hold/stop thresholds.
+    /// When the arm holds and stops because the edge or the seam is lost or its image is too old.
+    /// Laser runs use this too. Not used in open loop.
     pub safety: SafetyConfig,
-    /// How the motion of the camera becomes joint velocities.
+    /// How the motion of the camera becomes joint velocities. Laser runs use this too.
     pub dls: DlsConfig,
 }
 

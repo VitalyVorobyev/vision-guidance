@@ -20,9 +20,9 @@ pub struct DlsConfig {
     pub manipulability_threshold: f64,
     /// Fraction of the joint speed limits of the robot that a command may use.
     pub velocity_scale: f64,
-    /// Largest speed of the tool (m/s).
+    /// Largest speed of the flange of the robot (m/s).
     pub max_linear_speed_m_s: f64,
-    /// Largest turning speed of the tool (rad/s).
+    /// Largest turning speed of the flange of the robot (rad/s).
     pub max_angular_speed_rad_s: f64,
 }
 

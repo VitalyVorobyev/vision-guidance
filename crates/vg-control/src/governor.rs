@@ -20,13 +20,15 @@ pub struct BoundMpcConfig {
     /// Slow down near the edge of a corridor around the path, and correct a lasting lateral error
     /// with an integral. Off by default.
     pub enabled: bool,
-    /// Half width of the corridor for the lateral error (mm).
+    /// Half width of the corridor for the lateral error (mm). At least 0.1 mm is used.
     pub corridor_lat_mm: f64,
-    /// Half width of the corridor for the yaw error (deg).
+    /// Half width of the corridor for the yaw error (deg). At least 0.5 deg is used.
     pub corridor_yaw_deg: f64,
-    /// How far ahead the lateral error and the yaw error are predicted (s).
+    /// How far ahead the lateral error and the yaw error are predicted (s). At least 0.02 s is
+    /// used.
     pub horizon_s: f64,
-    /// Lowest speed that the governor chooses, as a fraction of the speed without it.
+    /// Lowest speed that the governor chooses, as a fraction of the speed without it. Limited to
+    /// 0.05 to 1.
     pub min_speed_scale: f64,
     /// Gain on the integral of the lateral error (1/s). The result is added to the lateral error
     /// before `gain_lateral`.

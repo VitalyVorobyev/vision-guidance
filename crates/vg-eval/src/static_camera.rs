@@ -35,7 +35,7 @@ use crate::sim_loop::check_start_pose;
 pub struct PoseMmDeg {
     /// Translation (mm).
     pub xyz_mm: [f64; 3],
-    /// Roll, pitch, yaw (deg).
+    /// Turns about the fixed X axis, then Y, then Z (deg).
     pub rpy_deg: [f64; 3],
 }
 
@@ -149,15 +149,16 @@ pub struct StaticGates {
 pub struct StaticCameraSpec {
     /// Aim point of the camera in the table frame (mm; `z` above the table's work plane).
     pub aim_mm: [f64; 3],
-    /// Camera azimuth about the table `+Z`, from the table `+X` (deg).
+    /// Direction from the aim point to the camera, seen from above, from the +X axis of the table
+    /// (deg). No effect when the camera looks straight down.
     pub azimuth_deg: f64,
     /// Camera elevation above the table plane (deg, 90 = straight down).
     pub elevation_deg: f64,
     /// Distance from the camera to the aim point (m).
     pub range_m: f64,
-    /// Image size (px).
+    /// Width and height of the image (px).
     pub resolution: [u32; 2],
-    /// Focal length (px; the cell's mild Brown–Conrady distortion is kept).
+    /// Focal length (px). The lens has a fixed mild distortion, whatever the cell.
     pub focal_px: f64,
     /// Half extent of the cold-start search on the support plane around the aim point (mm):
     /// the camera's working area, task knowledge.
