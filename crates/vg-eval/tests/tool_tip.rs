@@ -263,12 +263,12 @@ fn a_tip_that_touches_the_part_fails_the_run() {
     }
 }
 
-/// After the loss of the edge the arm turns while it brakes, so the tip goes further than the tool
-/// link. This stop is short enough at the link and too long at the tip.
-#[test]
-fn the_way_after_a_stop_is_that_of_the_true_tip() {
-    let tip_m = [0.150, -0.050, 0.360];
-    let cell = load("tip-stop", |d| {
+/// Tip of the tool of [`far_tool`], from the tool link.
+const FAR_TIP_M: [f64; 3] = [0.150, -0.050, 0.360];
+
+/// The built-in cell with a tool whose tip is far beside the tool link, and the camera with it.
+fn far_tool(name: &str) -> Cell {
+    load(name, |d| {
         let cameras = d["scene"]["cameras"].as_array_mut().expect("cameras");
         let wrist = cameras.iter_mut().find(|c| c["id"] == "cam_eih");
         wrist.expect("a wrist camera")["parent_se3_self"] = json!({
@@ -277,10 +277,17 @@ fn the_way_after_a_stop_is_that_of_the_true_tip() {
         });
         d["tools"] = json!([{
             "id": "torch",
-            "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": tip_m},
+            "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": FAR_TIP_M},
         }]);
         d["uncertainty"]["tools"] = json!({"torch": null});
-    });
+    })
+}
+
+/// After the loss of the edge the arm turns while it brakes, so the tip goes further than the tool
+/// link. This stop is short enough at the link and too long at the tip.
+#[test]
+fn the_way_after_a_stop_is_that_of_the_true_tip() {
+    let cell = far_tool("tip-stop");
     let mut cfg = preset_in(&cell, ScenarioId::E0LostObservationStop);
     cfg.seed = 131;
     let lost_s = cfg.stop_event().expect("a stop").expect("judged").lost_s;
@@ -296,7 +303,7 @@ fn the_way_after_a_stop_is_that_of_the_true_tip() {
     };
     let log = run(&cell, &cfg);
     let found = log.summary.stop_travel_mm.expect("a stop");
-    let (at_link, at_tip) = (way_mm(&log, [0.0; 3]), way_mm(&log, tip_m));
+    let (at_link, at_tip) = (way_mm(&log, [0.0; 3]), way_mm(&log, FAR_TIP_M));
     assert!(at_tip > at_link + 0.3, "{at_tip} and {at_link}");
     assert!((found - at_tip).abs() < 1e-9, "{found} and not {at_tip}");
     let reasons = &log.summary.failure_reasons;
@@ -312,6 +319,39 @@ fn the_way_after_a_stop_is_that_of_the_true_tip() {
     let short = way_mm(&log, [0.150, -0.050, 0.060]);
     assert!((found - short).abs() < 1e-9, "{found} and not {short}");
     assert!((short - at_tip).abs() > 0.1, "{short} and {at_tip}");
+}
+
+/// The limit of the way after a stop follows from the speed before the loss. On a curve the tool
+/// link is three times as fast as the tip here, and its speed would allow twice the way.
+#[test]
+fn the_limit_of_the_way_after_a_stop_follows_from_the_speed_of_the_tip() {
+    let cell = far_tool("tip-speed");
+    let cfg = preset_in(&cell, ScenarioId::E4OcclusionHoldStop);
+    let event = cfg.stop_event().expect("a stop").expect("judged");
+    let travel = event.travel.expect("a commanded speed");
+    let log = run(&cell, &cfg);
+    let limit_mm = |point_m: [f64; 3]| {
+        let before: Vec<_> = log
+            .steps
+            .iter()
+            .filter(|s| s.sim_time_s < event.lost_s - 1e-9)
+            .map(|s| (s.sim_time_s, s.true_world_se3_tcp * Point3::from(point_m)))
+            .collect();
+        let last = &before[before.len() - 6..];
+        let speeds = last
+            .windows(2)
+            .map(|w| (w[1].1 - w[0].1).norm() / (w[1].0 - w[0].0));
+        travel.max_mm(speeds.fold(0.0, f64::max))
+    };
+    let (at_link, at_tip) = (limit_mm([0.0; 3]), limit_mm(FAR_TIP_M));
+    assert!(at_link > at_tip + 0.5, "{at_link} and {at_tip}");
+    let way = log.summary.stop_travel_mm.expect("a stop");
+    let expected = format!("stop_travel_mm {way:.3} > gate {at_tip:.3}");
+    let reasons = &log.summary.failure_reasons;
+    assert!(
+        reasons.contains(&expected),
+        "{reasons:?} without {expected}"
+    );
 }
 
 /// The uncertainty of the tool is one more constant error at the tip. If it is not known, no
