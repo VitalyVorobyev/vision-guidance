@@ -198,6 +198,12 @@ export function TrackingErrorPlot({ run }: { run: ShownRun }) {
     : gates.max_follow_rms_deg != null
       ? [{ value: gates.max_follow_rms_deg, label: `RMS limit ${gates.max_follow_rms_deg}°` }]
       : [];
+  const toolGoal =
+    sgates?.max_final_tool_mm != null
+      ? "Good: the tool error falls under the dashed final limit by the end."
+      : sgates?.max_tool_without_joint_error_mm != null
+        ? "No limit is drawn: this is the full error, and the run limits only what is left of it without the effect of the joint error (Task tab)."
+        : "This run does not limit the tool error.";
   const errName = sg ? "Tool error to the goal" : "Follow error";
   const errTag = sg ? "tool" : "follow";
 
@@ -230,7 +236,7 @@ export function TrackingErrorPlot({ run }: { run: ShownRun }) {
           unit="mm, log scale"
           caption={
             sg
-              ? "Tool: the true tool frame versus its true goal above the part, from the simulator's ground truth. Estimate: filter estimate versus the true object pose; it holds while the robot hides the part. Good: the tool error falls under the dashed final limit by the end. Shaded: track-state trouble; ticks: cold-start detections."
+              ? `Tool: the true tool frame versus its true goal above the part, from the simulator's ground truth. Estimate: filter estimate versus the true object pose; it holds while the robot hides the part. ${toolGoal} Shaded: track-state trouble; ticks: cold-start detections.`
               : "Follow: where the part appears to the true camera versus where it would appear to the true goal camera, from the simulator's ground truth. Estimate: filter estimate versus the true object pose. Good: both fall within a second of lock-on and stay under the dashed limit. Shaded: track-state trouble and the occluder; ticks: cold-start detections."
           }
           series={posSeries}
