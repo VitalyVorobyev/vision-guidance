@@ -127,7 +127,9 @@ function ContourControl({ draft, update }: SectionProps) {
       <ChoiceGroup<ControllerMode>
         ariaLabel="Controller mode"
         value={draft.controller}
-        options={CONTROLLER_CHOICES}
+        options={CONTROLLER_CHOICES.filter(
+          ({ value }) => runnerReads(draft).controllers.includes(value) || value === draft.controller,
+        )}
         onValueChange={(v) => update((c) => ({ ...c, controller: v }))}
         columns={2}
       />

@@ -62,7 +62,7 @@ For development, run the server (`cargo run --release -p vg-server`) and the UI 
 
 ### Use your own part and scene
 
-- **Editor.** The Editor workspace changes the scene, cameras, timing, errors and control settings of any scenario, runs the result, and saves or exports it as JSON.
+- **Editor.** The Editor workspace changes the scene, cameras, timing, errors and control settings of any scenario, runs the result, and saves or exports it as JSON. *All settings* lists every setting that the run reads, with an explanation, a mark on what differs from the scenario, and a reset.
 - **Your own 3D part.** `scripts/import_workpiece_mesh.py` turns an STL or GLB file into a trackable model (it needs [Blender](https://www.blender.org)). Start the server with `--workpiece-dir <folder>` and the part appears in the Editor under *3D Workpiece*.
 
   ```bash

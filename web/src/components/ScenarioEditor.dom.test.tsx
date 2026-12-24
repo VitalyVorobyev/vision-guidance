@@ -322,7 +322,7 @@ describe("a configuration the server refused", () => {
   it("cannot be run, and the scene shown is marked as the last accepted one", async () => {
     await openEditor(planar);
     await act(async () =>
-      useEditorStore.setState({ preview: accepted, check: { state: "invalid", messages: ["no"] } }),
+      useEditorStore.setState({ preview: accepted, check: { state: "invalid", messages: ["no"], problems: [] } }),
     );
     expect(button("Run in Studio").disabled).toBe(true);
     expect(page.textContent).toContain("Shows the last accepted configuration");

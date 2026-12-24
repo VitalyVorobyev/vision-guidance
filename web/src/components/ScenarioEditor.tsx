@@ -14,13 +14,16 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { generalProblem } from "../lib/apiError";
 import { configNotes } from "../lib/readNotes";
 import { useEditorStore, type ConfigCheck, type EditorSection, buildCliCommand, slugifyTitle } from "../store/useEditorStore";
 import { useCellStore } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import type { ConfigError } from "../types/api";
 import { EditorPreview3D } from "./EditorPreview3D";
 import { CellNotesCallout, CellNotice } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
+import { AllSettingsSection } from "./editor/AllSettingsSection";
 import { ControlSection } from "./editor/ControlSection";
 import { SceneSection } from "./editor/SceneSection";
 import { SensorsSection } from "./editor/SensorsSection";
@@ -31,8 +34,11 @@ const SECTIONS: { id: EditorSection; label: string }[] = [
   { id: "scene", label: "Scene" },
   { id: "sensors", label: "Sensors" },
   { id: "control", label: "Control" },
+  { id: "all", label: "All settings" },
   { id: "json", label: "JSON" },
 ];
+
+const NO_PROBLEMS: ConfigError[] = [];
 
 /** The verdict on the draft, in one word; the messages are listed above the form. */
 function CheckBadge({ check, partlyRead }: { check: ConfigCheck; partlyRead: boolean }) {
@@ -94,6 +100,8 @@ export function ScenarioEditor() {
   const cell = useCellStore((s) => s.selected);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /** Fields of the form of all settings whose input is not in the draft. */
+  const [unread, setUnread] = useState<string[]>([]);
   const [chosenSavedId, setSelectedSavedId] = useState("");
   // Another tab can delete or replace it.
   const selectedSavedId = savedScenarios.some((s) => s.id === chosenSavedId) ? chosenSavedId : "";
@@ -110,7 +118,9 @@ export function ScenarioEditor() {
     ? serverCheck
     : entry.state === "reading"
       ? { state: "checking" }
-      : { state: entry.state === "refused" ? "invalid" : "unavailable", messages: entry.messages };
+      : entry.state === "refused"
+        ? { state: "invalid", messages: entry.messages, problems: entry.messages.map(generalProblem) }
+        : { state: "unavailable", messages: entry.messages };
   /** The draft, when it is what the user sees; saving or running an older one would mislead. */
   const current = entry ? null : draft;
 
@@ -276,7 +286,7 @@ export function ScenarioEditor() {
           {/* The server decides again on a run, so only a known refusal blocks the button. */}
           <Button
             size="sm"
-            disabled={check.state === "invalid" || running || !current}
+            disabled={check.state === "invalid" || unread.length > 0 || running || !current}
             onClick={() => current && void runCustomConfig(current)}
           >
             {running ? <RefreshCw className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
@@ -331,6 +341,13 @@ export function ScenarioEditor() {
               <ErrorCallout
                 title={entry ? "This JSON cannot be read as a scenario" : "This configuration cannot run"}
                 messages={check.messages}
+                className="mb-3"
+              />
+            )}
+            {unread.length > 0 && (
+              <ErrorCallout
+                title="An input is not used"
+                messages={[`Correct or reset it before a run: ${unread.join(", ")}.`]}
                 className="mb-3"
               />
             )}
@@ -405,6 +422,13 @@ export function ScenarioEditor() {
               <SensorsSection draft={draft} update={updateDraft} />
             ) : draft && activeSection === "control" ? (
               <ControlSection draft={draft} update={updateDraft} />
+            ) : draft && activeSection === "all" ? (
+              <AllSettingsSection
+                draft={draft}
+                update={updateDraft}
+                problems={check.state === "invalid" ? check.problems : NO_PROBLEMS}
+                onUnread={setUnread}
+              />
             ) : (
               <div className="flex h-full min-h-[380px] flex-col gap-2">
                 <div className="flex items-center justify-between">
