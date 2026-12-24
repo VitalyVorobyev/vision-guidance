@@ -323,6 +323,8 @@ Some scenarios of a user do not determine the time: random losses, frames that a
 
 The rules were checked with runs of `e0_lost_observation_stop`: random camera rates (3 to 60 images/s), delays, limits, speeds and accelerations; 1620 runs with round values (20, 25 and 30 images/s) and 60 times of the loss; and 600 runs with two gaps. Every run whose time is judged passes. With a dropout limit that is three control steps longer, every run of the random set fails. At 60 images/s with the delay filter, a delay of 50 ms and a jitter of 5 ms, all of 200 runs pass; 8 of them failed while the window did not know of two frames in one control step.
 
+**Fast cameras with jitter** (6,000 runs of `e0_lost_observation_stop`: 50 to 200 images/s, delay up to 100 ms, jitter up to ±10 ms, loss at 0.8 to 1.2 s, half of them with the delay filter). 2,848 runs are judged, and all of them pass. The other 3,152 are not judged, all for one reason: the longest and the shortest delay differ by an image period or more, so frames can arrive out of order. No run with a smaller difference is left out.
+
 **What the runs give** (built-in cell, one run each):
 
 | Preset | Cross-track before the event | Yaw before the event | Stop after the event | Way of the tool after the event |
