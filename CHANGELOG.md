@@ -28,6 +28,7 @@ A release for people who see the project for the first time. The robot moves as 
 ### Fixed
 
 - **Without WebGL only the 3D view is replaced by a message (#339).** Before, the whole page went blank.
+- **On a phone the Studio shows the camera image.** Before, it had no height there.
 - **The image of the ceiling camera no longer carries lines of the wrist image**, which lay beside the part in laser runs, pose reach and part following.
 
 ### Known limitations
