@@ -1152,6 +1152,41 @@ pub struct StaticViewStep {
     pub tool_err_without_joint_error_deg: Option<f64>,
 }
 
+/// The joint limits that a simulated robot was at in one control step.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JointLimitsStep {
+    /// Joints held at their position limit. The first joint has the number 1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub at_position: Vec<usize>,
+    /// Whether a joint moved as fast as it may, or was commanded to move faster.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub speed: bool,
+    /// Whether a joint was commanded to accelerate faster than it may.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acceleration: bool,
+}
+
+/// The joint limits over a run, see [`JointLimitsStep`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct JointLimitsSummary {
+    /// Joints that were held at their position limit, in their order. Such a run fails.
+    pub at_position: Vec<JointAtLimit>,
+    /// Fraction of the steps in which a joint was at its speed limit.
+    pub steps_at_speed_limit_frac: f64,
+    /// Fraction of the steps in which a joint was at its acceleration limit. This is normal
+    /// and fails no run.
+    pub steps_at_acceleration_limit_frac: f64,
+}
+
+/// Time that a joint was held at its position limit.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JointAtLimit {
+    /// Number of the joint; the first one is 1.
+    pub joint: usize,
+    /// Total time (s).
+    pub time_s: f64,
+}
+
 /// Complete record of a single simulation step.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StepRecord {
@@ -1194,6 +1229,9 @@ pub struct StepRecord {
     /// Minimum distance to any active joint position limit (radians). Absent in a replay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_joint_margin_rad: Option<f64>,
+    /// Which joint limits the simulated robot was at in this step. Absent when it was at none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joint_limits: Option<JointLimitsStep>,
     /// Ground-truth task errors for this step.
     pub error: TaskError,
     /// Normalized estimation error squared against truth (when covariance is reported), on the
@@ -1428,7 +1466,8 @@ pub struct RunSummary {
     /// Peak overshoot after crossing the target (mm). Absent in a run without a cross-track error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overshoot_mm: Option<f64>,
-    /// Fraction of steps where joint limits or velocity bounds saturated.
+    /// Fraction of steps in which any limit of the motion acted: position, speed or acceleration of
+    /// a joint, or the speed limit of the controller. [`Self::joint_limits`] has them apart.
     pub saturation_fraction: f64,
     /// Minimum Yoshikawa manipulability observed.
     pub min_manipulability: f64,
@@ -1436,6 +1475,10 @@ pub struct RunSummary {
     /// joint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_joint_margin_rad: Option<f64>,
+    /// Which limits the joints reached, and for how long. Absent in a replay and in an old log that
+    /// does not tell the limits apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joint_limits: Option<JointLimitsSummary>,
     /// Percentage of steps with usable (`Valid`/`Delayed`) observations. Absent, like
     /// [`Self::lost_steps`] and the latencies, in a run whose controller uses no observation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1708,6 +1751,7 @@ mod tests {
                 actuator_saturated: false,
                 manipulability: 0.042,
                 min_joint_margin_rad: Some(1.5),
+                joint_limits: None,
                 error: TaskError::default(),
                 nees: None,
                 nees_scale: NeesScale::default(),
@@ -1757,6 +1801,7 @@ mod tests {
                 saturation_fraction: 0.0,
                 min_manipulability: 0.042,
                 min_joint_margin_rad: Some(1.5),
+                joint_limits: None,
                 tracking_coverage_pct: Some(100.0),
                 lost_steps: Some(0),
                 mean_latency_ms: Some(10.0),

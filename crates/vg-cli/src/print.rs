@@ -1,6 +1,6 @@
 //! Plain-text run summaries printed by `run`, `compare`, `replay` and `replay-dataset`.
 
-use vg_core::{ExperimentLog, StaticViewStep, StereoPitchVerdict};
+use vg_core::{ExperimentLog, JointLimitsSummary, StaticViewStep, StereoPitchVerdict};
 use vg_eval::PoseReachReport;
 
 /// Pose-reach outcome lines under a run summary.
@@ -160,6 +160,9 @@ pub fn print_summary(log: &ExperimentLog) {
             "mm"
         )
     );
+    if let Some(limits) = &s.joint_limits {
+        println!("  {}", joint_limits_text(limits, s.min_joint_margin_rad));
+    }
     let view = log
         .steps
         .last()
@@ -190,6 +193,26 @@ pub fn print_summary(log: &ExperimentLog) {
     if !s.failure_reasons.is_empty() {
         println!("  failures: {:?}", s.failure_reasons);
     }
+}
+
+/// How close the joints came to their limits.
+fn joint_limits_text(limits: &JointLimitsSummary, margin_rad: Option<f64>) -> String {
+    let held: Vec<String> = limits
+        .at_position
+        .iter()
+        .map(|j| format!("joint {} for {:.2}s", j.joint, j.time_s))
+        .collect();
+    format!(
+        "joints: smallest distance to a position limit of the robot {}, held at the limit of the simulation: {}; steps at the speed limit {:.1}%, at the acceleration limit {:.1}%",
+        measured(margin_rad.map(f64::to_degrees), 1, "deg"),
+        if held.is_empty() {
+            "never".to_owned()
+        } else {
+            held.join(", ")
+        },
+        limits.steps_at_speed_limit_frac * 100.0,
+        limits.steps_at_acceleration_limit_frac * 100.0
+    )
 }
 
 /// The coverage that the logged gate asks for, if it states one.

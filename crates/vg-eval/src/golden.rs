@@ -96,7 +96,7 @@ pub const MOTION_FIELDS: [&str; 48] = [
 /// Everything else in a log: errors against the truth, stated uncertainties, texts, drawing and
 /// the summary. Where a stated uncertainty acts on the robot, its commands change. Hashing fails
 /// for a field that is in neither list.
-pub const REST_FIELDS: [&str; 34] = [
+pub const REST_FIELDS: [&str; 35] = [
     "schema_version",
     "scenario_id",
     "fidelity",
@@ -107,6 +107,7 @@ pub const REST_FIELDS: [&str; 34] = [
     "steps.assumed_calibration_version",
     "steps.manipulability",
     "steps.min_joint_margin_rad",
+    "steps.joint_limits",
     "steps.error",
     "steps.nees",
     "steps.nees_scale",
@@ -488,6 +489,10 @@ mod tests {
             actuator_saturated: true,
             manipulability: 0.5,
             min_joint_margin_rad: Some(0.5),
+            joint_limits: Some(JointLimitsStep {
+                at_position: vec![1],
+                ..JointLimitsStep::default()
+            }),
             error: TaskError {
                 cross_track_mm: Some(0.5),
                 along_track_mm: 0.5,

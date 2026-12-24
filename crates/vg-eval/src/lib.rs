@@ -10,6 +10,7 @@ pub mod golden;
 pub mod hybrid_eval;
 pub mod image_runner;
 pub mod install;
+mod joint_limits;
 pub mod laser_runner;
 mod memory;
 pub mod metrics;

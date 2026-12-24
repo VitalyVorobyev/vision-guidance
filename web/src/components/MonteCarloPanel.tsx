@@ -150,7 +150,7 @@ function SummaryTable({ data }: { data: McResponse }) {
             const chips: [string, number][] = [
               ["part left the image", s.fov_exit_trials],
               ["lost measurement", s.observation_loss_trials],
-              ["joint-limit saturation", s.saturation_trials],
+              ["a limit of the motion reached", s.saturation_trials],
               ["singularity guard", s.singularity_guard_trials],
               ["stopped", s.stopped_trials],
             ];

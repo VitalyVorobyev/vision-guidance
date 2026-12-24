@@ -32,9 +32,9 @@ use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::stats::percentile_nearest_rank;
 use vg_core::{
     AssumedCalibration, CalibrationBridge, ControllerStatus, DeterministicRng, ExperimentLog,
-    FidelityTier, ObservationEnvelope, ObservationStatus, OverlayPoint2D, OverlayPolyline2D,
-    OverlaySnapshot2D, PointSetObservation, Pose2D, RobotCommand, StepRecord, StereoPitchVerdict,
-    StereoRigMode, StereoStepExt, TaskError,
+    FidelityTier, JointLimitsSummary, ObservationEnvelope, ObservationStatus, OverlayPoint2D,
+    OverlayPolyline2D, OverlaySnapshot2D, PointSetObservation, Pose2D, RobotCommand, StepRecord,
+    StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
 };
 use vg_perception::{
     PartModel, PartPoseConfig, PerceptionError, StereoPartPoseConfig, StereoPartPoseMeasurement,
@@ -47,6 +47,7 @@ use vg_sim::{
 };
 
 use crate::frame_sink::{CancelFlag, EihFrameSink, RunCancelled, RunOptions};
+use crate::joint_limits::{add_failures, joint_limit_failure, joint_limits};
 use crate::metrics::{exceeds, summarize_scenario};
 use crate::run_files::RunFiles;
 use crate::runner::add_tool_miss;
@@ -506,7 +507,11 @@ pub struct PoseReachMetrics {
     pub lost_frames: usize,
     /// Number of captured frames.
     pub total_frames: usize,
-    /// Steps on which a joint velocity/acceleration/position limit saturated.
+    /// Joint limits that acted in the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joint_limits: Option<JointLimitsSummary>,
+    /// Steps in which any limit of the motion acted: position, speed or acceleration of a joint,
+    /// or the speed limit of the controller.
     pub saturation_steps: usize,
     /// `saturation_steps` over the number of steps.
     pub saturation_fraction: f64,
@@ -1311,12 +1316,7 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
             self.fov_exit_steps,
         );
         let mut summary = summarize_scenario(&steps, k.total_wall_ms(), cfg);
-        for reason in &metrics.failure_reasons {
-            if !summary.failure_reasons.contains(reason) {
-                summary.failure_reasons.push(reason.clone());
-            }
-        }
-        summary.success = summary.failure_reasons.is_empty();
+        add_failures(&mut summary, metrics.failure_reasons.iter().cloned());
         summary.settling_time_s = metrics.time_to_converge_s;
         add_tool_miss(&mut summary, k.cell, &self.task.part_se3_cam_goal, &steps);
 
@@ -1440,6 +1440,8 @@ fn score_run(
     if stopped {
         failure_reasons.push("controller latched a safe stop (target lost)".to_owned());
     }
+    let joint_limits = joint_limits(steps, dt);
+    failure_reasons.extend(joint_limit_failure(joint_limits.as_ref()));
 
     PoseReachMetrics {
         final_pos_err_mm: final_pos,
@@ -1453,6 +1455,7 @@ fn score_run(
         fov_exit_steps,
         lost_frames,
         total_frames,
+        joint_limits,
         saturation_steps,
         saturation_fraction: if steps.is_empty() {
             0.0
@@ -1538,7 +1541,7 @@ pub struct TrialRecord {
     pub fov_exit: bool,
     /// Frames without a usable measurement.
     pub lost_frames: usize,
-    /// Fraction of steps with joint-limit saturation.
+    /// Fraction of steps in which any limit of the motion acted, as [`PoseReachMetrics`] counts.
     pub saturation_fraction: f64,
     /// Steps with the singularity guard active.
     pub singularity_guard_steps: usize,
@@ -1599,9 +1602,9 @@ pub struct LawSummary {
     pub fov_exit_trials: usize,
     /// Trials with at least one frame without a usable measurement.
     pub observation_loss_trials: usize,
-    /// Trials with at least one saturated step.
+    /// Trials with at least one step in which a limit of the motion acted.
     pub saturation_trials: usize,
-    /// Mean fraction of saturated steps.
+    /// Mean fraction of the steps in which a limit of the motion acted.
     pub mean_saturation_fraction: f64,
     /// Trials in which the singularity guard was active.
     pub singularity_guard_trials: usize,

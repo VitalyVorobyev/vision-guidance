@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 
 use etendue_kinematics::RobotModel;
 use serde::{Deserialize, Serialize};
-use vg_core::DeterministicRng;
+use vg_core::{DeterministicRng, JointLimitsStep};
 
 /// Conservative limits and physical imperfection parameters for the simulated robot actuator.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -58,6 +58,9 @@ pub struct ActuatorStep {
     pub q_dot: Vec<f64>,
     /// Whether any joint hit velocity, acceleration, or position limits.
     pub saturated: bool,
+    /// Which limits the joints were at. A joint that was commanded to move exactly as fast as it
+    /// may is at its limit, but not saturated.
+    pub limits: JointLimitsStep,
     /// Minimum distance to any joint position limit (rad).
     pub min_joint_margin_rad: f64,
 }
@@ -160,6 +163,7 @@ impl KinematicActuator {
 
         let mut q_next = Vec::with_capacity(n);
         let mut qd_next = Vec::with_capacity(n);
+        let mut hit = JointLimitsStep::default();
         let mut saturated = false;
         let mut min_margin = f64::INFINITY;
 
@@ -169,27 +173,23 @@ impl KinematicActuator {
             let a_lim = j.max_acceleration * limits.accel_scale;
 
             let v_clamped = q_dot_cmd[i].clamp(-v_lim, v_lim);
-            if (v_clamped - q_dot_cmd[i]).abs() > 1e-9 {
-                saturated = true;
-            }
+            let too_fast = (v_clamped - q_dot_cmd[i]).abs() > 1e-9;
 
             let dv_max = a_lim * dt_s;
             let dv = (v_clamped - q_dot[i]).clamp(-dv_max, dv_max);
-            if (dv - (v_clamped - q_dot[i])).abs() > 1e-9 {
-                saturated = true;
-            }
+            let too_sudden = (dv - (v_clamped - q_dot[i])).abs() > 1e-9;
             let mut v = q_dot[i] + dv;
+            hit.speed |= too_fast || v.abs() >= v_lim * (1.0 - 1e-6);
+            hit.acceleration |= too_sudden;
+            saturated |= too_fast || too_sudden;
 
             let lo = j.lower + limits.position_margin_rad;
             let hi = j.upper - limits.position_margin_rad;
             let mut p = q[i] + v * dt_s;
-            if p < lo {
-                p = lo;
+            if p < lo || p > hi {
+                p = if p < lo { lo } else { hi };
                 v = 0.0;
-                saturated = true;
-            } else if p > hi {
-                p = hi;
-                v = 0.0;
+                hit.at_position.push(i + 1);
                 saturated = true;
             }
 
@@ -204,6 +204,7 @@ impl KinematicActuator {
             q: q_next,
             q_dot: qd_next,
             saturated,
+            limits: hit,
             min_joint_margin_rad: min_margin,
         }
     }
@@ -227,6 +228,36 @@ mod tests {
         let a0_lim = cell.robot().active_joints()[0].max_acceleration * limits.accel_scale;
         assert!((step.q_dot[0] - a0_lim * 0.01).abs() < 1e-12);
         assert!((step.q_dot[1] + a0_lim * 0.01).abs() < 1e-12);
+    }
+
+    #[test]
+    fn each_limit_is_named_and_a_joint_at_its_speed_limit_is_not_saturated() {
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let limits = ActuatorLimits::default();
+        let joint = &cell.robot().active_joints()[2];
+        let v_lim = joint.max_velocity * limits.velocity_scale;
+        let step = |q2: f64, v: f64, cmd: f64| {
+            let mut q = cell.home_q().to_vec();
+            q[2] = q2;
+            let (mut q_dot, mut q_dot_cmd) = (vec![0.0; 6], vec![0.0; 6]);
+            (q_dot[2], q_dot_cmd[2]) = (v, cmd);
+            KinematicActuator::step(cell.robot(), &limits, &q, &q_dot, &q_dot_cmd, 0.01)
+        };
+        let free = step(0.5, 0.1, 0.1);
+        assert_eq!(
+            (free.limits, free.saturated),
+            (JointLimitsStep::default(), false)
+        );
+        let cruising = step(0.5, v_lim, v_lim);
+        assert!(cruising.limits.speed && !cruising.saturated);
+        let too_fast = step(0.5, v_lim, 2.0 * v_lim);
+        assert!(too_fast.limits.speed && !too_fast.limits.acceleration && too_fast.saturated);
+        let too_sudden = step(0.5, 0.0, 0.5 * v_lim);
+        assert!(!too_sudden.limits.speed && too_sudden.limits.acceleration);
+        let end = joint.upper - limits.position_margin_rad;
+        let held = step(end, 0.1, 0.1);
+        assert_eq!(held.limits.at_position, [3]);
+        assert!(held.saturated && held.q[2] == end);
     }
 
     #[test]

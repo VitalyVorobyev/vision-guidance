@@ -300,11 +300,19 @@ manifest, that is 1.57 rad/s and 3 rad/s². The acceleration limit allows a velo
 change of 0.03 rad/s per step, so a joint needs about half a second to go from rest to
 full speed.
 
+A run in which a joint is held at this position limit for one step or more fails,
+whatever its other limits say: the motion is not the one that was commanded. The limit
+of the simulation lies 0.05 rad inside the one in the robot's description, from which
+`min_joint_margin_rad` in the summary is counted.
+
 If any of the three limits changes the outcome, the step is flagged `saturated`. The
-run summary reports the share of flagged steps (`sat=` in the CLI output). A
-proportional controller commands its largest velocity at the first instant, from rest,
-so every run saturates the acceleration limit for a short time at the start; the 3 %
-seen in typical runs is that.
+run summary reports the share of flagged steps (`sat=` in the CLI output), and under
+`joint_limits` the joints and times at the position limit and the shares of the steps at
+the speed and at the acceleration limit. Neither of the two fails a run, and reaching
+the acceleration limit is normal. In pose reach it happens at the start, because a
+proportional controller commands its largest velocity at the first instant, from rest;
+that is the 3 % of a typical pose-reach run. Contour runs with a wrist camera reach it
+during the whole path, `e4_eye_in_hand_contour_follow` in half of its steps.
 
 This is a *kinematic* model: velocity is limited and integrated. There are no masses,
 no torques, no gravity, no joint elasticity and no tracking error of an underlying

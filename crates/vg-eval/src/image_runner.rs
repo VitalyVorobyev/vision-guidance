@@ -35,6 +35,7 @@ use crate::calibration_fault::{fail_on, false_alarm, right_eye_shift_across_px};
 use crate::contour_travel::{ContourTravel, PartJump};
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
+use crate::joint_limits::add_failures;
 use crate::metrics::{compute_2d_nees, summarize_contour};
 use crate::run_files::RunFiles;
 use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
@@ -1584,10 +1585,8 @@ impl LoopMode for ImageMode {
         if cfg.id == crate::ScenarioId::E2UnknownContourSuite {
             let suite = run_e2_contour_suite(k.cell.cell(), cfg.seed)?;
             if !suite.success {
-                summary.success = false;
-                summary
-                    .failure_reasons
-                    .push("E2 contour suite failed accuracy gate".to_owned());
+                let reason = "E2 contour suite failed accuracy gate".to_owned();
+                add_failures(&mut summary, [reason]);
             }
         }
         k.experiment_log(steps, summary, self.planned_path_world_m)

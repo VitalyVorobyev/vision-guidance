@@ -452,6 +452,7 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
                 actuator_saturated: false,
                 manipulability: robot.manipulability(&q),
                 min_joint_margin_rad: None,
+                joint_limits: None,
                 stage_wall_ms: None,
             },
             StepExtras {

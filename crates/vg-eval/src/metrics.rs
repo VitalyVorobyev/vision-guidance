@@ -11,6 +11,7 @@ use vg_core::{
     StopCause, TaskError, TimingSummaryExt,
 };
 
+use crate::joint_limits::{joint_limit_failure, joint_limits};
 use crate::scenarios::{AcceptanceGate, BEFORE_EVENT_S, ScenarioConfig, StopEvent};
 
 /// Normalized 2-DOF estimation error squared (`0.5 * e^T P^-1 e`) using full 2×2
@@ -677,6 +678,10 @@ fn summarize(
         ));
     }
 
+    // The last reason: it says how the run came to the others.
+    let joint_limits = joint_limits(steps, dt_s);
+    failure_reasons.extend(joint_limit_failure(joint_limits.as_ref()));
+
     RunSummary {
         total_steps,
         total_sim_time_s,
@@ -712,6 +717,7 @@ fn summarize(
             0.0
         },
         min_joint_margin_rad,
+        joint_limits,
         tracking_coverage_pct,
         lost_steps,
         mean_latency_ms,
@@ -1050,6 +1056,7 @@ mod tests {
             actuator_saturated: false,
             manipulability: 0.05,
             min_joint_margin_rad: Some(1.0),
+            joint_limits: None,
             error: TaskError {
                 cross_track_mm: Some(0.0),
                 pose_pos_mm: Some(0.0),

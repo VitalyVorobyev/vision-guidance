@@ -26,6 +26,7 @@ use vision_metrology::Image;
 use crate::calibration_fault::{fail_on, false_alarm, stripe_disagreement_px};
 use crate::contour_travel::PartJump;
 use crate::frame_sink::{EihFrameSink, RunOptions};
+use crate::joint_limits::add_failures;
 use crate::metrics::summarize_scenario;
 use crate::run_files::RunFiles;
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
@@ -826,10 +827,8 @@ impl LoopMode for LaserMode {
             .hypot(summary.standoff_rms_mm.unwrap_or(f64::NAN));
         let normal_flip_count = self.normal_flip_count;
         if cfg.gate.expect_stopped.is_none() && normal_flip_count > 0 {
-            summary.success = false;
-            summary
-                .failure_reasons
-                .push(format!("normal_flip_count={normal_flip_count} > 0"));
+            let reason = format!("normal_flip_count={normal_flip_count} > 0");
+            add_failures(&mut summary, [reason]);
         }
         fail_on(self.false_alarm, &mut summary);
         let log = k.experiment_log(steps, summary, self.planned_path_world_m)?;

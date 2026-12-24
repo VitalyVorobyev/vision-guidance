@@ -55,6 +55,7 @@ fn no_limit_of_a_run_passes_without_its_value() {
         step.laser = LaserStepExt::default();
         step.nees = None;
         step.min_joint_margin_rad = None;
+        step.joint_limits = None;
     }
     let all = AcceptanceGate {
         max_cross_track_rms_mm: WIDE,
