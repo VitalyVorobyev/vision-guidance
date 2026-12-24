@@ -1512,6 +1512,14 @@ async fn a_sweep_is_bounded() {
     let (status, points) = post_json(&app, "/api/sweep", sweep(vec![0.0, 40.0])).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(points.as_array().unwrap().len(), 2);
+    assert!(points[0]["cross_track_rms_mm"].is_number());
+    assert_eq!(points[0].get("final_pose_pos_mm"), None);
+    let to_pose = serde_json::json!({ "scenario": "e0_pbvs_converge", "delays_ms": [0.0] });
+    let (status, points) = post_json(&app, "/api/sweep", to_pose).await;
+    assert_eq!(status, StatusCode::OK);
+    for field in ["final_pose_pos_mm", "final_pose_rot_deg"] {
+        assert!(points[0][field].is_number(), "{field}: {points}");
+    }
 }
 
 /// Send `body` as it is (not necessarily JSON) and return the status and the raw answer.

@@ -711,12 +711,15 @@ pub fn run_sweep_with(
         let mut cancel = cancel.clone();
         let opts = RunOptions::with_step_sink(&mut cancel);
         let log = run_scenario_with(Cell::built_in(), &cfg, opts)?;
+        let last = log.steps.last().filter(|_| cfg.guides_to_pose());
         points.push(SweepPoint {
             param_name: "delay_ms".to_owned(),
             param_value: delay_ms,
             cross_track_rms_mm: log.summary.cross_track_rms_mm,
             cross_track_max_mm: log.summary.cross_track_max_mm,
             yaw_rms_deg: log.summary.yaw_rms_deg,
+            final_pose_pos_mm: last.and_then(|s| s.error.pose_pos_mm),
+            final_pose_rot_deg: last.and_then(|s| s.error.pose_rot_deg),
             success: log.summary.success,
             stop_not_judged: log.summary.stop_not_judged,
             wall_time_ms: log.summary.total_wall_time_ms,
@@ -728,6 +731,31 @@ pub fn run_sweep_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scenarios::ScenarioId;
+
+    #[test]
+    fn a_sweep_has_the_pose_error_of_a_run_to_a_pose_and_the_contour_errors_of_the_others() {
+        for (id, seconds, to_pose) in [
+            (ScenarioId::E0PbvsConverge, None, true),
+            (ScenarioId::G1PoseReachNominal, Some(0.3), true),
+            (ScenarioId::G7DomeConveyorWobble, Some(0.3), true),
+            (ScenarioId::E0LineFollowDisturbance, None, false),
+            (ScenarioId::E4EyeInHandContourFollow, Some(0.3), false),
+            (ScenarioId::E5TiltedPlaneLaser, Some(0.3), false),
+        ] {
+            let mut cfg = ScenarioConfig::preset(id);
+            cfg.duration_s = seconds.unwrap_or(cfg.duration_s);
+            cfg.timing.set_delay(0.04);
+            let log = run_scenario(&cfg).unwrap();
+            let last = &log.steps.last().unwrap().error;
+            let point = run_sweep(&cfg, &[40.0]).unwrap().remove(0);
+            let pose = [point.final_pose_pos_mm, point.final_pose_rot_deg];
+            let expected = [last.pose_pos_mm, last.pose_rot_deg];
+            assert_eq!(pose, if to_pose { expected } else { [None; 2] }, "{id:?}");
+            assert_eq!(pose[0].is_some(), to_pose, "{id:?}");
+            assert_eq!(point.cross_track_rms_mm, log.summary.cross_track_rms_mm);
+        }
+    }
 
     #[test]
     fn the_tilt_has_two_signed_parts_and_does_not_count_the_yaw() {

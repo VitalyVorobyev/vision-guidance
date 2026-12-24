@@ -536,6 +536,17 @@ impl ScenarioConfig {
             }
     }
 
+    /// Whether the run guides to a pose and follows no contour. Its error is the one to the pose.
+    #[must_use]
+    pub fn guides_to_pose(&self) -> bool {
+        match runner_kind(self) {
+            RunnerKind::PoseReach | RunnerKind::ObjectFollow => true,
+            RunnerKind::Analytical => self.controller.guidance_law().is_some(),
+            // These follow a contour with every controller.
+            RunnerKind::Image | RunnerKind::Laser => false,
+        }
+    }
+
     /// Construct the canonical default configuration for `id` (its registry preset).
     #[must_use]
     pub fn preset(id: ScenarioId) -> Self {

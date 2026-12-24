@@ -1474,6 +1474,9 @@ export interface SweepPoint {
   cross_track_rms_mm?: number;
   cross_track_max_mm?: number;
   yaw_rms_deg?: number;
+  /** Error to the goal pose at the last step, for a run that guides to a pose. */
+  final_pose_pos_mm?: number;
+  final_pose_rot_deg?: number;
   success: boolean;
   /** As `RunSummary.stop_not_judged`. */
   stop_not_judged?: string;

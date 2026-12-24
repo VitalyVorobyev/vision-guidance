@@ -6,7 +6,7 @@ import { verdictText } from "../lib/runModel";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { BuiltInOnly, useOtherCell } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
-import { familyFlags, runFamily, scenarioFamily } from "../lib/runFamily";
+import { familyFlags, runFamily } from "../lib/runFamily";
 import type { StepRecord, SweepPoint } from "../types/api";
 
 export function SweepPanel() {
@@ -19,32 +19,59 @@ export function SweepPanel() {
   const runData = useGuidanceStore((s) => s.runData);
   const otherCell = useOtherCell();
   const otherChanges = useGuidanceStore((s) => Object.keys(s.changes).some((k) => k !== "seed"));
-  const scenarios = useGuidanceStore((s) => s.scenarios);
-  const sweptMeta = scenarios.find((d) => d.slug === sweepScenario);
-  // These runs guide to a pose and follow no contour, so they have no contour errors.
-  const sweepsPose = familyFlags(scenarioFamily(sweepScenario ?? "", sweptMeta)).cameraPath;
+  const sweepsPose = sweepData.some((p) => p.final_pose_pos_mm != null);
   const showsPose = familyFlags(runFamily(runData)).cameraPath;
   const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
 
-  const sweepSeries: Series[] = useMemo(() => {
-    if (sweepData.length === 0) return [];
-    return [
-      {
-        name: "Cross-Track RMS (mm)",
-        points: sweepData.map((p) => ({ x: p.param_value, y: p.cross_track_rms_mm ?? NaN })),
-      },
-      {
-        name: "Yaw RMS (deg)",
-        points: sweepData.map((p) => ({ x: p.param_value, y: p.yaw_rms_deg ?? NaN })),
-      },
-    ];
-  }, [sweepData]);
+  const charts: { label: string; yLabel: string; series: Series[] }[] = useMemo(() => {
+    const line = (name: string, value: (p: SweepPoint) => number | undefined): Series => ({
+      name,
+      points: sweepData.map((p) => ({ x: p.param_value, y: value(p) ?? NaN })),
+    });
+    // The two pose errors differ by orders of magnitude, and one axis would hide the smaller one.
+    return sweepsPose
+      ? [
+          {
+            label: "Position error to the goal at the end, by delay",
+            yLabel: "mm",
+            series: [line("Position error at the end (mm)", (p) => p.final_pose_pos_mm)],
+          },
+          {
+            label: "Rotation error to the goal at the end, by delay",
+            yLabel: "deg",
+            series: [line("Rotation error at the end (°)", (p) => p.final_pose_rot_deg)],
+          },
+        ]
+      : [
+          {
+            label: "Error vs Observation Transport Delay",
+            yLabel: "RMS error",
+            series: [
+              line("Cross-Track RMS (mm)", (p) => p.cross_track_rms_mm),
+              line("Yaw RMS (deg)", (p) => p.yaw_rms_deg),
+            ],
+          },
+        ];
+  }, [sweepData, sweepsPose]);
 
   const sweepColumns: Column<SweepPoint>[] = useMemo(
     () => [
       { key: "delay", header: "Delay (ms)", numeric: true, cell: (r) => r.param_value.toFixed(0) },
       ...(sweepsPose
-        ? []
+        ? ([
+            {
+              key: "pos",
+              header: "Position error at the end (mm)",
+              numeric: true,
+              cell: (r) => r.final_pose_pos_mm?.toFixed(3) ?? "—",
+            },
+            {
+              key: "rot",
+              header: "Rotation error at the end (°)",
+              numeric: true,
+              cell: (r) => r.final_pose_rot_deg?.toFixed(3) ?? "—",
+            },
+          ] satisfies Column<SweepPoint>[])
         : ([
             {
               key: "ct",
@@ -172,22 +199,11 @@ export function SweepPanel() {
       )}
       {sweepData.length > 0 && (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {sweepsPose ? (
-            <p className="rounded-panel border border-line bg-surface p-2.5 text-xs text-fg-muted">
-              This scenario follows no contour, so a sweep has no error to plot, only the verdict for each delay.
-            </p>
-          ) : (
-            <div className="rounded-panel border border-line bg-surface p-2.5">
-              <LineChart
-                series={sweepSeries}
-                label="Error vs Observation Transport Delay"
-                xLabel="Delay (ms)"
-                yLabel="RMS error"
-                variant="fluid"
-                height={210}
-              />
-            </div>
-          )}
+          <div className="flex flex-col gap-3 rounded-panel border border-line bg-surface p-2.5">
+            {charts.map((c) => (
+              <LineChart key={c.label} {...c} xLabel="Delay (ms)" variant="fluid" height={sweepsPose ? 150 : 210} />
+            ))}
+          </div>
           <div className="rounded-panel border border-line bg-surface">
             <Table
               columns={sweepColumns}
