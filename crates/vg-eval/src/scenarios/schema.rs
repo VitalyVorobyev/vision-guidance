@@ -5,7 +5,7 @@
 
 use schemars::generate::SchemaSettings;
 use schemars::transform::RecursiveTransform;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::ScenarioConfig;
 
@@ -57,6 +57,36 @@ fn name_units(schema: &mut schemars::Schema) {
     }
 }
 
+/// Writes the `default` of every setting that a configuration leaves out where it is zero, off or
+/// empty. The generator omits those, and a form could not show the value in use.
+fn state_omitted_defaults(schema: &mut schemars::Schema) {
+    let required = schema.get("required").cloned().unwrap_or_default();
+    let is_required = |key: &str| {
+        let mut names = required.as_array().into_iter().flatten();
+        names.any(|name| name == key)
+    };
+    let properties = schema.get_mut("properties").and_then(Value::as_object_mut);
+    for (key, setting) in properties.into_iter().flatten() {
+        if is_required(key) || setting.get("default").is_some() {
+            continue;
+        }
+        let zero = match setting["type"].as_str() {
+            Some("number") => json!(0.0),
+            Some("integer") => json!(0),
+            Some("boolean") => json!(false),
+            Some("array") => match setting["minItems"].as_u64() {
+                None => json!([]),
+                Some(n) if setting["items"]["type"] == "number" => {
+                    (0..n).map(|_| json!(0.0)).collect()
+                }
+                Some(_) => continue,
+            },
+            _ => continue,
+        };
+        setting["default"] = zero;
+    }
+}
+
 /// The schema (draft 2020-12). Its limits are those of the number types; what else is allowed is
 /// said by [`ScenarioConfig::validate`].
 ///
@@ -65,7 +95,9 @@ fn name_units(schema: &mut schemars::Schema) {
 /// A form gives its groups an order of its own.
 #[must_use]
 pub fn scenario_schema() -> Value {
-    let settings = SchemaSettings::draft2020_12().with_transform(RecursiveTransform(name_units));
+    let settings = SchemaSettings::draft2020_12()
+        .with_transform(RecursiveTransform(name_units))
+        .with_transform(RecursiveTransform(state_omitted_defaults));
     let schema = settings
         .into_generator()
         .into_root_schema_for::<ScenarioConfig>();
