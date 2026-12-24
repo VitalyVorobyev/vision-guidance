@@ -119,6 +119,11 @@ pub struct RenderConfig {
     pub lit_lens_psf: bool,
 }
 
+impl RenderConfig {
+    /// Smallest blur of the edges with which a run can be started (mm).
+    pub const MIN_EDGE_SIGMA_MM: f64 = 0.02;
+}
+
 impl Default for RenderConfig {
     fn default() -> Self {
         Self {
@@ -897,7 +902,7 @@ pub fn render_planar_image_with_occluders(
         .0;
     }
 
-    let inv_sigma_sqrt2 = 1.0 / (cfg.edge_sigma_mm.max(0.02) * SQRT_2);
+    let inv_sigma_sqrt2 = 1.0 / (cfg.edge_sigma_mm.max(RenderConfig::MIN_EDGE_SIGMA_MM) * SQRT_2);
     let contrast = cfg.fg_dn - cfg.bg_dn;
     let sample_poses: Vec<Isometry3<f64>> = camera_poses
         .iter()

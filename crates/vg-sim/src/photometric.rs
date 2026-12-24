@@ -6,6 +6,7 @@
 //! CoC PSF convolution, and EMVA 1288 Poisson shot + Gaussian read noise readout.
 
 use std::f64::consts::{PI, SQRT_2};
+use std::ops::RangeInclusive;
 
 use calib_light_physics::camera::{CameraSpec, imx287_with_8mm_smount};
 use calib_light_physics::material::{DiffuseCoupling, SurfaceModel, TargetMaterial};
@@ -241,7 +242,7 @@ pub struct PhotometricConfig {
     /// Irradiance of the ambient light on the scene (W/m²).
     #[serde(default = "default_ambient_w_m2")]
     pub ambient_w_m2: f64,
-    /// Wavelength of the light (nm).
+    /// Wavelength of the light, from 380 to 900 nm.
     #[serde(default = "default_wavelength_nm")]
     pub wavelength_nm: f64,
     /// Exposure time that sets the brightness of the image (ms). Motion blur has its own,
@@ -249,10 +250,10 @@ pub struct PhotometricConfig {
     #[serde(default = "default_exposure_ms")]
     pub exposure_ms: f64,
     /// Aperture of the lens as f-number (no unit). A larger one gives a darker image that is sharp
-    /// over a larger range of distances.
+    /// over a larger range of distances. From 1.2 to 22.
     #[serde(default = "default_f_number")]
     pub f_number: f64,
-    /// Distance from the camera at which the image is sharp (m).
+    /// Distance from the camera at which the image is sharp, from 0.1 to 5 m.
     #[serde(default = "default_focus_distance_m")]
     pub focus_distance_m: f64,
     /// Blur the image as the lens does at the distance of the part.
@@ -272,6 +273,17 @@ pub struct PhotometricConfig {
     /// serialised.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_material: Option<PhotometricMaterialPreset>,
+}
+
+impl PhotometricConfig {
+    /// Wavelengths for which a run can be started (nm).
+    pub const WAVELENGTH_NM: RangeInclusive<f64> = 380.0..=900.0;
+    /// Shortest exposure with which a run can be started (ms).
+    pub const MIN_EXPOSURE_MS: f64 = 0.05;
+    /// f-numbers for which a run can be started.
+    pub const F_NUMBER: RangeInclusive<f64> = 1.2..=22.0;
+    /// Focus distances for which a run can be started (m).
+    pub const FOCUS_DISTANCE_M: RangeInclusive<f64> = 0.1..=5.0;
 }
 
 impl Default for PhotometricConfig {
@@ -457,6 +469,12 @@ pub fn segment_hits_capsules(p0: Point3<f64>, p1: Point3<f64>, capsules: &[ArmCa
     })
 }
 
+/// `value` inside `range`. A scenario with a value outside is refused before a run; this keeps the
+/// optics model defined for a caller that did not check its settings.
+fn limited(value: f64, range: &RangeInclusive<f64>) -> f64 {
+    value.clamp(*range.start(), *range.end())
+}
+
 /// Build a `calib-light-physics` [`CameraSpec`] aligned with [`RayCache`] intrinsics and `PhotometricConfig`.
 #[must_use]
 pub fn build_camera_spec(
@@ -473,9 +491,9 @@ pub fn build_camera_spec(
     cam.fy = intrinsics[1];
     cam.cx = intrinsics[2];
     cam.cy = intrinsics[3];
-    cam.exposure_ms = cfg.exposure_ms.max(0.05);
-    cam.f_number.value = cfg.f_number.clamp(1.2, 22.0);
-    cam.focus_distance_m = cfg.focus_distance_m.clamp(0.10, 5.0);
+    cam.exposure_ms = cfg.exposure_ms.max(PhotometricConfig::MIN_EXPOSURE_MS);
+    cam.f_number.value = limited(cfg.f_number, &PhotometricConfig::F_NUMBER);
+    cam.focus_distance_m = limited(cfg.focus_distance_m, &PhotometricConfig::FOCUS_DISTANCE_M);
     cam.enable_dof = cfg.enable_dof;
     cam.polarizer = cam_pol;
     cam
@@ -490,7 +508,7 @@ pub fn resolve_photometric_sources(
 ) -> Vec<ResolvedSource> {
     let (source_pol, _) = cfg.polarization.to_states();
     let power_total = cfg.total_optical_power_w.max(0.0);
-    let wl_nm = cfg.wavelength_nm.clamp(380.0, 900.0);
+    let wl_nm = limited(cfg.wavelength_nm, &PhotometricConfig::WAVELENGTH_NM);
     let world_se3_table = cell.world_se3_table();
 
     match cfg.light_rig {
@@ -1000,7 +1018,7 @@ pub fn render_planar_image_photometric_with_diagnostics(
 
     let layers =
         (!scene_shape.distractor_styles.is_empty()).then(|| build_photometric_layers(scene_shape));
-    let inv_sigma_sqrt2 = 1.0 / (cfg.edge_sigma_mm.max(0.02) * SQRT_2);
+    let inv_sigma_sqrt2 = 1.0 / (cfg.edge_sigma_mm.max(RenderConfig::MIN_EDGE_SIGMA_MM) * SQRT_2);
 
     let ref_cam = camera_poses
         .first()

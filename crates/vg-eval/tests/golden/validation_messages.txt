@@ -54,14 +54,19 @@ object_motion | object_motion: invalid 6-DoF motion parameter `wobble amplitude`
 part_elevation_mm | part_elevation_mm must be finite and within [-150, 150] mm
 part_tilt_deg | part_tilt_deg angles must be finite and within [-35, 35] deg
 pose_reach.start_box.z_mm | pose_reach.start_box.z_mm must be [min, max]
+render.edge_sigma_mm | render.edge_sigma_mm must be finite and >= 0.02 mm
 render.noise_std_dn | render.noise_std_dn must be finite and >= 0
+render.photometric.exposure_ms | render.photometric.exposure_ms must be finite and >= 0.05 ms
+render.photometric.f_number | render.photometric.f_number must be within [1.2, 22]
+render.photometric.focus_distance_m | render.photometric.focus_distance_m must be within [0.1, 5] m
+render.photometric.wavelength_nm | render.photometric.wavelength_nm must be within [380, 900] nm
 render.shading | object_follow renders with lit or photometric shading, not flat
 render_occlusion_window | render_occlusion_window must satisfy 0 <= start_s < end_s
 set_point_height_m | set_point_height_m is only for an analytical run with controller pbvs or ibvs
 set_point_height_m | set_point_height_m must be within [0.10, 1.0] m
 surface_3d | surface_3d.groove_depth_{min,max}_m invalid
 surface_3d | surface_3d.groove_half_width_{min,max}_m invalid
-surface_3d.dihedral_deg | surface_3d.dihedral_deg must be in [85, 155]
+surface_3d.dihedral_deg | surface_3d.dihedral_deg must be in [85, 150] deg
 surface_3d.groove_depth_m | surface_3d.groove_depth_m must be in [0, 0.03] m
 surface_3d.groove_half_width_m | surface_3d.groove_half_width_m must be in [0.0005, 0.05] m
 surface_3d.lateral_amp_m | surface_3d.lateral_amp_m must be in [-0.04, 0.04] m
@@ -73,7 +78,7 @@ surface_3d.step_height_m | surface_3d.step_height_m must be in [0.001, 0.025] m
 surface_3d.tilt_x_deg | surface_3d.tilt_x_deg must be within [-45, 45]
 surface_3d.tilt_y_deg | surface_3d.tilt_y_deg must be within [-45, 45]
 surface_3d.yaw_deg | surface_3d.yaw_deg must be within [-180, 180]
-timing.camera_fps | timing.camera_fps must be finite and within [0.5, 200.0] Hz
+timing.camera_fps | timing.camera_fps must be finite and within [1.0, 200.0] Hz
 timing.delay_s | timing.delay_s must be finite and >= 0
 timing.dropout_windows.0 | timing.dropout_windows[0] must satisfy 0 <= start_s < end_s
 timing.dropout_windows.1 | timing.dropout_windows[1] must satisfy 0 <= start_s < end_s
