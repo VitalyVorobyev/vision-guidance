@@ -91,9 +91,16 @@ export function SweepPanel() {
         key: "gate",
         header: "Gate",
         cell: (r) => (
-          <Badge tone={r.success ? "normal" : "defect"}>
-            <span title={r.stop_not_judged}>{verdictText(r)}</span>
-          </Badge>
+          <>
+            <Badge tone={r.success ? "normal" : "defect"}>
+              <span title={r.stop_not_judged}>{verdictText(r)}</span>
+            </Badge>
+            {r.failure_reasons.map((reason) => (
+              <span key={reason} className="mt-0.5 block text-[11px] whitespace-normal text-fg">
+                {reason}
+              </span>
+            ))}
+          </>
         ),
       },
     ],

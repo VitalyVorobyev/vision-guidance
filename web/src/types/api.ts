@@ -1497,6 +1497,8 @@ export interface SweepPoint {
   final_pose_pos_mm?: number;
   final_pose_rot_deg?: number;
   success: boolean;
+  /** As `RunSummary.failure_reasons`. */
+  failure_reasons: string[];
   /** As `RunSummary.stop_not_judged`. */
   stop_not_judged?: string;
   wall_time_ms: number;
