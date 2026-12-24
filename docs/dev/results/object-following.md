@@ -113,7 +113,7 @@ A missed limit alone proves nothing. At exactly the development rates each limit
 
 16,800 trials per program on the scenes above, 2026-12-23: simulated images of three parts only. **The full program accepted no wrong pose; the old one did in 157 scenes: 128 with the plain search beside a second, equal part in clutter, and 29 spread over the other series. One limit for lost starts is missed: the snowflake with 0.75 and more of it in the image.** `H88` stays open, and so does `H89`, because of scenes that were run later (next paragraph).
 
-**Two wrong poses on other scenes.** On development scenes with 0.4 to 0.9 of the part in the image, run after this test, the full program accepted two domes that are off: scene 2110460 with 0.79 in the image by 3.69 mm and 0.3°, scene 2110562 with 0.90 by 3.21 mm and 1.4°. The old program refused both. Of all dome starts at the edge of the image so far, 2 of 634 are wrong: about 0.3 %, 95 % interval 0.09 to 1.1 %. The test above allowed up to 1.3 % there, so it could not exclude this.
+**Wrong poses on other scenes.** On 6,000 development scenes with the dome at the edge of the image, run after this test, the full program accepted 4 of about 3,820 poses more than 3 mm off: 0.10 %, 95 % interval 0.04 to 0.27 %. The test above had 300 such starts and could not show that. The cause and the remedy are in [the next section](#cold-start-a-shadow-beside-the-dome).
 
 | Row | Scenes | Wrong, old → full | Refused, old → full | Lost, 95 % interval | Limit |
 |---|---:|---:|---:|---|---|
@@ -144,6 +144,56 @@ Below 0.6 in the image neither program started. The brightness check and the sim
 - **Limit of 65 % for a second part.** With a twin, the second place beside an accepted right part came up to it (0.650, twin partly outside the image); beside a snowflake it reached 0.640.
 - **The detector in the repository is the tested one.** Commit `2cca4ff5` is not in the history; the detector was joined afterwards with a search area that follows the axes of a turned table. On 600 of the scenes (12 pieces of 50, from every series, with the results closest to a limit among them) both give the same reports bit by bit, except the wall time. In all of these scenes the table is at 0°, so they say nothing about a turned one.
 - **Small errors remain.** In the ordinary rows 8 housing and 5 snowflake poses are more than 1° off (at most 1.8°). 6 of the 8 housing poses were right before.
+
+### Cold start: a shadow beside the dome
+
+<img src="../../media/g7_cold_start_shadow.webp" width="350" alt="Dome fixture seen from above. Green edges, the right pose, follow the plate on all sides. Red edges, the wrong pose, agree on the upper and left side and lie outside the plate at the bottom."><br>
+*Scene 2110460: right pose green, accepted pose red. Beside the lower side of the plate the light grey of the table begins with a soft shadow.*
+
+**Cause.** A soft shadow lies beside two sides of the plate: the grey rises evenly over 6 to 8 px, which is 2 to 2.7 mm. Its border gives edges. A pose 3 to 4 mm too high fits the plate on some sides and the shadow on the others: in the two scenes looked at, 87 % of its plate edges have support, against 98 to 99 % for the right pose. The right pose was not among the candidates. The tracker holds it when it starts there, and it has far fewer missing edges (299 against 443, and 276 against 451). But the start near the support plane took only the height with the lowest cost, and that was the wrong one.
+
+**The old program was not better there.** In scene 2110460 it found the same wrong pose, in 2110562 one 2.8 mm off. It refused both only because it counted the edges outside the image as missing, which it also did to right poses.
+
+**Remedy.** Each height near the support plane that fits better than its neighbours is a start now, not only the best one. The rule that accepts a pose is unchanged.
+
+**Development scenes.** 10,200 scenes, first seeds 2,100,000 (ordinary), 2,110,000 (0.4 to 0.9 in the image) and 2,113,000 (0.75 to 0.9), 2026-12-24. Three versions of the detector. All have the rule that lets the edges that differ decide which pose is judged; they differ only in the starts near the support plane:
+
+- *today:* the height with the lowest cost;
+- *new:* also each height that fits better than its neighbours;
+- *reference:* also every one of the 13 heights. It shows what is left if the right pose is among the candidates.
+
+| Scenes | Number | Wrong: today, new, reference | Refused | Small errors |
+|---|---:|---:|---:|---:|
+| Dome, 0.75 to 0.9 in the image | 3,000 | 1, 0, 0 | 54, 43, 46 | 8, 2, 1 |
+| Dome, 0.4 to 0.9 | 3,000 | 3, 0, 0 | 2,124, 2,121, 2,124 | 1, 1, 0 |
+| Snowflake, 0.4 to 0.9 | 600 | 0, 0, 0 | 510, 508, 508 | 0, 0, 0 |
+| Housing, 0.4 to 0.9 | 600 | 0, 0, 0 | 433, 434, 434 | 0, 0, 0 |
+| Dome, ordinary | 1,000 | 0, 0, 0 | 0, 0, 5 | 0, 0, 0 |
+| Snowflake, ordinary | 1,000 | 0, 0, 0 | 4, 4, 4 | 0, 0, 0 |
+| Housing, ordinary | 1,000 | 0, 0, 0 | 0, 0, 0 | 1, 1, 0 |
+
+Wrong today, by scene: 2110460 (3.69 mm), 2110562 (3.21 mm), 2111758 (3.15 mm), 2114224 (3.86 mm).
+
+**Two of the conditions that were set before the series are missed:**
+
+- *The proposal finds the right pose wherever the reference does.* In 18 scenes only the reference has the right pose first (11 domes, 7 snowflakes). Both refuse all 18. 16 scenes start only with the reference, 27 only with the proposal.
+- *No start that is right today is lost.* 4 are: 2114921, 2114954, 2115304 and housing 2110425. The pose moves by hundredths of a millimetre, and the share of the part in the image falls from 0.751–0.756 to 0.744–0.749, below the limit of 0.75. All four poses are right. 19 starts are gained; in 10 of them the first pose was 2.5 to 4.9 mm off before.
+
+The other two hold: the reference has no wrong pose, and no right start becomes a small error (6 small errors become right).
+
+**Decision, 2026-12-24:** the new starts are used all the same. They turn 4 wrong poses into none. What is lost are refusals right at the limit of 0.75, never a wrong pose, and a refusal is the cheap error. The limit stays.
+
+**Against the program before this change** (commit `a6950edb`; the new one also has the rule for the edges that differ) on 600 other scenes per part, first seed 2,116,000, 0.75 to 0.9 in the image: the housing loses and gains no start (592 of 600). The snowflake loses 4 of 341 right starts and gains 4. All 4 lost poses are right. One of the gained ones comes from the rule, the rest from the starts.
+
+**Right at a limit, hundredths of a millimetre decide,** in both directions: 0.75 of the part in the image, or odds of 100 to 1 from one visible end of the snowflake. Such a start is refused or accepted by chance, although its pose is right. Another image from the same place only draws again at the same limit; more of the part in the image moves the start away from it.
+
+**Fewer missing edges do not mean a more accurate pose.** They separate a wrong pose from a right one. Between two right poses, a few hundredths of a millimetre apart, they do not. The median and the 95 % value of the error change by at most 0.006 mm and 0.003° in every row, except the 95 % value of the snowflake at the edge (90 starts, 0.43° to 0.44°). Where the pose changed for the housing at the edge (24 starts), it is 0.018 mm farther from the truth on average, 95 % interval 0.003 to 0.036 mm.
+
+**Poses close to each other are still not compared.** The rule treats poses within 5 mm and 10° as one. With the new starts 835 accepted domes at the edge have such a neighbour more than 1.5 mm or 1° away. In 3 of them the odds between the two are below 100 to 1, and all 3 are right. A finer comparison would refuse these 3 and find no wrong pose.
+
+**Time.** CPU time of one start before and with the new starts, median / worst of 200 ordinary scenes, both programs alternating scene by scene, the smallest of three runs on a busy laptop: dome 148 / 196 and 149 / 192 ms, snowflake 186 / 234 and 191 / 223 ms, housing 450 / 557 and 453 / 540 ms. The median grows by 0.6 to 2.9 %.
+
+**Presets.** The log hashes move for `g7_occlusion_reacquire`, `g8_static_guide` and `g8_static_guide_calib_error`: the first pose comes from another start of the same pose, 0.007 to 0.05 mm away. `final_tool_mm` of the last one goes from 1.310 to 1.345 mm. No decision changes.
 
 ### Cold start with a wrong support plane
 

@@ -251,11 +251,18 @@ ADR 0018 scales these radii with the image scale on a static camera
 
 **More starts.** The tracker finds the right pose from any start near it, but the search gives only
 five. Three kinds of start are added at the best pose: the copies of a near-cyclic model, the 8
-best yaws of a weak-yaw model, and the place near the support plane at which the model's edges lie
-closest to the image's (±3 mm sideways, ±6 mm in height, 1 mm steps). Without the last one the dome
-could settle one plate thickness (4 mm) too high. The height range is there for a wrong plane
-height: with the start exactly on a plane that is 5 mm too high, 16 of 400 domes were accepted 4 mm
-too high.
+best yaws of a weak-yaw model, and places near the support plane. For the last kind the model's edges
+are laid over the image's at 13 heights (±6 mm around the plane, 1 mm steps), at each height where
+they lie closest (±3 mm sideways, 1 mm steps). Each height that fits better than its neighbours gives
+a start. Without these starts the dome could settle one plate thickness (4 mm) too high. The height
+range is there for a wrong plane height: with the start exactly on a plane that is 5 mm too high, 16
+of 400 domes were accepted 4 mm too high. One start at the best height alone is not enough: beside a
+soft shadow the best height can be the wrong one, and 4 of about 3,820 domes at the image edge were
+then accepted 3.1 to 3.9 mm off. With a start at each height that fits, none was. On the same scenes
+and 600 with the housing, 4 right starts are now refused, all at the limit of 0.75 in the image, and
+17 are gained. Two conditions set before that series are missed by it; the change was made on
+2026-12-24 all the same, because a refusal is the cheaper error
+([results](../results/object-following.md#cold-start-a-shadow-beside-the-dome)).
 
 The search also gives its best 5 places that are far enough from the first one for a part of its
 own. Without them all starts can lie on a neighbour of the same shape: 3 of 300 snowflakes with a
@@ -296,9 +303,11 @@ the job of the task.
 
 **Why a start is refused.** The log and the Studio name one of three reasons: the best pose does
 not fit clearly (`fit_unclear`, its state is `Degraded` or `Lost`), another pose fits as well
-(`poses_tie`), or there is a second part (`second_part`). Beside each reason they say when part of the
-piece is outside the image (`in_view_ratio` below 1): the edges missing there may be the ones that tell
-two poses apart. While following, `Degraded` only lowers
+(`poses_tie`), or there is a second part (`second_part`). They add that too little is in the image
+(`needs_more_in_view`) in two cases: `fit_unclear` with less than 0.75 of the part in the image, and
+`poses_tie` if the edges outside the image could decide. That is so if the odds from the edges in the
+image, and the most that those outside could add if all of them were found, reach the limit. An end
+that is covered in the image is not blamed on the image border. While following, `Degraded` only lowers
 the trust in a frame; at the cold start it refuses the pose, because nothing else confirms it.
 
 **What the odds are not.** They are no probability in clutter: other parts' edges give support more
@@ -327,8 +336,8 @@ with placements up to 110 mm off the station, these passed the ratio (0.6) and t
 | 0.6 to 0.7 | 59 | 16 | 4.6 mm |
 | 0.75 and more | 108 | 0 | 0.9 mm |
 
-The last row does not hold in general: two later dome scenes with 0.79 and 0.90 in the image were
-accepted 3.7 and 3.2 mm off ([results](../results/object-following.md#cold-start-result-of-the-confirmation)).
+The last row does not hold in general: with only one start near the support plane, 4 of about 3,820
+later dome starts with 0.75 and more in the image were 3.1 to 3.9 mm off.
 
 The dome sets the limits: `Degraded` below 0.75, `Lost` below 0.5, where the run already calls the
 part out of view. The other two parts need less: with 0.55 in the image none of their 493 poses was
@@ -387,7 +396,9 @@ Before that, the model says whether the view can decide at all: for each turn th
 pose, the differing edges in this view must give the limit with the support that the rule assumes
 (0.7 and 0.25). For the snowflake one end gives 10^1.1 and both ends 10^2.3 with that support; the
 10^2.47 above is one end in a perfect image. This needs only the
-edges of the model, so it holds for local parts. If the circle does not fit into the image, or the
+edges of the model, so it holds for local parts. This is stricter than the text of a refusal, which
+asks only whether the edges outside the image could decide: a text costs nothing, a move does.
+If the circle does not fit into the image, or the
 view cannot decide, the robot stays and the reason says so.
 
 **The move.** At most one per run, at most 90 mm, at 50 mm/s: a fifth of the 0.25 m/s that every
@@ -401,10 +412,36 @@ obstacles nor of the arm with itself, and this move is no exception. Whoever swi
 that the space beside the part is free.
 
 **What the log says.** The move is a phase of its own with its reason. A refusal says "the edges that
-tell the poses apart are outside the image" if that is so, also when the move is off.
+could tell the poses apart are outside the image" if that is so, also when the move is off.
 
-**Final test, fixed before it runs.** Seeds 2,710,000 (0.4 to 0.9 in the image, 1,000 per part),
-2,720,000 (ordinary, 2,000 per part), 2,730,000 (second part, 500 per part), 2,740,000 (closed loop
-with the move, 400 per part; again with the support plane 5 mm off). No wrong pose; per part at most
-5 % lost starts (upper end of the 95 % interval) with 0.6 and more in the image, after at most one
-move; no command of the move above its limits; ordinary scenes as before.
+**Final tests, fixed before they run.** The detector and the move are tested apart, each on scenes
+that nothing was developed on.
+
+| First seed | Scenes | For | Limit for lost starts |
+|---|---|---|---:|
+| 2,720,000 | ordinary, 2,000 per part | detector | 0.5 % |
+| 2,730,000 | with a second part 0 to 10 mm away, 500 per part | detector | 2 % |
+| 2,750,000 | dome, 0.75 to 0.9 in the image, 3,200 | detector | 0.5 % |
+| 2,770,000 | housing and snowflake, 0.75 to 0.9 in the image, 1,000 each | detector | 1 % and 4 % |
+| 2,710,000 | 0.4 to 0.9 in the image, 1,000 per part | move | 5 % |
+| 2,740,000 | closed loop with the move, 400 per part; again with the support plane 5 mm off | move | |
+
+*Detector.* No wrong pose (more than 3 mm or 5° off) in any row. A lost start was right with the
+program before and is refused now; the upper end of its 95 % interval is at most the limit. Gained
+starts and small errors (more than 1.5 mm or 1°) are counted, without a limit. If a wrong pose is
+accepted, `H89` stays open. Nothing is tuned on these scenes.
+`scripts/cold_start_starts_confirmation.py` runs and judges the scenes.
+
+The detector rows compare main before this change (`e5723e94`) with the branch. The limits follow
+development scenes. There these starts were lost, with 0.75 and more in the image: 3 of 3,818 domes,
+1 of 758 housings, 4 of 431 snowflakes; and 0 of 2,996 ordinary ones. The counts join two sets: from
+2,110,000 today's starts against the new ones, and from 2,116,000 (housing and snowflake) main against
+the branch. At these rates each limit is met with a chance of 0.95 or more. With a second
+part (from 2,120,000) none of 888 right starts was lost.
+
+*What the dome row can show.* The program before accepted a wrong pose in about 0.1 % of such starts.
+About 3,150 accepted starts would show about three of them, and none at all with a chance of 4 %. No
+wrong pose there means a rate of at most 0.12 % (95 % interval).
+
+*Move.* No wrong pose; the limit for lost starts holds per part with 0.6 and more in the image, after
+at most one move; no command of the move above its limits; ordinary scenes as before.
