@@ -31,7 +31,6 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H108 | The edge tracker loses a moving edge with a longer lens, because its search window is fixed in pixels. | perception | ✱ | [#300](https://github.com/VitalyVorobyev/vision-guidance/issues/300) |
 | H112 | Analytical contour runs start from the true camera pose, so a hand-eye error does not show at the start. | eval | ✱ | [#309](https://github.com/VitalyVorobyev/vision-guidance/issues/309) |
 | H114 | A stop because the seam point is too uncertain does not show in the log how the uncertainty grew. After #310. | control |  | [#312](https://github.com/VitalyVorobyev/vision-guidance/issues/312) |
-| H115 | A run that never finds its part reports an error of 0 mm. | eval | ✱ | [#313](https://github.com/VitalyVorobyev/vision-guidance/issues/313) |
 | H116 | With a wrong camera clock the survey of a cluttered scene may never end. Found by reading, not reproduced. | eval |  | [#314](https://github.com/VitalyVorobyev/vision-guidance/issues/314) |
 | H118 | The measured direction of a curved edge jumps by up to 4.5°, and its stated uncertainty is wrong near the end of an arc. | perception | ✱ | [#317](https://github.com/VitalyVorobyev/vision-guidance/issues/317) |
 | H121 | Simulated edges are too sharp and sampled at pixel centres, so a measured edge swings by 0.12 mm. After H118. | sim | ✱ | [#320](https://github.com/VitalyVorobyev/vision-guidance/issues/320) |
@@ -42,8 +41,6 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H91 | On a curved panel the tool lags behind the surface normal by 2.4° to 2.8° even after the start, and the speed is commanded at the camera instead of where the tool touches the seam. After H75. | control | ✱ | [#261](https://github.com/VitalyVorobyev/vision-guidance/issues/261) |
 | H125 | With an overhead look at a leaning panel, the point where a torch works goes up to 37 mm below the surface before the laser sees it, and such a run can pass. After #310. | control | ✱ | [#329](https://github.com/VitalyVorobyev/vision-guidance/issues/329) |
 | H93 | Some presets pass only with their own seed; the share of passes over seeds is unknown. | eval | ✱ | [#263](https://github.com/VitalyVorobyev/vision-guidance/issues/263) |
-| H94 | A run passes with a joint at its limit. | eval | ✱ | [#264](https://github.com/VitalyVorobyev/vision-guidance/issues/264) |
-| H76 | Open-loop runs report full coverage although they use no observation, a sudden shift of the part counts as progress, and some render settings are ignored in silence. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
 | H80 | The line run (E1) follows either of two equal edges, and the score accepts both. | perception |  | [#237](https://github.com/VitalyVorobyev/vision-guidance/issues/237) |
 | H77 | Small gaps in logging and tests after the safety fixes. | control | ✱ | [#229](https://github.com/VitalyVorobyev/vision-guidance/issues/229) |
 | H78 | Stereo can lock on two parallel edges at a false height, and a missing covariance gets a default. Close before a real camera is connected. | perception | ✱ | [#231](https://github.com/VitalyVorobyev/vision-guidance/issues/231) |
@@ -96,6 +93,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | F50 | The edge tracker reports a valid edge when its window has passed a corner (284 of 1,728 sides in two real images). | perception | ✱ | [#168](https://github.com/VitalyVorobyev/vision-guidance/issues/168) |
 | F51 | Use the labelled calibration covariance on every path that reads a calibration sigma, add a source for the table height, and find out why DS8 is too cautious (NEES 0.161; 0.189 with the full robot covariance). ADR 0021, step 5; step 1 is done. | core | ✱ | [#169](https://github.com/VitalyVorobyev/vision-guidance/issues/169) |
 | H82 | The snowflake pose has a constant error of 0.53 mm and 0.42° that its covariance does not contain. | perception | ✱ | [#246](https://github.com/VitalyVorobyev/vision-guidance/issues/246) |
+| H129 | Contour runs reach the limit of the joint acceleration along the whole path. | control | | [#335](https://github.com/VitalyVorobyev/vision-guidance/issues/335) |
 | H130 | Some settings are still limited in silence, and two messages about settings are not exact. | eval | | [#337](https://github.com/VitalyVorobyev/vision-guidance/issues/337) |
 | H131 | Without WebGL the whole Studio goes blank, not only the 3D view. | web | | [#339](https://github.com/VitalyVorobyev/vision-guidance/issues/339) |
 | F52 | The contour follower loses parts that move at constant speed: 11 of 30 new scenes stop, 7 of them L-brackets. | control | ✱ | [#170](https://github.com/VitalyVorobyev/vision-guidance/issues/170) |
