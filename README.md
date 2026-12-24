@@ -83,7 +83,7 @@ For development, run the server (`cargo run --release -p vg-server`) and the UI 
   cargo run --release -p vg-server -- --static-dir web/dist --cell-dir my_cells
   ```
 
-  The cell appears in the *Cell* menu in the header. Contour following is only right when the wrist camera sits on the tool axis; [a tool point in the cell file](docs/ROADMAP.md) comes next.
+  The cell appears in the *Cell* menu in the header. If the file states the tip of the tool, contour following guides the tip, wherever the camera is. Seam runs guide the camera and need a file without a tool.
 
 ## How it works
 
@@ -106,8 +106,8 @@ The headless Rust runner is the single source of truth. The Studio and the book 
 
 | Document | Contents |
 |---|---|
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Direction and milestones, and how each is judged. |
-| [docs/BACKLOG.md](docs/BACKLOG.md) | Queued work, with one GitHub issue per item. |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | The goal, this phase and the next. |
+| [Issues](https://github.com/VitalyVorobyev/vision-guidance/issues) | Open work. |
 | [docs/OPEN-PROBLEMS.md](docs/OPEN-PROBLEMS.md) | Open technical problems and research questions. |
 | [docs/dev/status.md](docs/dev/status.md) | Current state and limits, with links to the measured results. |
 | [docs/research.md](docs/research.md) | Research landscape. |

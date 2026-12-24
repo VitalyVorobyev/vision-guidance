@@ -9,8 +9,8 @@ All work lands on `main` via focused, reviewable pull requests merged one by one
 3. Implement scoped changes with regression tests.
 4. Update long-term context docs in the same PR:
    - The matching file in [`docs/dev/results/`](docs/dev/results/) with measured metrics (fidelity tag, seed, N). Touch [`docs/dev/status.md`](docs/dev/status.md) only when the current state or a known limitation changes; it stays about one page and carries no change history.
-   - [`docs/ROADMAP.md`](docs/ROADMAP.md) when an item's status changes. An item is `done` only if its acceptance gate is checked by code in the repository.
-   - [`docs/BACKLOG.md`](docs/BACKLOG.md) when a backlog item is fixed or found: delete the finished row and close its issue, or add a row with the next free ID and open an issue whose title starts with that ID. New questions that need an experiment or a design decision go to [`docs/OPEN-PROBLEMS.md`](docs/OPEN-PROBLEMS.md).
+   - [`docs/ROADMAP.md`](docs/ROADMAP.md) when a phase begins or ends.
+   - The [issue](https://github.com/VitalyVorobyev/vision-guidance/issues) that the change finishes: close it with the pull request. Issues are the only list of open work. An ID such as H42 or F16 in a result or a decision record is the start of an issue's title: `gh issue list --state all --search "H42 in:title"`. Issues with the label `later` are closed because nobody plans them, not because they are solved. New questions that need an experiment or a design decision go to [`docs/OPEN-PROBLEMS.md`](docs/OPEN-PROBLEMS.md).
    - [`CHANGELOG.md`](CHANGELOG.md) under `[Unreleased]`.
    - [`docs/dev/system-design.md`](docs/dev/system-design.md) and a new ADR under [`docs/dev/adr/`](docs/dev/adr/) whenever crate boundaries, data schemas, or coordinate/control conventions change.
 5. Run all quality gates locally and verify they pass cleanly.

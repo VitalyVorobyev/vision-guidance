@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Parts that led nowhere:** the MapMaker tab, the study of paths on part variants (L4), the sequence study (L3), and the comparison with an embedded device that never existed. With them go their commands (`l3-export-seq`, `l3-eval`, `l4-export-spec`, `l4-eval`, `diff-embedded`), the `/api/learned/l4/*` and `/api/runs/{id}/mapmaker` routes, the options `--l4-dataset-dir` and `--l4-priors-dir`, and their data. The measured results stay in `docs/dev/results/learned.md`.
 
+### Changed
+
+- **Open work is only in the GitHub issues.** `docs/BACKLOG.md` is gone, and the roadmap is one page: the goal, this phase and the next. What nobody plans is closed with the label `later`.
+
 ## [0.1.0] - 2026-12-24
 
 First release. The Guidance Studio simulates a robot arm that is guided by cameras and shows every run in the browser. Everything here is simulated: it moves no real robot, and its results do not show the accuracy of a real cell.

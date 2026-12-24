@@ -1,6 +1,6 @@
 # Implementation status
 
-The current state. Measured tables are in [`results/`](results/), open work is in [`BACKLOG.md`](../BACKLOG.md), changes are in [`CHANGELOG.md`](../../CHANGELOG.md).
+The current state. Measured tables are in [`results/`](results/), open work is in the [issues](https://github.com/VitalyVorobyev/vision-guidance/issues), changes are in [`CHANGELOG.md`](../../CHANGELOG.md).
 
 ## Evidence level
 
@@ -26,6 +26,8 @@ Tiers are defined in [ADR 0008](adr/0008-fidelity-vocabulary.md).
 | Real robot images | Edge tracker, robot chain, stereo, uncertainty, tier R | [real-robot.md](results/real-robot.md) |
 | Rendering and replay | Photometric tier B, tier C datasets, PNG replay | [rendering-and-replay.md](results/rendering-and-replay.md) |
 | Crates, Studio, book, timing | 52 presets, 54 regression cases | [tooling.md](results/tooling.md) |
+
+Removed because they failed: tilting the camera away from glare (G5) and repeating a taught path on a part variant (G6).
 
 ## Known limitations
 

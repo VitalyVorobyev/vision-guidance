@@ -8,7 +8,9 @@ Always read, in this order (about 15 pages):
 
 1. This file: principles, invariants and gates.
 2. [`docs/dev/status.md`](docs/dev/status.md): the current state, what the evidence does not show, known limitations.
-3. [`docs/ROADMAP.md`](docs/ROADMAP.md): the goal and the milestones, then the current milestone in [`docs/BACKLOG.md`](docs/BACKLOG.md). Defects come first.
+3. [`docs/ROADMAP.md`](docs/ROADMAP.md): the goal, this phase and the next. Open work is only in the GitHub issues (`gh issue list`).
+
+Then state the session's scope, end and budget.
 
 Read the rest when the task needs it:
 
@@ -49,19 +51,20 @@ The principal architect (the main session) owns the roadmap, ADRs, crate boundar
 
 - **Evidence.** Mark each claim *measured* or *hypothesis*. A bug fix starts with a test that fails for the reported reason. A result that moves is re-measured and explained, never only re-blessed.
 - **Independent review.** A change to a result, to safety behaviour or to a public API needs an `evidence-reviewer` pass before merge. The author does not review it, and the reviewer gets the diff and the claim, not the author's reasoning.
-- **Merging.** Merge only when every job of the run is read back as `success` or deliberately skipped. A pending job, or a watcher that ended, is not a pass.
-- **Who edits what.** Implementers do not edit `docs/BACKLOG.md`, `docs/ROADMAP.md` or `CHANGELOG.md` on parallel branches; they report the lines and the architect adds them. They commit locally; the architect pushes and merges.
+- **Merging.** Merge only when every job of the run is read back as `success` or deliberately skipped. A pending job is not a pass.
+- **Issues.** A phase ends with no more open issues than it began with. Open one only for what this phase must fix or for a result that is wrong without saying so. Close an idea for later with the label `later`.
+- **Who edits what.** Implementers do not edit `docs/ROADMAP.md` or `CHANGELOG.md` on parallel branches; they report the lines and the architect adds them. They commit locally; the architect pushes and merges.
 - **Machine.** At most two Rust builds at a time. Every worktree has its own target folder, because a shared one silently mixes code between worktrees. Set `CARGO_INCREMENTAL=0`, and delete the worktree and its target folder after the merge.
 
 ## Writing
 
-Documents, comments and the book state what is true now. History lives in git, `CHANGELOG.md` and closed issues; ADRs and `docs/dev/results/` may say when something was decided or measured. Code comments and the book carry no backlog IDs, milestone names, pull request numbers or dates.
+Documents, comments and the book state what is true now. History lives in git, `CHANGELOG.md` and closed issues; ADRs and `docs/dev/results/` may say when something was decided or measured. Code comments and the book carry no issue IDs, milestone names, pull request numbers or dates.
 
 ## Sibling repositories
 
 The owner has authorised agents to open and merge pull requests on green CI, and to publish releases, in: `etendue`, `vision-metrology`, `calibration-rs`, `calib-light`, `lab-ui`, `calib-targets-rs`, `chess-corners-rs`, `ringgrid`, `radsym`, `corrmatch-rs`, `viva-genicam` and `visual-anomaly-lab`.
 
-- Work in a new worktree from a fresh `origin/main` and follow that repository's own rules. Never commit files you did not write, and never touch another session's branch, worktree or uncommitted files.
+- Work in a new worktree from `origin/main` and follow that repository's rules. Never commit files you did not write, and never touch another session's branch, worktree or uncommitted files.
 - Never take over a release that is prepared but not tagged.
 - Ask the owner before a breaking release of a package at 1.0 or later, and before the first publication of a new package name.
 - Release order: `calibration-rs` → `etendue` → `calib-light` → this repository. `vision-metrology`, `viva-genicam` and `lab-ui` are independent and release before their consumers.
@@ -73,7 +76,7 @@ The owner has authorised agents to open and merge pull requests on green CI, and
 3. **Single `nalgebra` and `vision-calibration-core` graph**: `nalgebra = "0.34"` and `etendue_core::calibration` are shared across all workspace crates. The lockfile holds one nalgebra (`tests/upstream_pins.rs` checks it). `vision-metrology` works in millimetres and `f32`, so its geometry types cross only at `vg_core::bridge`.
 4. **Exposure-time pose association**: Every observation carries `capture_time_s`, `arrival_time_s`, `frame_id`, `assumed_world_se3_camera_at_capture`, `quality`, and `ObservationStatus`.
 5. **Determinism**: Seeded `ChaCha8Rng` only (`rand` `default-features = false`, no OS entropy). JSON parsed/serialized with `serde_json`'s `float_roundtrip`.
-6. **Docs move with the code**: Every PR must update `CHANGELOG.md` (`[Unreleased]`); measured numbers go to `docs/dev/results/<family>.md`, and `docs/dev/status.md` changes only when the current state or a limitation does (one page, no history). Also update `docs/dev/system-design.md` / ADRs when contracts or architecture change, `docs/BACKLOG.md` when it fixes or finds a defect (delete the finished row and close its issue; a new row gets an issue), and `docs/literature/` when evaluating or integrating research papers. A negative result is written down like a positive one, in the results file of its family.
+6. **Docs move with the code**: Every PR must update `CHANGELOG.md` (`[Unreleased]`); measured numbers go to `docs/dev/results/<family>.md`, and `docs/dev/status.md` changes only when the current state or a limitation does (one page, no history). Also update `docs/dev/system-design.md` / ADRs when contracts or architecture change, close the issue that it finishes, and update `docs/literature/` when evaluating or integrating research papers. A negative result is written down like a positive one, in the results file of its family.
 
 ## Verification Gates
 

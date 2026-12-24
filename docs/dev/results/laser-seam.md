@@ -228,3 +228,22 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 - 76002, 76014 and 76029 pass now, in both cells. No run fails that passed before.
 - The misplaced lap joint (new scenes, seeds 75000 to 75029) passes in 13 of 30 runs, before and after.
 - **Most misplaced fillets still fail.** Their measured point is right now; the start of the run is not (H75).
+
+## A measured start of the seam: not merged (2026-12-24, tier B)
+
+The follower invents the direction of the seam for the first 14 mm. An attempt measured the direction from the first laser profiles before the tool follows the seam, and corrected the point of a V-groove for a turned tool. The limits of its last test were written down before it ran, once, on seeds that nobody had used (from 90000).
+
+| Class | Runs | Pass, before / after | Lost runs (limit) | Result |
+|---|---:|---:|---:|---|
+| From the wrist, no spatter | 1140 | 378 / 768 | 0 (3) | met |
+| From the wrist, spatter | 240 | 195 / 226 | 0 (1) | met |
+| From the wrist, moving | 240 | 74 / 76 | 0 (4) | met |
+| Search, also with a noisy image | 360 | 273 / 360 | 0 (2) | met |
+| Overhead look | 240 | 119 / 193 | 8 (2) | **missed** |
+| Overhead look, spatter | 60 | 34 / 51 | 2 (2) | met |
+| Overhead look, noisy image | 60 | 42 / 54 | 3 (2) | **missed** |
+| Presets | 22 | 14 / 18 | 0 (0) | met |
+
+- A *lost* run passed before and fails after. All 13 start with an overhead look: nine stop because the direction is not known after 18 mm, four follow too short a way.
+- In no class do fewer runs pass than before: 1,129 before and 1,746 after, of 2,362. The change was still not merged, because two limits were missed.
+- The code and the full tables are in the tag `archive/seam-start-310`. What is left to solve is the start after an overhead look. A new attempt needs new seeds.
