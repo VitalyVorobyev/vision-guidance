@@ -37,7 +37,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H118 | The measured direction of a curved edge jumps by up to 4.5°, and its stated uncertainty is wrong near the end of an arc. | perception | ✱ | [#317](https://github.com/VitalyVorobyev/vision-guidance/issues/317) |
 | H121 | Simulated edges are too sharp and sampled at pixel centres, so a measured edge swings by 0.12 mm. After H118. | sim | ✱ | [#320](https://github.com/VitalyVorobyev/vision-guidance/issues/320) |
 | H119 | A run that loses the edge does not say that the image is too dark. | perception |  | [#318](https://github.com/VitalyVorobyev/vision-guidance/issues/318) |
-| H111 | A log does not say which content its files had, nor which program wrote it. | core |  | [#305](https://github.com/VitalyVorobyev/vision-guidance/issues/305) |
+| H122 | An edge measured at the border of the image is wrong, by 1 mm and 5.6° in one run, and does not say so. | perception | ✱ | [#322](https://github.com/VitalyVorobyev/vision-guidance/issues/322) |
 | H107 | Rare cases in which the scoring of a stop is off by a step or too generous. | eval |  | [#299](https://github.com/VitalyVorobyev/vision-guidance/issues/299) |
 | H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
 | H90 | Wrist stereo loses the height on a straight edge along its baseline, and ignores a height change of more than 50 mm. | perception | ✱ | [#260](https://github.com/VitalyVorobyev/vision-guidance/issues/260) |
@@ -59,6 +59,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H98 | Contour following guides the camera, not the tool. With the camera beside the tool, runs are off by 26 to 59 mm. The cell file needs a tool point. | control | ✱ | [#276](https://github.com/VitalyVorobyev/vision-guidance/issues/276) |
 | H97 | The overhead localisation drops a panel that the image border cuts, and does not say so. | perception | ✱ | [#273](https://github.com/VitalyVorobyev/vision-guidance/issues/273) |
 | H100 | Frozen prior and proposal files belong to the overhead camera of the built-in cell and do not say so. | eval | ✱ | [#281](https://github.com/VitalyVorobyev/vision-guidance/issues/281) |
+| H123 | Contour following becomes inaccurate with a tool tip ahead of its axis: 1.2 mm with 40 mm. After H118. | control | ✱ | [#323](https://github.com/VitalyVorobyev/vision-guidance/issues/323) |
 | H117 | After #310: a cell with a declared image noise of 0.5 px or more cannot start a groove-shaped seam. | control |  | [#315](https://github.com/VitalyVorobyev/vision-guidance/issues/315) |
 | H66 | Misspelled or irrelevant configuration fields are ignored. | eval |  | [#191](https://github.com/VitalyVorobyev/vision-guidance/issues/191) |
 | F74 | Part following uses twice the resolution of the cell's camera: a camera of 1920 × 1200 needs up to 3.4 GB, and larger ones are refused. | sim |  | [#290](https://github.com/VitalyVorobyev/vision-guidance/issues/290) |
