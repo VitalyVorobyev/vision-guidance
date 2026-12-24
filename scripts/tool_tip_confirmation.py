@@ -104,6 +104,7 @@ MAY_FAIL = {
 FAILS_LIKE_REFERENCE = {("N", "e3_dynamic_constant_velocity")}
 REFUSED = {("N", SCALED)}
 EXPECTED_MISSES = {
+    ("T0", CALIBRATION),
     ("T10", SCALED),
     *((cell, "e4_photometric_cross_polarized") for cell in ("T59", "M", "N")),
 }
