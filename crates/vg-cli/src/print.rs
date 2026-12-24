@@ -1,6 +1,6 @@
 //! Plain-text run summaries printed by `run`, `compare`, `replay` and `replay-dataset`.
 
-use vg_core::{ExperimentLog, StereoPitchVerdict};
+use vg_core::{ExperimentLog, StaticViewStep, StereoPitchVerdict};
 use vg_eval::PoseReachReport;
 
 /// Pose-reach outcome lines under a run summary.
@@ -162,16 +162,8 @@ pub fn print_summary(log: &ExperimentLog) {
         .steps
         .last()
         .and_then(|st| st.object_pose.as_ref()?.static_view.as_ref());
-    if let Some(v) = view
-        && v.tool_err_without_joint_error_mm.is_some()
-    {
-        println!(
-            "  final tool error: {} {}, a robot with this joint error is really off by that much | without the effect of the joint error, as judged: {} {}",
-            measured(v.tool_err_mm, 3, "mm"),
-            measured(v.tool_err_deg, 3, "deg"),
-            measured(v.tool_err_without_joint_error_mm, 3, "mm"),
-            measured(v.tool_err_without_joint_error_deg, 3, "deg")
-        );
+    if let Some(text) = view.and_then(|v| tool_with_joint_error(v, &log.config)) {
+        println!("  {text}");
     }
     if s.tool_miss_if_goal_from_part_mm.is_some() {
         println!(
@@ -207,6 +199,27 @@ fn required_coverage(config: &serde_json::Value) -> String {
     }
 }
 
+/// The full tool error of a run with a hidden joint error, and what is left without its effect.
+/// Which of the two the run limits depends on its configuration.
+fn tool_with_joint_error(v: &StaticViewStep, config: &serde_json::Value) -> Option<String> {
+    v.tool_err_without_joint_error_mm?;
+    let gates = &config["object_follow"]["static_camera"]["gates"];
+    let limited = |names: [&str; 2]| names.iter().any(|n| gates[*n].is_number());
+    let as_judged = |yes| if yes { ", as judged" } else { "" };
+    Some(format!(
+        "final tool error{}: {} {}, a robot with this joint error is really off by that much | without the effect of the joint error{}: {} {}",
+        as_judged(limited(["max_final_tool_mm", "max_final_tool_deg"])),
+        measured(v.tool_err_mm, 3, "mm"),
+        measured(v.tool_err_deg, 3, "deg"),
+        as_judged(limited([
+            "max_tool_without_joint_error_mm",
+            "max_tool_without_joint_error_deg"
+        ])),
+        measured(v.tool_err_without_joint_error_mm, 3, "mm"),
+        measured(v.tool_err_without_joint_error_deg, 3, "deg")
+    ))
+}
+
 /// A value with its unit, or a dash for a quantity the run does not have.
 pub(crate) fn measured(value: Option<f64>, decimals: usize, unit: &str) -> String {
     value.map_or_else(|| "-".to_owned(), |v| format!("{v:.decimals$}{unit}"))
@@ -216,7 +229,9 @@ pub(crate) fn measured(value: Option<f64>, decimals: usize, unit: &str) -> Strin
 mod tests {
     use serde_json::json;
 
-    use super::{required_coverage, success_text};
+    use vg_core::StaticViewStep;
+
+    use super::{required_coverage, success_text, tool_with_joint_error};
 
     #[test]
     fn a_run_whose_stop_is_not_judged_does_not_look_like_one_that_passed_in_full() {
@@ -232,5 +247,32 @@ mod tests {
         assert_eq!(required_coverage(&config(85.0)), " (required: 85.0%)");
         assert_eq!(required_coverage(&config(0.0)), " (none required)");
         assert_eq!(required_coverage(&json!({"gate": {}})), "");
+    }
+
+    /// Only the error that the run limits is called judged.
+    #[test]
+    fn the_printed_tool_error_says_which_one_is_judged() {
+        let mut view = StaticViewStep {
+            tool_err_mm: Some(3.7),
+            ..StaticViewStep::default()
+        };
+        let text = |view: &StaticViewStep, limit: &str| {
+            let config = json!({"object_follow": {"static_camera": {"gates": {limit: 1.5}}}});
+            tool_with_joint_error(view, &config)
+        };
+        assert_eq!(text(&view, "max_final_tool_mm"), None);
+        view.tool_err_without_joint_error_mm = Some(0.3);
+        let full = text(&view, "max_final_tool_mm").unwrap();
+        assert!(
+            full.starts_with("final tool error, as judged: 3.700mm"),
+            "{full}"
+        );
+        assert!(full.contains("the joint error: 0.300mm"), "{full}");
+        let rest = text(&view, "max_tool_without_joint_error_mm").unwrap();
+        assert!(rest.starts_with("final tool error: 3.700mm"), "{rest}");
+        assert!(
+            rest.contains("the joint error, as judged: 0.300mm"),
+            "{rest}"
+        );
     }
 }
