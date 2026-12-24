@@ -258,11 +258,12 @@ a start. Without these starts the dome could settle one plate thickness (4 mm) t
 range is there for a wrong plane height: with the start exactly on a plane that is 5 mm too high, 16
 of 400 domes were accepted 4 mm too high. One start at the best height alone is not enough: beside a
 soft shadow the best height can be the wrong one, and 4 of about 3,820 domes at the image edge were
-then accepted 3.1 to 3.9 mm off. With a start at each height that fits, none was. On the same scenes
-and 600 with the housing, 4 right starts are now refused, all at the limit of 0.75 in the image, and
-17 are gained. Two conditions set before that series are missed by it; the change was made on
-2026-12-24 all the same, because a refusal is the cheaper error
-([results](../results/object-following.md#cold-start-a-shadow-beside-the-dome)).
+then accepted 3.1 to 3.9 mm off. With a start at each height that fits, none was, with the lamp of the
+built-in cell. With other lamps wrong poses remain (#257), and a plane assumed 8 mm or more too high
+gives some with the built-in lamp too. On the same scenes and 600 with the housing, 4 right starts are
+now refused, all at the limit of 0.75 in the image, and 17 are gained. Two conditions set before that
+series are missed by it; the change was made on 2026-12-24 all the same, because a refusal is the
+cheaper error ([results](../results/object-following.md#cold-start-a-shadow-beside-the-dome)).
 
 The search also gives its best 5 places that are far enough from the first one for a part of its
 own. Without them all starts can lie on a neighbour of the same shape: 3 of 300 snowflakes with a
@@ -305,7 +306,9 @@ the job of the task.
 not fit clearly (`fit_unclear`, its state is `Degraded` or `Lost`), another pose fits as well
 (`poses_tie`), or there is a second part (`second_part`). They add that too little is in the image
 (`needs_more_in_view`) in two cases: `fit_unclear` with less than 0.75 of the part in the image, and
-`poses_tie` if the edges outside the image could decide. That is so if the odds from the edges in the
+`poses_tie` if the edges outside the image could decide. In the first case less than 0.75 must also
+hold for the pose that finds the most of its edges, because a wrong pose can lie mostly outside and
+still fit the little it has in the image. The second case holds if the odds from the edges in the
 image, and the most that those outside could add if all of them were found, reach the limit. An end
 that is covered in the image is not blamed on the image border. While following, `Degraded` only lowers
 the trust in a frame; at the cold start it refuses the pose, because nothing else confirms it.
@@ -430,18 +433,19 @@ that nothing was developed on.
 program before and is refused now; the upper end of its 95 % interval is at most the limit. Gained
 starts and small errors (more than 1.5 mm or 1°) are counted, without a limit. If a wrong pose is
 accepted, `H89` stays open. Nothing is tuned on these scenes.
-`scripts/cold_start_starts_confirmation.py` runs and judges the scenes.
 
-The detector rows compare main before this change (`e5723e94`) with the branch. The limits follow
-development scenes. There these starts were lost, with 0.75 and more in the image: 3 of 3,818 domes,
-1 of 758 housings, 4 of 431 snowflakes; and 0 of 2,996 ordinary ones. The counts join two sets: from
-2,110,000 today's starts against the new ones, and from 2,116,000 (housing and snowflake) main against
-the branch. At these rates each limit is met with a chance of 0.95 or more. With a second
-part (from 2,120,000) none of 888 right starts was lost.
+The detector rows have not run. They wait for the change that also handles other lamps, and half of
+the scenes in each row will then have a random lamp. The program before is `a6950edb`. The limits
+follow development scenes with the lamp of the built-in cell. There these starts were lost, with 0.75
+and more in the image: 3 of 3,818 domes, 1 of 758 housings, 4 of 431 snowflakes; and 0 of 2,996
+ordinary ones. The counts join two sets: from 2,110,000 a single start near the support plane against
+the new ones, and from 2,116,000 (housing and snowflake) the program before against the new one. At
+these rates each limit is met with a chance of 0.95 or more. With a second part (from 2,120,000) none
+of 888 right starts was lost.
 
-*What the dome row can show.* The program before accepted a wrong pose in about 0.1 % of such starts.
-About 3,150 accepted starts would show about three of them, and none at all with a chance of 4 %. No
-wrong pose there means a rate of at most 0.12 % (95 % interval).
+*What the dome row can show.* With the lamp of the built-in cell the program before accepted a wrong
+pose in about 0.1 % of such starts. About 3,150 accepted starts would show about three of them, and
+none at all with a chance of 4 %. No wrong pose there means a rate of at most 0.12 % (95 % interval).
 
 *Move.* No wrong pose; the limit for lost starts holds per part with 0.6 and more in the image, after
 at most one move; no command of the move above its limits; ordinary scenes as before.
