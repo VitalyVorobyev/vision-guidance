@@ -61,7 +61,7 @@ export default [
       "The goal is a camera pose, so the camera is scored and not the tool"
     ],
     "tags": ["no image","closed loop"],
-    "title": "E0: PBVS Setpoint Convergence"
+    "title": "Move to a pose from measured points"
   },
   {
     "category": "regression",
@@ -97,7 +97,7 @@ export default [
     },
     "slug": "e0_ibvs_converge",
     "tags": ["no image","closed loop"],
-    "title": "E0: IBVS Setpoint Convergence"
+    "title": "Move to a pose by steering image points"
   },
   {
     "category": "regression",
@@ -133,7 +133,7 @@ export default [
     },
     "slug": "e0_line_follow_disturbance",
     "tags": ["no image","closed loop","moving part"],
-    "title": "E0: Line Following + Step Disturbance"
+    "title": "Follow an edge that jumps"
   },
   {
     "category": "regression",
@@ -169,7 +169,7 @@ export default [
     },
     "slug": "e0_calibration_mismatch",
     "tags": ["no image","closed loop"],
-    "title": "E0: Hand-Eye Calibration Mismatch"
+    "title": "Follow an edge with a wrong camera calibration"
   },
   {
     "category": "regression",
@@ -205,7 +205,7 @@ export default [
     },
     "slug": "e0_lost_observation_stop",
     "tags": ["no image","closed loop","safe stop"],
-    "title": "E0: Observation Loss Safety Hold -> Stop"
+    "title": "Stop when the camera sees nothing"
   },
   {
     "category": "showcase",
@@ -241,7 +241,7 @@ export default [
     },
     "slug": "e1_external_line_open_loop",
     "tags": ["external camera","open loop"],
-    "title": "E1: External Line Guidance"
+    "title": "Trace an edge that a ceiling camera measured once"
   },
   {
     "category": "showcase",
@@ -277,7 +277,7 @@ export default [
     },
     "slug": "e2_unknown_contour_suite",
     "tags": ["external camera","open loop"],
-    "title": "E2: Unknown Planar Contour Suite"
+    "title": "Trace the outline of an unknown part"
   },
   {
     "category": "regression",
@@ -313,7 +313,7 @@ export default [
     },
     "slug": "e2_hybrid_textured_ablation",
     "tags": ["external camera","open loop"],
-    "title": "E2: Coarse-Prior-to-Subpixel Ablation"
+    "title": "Trace an outline from a rough first guess"
   },
   {
     "category": "showcase",
@@ -349,7 +349,7 @@ export default [
     },
     "slug": "e3_dynamic_constant_velocity",
     "tags": ["wrist camera","closed loop","moving part"],
-    "title": "E3: Dynamic Object Constant-Velocity Filter"
+    "title": "Follow the outline of a drifting part"
   },
   {
     "category": "showcase",
@@ -385,7 +385,7 @@ export default [
     },
     "slug": "e3_dynamic_sinusoidal",
     "tags": ["wrist camera","closed loop","moving part"],
-    "title": "E3: Dynamic Object Sinusoidal Jitter Filter"
+    "title": "Follow the outline of a swinging part"
   },
   {
     "category": "showcase",
@@ -421,7 +421,7 @@ export default [
     },
     "slug": "e3_multirate_occlusion_recovery",
     "tags": ["wrist camera","closed loop","moving part"],
-    "title": "E3: Multirate Occlusion & ShapeMatcher Recovery"
+    "title": "Find the outline again after it was hidden"
   },
   {
     "category": "regression",
@@ -457,7 +457,7 @@ export default [
     },
     "slug": "e3_false_proposal_rejection",
     "tags": ["wrist camera","closed loop","moving part"],
-    "title": "E3: False Global Proposal Rejection"
+    "title": "Refuse wrong places for a lost part"
   },
   {
     "category": "showcase",
@@ -493,7 +493,7 @@ export default [
     },
     "slug": "e4_eye_in_hand_contour_follow",
     "tags": ["wrist camera","closed loop","moving part"],
-    "title": "E4: Eye-in-Hand Contour Following (Milestone)"
+    "title": "Follow a contour with a camera on the wrist"
   },
   {
     "category": "regression",
@@ -529,7 +529,7 @@ export default [
     },
     "slug": "e4_open_loop_baseline",
     "tags": ["external camera","open loop","moving part"],
-    "title": "E4: Open-Loop Contour Baseline"
+    "title": "The same contour without camera feedback"
   },
   {
     "category": "regression",
@@ -565,7 +565,7 @@ export default [
     },
     "slug": "e4_occlusion_hold_stop",
     "tags": ["wrist camera","closed loop","safe stop"],
-    "title": "E4: Image Occlusion Hold -> Stop"
+    "title": "Stop when the view stays blocked"
   },
   {
     "category": "regression",
@@ -601,7 +601,7 @@ export default [
     },
     "slug": "e4_harsh_photometric",
     "tags": ["wrist camera","closed loop","moving part"],
-    "title": "E4: Harsh Photometric Stress Baseline"
+    "title": "Follow a contour in poor light"
   },
   {
     "category": "regression",
@@ -637,7 +637,7 @@ export default [
     },
     "slug": "e4_photometric_metallic_glare",
     "tags": ["wrist camera","closed loop","moving part","safe stop"],
-    "title": "E4: Photometric Metallic Glare (Coaxial Unpolarized)"
+    "title": "Stop when glare hides the contour"
   },
   {
     "category": "showcase",
@@ -673,7 +673,7 @@ export default [
     },
     "slug": "e4_photometric_cross_polarized",
     "tags": ["wrist camera","closed loop","moving part"],
-    "title": "E4: Photometric Cross-Polarized Recovery"
+    "title": "Follow a shiny contour with polarisation filters"
   },
   {
     "category": "regression",
@@ -709,7 +709,7 @@ export default [
     },
     "slug": "e4_specular_glare",
     "tags": ["wrist camera","closed loop"],
-    "title": "E4: Fixed View Under Specular Glare"
+    "title": "Follow a contour past three glare spots"
   },
   {
     "category": "regression",
@@ -745,7 +745,7 @@ export default [
     },
     "slug": "e4_servo_lag_burst_loss",
     "tags": ["wrist camera","closed loop","moving part"],
-    "title": "E4: Servo Lag & Burst Loss Baseline"
+    "title": "Follow a contour with lag and lost images"
   },
   {
     "category": "showcase",
@@ -781,10 +781,10 @@ export default [
     },
     "slug": "e5_tilted_plane_laser",
     "tags": ["laser stripe","closed loop"],
-    "title": "E5: Tilted Plane Laser-Seam Following"
+    "title": "Follow a weld seam on a tilted panel"
   },
   {
-    "category": "showcase",
+    "category": "regression",
     "default_controller": "contour_closed_loop",
     "default_guidance_law": null,
     "description": "3D laser-stripe surface tracking over a R=280 mm curved arch panel with 8 deg roll and sign-continuous normal estimation.",
@@ -822,7 +822,7 @@ export default [
     },
     "slug": "e5_curved_surface_seam",
     "tags": ["laser stripe","closed loop"],
-    "title": "E5: Curved Cylindrical Surface Seam"
+    "title": "Follow a weld seam on a curved panel"
   },
   {
     "category": "regression",
@@ -863,7 +863,7 @@ export default [
     },
     "slug": "e5_laser_calib_mismatch",
     "tags": ["laser stripe","closed loop"],
-    "title": "E5: Laser Plane Calibration Mismatch"
+    "title": "Follow a weld seam with a wrong laser calibration"
   },
   {
     "category": "regression",
@@ -899,7 +899,7 @@ export default [
     },
     "slug": "e5_grazing_ray_guard",
     "tags": ["laser stripe","closed loop","safe stop"],
-    "title": "E5: Grazing-Ray Conditioning Guard"
+    "title": "Stop when the laser angle is too flat"
   },
   {
     "category": "showcase",
@@ -935,7 +935,7 @@ export default [
     },
     "slug": "e5_lap_joint_laser",
     "tags": ["laser stripe","closed loop"],
-    "title": "E5: Lap Joint Step-Edge Tracking"
+    "title": "Follow a lap joint"
   },
   {
     "category": "showcase",
@@ -971,10 +971,10 @@ export default [
     },
     "slug": "e5_fillet_corner_laser",
     "tags": ["laser stripe","closed loop"],
-    "title": "E5: T-Joint Fillet Corner Tracking"
+    "title": "Follow a fillet joint"
   },
   {
-    "category": "showcase",
+    "category": "regression",
     "default_controller": "contour_closed_loop",
     "default_guidance_law": null,
     "description": "Tracks a sinuous variable-depth groove while regulating feed speed inversely with measured groove cross-sectional area.",
@@ -1012,7 +1012,7 @@ export default [
     },
     "slug": "e5_variable_gap_adaptive_speed",
     "tags": ["laser stripe","closed loop"],
-    "title": "E5: S-Curve Variable-Gap Adaptive Speed"
+    "title": "Follow a winding seam of changing width"
   },
   {
     "category": "showcase",
@@ -1048,7 +1048,7 @@ export default [
     },
     "slug": "e5_blind_search_and_lock",
     "tags": ["laser stripe","closed loop"],
-    "title": "E5: Wrist-Only Blind Search & Lock"
+    "title": "Search for a weld seam, then follow it"
   },
   {
     "category": "showcase",
@@ -1084,7 +1084,7 @@ export default [
     },
     "slug": "e5_overhead_guided_laser_lock",
     "tags": ["overhead + laser","closed loop"],
-    "title": "E5: Overhead Camera + Wrist Laser Lock"
+    "title": "Find a panel from the ceiling, then follow its seam"
   },
   {
     "category": "showcase",
@@ -1120,10 +1120,10 @@ export default [
     },
     "slug": "e5_cross_sensor_calib_watchdog",
     "tags": ["overhead + laser","closed loop","safe stop"],
-    "title": "E5: Cross-Sensor Calibration Watchdog"
+    "title": "Stop when laser and ceiling camera disagree"
   },
   {
-    "category": "showcase",
+    "category": "regression",
     "default_controller": "contour_closed_loop",
     "default_guidance_law": null,
     "description": "Tracks a drifting, rotating tilted V-groove under specular ghost reflection and spatter blobs via 3D median filtering (F15).",
@@ -1161,7 +1161,7 @@ export default [
     },
     "slug": "e5_spatter_and_moving_seam",
     "tags": ["laser stripe","closed loop","moving part"],
-    "title": "E5: Spatter, Ghost Glare & Moving Seam"
+    "title": "Follow a moving weld seam through spatter"
   },
   {
     "category": "regression",
@@ -1197,7 +1197,7 @@ export default [
     },
     "slug": "e6_prior_guided_acquisition_moved",
     "tags": ["wrist camera","closed loop"],
-    "title": "E6: Prior-Guided Acquisition (Moved Part)"
+    "title": "Follow the outline of a moved part"
   },
   {
     "category": "regression",
@@ -1233,7 +1233,7 @@ export default [
     },
     "slug": "e6_prior_guided_acquisition_scaled",
     "tags": ["wrist camera","closed loop"],
-    "title": "E6: Prior-Guided Acquisition (Scaled Part)"
+    "title": "Follow the outline of a part of another size"
   },
   {
     "category": "regression",
@@ -1294,7 +1294,7 @@ export default [
     },
     "slug": "g1_pose_reach_reference",
     "tags": ["no image","closed loop","choose guidance law"],
-    "title": "G1: Pose Reach — Analytical Reference"
+    "title": "Reach a pose with ideal measurements"
   },
   {
     "category": "showcase",
@@ -1355,7 +1355,7 @@ export default [
     },
     "slug": "g1_pose_reach_nominal",
     "tags": ["wrist camera","closed loop","choose guidance law"],
-    "title": "G1: Pose Reach — Detected Part"
+    "title": "Reach a pose above a detected part"
   },
   {
     "category": "showcase",
@@ -1421,7 +1421,7 @@ export default [
     },
     "slug": "g1_pose_reach_calib_mismatch",
     "tags": ["wrist camera","closed loop","choose guidance law"],
-    "title": "G1: Pose Reach — Hand-Eye Mismatch"
+    "title": "Reach a pose with a wrong camera calibration"
   },
   {
     "category": "showcase",
@@ -1482,7 +1482,7 @@ export default [
     },
     "slug": "g1_pose_reach_wide_start",
     "tags": ["no image","closed loop","choose guidance law"],
-    "title": "G1: Pose Reach — Wide Start Box"
+    "title": "Reach a pose from a far start"
   },
   {
     "category": "regression",
@@ -1543,7 +1543,7 @@ export default [
     },
     "slug": "g1_pose_reach_latency",
     "tags": ["wrist camera","closed loop","choose guidance law"],
-    "title": "G1: Pose Reach — Measurement Latency"
+    "title": "Reach a pose with late images"
   },
   {
     "category": "showcase",
@@ -1579,7 +1579,7 @@ export default [
     },
     "slug": "g7_dome_conveyor_wobble",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
-    "title": "G7: Follow a Moving Dome Fixture"
+    "title": "Follow a moving 3D part"
   },
   {
     "category": "showcase",
@@ -1615,7 +1615,7 @@ export default [
     },
     "slug": "g7_snowflake_turntable_tilt",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
-    "title": "G7: Follow a Tilting Bead Snowflake"
+    "title": "Follow a tilting part that looks alike from six sides"
   },
   {
     "category": "showcase",
@@ -1651,7 +1651,7 @@ export default [
     },
     "slug": "g7_occlusion_reacquire",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
-    "title": "G7: Occlusion and Re-acquisition"
+    "title": "Follow a moving part while something hides it"
   },
   {
     "category": "showcase",
@@ -1687,7 +1687,7 @@ export default [
     },
     "slug": "g7_dome_fast_motion",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
-    "title": "G7: Fast-Moving Dome (Stress)"
+    "title": "Follow a fast part"
   },
   {
     "category": "showcase",
@@ -1728,7 +1728,7 @@ export default [
     },
     "slug": "g7_clutter_classical",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
-    "title": "G7: Which Part? Cluttered Table (Classical Search)"
+    "title": "Refuse to choose between two lookalike parts"
   },
   {
     "category": "showcase",
@@ -1764,7 +1764,7 @@ export default [
     },
     "slug": "g7_clutter_proposals",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
-    "title": "G7: Which Part? Cluttered Table (Simulated Proposals)"
+    "title": "Pick out the right part with simulated hints"
   },
   {
     "category": "showcase",
@@ -1800,7 +1800,7 @@ export default [
     },
     "slug": "g7_housing_turntable",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
-    "title": "G7: Follow an Imported CAD Part"
+    "title": "Follow a part from a CAD file"
   },
   {
     "category": "showcase",
@@ -1836,7 +1836,7 @@ export default [
     },
     "slug": "g7_housing_turntable_photometric",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
-    "title": "G7: Follow an Imported CAD Part (Photometric, Machined Metal)"
+    "title": "Follow a shiny metal part from a CAD file"
   },
   {
     "category": "showcase",
@@ -1872,7 +1872,7 @@ export default [
     },
     "slug": "g7_clutter_learned",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
-    "title": "G7: Which Part? Cluttered Table (Learned Proposals)"
+    "title": "Pick out the right part with hints from an AI model"
   },
   {
     "category": "showcase",
@@ -1908,7 +1908,7 @@ export default [
     },
     "slug": "g8_static_measure",
     "tags": ["static camera","closed loop","3D object","eye-to-hand"],
-    "title": "G8: A Ceiling Camera Measures the Part"
+    "title": "Measure a part with a ceiling camera"
   },
   {
     "category": "showcase",
@@ -1944,7 +1944,7 @@ export default [
     },
     "slug": "g8_static_guide",
     "tags": ["static camera","closed loop","3D object","eye-to-hand"],
-    "title": "G8: A Ceiling Camera Guides the Tool"
+    "title": "Guide a tool with a ceiling camera"
   },
   {
     "category": "showcase",
@@ -1980,7 +1980,7 @@ export default [
     },
     "slug": "g8_static_guide_occluded",
     "tags": ["static camera","closed loop","3D object","eye-to-hand","hidden by robot"],
-    "title": "G8: Guide a Plate Over the Part, Then Lose Sight of It"
+    "title": "Guide a plate that hides the part"
   },
   {
     "category": "showcase",
@@ -2016,7 +2016,7 @@ export default [
     },
     "slug": "g8_static_guide_calib_error",
     "tags": ["static camera","closed loop","3D object","eye-to-hand","hidden by robot"],
-    "title": "G8: Guide a Plate Over the Part With a Miscalibrated Camera"
+    "title": "Guide a plate with a wrong camera calibration"
   },
   {
     "category": "showcase",
@@ -2052,6 +2052,6 @@ export default [
     },
     "slug": "g8_static_guide_joint_error",
     "tags": ["static camera","closed loop","3D object","eye-to-hand","hidden by robot"],
-    "title": "G8: Guide a Plate Over the Part With Joint Errors"
+    "title": "Guide a plate with errors in the robot joints"
   }
 ] satisfies ScenarioList;

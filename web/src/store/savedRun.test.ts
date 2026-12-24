@@ -17,6 +17,7 @@ const ran: unknown[] = [];
 vi.mock("../api/client", () => ({
   api: {
     scenarios: async () => [],
+    allScenarios: async () => [{ slug: config.id, title: "Not offered", settings: {} }],
     cells: async () => list,
     savedRun: async () => saved,
     run: async (req: unknown) => {
@@ -114,4 +115,13 @@ it("repeats a run of the Vision Lab with the configuration of its log, in its ce
 
   await page().runSimulation();
   expect(ran).toEqual([{ config, cell: null }]);
+});
+
+it("finds a scenario that the list does not offer, for a saved run and for an address", async () => {
+  const run = logged({ cell: { id: builtIn } } as Partial<RunResponse>);
+  expect((await open(run)).page().scenarios.map((s) => s.title)).toEqual(["Not offered"]);
+  const { page } = await open(null, config.id);
+  expect(page().activeScenario).toBe(config.id);
+  expect(page().scenarios).toHaveLength(1);
+  expect((await open(null, "no_such_scenario")).page().scenarios).toEqual([]);
 });

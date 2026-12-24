@@ -51,6 +51,8 @@ const inCell = (id: CellId | null) => (id ? { cell: id } : {});
  */
 export const api = {
   scenarios: () => requestJson<ScenarioDescriptor[]>("/api/scenarios"),
+  /** With those that the Studio does not offer. */
+  allScenarios: () => requestJson<ScenarioDescriptor[]>("/api/scenarios?include=regression"),
 
   /** The built-in cell and those of the server's cell folder, which it reads again for this. */
   cells: () => requestJson<CellList>("/api/cells"),

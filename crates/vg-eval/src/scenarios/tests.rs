@@ -129,7 +129,7 @@ fn all_presets_pass_validation_and_category_partitions() {
             ScenarioCategory::Regression => n_regression += 1,
         }
     }
-    assert_eq!((n_showcase, n_regression), (33, 19));
+    assert_eq!((n_showcase, n_regression), (30, 22));
     assert_eq!(
         ScenarioId::E5TiltedPlaneLaser.category(),
         ScenarioCategory::Showcase
@@ -316,6 +316,8 @@ fn registry_entries_are_unique_and_self_consistent() {
             spec.slug,
             spec.family
         );
+        // A title is for people who do not know the codes of the families.
+        assert!(!spec.title.contains(':'), "{}", spec.title);
         assert!(!spec.title.is_empty() && !spec.description.is_empty() && !spec.goal.is_empty());
     }
     assert_eq!(ScenarioId::all().count(), SCENARIOS.len());

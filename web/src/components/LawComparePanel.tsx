@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Line } from "@react-three/drei";
 import { LineChart, type Series } from "@vitavision/charts";
 import { Badge, Button, NumberInput, Switch } from "@vitavision/ui";
-import { CameraFrustum, FrameAxes, SceneCanvas, SceneColorsProvider } from "@vitavision/three-react";
+import { CameraFrustum, FrameAxes, SceneColorsProvider } from "@vitavision/three-react";
 import { Check, Pause, Play, RefreshCw, X } from "lucide-react";
 import { notesOfRuns } from "../lib/cells";
 import { useGuidanceStore } from "../store/useGuidanceStore";
@@ -14,6 +14,7 @@ import { ChoiceGroup } from "./ChoiceGroup";
 import { CellNotesCallout } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
 import { LawToggles, ScenarioSelect, usePoseScenarios } from "./PoseReachControls";
+import { Scene3D } from "./Scene3D";
 
 const FLOOR = 1e-2;
 
@@ -120,7 +121,7 @@ function LawScene({ data, idx }: { data: PoseCompareResponse; idx: number }) {
   return (
     <SceneColorsProvider colors={{}}>
       <div className="relative h-full w-full bg-ground">
-        <SceneCanvas
+        <Scene3D
           className="h-full w-full"
           up={[0, 0, 1]}
           eye={[tc[0] + 0.2, tc[1] - 0.26, tc[2] + 0.5]}
@@ -170,7 +171,7 @@ function LawScene({ data, idx }: { data: PoseCompareResponse; idx: number }) {
               </group>
             );
           })}
-        </SceneCanvas>
+        </Scene3D>
         <div className="pointer-events-none absolute bottom-2 left-2 flex flex-col gap-1 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[11px] text-fg backdrop-blur-xs">
           {data.rows.map((r, i) => (
             <span key={r.run_id} className="flex items-center gap-1.5">

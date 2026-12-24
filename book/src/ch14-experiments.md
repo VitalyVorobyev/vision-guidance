@@ -1,8 +1,8 @@
 # Experiments catalogue
 
-The repository has 52 scenario presets (`vg-cli list`). 33 are *showcases*, listed in
-the Studio: practical guidance tasks. 19 are *regression presets*, hidden from the
-Studio: baselines, ablations and stress cases. `vg-cli regress` runs every preset and
+The repository has 52 scenario presets (`vg-cli list`). 30 are *showcases*, listed in
+the Studio: practical guidance tasks. 22 are *regression presets*, hidden from the
+Studio: baselines, ablations, stress cases and three seams that the follower does not solve yet. `vg-cli regress` runs every preset and
 compares the results with a committed baseline.
 
 | Family | Task | Showcases | Regression presets |
@@ -12,7 +12,7 @@ compares the results with a committed baseline.
 | E2 | unknown outlines | 1 | 1 |
 | E3 | moving parts and recovery | 3 | 1 |
 | E4 | outline following with the wrist camera | 2 | 6 |
-| E5 | seam following with a laser line | 9 | 2 |
+| E5 | seam following with a laser line | 6 | 5 |
 | E6 | acquisition from a coarse prior | 0 | 2 |
 | G1 | pose reach with four guidance laws | 3 | 2 |
 | G7 | detecting and following 3D parts | 9 | 0 |
