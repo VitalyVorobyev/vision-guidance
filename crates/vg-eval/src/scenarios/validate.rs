@@ -2,7 +2,7 @@
 //! validated before it runs (presets, editor configs, CLI files and request overrides).
 
 use vg_core::FidelityTier;
-use vg_sim::{MotionValidationError, PhotometricConfig, RenderConfig, Surface3D};
+use vg_sim::{GlareSpot, MotionValidationError, PhotometricConfig, RenderConfig, Surface3D};
 
 use super::config::{AcceptanceGate, ScenarioConfig};
 use crate::runner::{RunnerKind, runner_kind};
@@ -184,6 +184,56 @@ impl ScenarioConfig {
                 errors.push(ConfigError::at(
                     name,
                     format!("must be within [{min}, {max}]{unit}"),
+                ));
+            }
+        }
+        let power = [
+            (
+                "render.photometric.total_optical_power_w",
+                photometric.total_optical_power_w,
+                " W",
+            ),
+            (
+                "render.photometric.ambient_w_m2",
+                photometric.ambient_w_m2,
+                " W/m²",
+            ),
+        ];
+        let stages = self.timing.pipeline_latency.map(|p| {
+            [
+                ("timing.pipeline_latency.exposure_s", p.exposure_s, " s"),
+                (
+                    "timing.pipeline_latency.readout_transfer_s",
+                    p.readout_transfer_s,
+                    " s",
+                ),
+                (
+                    "timing.pipeline_latency.inference_mean_s",
+                    p.inference_mean_s,
+                    " s",
+                ),
+                (
+                    "timing.pipeline_latency.inference_jitter_s",
+                    p.inference_jitter_s,
+                    " s",
+                ),
+                ("timing.pipeline_latency.transport_s", p.transport_s, " s"),
+            ]
+        });
+        for (name, value, unit) in power.into_iter().chain(stages.into_iter().flatten()) {
+            if !value.is_finite() || value < 0.0 {
+                errors.push(ConfigError::at(
+                    name,
+                    format!("must be finite and >= 0{unit}"),
+                ));
+            }
+        }
+        for (i, spot) in self.render.glare_spots.iter().enumerate() {
+            let min_mm = GlareSpot::MIN_RADIUS_MM;
+            if !spot.radius_mm.is_finite() || spot.radius_mm < min_mm {
+                errors.push(ConfigError::new(
+                    format!("render.glare_spots.{i}.radius_mm"),
+                    format!("render.glare_spots[{i}].radius_mm must be finite and >= {min_mm} mm"),
                 ));
             }
         }

@@ -216,8 +216,9 @@ pub struct PoseReachSpec {
     pub goal_yaw_deg: f64,
     /// Box of part poses on the table.
     pub part_box: PartPoseBox,
-    /// Box of start poses relative to the goal. A draw that does not show the whole part is
-    /// repeated.
+    /// Box of start poses relative to the goal. A start that does not show the whole part, or that
+    /// the arm cannot reach, is drawn again together with the pose of the part. After 200 draws
+    /// the run ends with an error.
     pub start_box: StartPoseBox,
     /// Errors at the end within which the pose counts as reached.
     pub tolerance: PoseTolerance,
