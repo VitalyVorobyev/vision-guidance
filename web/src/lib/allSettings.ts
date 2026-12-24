@@ -3,10 +3,10 @@
  * server (`GET /api/scenario-schema`), the groups and their order from here.
  */
 
-import { type FieldUi, type JsonSchema, fieldAt, fieldsAt, getAtPath, resolveSchema, setAtPath } from "@vitavision/forms";
+import { type FieldUi, type JsonSchema, diffPaths, fieldAt, fieldsAt, getAtPath, resolveSchema, setAtPath } from "@vitavision/forms";
 import type { ConfigError, ScenarioConfig } from "../types/api";
 import { configFamily } from "./runFamily";
-import { runnerReads } from "./runnerReads";
+import { UNMEASURED_LIMIT, runnerReads, unmeasuredLimits } from "./runnerReads";
 
 export interface SettingsGroup {
   id: string;
@@ -120,7 +120,13 @@ export function unreadSettings(schema: JsonSchema, cfg: ScenarioConfig): string[
     [reads.tiltGate, "gate.max_tilt_rms_deg"],
     [reads.normalGate, "gate.max_normal_rms_deg"],
   ];
-  return [...new Set(table.flatMap(([read, ...paths]) => (read ? [] : paths)))];
+  const failing = unmeasuredLimits(cfg).map((key) => `gate.${key}`);
+  return [...new Set(table.flatMap(([read, ...paths]) => (read ? [] : paths)))].filter((path) => !failing.includes(path));
+}
+
+/** Remarks under the fields of limits that fail the run because it does not measure their error. */
+export function limitRemarks(cfg: ScenarioConfig): Record<string, FieldUi> {
+  return Object.fromEntries(unmeasuredLimits(cfg).map((key) => [`gate.${key}`, { hint: UNMEASURED_LIMIT, descriptionAs: "inline" }]));
 }
 
 /** The settings that `cfg` leaves out and the values in use, where the schema states them. */
@@ -143,10 +149,23 @@ export function withDefaults(schema: JsonSchema, cfg: ScenarioConfig): ScenarioC
   return leftOut(schema, cfg).reduce<unknown>((full, [path, value]) => setAtPath(full, path, value), cfg) as ScenarioConfig;
 }
 
-/** `edited`, made from `withDefaults` of `cfg`, without the settings that `cfg` leaves out and that were not changed. */
-export function withoutDefaults(schema: JsonSchema, cfg: ScenarioConfig, edited: unknown): ScenarioConfig {
-  const unchanged = leftOut(schema, cfg).filter(([path, value]) => JSON.stringify(getAtPath(edited, path)) === JSON.stringify(value));
-  return unchanged.reduce((next, [path]) => setAtPath(next, path, undefined), edited) as ScenarioConfig;
+/**
+ * `edited`, made from `withDefaults` of `cfg`, as a configuration that leaves out what `cfg` or its
+ * `preset` leaves out, as long as the value is the same as without the setting.
+ */
+export function withoutDefaults(
+  schema: JsonSchema,
+  cfg: ScenarioConfig,
+  preset: ScenarioConfig | null,
+  edited: unknown,
+): ScenarioConfig {
+  const known = [...leftOut(schema, cfg), ...(preset ? leftOut(schema, preset) : [])];
+  const same = known.filter(([path, value]) => JSON.stringify(getAtPath(edited, path)) === JSON.stringify(value)).map(([path]) => path);
+  // Without a default of its own, an absent setting is one that is switched off.
+  const isOff = (path: string) =>
+    getAtPath(edited, path) === null && getAtPath(preset, path) === undefined && !known.some(([at]) => at === path);
+  const off = preset ? diffPaths(edited, preset).filter(isOff) : [];
+  return [...same, ...off].reduce((next, path) => setAtPath(next, path, undefined), edited) as ScenarioConfig;
 }
 
 /** Whether `path` is `at`, or lies in the block `at`. */

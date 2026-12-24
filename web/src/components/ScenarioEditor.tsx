@@ -75,6 +75,7 @@ export function ScenarioEditor() {
 
   const draft = useEditorStore((s) => s.draft);
   const rawJson = useEditorStore((s) => s.rawJson);
+  const loads = useEditorStore((s) => s.loads);
   const entry = useEditorStore((s) => s.entry);
   const notes = useEditorStore((s) => s.notes);
   const loadingConfig = useEditorStore((s) => s.loadingConfig);
@@ -424,6 +425,7 @@ export function ScenarioEditor() {
               <ControlSection draft={draft} update={updateDraft} />
             ) : draft && activeSection === "all" ? (
               <AllSettingsSection
+                source={`${loads} ${cell?.name} ${cell?.content_hash}`}
                 draft={draft}
                 update={updateDraft}
                 problems={check.state === "invalid" ? check.problems : NO_PROBLEMS}

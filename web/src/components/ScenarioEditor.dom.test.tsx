@@ -7,6 +7,7 @@ import { ApiRequestError } from "../lib/apiError";
 import type { PreviewSceneResponse, RunResponse, ScenarioConfig, ScenarioDescriptor } from "../types/api";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
+import schema from "../types/__fixtures__/scenarioSchema";
 
 const configOf = (run: unknown) => structuredClone((run as RunResponse).log.config) as unknown as ScenarioConfig;
 const planar = configOf(e4);
@@ -52,6 +53,7 @@ vi.mock("../api/client", () => ({
     previewScene: ask(previews),
     runConfig: ask(runs),
     scenarioConfig: ask(presets),
+    scenarioSchema: async () => schema,
     workpieces: () => new Promise(() => {}),
     robot: () => new Promise(() => {}),
   },
@@ -61,6 +63,7 @@ vi.mock("./EditorPreview3D", () => ({ EditorPreview3D: () => null }));
 const { useEditorStore } = await import("../store/useEditorStore");
 type SavedCustomScenario = import("../store/useEditorStore").SavedCustomScenario;
 const { useGuidanceStore } = await import("../store/useGuidanceStore");
+const { useCellStore } = await import("../store/useCellStore");
 const { ScenarioEditor } = await import("./ScenarioEditor");
 const { ComparePanel } = await import("./ComparePanel");
 const { SweepPanel } = await import("./SweepPanel");
@@ -101,7 +104,7 @@ function store(saved: SavedCustomScenario[]) {
 }
 
 /** Show the Editor with `draft`, judged valid by the server. */
-async function openEditor(draft: ScenarioConfig, section: "task" | "scene" | "sensors" | "control" | "json" = "task") {
+async function openEditor(draft: ScenarioConfig, section: "task" | "scene" | "sensors" | "control" | "all" | "json" = "task") {
   store([{ id: "s1", name: "Saved one", updatedAt: "", config: draft }]);
   useEditorStore.setState({
     draft: structuredClone(draft),
@@ -160,6 +163,35 @@ describe("a number the user types", () => {
     expect(badge()).toBe("Invalid");
     expect(page.textContent).toContain("duration_s must be within [0.2, 30.0] s");
   });
+});
+
+it("a refused input of the form of all settings holds the run back until another scenario or cell is there", async () => {
+  const seed = () => page.querySelector<HTMLInputElement>('[aria-label="Seed"]')!;
+  const other = { ...planar, seed: 77 };
+  const refuse = async () => {
+    await type(seed(), "-1");
+    await act(async () => seed().blur());
+    expect(button("Run in Studio").disabled).toBe(true);
+    expect(page.textContent).toContain("Correct or reset it before a run: seed.");
+  };
+  const free = () => {
+    expect(seed().value).toBe("77");
+    expect(page.textContent).not.toContain("An input is not used");
+    expect(button("Run in Studio").disabled).toBe(false);
+  };
+  await openEditor(planar, "all");
+  await refuse();
+  void useEditorStore.getState().loadPreset("other");
+  await act(async () => presets[presets.length - 1]!.resolve(other));
+  await act(async () => previews[previews.length - 1]!.resolve(accepted));
+  free();
+  await refuse();
+  await act(async () => useCellStore.setState({ selected: { name: "bench", content_hash: "1" } as never }));
+  // The scenario of the new cell, for the draft and for the comparison with it.
+  await act(async () => presets.forEach((p) => p.resolve(other)));
+  await act(async () => previews[previews.length - 1]!.resolve(accepted));
+  free();
+  await act(async () => useCellStore.setState({ selected: null }));
 });
 
 describe("a slider", () => {
