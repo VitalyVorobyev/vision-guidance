@@ -11,6 +11,9 @@ function severityTone(sev: MapMakerSeverity): "normal" | "warning" | "defect" {
   return "normal";
 }
 
+const fixed = (v: number | undefined, digits: number, unit = "") =>
+  v == null ? "not measured" : `${v.toFixed(digits)}${unit}`;
+
 export function MapMakerTab() {
   // The server has no run for a log that it cannot draw.
   const noScene = useGuidanceStore((s) => s.runData?.no_scene);
@@ -93,12 +96,12 @@ export function MapMakerTab() {
           <div className="rounded border border-line bg-panel px-2 py-1">
             <span className="text-ink-dim">Mean / Min Quality</span>
             <div className="font-mono font-medium">
-              {d.mean_quality.toFixed(2)} / {d.min_quality.toFixed(2)}
+              {fixed(d.mean_quality, 2)} / {fixed(d.min_quality, 2)}
             </div>
           </div>
           <div className="rounded border border-line bg-panel px-2 py-1">
             <span className="text-ink-dim">Peak Latency</span>
-            <div className="font-mono font-medium">{d.peak_age_ms.toFixed(1)} ms</div>
+            <div className="font-mono font-medium">{fixed(d.peak_age_ms, 1, " ms")}</div>
           </div>
           <div className="rounded border border-line bg-panel px-2 py-1">
             <span className="text-ink-dim">Min Manip / Sat</span>

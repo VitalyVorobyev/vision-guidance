@@ -83,17 +83,10 @@ const MIN_SAMPLES_BEFORE_EVENT: usize = 5;
 /// Smaller than a control step: keeps a rounded time on its side of a limit (s).
 const TIME_EPS_S: f64 = 1e-6;
 
-fn rms(values: &[f64]) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    let sum_sq: f64 = values.iter().map(|v| v * v).sum();
-    (sum_sq / values.len() as f64).sqrt()
-}
-
-/// RMS of a quantity that not every run has: `None` without a sample.
+/// RMS of the values; `None` without a sample.
 fn measured_rms(values: &[f64]) -> Option<f64> {
-    (!values.is_empty()).then(|| rms(values))
+    let sum_sq: f64 = values.iter().map(|v| v * v).sum();
+    (!values.is_empty()).then(|| (sum_sq / values.len() as f64).sqrt())
 }
 
 fn percentile_abs(values: &[f64], p: f64) -> f64 {
@@ -264,14 +257,13 @@ fn summarize(
         .find_map(|s| s.error.cross_track_mm)
         .map_or(0.0, f64::signum);
     let mut crossed = false;
-    let mut overshoot_mm = 0.0_f64;
+    let mut overshoot_mm = None;
     for ct in steps.iter().filter_map(|s| s.error.cross_track_mm) {
         if initial_sign != 0.0 && ct * initial_sign < 0.0 {
             crossed = true;
         }
-        if crossed {
-            overshoot_mm = overshoot_mm.max(ct.abs());
-        }
+        let peak = overshoot_mm.unwrap_or(0.0);
+        overshoot_mm = Some(if crossed { ct.abs().max(peak) } else { peak });
     }
 
     let saturated_count = steps
@@ -290,8 +282,8 @@ fn summarize(
         .fold(f64::INFINITY, f64::min);
     let min_joint_margin_rad = steps
         .iter()
-        .map(|s| s.min_joint_margin_rad)
-        .fold(f64::INFINITY, f64::min);
+        .filter_map(|s| s.min_joint_margin_rad)
+        .reduce(f64::min);
 
     let usable_latencies: Vec<f64> = steps
         .iter()
@@ -351,7 +343,7 @@ fn summarize(
             speed_err_samples.push(actual_mm_s - cmd_mm_s);
         }
     }
-    let along_track_speed_err_rms_mm_s = rms(&speed_err_samples);
+    let along_track_speed_err_rms_mm_s = measured_rms(&speed_err_samples);
 
     // Observation-loss recovery transitions (from an already-tracked state to Hold/lost and
     // back to following with a fresh usable observation) and verified multirate events.
@@ -714,11 +706,7 @@ fn summarize(
         } else {
             0.0
         },
-        min_joint_margin_rad: if min_joint_margin_rad.is_finite() {
-            min_joint_margin_rad
-        } else {
-            0.0
-        },
+        min_joint_margin_rad,
         tracking_coverage_pct,
         lost_steps,
         mean_latency_ms,
@@ -938,7 +926,8 @@ pub struct ComparisonReport {
     /// Yaw RMS delta (`candidate - baseline`), when both runs have a yaw error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delta_yaw_rms_deg: Option<f64>,
-    /// Ratio `baseline.cross_track_rms_mm / candidate.cross_track_rms_mm`.
+    /// Ratio `baseline.cross_track_rms_mm / candidate.cross_track_rms_mm`. Also absent if the
+    /// candidate has an error of 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_track_improvement_factor: Option<f64>,
 }
@@ -960,7 +949,8 @@ pub fn compare_logs(baseline: &ExperimentLog, candidate: &ExperimentLog) -> Comp
             .zip(baseline.summary.yaw_rms_deg)
             .map(|(cand, base)| cand - base),
         cross_track_improvement_factor: rms
-            .map(|(cand, base)| if cand > 1e-9 { base / cand } else { 1.0 }),
+            .filter(|(cand, _)| *cand > 1e-9)
+            .map(|(cand, base)| base / cand),
     }
 }
 
@@ -1054,7 +1044,7 @@ mod tests {
             },
             actuator_saturated: false,
             manipulability: 0.05,
-            min_joint_margin_rad: 1.0,
+            min_joint_margin_rad: Some(1.0),
             error: TaskError {
                 cross_track_mm: Some(0.0),
                 pose_pos_mm: Some(0.0),
@@ -1070,6 +1060,32 @@ mod tests {
             object_pose: None,
             timing: TimingStepExt::default(),
         }
+    }
+
+    #[test]
+    fn a_value_without_a_sample_is_absent() {
+        let mut step = dummy_step(
+            0,
+            None,
+            ControllerStatus::Hold,
+            ObservationStatus::Lost,
+            [0.0, 0.3],
+            [0.0, 0.5],
+        );
+        let of = |step: &StepRecord| {
+            let steps = [step.clone(), step.clone()];
+            summarize_run(&steps, 0.0, &AcceptanceGate::NONE)
+        };
+        // Never off the path is an overshoot of 0, and a robot that only holds has no speed error.
+        let held = of(&step);
+        assert_eq!(held.overshoot_mm, Some(0.0));
+        assert_eq!(held.along_track_speed_err_rms_mm_s, None);
+        assert_eq!(held.min_joint_margin_rad, Some(1.0));
+        step.error = TaskError::default();
+        step.min_joint_margin_rad = None;
+        let unmeasured = of(&step);
+        assert_eq!(unmeasured.overshoot_mm, None);
+        assert_eq!(unmeasured.min_joint_margin_rad, None);
     }
 
     #[test]
@@ -1727,8 +1743,8 @@ mod tests {
             run(ControllerStatus::Tracking),
             run(ControllerStatus::LimitSaturated),
         );
-        assert!((free.along_track_speed_err_rms_mm_s - 20.0).abs() < 1e-9);
-        assert!((clamped.along_track_speed_err_rms_mm_s - 20.0).abs() < 1e-9);
+        assert!((free.along_track_speed_err_rms_mm_s.unwrap() - 20.0).abs() < 1e-9);
+        assert!((clamped.along_track_speed_err_rms_mm_s.unwrap() - 20.0).abs() < 1e-9);
         assert_eq!((free.recovery_count, clamped.recovery_count), (1, 1));
         // Only this one asks whether the command was limited.
         assert!(free.saturation_fraction == 0.0 && clamped.saturation_fraction > 0.5);

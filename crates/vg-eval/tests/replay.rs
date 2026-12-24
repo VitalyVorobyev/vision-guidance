@@ -58,8 +58,12 @@ fn a_replay_leaves_out_the_errors_it_does_not_measure() {
         for key in ["standoff_mm", "pose_rot_deg", "yaw_deg", "progress_frac"] {
             assert!(step["error"].get(key).is_none(), "{key}: {}", step["error"]);
         }
+        // It moves no joint either.
+        assert!(step.get("min_joint_margin_rad").is_none());
     }
-    assert!(json["summary"].get("standoff_rms_mm").is_none());
+    for key in ["standoff_rms_mm", "min_joint_margin_rad"] {
+        assert!(json["summary"].get(key).is_none(), "{key}");
+    }
 
     let gate = AcceptanceGate {
         max_standoff_rms_mm: Some(1.0),

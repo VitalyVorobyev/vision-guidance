@@ -7,7 +7,7 @@ use vg_core::StereoRigMode;
 use vg_sim::{ObjectMotion, PhotometricPolarization, PlanarShape, Shading};
 
 use vg_core::{ControllerStatus, DeterministicRng, ExperimentLog, Pose2D};
-use vg_eval::run_object_follow;
+use vg_eval::object_follow::{PoseErrorStats, run_object_follow};
 use vg_eval::run_pose_reach;
 use vg_eval::run_scenario;
 use vg_eval::{ScenarioConfig, ScenarioId};
@@ -161,31 +161,21 @@ fn t_crit_95(df: usize) -> f64 {
     }
 }
 
-/// [`mean_ci_95`] of a sample that may be empty: `None` without a sample, never a mean of 0.
-fn mean_ci_95_of(samples: &[f64]) -> Option<(f64, [f64; 2])> {
-    (!samples.is_empty()).then(|| {
-        let (mean, _, ci) = mean_ci_95(samples);
-        (mean, ci)
-    })
-}
-
-/// Compute `(mean, std_err, [ci_lo, ci_hi])` for 95% confidence using Student's t (all
-/// zeros for an empty sample; see [`mean_ci_95_of`]).
+/// Mean and its 95 % interval (Student's t). `None` for an empty sample, never a mean of 0.
 #[must_use]
-pub(crate) fn mean_ci_95(samples: &[f64]) -> (f64, f64, [f64; 2]) {
+pub(crate) fn mean_ci_95(samples: &[f64]) -> Option<(f64, [f64; 2])> {
     let n = samples.len();
     if n == 0 {
-        return (0.0, 0.0, [0.0, 0.0]);
+        return None;
     }
     let nf = n as f64;
     let mean = samples.iter().sum::<f64>() / nf;
     if n < 2 {
-        return (mean, 0.0, [mean, mean]);
+        return Some((mean, [mean, mean]));
     }
     let var = samples.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (nf - 1.0);
-    let se = (var / nf).sqrt();
-    let half = t_crit_95(n - 1) * se;
-    (mean, se, [mean - half, mean + half])
+    let half = t_crit_95(n - 1) * (var / nf).sqrt();
+    Some((mean, [mean - half, mean + half]))
 }
 
 /// Summary of one policy/variant arm inside a [`StudyReport`].
@@ -210,12 +200,14 @@ pub struct StudyArmSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress_mean: Option<f64>,
     /// Mean `Hold` fraction (`hold_fraction`).
-    pub hold_fraction_mean: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_fraction_mean: Option<f64>,
     /// Mean control jerk RMS over the trials that measured it (`rad/s^3`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jerk_mean_rad_s3: Option<f64>,
-    /// Mean observation quality across frames (`quality`).
-    pub mean_quality: f64,
+    /// Mean observation quality across frames (`quality`). Absent when no trial had a frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_quality: Option<f64>,
     /// Mean per-frame NEES across trials (when present).
     pub nees_mean: Option<f64>,
     /// Mean per-frame 95% lateral coverage (%) across trials (when present).
@@ -330,7 +322,7 @@ pub(crate) struct TrialAgg {
     progress: Option<f64>,
     hold_frac: f64,
     jerk: Option<f64>,
-    quality: f64,
+    quality: Option<f64>,
     nees: Option<f64>,
     lat_cov_pct: Option<f64>,
     covered_frames: usize,
@@ -387,17 +379,12 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
         let s = &out.log.summary;
         let r = &out.report;
         // A trial that never locks on, or has no frame in the steady window, has no error
-        // to score: infinite, never a win (`PoseErrorStats::default()` reads 0).
-        let (ct_rms, yaw_rms) = if r.follow.n == 0 {
-            (f64::INFINITY, f64::INFINITY)
-        } else {
-            (r.follow.rms_mm, r.follow.rms_deg)
+        // to score: infinite, never a win.
+        let mm_deg = |e: Option<PoseErrorStats>| {
+            e.map_or((f64::INFINITY, f64::INFINITY), |e| (e.rms_mm, e.rms_deg))
         };
-        let (est_rms_mm, est_rms_deg) = if r.estimate.n == 0 {
-            (f64::INFINITY, f64::INFINITY)
-        } else {
-            (r.estimate.rms_mm, r.estimate.rms_deg)
-        };
+        let (ct_rms, yaw_rms) = mm_deg(r.follow);
+        let (est_rms_mm, est_rms_deg) = mm_deg(r.estimate);
         return Ok(TrialAgg {
             passed: s.success,
             ct_rms,
@@ -405,7 +392,7 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             progress: s.final_progress_frac,
             hold_frac: s.hold_fraction,
             jerk: s.control_jerk_rms_rad_s3,
-            quality: r.frames.tracked as f64 / r.frames.total.max(1) as f64,
+            quality: (r.frames.total > 0).then(|| r.frames.tracked as f64 / r.frames.total as f64),
             nees: r.nees_mean,
             // The report's coverage is that of the whole pose, not of a lateral interval.
             lat_cov_pct: None,
@@ -434,11 +421,7 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
                 quals.push(st.observation.quality);
             }
         }
-        let quality = if quals.is_empty() {
-            0.0
-        } else {
-            quals.iter().sum::<f64>() / quals.len() as f64
-        };
+        let quality = mean_ci_95(&quals).map(|(m, _)| m);
         return Ok(TrialAgg {
             passed: m.success,
             ct_rms: m.final_pos_err_mm,
@@ -466,11 +449,7 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             quals.push(st.observation.quality);
         }
     }
-    let quality = if quals.is_empty() {
-        0.0
-    } else {
-        quals.iter().sum::<f64>() / quals.len() as f64
-    };
+    let quality = mean_ci_95(&quals).map(|(m, _)| m);
     let n_frames = s.uncertainty_frame_count;
     let k_cov = s
         .uncertainty_coverage_95_pct
@@ -512,10 +491,10 @@ pub(crate) fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> St
     let prog: Vec<f64> = trials.iter().filter_map(|t| t.progress).collect();
     let hold: Vec<f64> = trials.iter().map(|t| t.hold_frac).collect();
     let jerk: Vec<f64> = trials.iter().filter_map(|t| t.jerk).collect();
-    let qual: Vec<f64> = trials.iter().map(|t| t.quality).collect();
+    let qual: Vec<f64> = trials.iter().filter_map(|t| t.quality).collect();
     let nees_v: Vec<f64> = trials.iter().filter_map(|t| t.nees).collect();
     let cov_v: Vec<f64> = trials.iter().filter_map(|t| t.lat_cov_pct).collect();
-    let ct_stats = mean_ci_95_of(&ct);
+    let ct_stats = mean_ci_95(&ct);
     let object: Option<Vec<ObjectTrialExtra>> = trials.iter().map(|t| t.object).collect();
     let total_frames: usize = trials.iter().map(|t| t.total_frames).sum();
     let covered_frames: usize = trials.iter().map(|t| t.covered_frames).sum();
@@ -532,27 +511,19 @@ pub(crate) fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> St
         pass_lower_95_pct: wilson_lower_95_one_sided(pass_count, n) * 100.0,
         ct_rms_mean_mm: ct_stats.map(|(m, _)| m),
         ct_rms_ci95_mm: ct_stats.map(|(_, ci)| ci),
-        yaw_rms_mean_deg: mean_ci_95_of(&yaw).map(|(m, _)| m),
-        progress_mean: mean_ci_95_of(&prog).map(|(m, _)| m),
-        hold_fraction_mean: mean_ci_95(&hold).0,
-        jerk_mean_rad_s3: mean_ci_95_of(&jerk).map(|(m, _)| m),
-        mean_quality: mean_ci_95(&qual).0,
-        nees_mean: if nees_v.is_empty() {
-            None
-        } else {
-            Some(mean_ci_95(&nees_v).0)
-        },
-        lat_coverage_95_pct: if cov_v.is_empty() {
-            None
-        } else {
-            Some(mean_ci_95(&cov_v).0)
-        },
+        yaw_rms_mean_deg: mean_ci_95(&yaw).map(|(m, _)| m),
+        progress_mean: mean_ci_95(&prog).map(|(m, _)| m),
+        hold_fraction_mean: mean_ci_95(&hold).map(|(m, _)| m),
+        jerk_mean_rad_s3: mean_ci_95(&jerk).map(|(m, _)| m),
+        mean_quality: mean_ci_95(&qual).map(|(m, _)| m),
+        nees_mean: mean_ci_95(&nees_v).map(|(m, _)| m),
+        lat_coverage_95_pct: mean_ci_95(&cov_v).map(|(m, _)| m),
         lat_coverage_95_ci_pct: pooled_ci,
         total_wall_ms: trials.iter().map(|t| t.wall_ms).sum(),
         est_rms_mean: object.as_ref().and_then(|o| {
             let mm: Vec<f64> = o.iter().filter_map(|e| finite(e.est_rms_mm)).collect();
             let deg: Vec<f64> = o.iter().filter_map(|e| finite(e.est_rms_deg)).collect();
-            Some([mean_ci_95_of(&mm)?.0, mean_ci_95_of(&deg)?.0])
+            Some([mean_ci_95(&mm)?.0, mean_ci_95(&deg)?.0])
         }),
         lost_after_lock: object.as_ref().map(|o| {
             [
@@ -620,7 +591,7 @@ pub(crate) fn pair_arms_by(
         .filter(|(b, c)| b.is_finite() && c.is_finite())
         .map(|(b, c)| b - c)
         .collect();
-    let stats = mean_ci_95_of(&margins);
+    let stats = mean_ci_95(&margins);
     PairedStudyComparison {
         label: label.into(),
         candidate_wins: wins,
@@ -1070,11 +1041,14 @@ pub fn format_study_markdown(r: &StudyReport) -> String {
         let progress_str = a
             .progress_mean
             .map_or_else(|| "—".to_owned(), |v| format!("{v:.3}"));
+        let hold_str = a
+            .hold_fraction_mean
+            .map_or_else(|| "—".to_owned(), |v| format!("{v:.3}"));
         let jerk_str = a
             .jerk_mean_rad_s3
             .map_or_else(|| "—".to_owned(), |v| format!("{v:.1}"));
         out.push_str(&format!(
-            "| `{}` | {}/{} ({:.1}%) | {} | {} | {} | {:.3} | {} | {} | {} | {:.2} |\n",
+            "| `{}` | {}/{} ({:.1}%) | {} | {} | {} | {} | {} | {} | {} | {:.2} |\n",
             a.label,
             a.pass_count,
             a.trials,
@@ -1082,7 +1056,7 @@ pub fn format_study_markdown(r: &StudyReport) -> String {
             ct_str,
             yaw_str,
             progress_str,
-            a.hold_fraction_mean,
+            hold_str,
             jerk_str,
             nees_str,
             cov_str,
@@ -1172,9 +1146,10 @@ mod tests {
         let ci = wilson_interval_95(95, 100);
         assert!(ci[0] > 0.88 && ci[0] < 0.91 && ci[1] > 0.97 && ci[1] <= 1.0);
 
-        let (m, _, mci) = mean_ci_95(&[1.0, 2.0, 3.0, 4.0]);
+        let (m, mci) = mean_ci_95(&[1.0, 2.0, 3.0, 4.0]).unwrap();
         assert!((m - 2.5).abs() < 1e-9);
         assert!(mci[0] < 2.5 && mci[1] > 2.5);
+        assert_eq!(mean_ci_95(&[]), None);
     }
 
     /// An object-follow trial with follow RMS `ct` (mm) and estimate rotation RMS `deg`.
@@ -1186,7 +1161,7 @@ mod tests {
             progress: None,
             hold_frac: 0.0,
             jerk: None,
-            quality: 1.0,
+            quality: Some(1.0),
             nees: None,
             lat_cov_pct: None,
             covered_frames: 0,

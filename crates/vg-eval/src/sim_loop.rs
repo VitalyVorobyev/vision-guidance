@@ -610,7 +610,7 @@ pub(crate) struct StepCommon {
     /// Manipulability at the encoder angles.
     pub manipulability: f64,
     /// Minimum joint-limit margin (rad).
-    pub min_joint_margin_rad: f64,
+    pub min_joint_margin_rad: Option<f64>,
     /// Per-stage wall time of the step, if measured.
     pub stage_wall_ms: Option<StageWallMs>,
 }
@@ -880,7 +880,7 @@ pub(crate) fn run_loop<M: LoopMode>(
             command,
             actuator_saturated: act.saturated,
             manipulability,
-            min_joint_margin_rad: act.min_joint_margin_rad,
+            min_joint_margin_rad: Some(act.min_joint_margin_rad),
             stage_wall_ms,
         };
         k.true_q = act.true_q;

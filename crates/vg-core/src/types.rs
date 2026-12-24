@@ -1191,8 +1191,9 @@ pub struct StepRecord {
     pub actuator_saturated: bool,
     /// Yoshikawa manipulability index at `q`.
     pub manipulability: f64,
-    /// Minimum distance to any active joint position limit (radians).
-    pub min_joint_margin_rad: f64,
+    /// Minimum distance to any active joint position limit (radians). Absent in a replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_joint_margin_rad: Option<f64>,
     /// Ground-truth task errors for this step.
     pub error: TaskError,
     /// Normalized estimation error squared against truth (when covariance is reported), on the
@@ -1424,14 +1425,17 @@ pub struct RunSummary {
     pub tool_miss_if_goal_from_part_deg: Option<f64>,
     /// First time errors entered and stayed within convergence band (`None` if never settled).
     pub settling_time_s: Option<f64>,
-    /// Peak overshoot after crossing the target (mm).
-    pub overshoot_mm: f64,
+    /// Peak overshoot after crossing the target (mm). Absent in a run without a cross-track error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overshoot_mm: Option<f64>,
     /// Fraction of steps where joint limits or velocity bounds saturated.
     pub saturation_fraction: f64,
     /// Minimum Yoshikawa manipulability observed.
     pub min_manipulability: f64,
-    /// Minimum joint-limit margin observed (rad).
-    pub min_joint_margin_rad: f64,
+    /// Smallest distance of a joint to its position limit (rad). Absent in a replay, which moves no
+    /// joint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_joint_margin_rad: Option<f64>,
     /// Percentage of steps with usable (`Valid`/`Delayed`) observations.
     pub tracking_coverage_pct: f64,
     /// Count of steps with `Lost`, `Stale`, or `OutOfView` observations.
@@ -1451,9 +1455,9 @@ pub struct RunSummary {
     /// RMS difference between the planar TCP speed and the commanded one (mm/s), over the steps in
     /// which the robot follows its target. The commanded speed comes from the logged twist. On a
     /// joint-limited step that is the twist before the joint velocities were scaled down, so the
-    /// scaling itself counts as an error.
-    #[serde(default)]
-    pub along_track_speed_err_rms_mm_s: f64,
+    /// scaling itself counts as an error. Absent when the robot never follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub along_track_speed_err_rms_mm_s: Option<f64>,
     /// Count of successful tracking recoveries after Hold/lost intervals.
     #[serde(default)]
     pub recovery_count: usize,
@@ -1700,7 +1704,7 @@ mod tests {
                 },
                 actuator_saturated: false,
                 manipulability: 0.042,
-                min_joint_margin_rad: 1.5,
+                min_joint_margin_rad: Some(1.5),
                 error: TaskError::default(),
                 nees: None,
                 nees_scale: NeesScale::default(),
@@ -1746,17 +1750,17 @@ mod tests {
                 tool_miss_if_goal_from_part_mm: None,
                 tool_miss_if_goal_from_part_deg: None,
                 settling_time_s: Some(0.01),
-                overshoot_mm: 0.0,
+                overshoot_mm: Some(0.0),
                 saturation_fraction: 0.0,
                 min_manipulability: 0.042,
-                min_joint_margin_rad: 1.5,
+                min_joint_margin_rad: Some(1.5),
                 tracking_coverage_pct: 100.0,
                 lost_steps: 0,
                 mean_latency_ms: Some(10.0),
                 p95_latency_ms: Some(10.0),
                 final_progress_frac: Some(1.0),
                 control_jerk_rms_rad_s3: Some(0.0),
-                along_track_speed_err_rms_mm_s: 0.0,
+                along_track_speed_err_rms_mm_s: Some(0.0),
                 recovery_count: 0,
                 mean_time_to_recovery_s: None,
                 false_recovery_count: 0,

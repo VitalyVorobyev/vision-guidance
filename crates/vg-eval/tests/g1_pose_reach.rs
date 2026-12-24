@@ -7,8 +7,8 @@
 use vg_control::GuidanceLawKind;
 use vg_core::{CalibrationBridge, DeterministicRng, FidelityTier, Pose2D};
 use vg_eval::{
-    LawVariant, PoseReachOutcome, PoseReachSpec, ScenarioConfig, ScenarioId, run_pose_reach,
-    run_pose_reach_monte_carlo, sample_draw,
+    LawVariant, PoseReachOutcome, PoseReachReport, PoseReachSpec, ScenarioConfig, ScenarioId,
+    run_pose_reach, run_pose_reach_monte_carlo, sample_draw,
 };
 use vg_perception::measure_part_pose;
 use vg_sim::{
@@ -106,7 +106,7 @@ fn g1_tier_b_nominal_every_law_reaches_the_pose_from_a_detected_part() {
         assert!(m.time_to_converge_s.unwrap() <= 2.5);
         assert!(m.path_length_mm > 0.9 * m.start_distance_mm);
         // The part pose came from images: one measurement per frame, scored against truth.
-        let d = &o.report.detection;
+        let d = o.report.detection.as_ref().unwrap();
         assert_eq!(d.count, m.total_frames);
         assert!(
             d.pos_err_max_mm <= 0.20 && d.yaw_err_max_deg <= 0.15,
@@ -206,7 +206,8 @@ fn g1_same_seed_reproduces_exactly_and_all_laws_share_the_draw() {
             a.log.steps[0].error.pose_pos_mm.unwrap().to_bits(),
             c.log.steps[0].error.pose_pos_mm.unwrap().to_bits()
         );
-        assert_eq!(a.report.detection.first, c.report.detection.first);
+        let first = |r: &PoseReachReport| r.detection.as_ref().unwrap().first.clone();
+        assert_eq!(first(&a.report), first(&c.report));
 
         // Another seed gives another draw.
         let mut cfg = ScenarioConfig::preset(id);

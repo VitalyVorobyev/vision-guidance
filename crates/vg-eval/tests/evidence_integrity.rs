@@ -46,8 +46,8 @@ fn a_part_off_its_station_is_still_found() {
     let (_, displaced) = displaced_dome();
     let r = run_object_follow(&displaced).unwrap().report;
     println!(
-        "lock {:?} s, follow {:.3} mm / {:.3} deg, estimate {:.3} mm",
-        r.lock_time_s, r.follow.rms_mm, r.follow.rms_deg, r.estimate.rms_mm
+        "lock {:?} s, follow {:?}, estimate {:?}",
+        r.lock_time_s, r.follow, r.estimate
     );
     assert!(r.lock_time_s.is_some(), "{:?}", r.failure_reasons);
 }
@@ -94,6 +94,7 @@ fn a_clock_offset_acts_on_every_runner() {
             .unwrap()
             .report
             .follow
+            .unwrap()
             .rms_mm
     };
     let (sync, late) = (follow(0.0), follow(0.030));

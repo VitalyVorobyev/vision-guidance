@@ -207,8 +207,8 @@ describe("feedforward comparison", () => {
     let h = recordFollow({}, run(true, 0.21));
     expect(feedforwardCounterpart(h, run(true, 0.21))).toBeNull();
     h = recordFollow(h, run(false, 7.6));
-    expect(feedforwardCounterpart(h, run(true, 0.21))?.follow.rms_mm).toBe(7.6);
-    expect(feedforwardCounterpart(h, run(false, 7.6))?.follow.rms_mm).toBe(0.21);
+    expect(feedforwardCounterpart(h, run(true, 0.21))?.follow?.rms_mm).toBe(7.6);
+    expect(feedforwardCounterpart(h, run(false, 7.6))?.follow?.rms_mm).toBe(0.21);
     expect(feedforwardCounterpart(h, run(true, 0.3, 5))).toBeNull();
     // The camera path is kept every CAM_PATH_STRIDE steps, for the ghost path in 3D.
     expect(feedforwardCounterpart(h, run(true, 0.21))?.camPath).toEqual([

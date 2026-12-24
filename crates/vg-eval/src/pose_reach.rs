@@ -455,14 +455,14 @@ impl PartDetection {
 }
 
 /// Statistics of the part-pose measurement error over a run (scoring only).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DetectionStats {
-    /// Number of usable measurements.
+    /// Number of usable measurements, at least one.
     pub count: usize,
     /// The first usable measurement (the one look-then-move acts on).
-    pub first: Option<PartDetection>,
+    pub first: PartDetection,
     /// The last usable measurement.
-    pub last: Option<PartDetection>,
+    pub last: PartDetection,
     /// RMS position error over all usable measurements (mm).
     pub pos_err_rms_mm: f64,
     /// Largest position error (mm).
@@ -549,8 +549,10 @@ pub struct PoseReachReport {
     pub part_outline_mm: Vec<[f64; 2]>,
     /// The seeded task draw.
     pub draw: PoseReachDraw,
-    /// Detected against true part pose (scoring/display; never fed back).
-    pub detection: DetectionStats,
+    /// Detected against true part pose (scoring/display; never fed back). Absent for a run without
+    /// a usable measurement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detection: Option<DetectionStats>,
     /// Metrics.
     pub metrics: PoseReachMetrics,
     /// Simulation time of every step (s).
@@ -1344,10 +1346,9 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
     }
 }
 
-fn detection_stats(d: &[PartDetection]) -> DetectionStats {
-    if d.is_empty() {
-        return DetectionStats::default();
-    }
+/// `None` for a run without a usable measurement.
+fn detection_stats(d: &[PartDetection]) -> Option<DetectionStats> {
+    let (first, last) = (d.first()?.clone(), d.last()?.clone());
     let rms_max = |get: fn(&PartDetection) -> f64| {
         let sum_sq: f64 = d.iter().map(|x| get(x).powi(2)).sum();
         let max = d.iter().map(get).fold(0.0, f64::max);
@@ -1356,17 +1357,17 @@ fn detection_stats(d: &[PartDetection]) -> DetectionStats {
     let (pos_err_rms_mm, pos_err_max_mm) = rms_max(|x| x.pos_err_mm);
     let (yaw_err_rms_deg, yaw_err_max_deg) = rms_max(|x| x.yaw_err_deg);
     let (tilt_err_rms_deg, tilt_err_max_deg) = rms_max(|x| x.tilt_err_deg);
-    DetectionStats {
+    Some(DetectionStats {
         count: d.len(),
-        first: d.first().cloned(),
-        last: d.last().cloned(),
+        first,
+        last,
         pos_err_rms_mm,
         pos_err_max_mm,
         yaw_err_rms_deg,
         yaw_err_max_deg,
         tilt_err_rms_deg,
         tilt_err_max_deg,
-    }
+    })
 }
 
 fn score_run(

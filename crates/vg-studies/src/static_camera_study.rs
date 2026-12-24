@@ -573,11 +573,14 @@ pub struct PairedOutcome {
     pub unit: String,
     /// Pairs with the outcome in both arms.
     pub n: usize,
-    /// Mean of `arm − baseline` (positive: the arm's error is larger).
-    pub mean_diff: f64,
+    /// Mean of `arm − baseline` (positive: the arm's error is larger). Absent without a pair, as
+    /// its interval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_diff: Option<f64>,
     /// 95 % interval of the mean difference (Student t, the normal quantile beyond 30 degrees
     /// of freedom, as every study here).
-    pub ci95: [f64; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci95: Option<[f64; 2]>,
     /// Pairs where the arm's error is larger.
     pub worse: usize,
     /// Pairs where the arm's error is smaller.
@@ -668,7 +671,7 @@ pub fn compare_static_studies(
                 .iter()
                 .filter_map(|(a, b)| Some(pick(b)? - pick(a)?))
                 .collect();
-            let (mean_diff, _, ci95) = mean_ci_95(&d);
+            let stats = mean_ci_95(&d);
             let worse = d.iter().filter(|&&v| v > 0.0).count();
             let better = d.iter().filter(|&&v| v < 0.0).count();
             let sign_p = exact_sign_test_p_value(worse, worse + better);
@@ -678,8 +681,8 @@ pub fn compare_static_studies(
                 name: (*name).to_owned(),
                 unit: "mm".to_owned(),
                 n: d.len(),
-                mean_diff,
-                ci95,
+                mean_diff: stats.map(|(mean, _)| mean),
+                ci95: stats.map(|(_, ci)| ci),
                 worse,
                 better,
                 ties: d.len() - worse - better,
@@ -708,19 +711,19 @@ pub fn format_static_comparison_markdown(c: &StaticStudyComparison) -> String {
         "| Outcome | n | Mean difference | 95 % CI (t; normal beyond 30 df) | Worse / better / tied | Sign test p | Bonferroni p |\n|---|---|---|---|---|---|---|\n",
     );
     for o in &c.outcomes {
+        let u = &o.unit;
+        let or_dash = |text: Option<String>| text.unwrap_or_else(|| "—".to_owned());
         out.push_str(&format!(
-            "| {} | {} | {:+.4} {u} | [{:+.4}, {:+.4}] {u} | {} / {} / {} | {:.3} | {:.3} |\n",
+            "| {} | {} | {} | {} | {} / {} / {} | {:.3} | {:.3} |\n",
             o.name,
             o.n,
-            o.mean_diff,
-            o.ci95[0],
-            o.ci95[1],
+            or_dash(o.mean_diff.map(|mean| format!("{mean:+.4} {u}"))),
+            or_dash(o.ci95.map(|[lo, hi]| format!("[{lo:+.4}, {hi:+.4}] {u}"))),
             o.worse,
             o.better,
             o.ties,
             o.sign_p,
             o.sign_p_bonferroni,
-            u = o.unit,
         ));
     }
     out
@@ -788,8 +791,9 @@ mod tests {
         assert!(c.arm.ends_with("no mask"), "{}", c.arm);
         let tool = &c.outcomes[0];
         assert_eq!((tool.n, tool.worse, tool.better, tool.ties), (10, 8, 2, 0));
-        assert!((tool.mean_diff - 0.06).abs() < 1e-12, "{}", tool.mean_diff);
-        assert!(tool.ci95[0] < tool.mean_diff && tool.mean_diff < tool.ci95[1]);
+        let (mean, ci) = (tool.mean_diff.unwrap(), tool.ci95.unwrap());
+        assert!((mean - 0.06).abs() < 1e-12, "{mean}");
+        assert!(ci[0] < mean && mean < ci[1]);
         // Exact two-sided sign test, 8 of 10: 2 · 56 / 1024.
         assert!(
             (tool.sign_p - 112.0 / 1024.0).abs() < 1e-12,

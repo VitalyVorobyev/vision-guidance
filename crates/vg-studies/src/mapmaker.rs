@@ -50,10 +50,15 @@ pub struct SupervisorAction {
 pub struct MapMakerTelemetryDigest {
     pub usable_obs_pct: f64,
     pub lost_or_clipped_pct: f64,
-    pub mean_quality: f64,
-    pub min_quality: f64,
-    pub peak_age_ms: f64,
-    pub mean_age_ms: f64,
+    /// Quality and age count the steps with a camera frame, and are absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_quality: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_quality: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_age_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_age_ms: Option<f64>,
     pub max_sigma_lat_mm: Option<f64>,
     pub min_manipulability: f64,
     pub saturation_pct: f64,
@@ -86,6 +91,11 @@ fn contiguous_step_range<F: Fn(&vg_core::StepRecord) -> bool>(
     Some([steps[first].step, steps[last].step])
 }
 
+/// A measured value with its unit, or "none".
+fn shown(value: Option<f64>, digits: usize, unit: &str) -> String {
+    value.map_or_else(|| "none".to_owned(), |v| format!("{v:.digits$}{unit}"))
+}
+
 /// Build a geometric [`MapMakerReport`] strictly from observable/assumed run telemetry.
 #[must_use]
 pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
@@ -101,10 +111,10 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
             telemetry_digest: MapMakerTelemetryDigest {
                 usable_obs_pct: 0.0,
                 lost_or_clipped_pct: 0.0,
-                mean_quality: 0.0,
-                min_quality: 0.0,
-                peak_age_ms: 0.0,
-                mean_age_ms: 0.0,
+                mean_quality: None,
+                min_quality: None,
+                peak_age_ms: None,
+                mean_age_ms: None,
                 max_sigma_lat_mm: None,
                 min_manipulability: 0.0,
                 saturation_pct: 0.0,
@@ -135,10 +145,6 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
     let mut hold_stop_cnt = 0usize;
     let mut stopped_cnt = 0usize;
     let mut recovery_cnt = 0usize;
-    let mut qual_sum = 0.0_f64;
-    let mut min_qual = 1.0_f64;
-    let mut age_sum = 0.0_f64;
-    let mut peak_age = 0.0_f64;
     let mut max_sigma_lat: Option<f64> = None;
     let mut min_manip = f64::INFINITY;
     let mut max_epi_res: Option<f64> = None;
@@ -157,10 +163,6 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
         ) {
             lost_cnt += 1;
         }
-        qual_sum += st.observation.quality;
-        min_qual = min_qual.min(st.observation.quality);
-        age_sum += st.observation.age_ms;
-        peak_age = peak_age.max(st.observation.age_ms);
         if let Some(sl) = st.observation.sigma_lat_mm {
             max_sigma_lat = Some(max_sigma_lat.map_or(sl, |cur| cur.max(sl)));
         }
@@ -207,13 +209,21 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
         [0.0; 3]
     };
 
+    // Before the first frame a step has no age and no quality.
+    let with_frame = |get: fn(&vg_core::ObservationSummary) -> f64| -> Vec<f64> {
+        let seen = log.steps.iter().map(|s| &s.observation);
+        seen.filter(|o| o.seq.is_some()).map(get).collect()
+    };
+    let (qualities, ages) = (with_frame(|o| o.quality), with_frame(|o| o.age_ms));
+    let mean = |v: &[f64]| (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64);
+
     let digest = MapMakerTelemetryDigest {
         usable_obs_pct: 100.0 * usable_cnt as f64 / nf,
         lost_or_clipped_pct: 100.0 * lost_cnt as f64 / nf,
-        mean_quality: qual_sum / nf,
-        min_quality: min_qual,
-        peak_age_ms: peak_age,
-        mean_age_ms: age_sum / nf,
+        mean_quality: mean(&qualities),
+        min_quality: qualities.iter().copied().reduce(f64::min),
+        peak_age_ms: ages.iter().copied().reduce(f64::max),
+        mean_age_ms: mean(&ages),
         max_sigma_lat_mm: max_sigma_lat,
         min_manipulability: if min_manip.is_finite() {
             min_manip
@@ -254,18 +264,20 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
         });
     }
 
-    if digest.min_quality < 0.45 || max_sigma_lat.is_some_and(|s| s > 2.0) {
+    if digest.min_quality.is_some_and(|q| q < 0.45) || max_sigma_lat.is_some_and(|s| s > 2.0) {
         findings.push(MapMakerFinding {
             code: "glare_or_low_quality".to_owned(),
             severity: MapMakerSeverity::Warning,
             title: "Degraded Edge Support / Specular Glare".to_owned(),
             evidence: format!(
-                "min_quality={:.3}, mean_quality={:.3}, max_sigma_lat={:.2} mm.",
-                digest.min_quality,
-                digest.mean_quality,
-                digest.max_sigma_lat_mm.unwrap_or(0.0)
+                "min_quality={}, mean_quality={}, max_sigma_lat={}.",
+                shown(digest.min_quality, 3, ""),
+                shown(digest.mean_quality, 3, ""),
+                shown(digest.max_sigma_lat_mm, 2, " mm")
             ),
-            step_range: contiguous_step_range(&log.steps, |s| s.observation.quality < 0.45),
+            step_range: contiguous_step_range(&log.steps, |s| {
+                s.observation.seq.is_some() && s.observation.quality < 0.45
+            }),
         });
         actions.push(SupervisorAction {
             id: "switch_wrist_stereo_or_cross_pol".to_owned(),
@@ -278,14 +290,15 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
         });
     }
 
-    if digest.peak_age_ms >= 60.0 {
+    if digest.peak_age_ms.is_some_and(|age| age >= 60.0) {
         findings.push(MapMakerFinding {
             code: "high_latency_staleness".to_owned(),
             severity: MapMakerSeverity::Warning,
             title: "High End-to-End Pipeline Latency".to_owned(),
             evidence: format!(
-                "peak_age_ms={:.1} ms (mean {:.1} ms).",
-                digest.peak_age_ms, digest.mean_age_ms
+                "peak_age_ms={} (mean {}).",
+                shown(digest.peak_age_ms, 1, " ms"),
+                shown(digest.mean_age_ms, 1, " ms")
             ),
             step_range: contiguous_step_range(&log.steps, |s| s.observation.age_ms >= 60.0),
         });
@@ -340,10 +353,10 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
             severity: MapMakerSeverity::Info,
             title: "Nominal Observable Cell Telemetry".to_owned(),
             evidence: format!(
-                "usable_obs={:.1}%, mean_quality={:.3}, peak_age={:.1} ms, min_manip={:.4}.",
+                "usable_obs={:.1}%, mean_quality={}, peak_age={}, min_manip={:.4}.",
                 digest.usable_obs_pct,
-                digest.mean_quality,
-                digest.peak_age_ms,
+                shown(digest.mean_quality, 3, ""),
+                shown(digest.peak_age_ms, 1, " ms"),
                 digest.min_manipulability
             ),
             step_range: None,
@@ -354,7 +367,7 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
         "MEANDER-MAPMAKER v1\n\
          scenario={scenario} fidelity={fid:?} steps={n} duration={dur:.2}s\n\
          assumed_cam_span_mm=[{sx:.1}, {sy:.1}, {sz:.1}]\n\
-         obs: usable={usable:.1}% lost_or_clipped={lost:.1}% mean_q={mq:.3} min_q={minq:.3} peak_age={pa:.1}ms\n\
+         obs: usable={usable:.1}% lost_or_clipped={lost:.1}% mean_q={mq} min_q={minq} peak_age={pa}\n\
          control: hold_stop_guard={hs:.1}% sat={sat:.1}% min_manip={mm:.4} max_epi_px={epi}\n\
          recoveries={rec} findings={fc} [{codes}]",
         scenario = log.scenario_id,
@@ -365,15 +378,13 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
         sz = span_mm[2],
         usable = digest.usable_obs_pct,
         lost = digest.lost_or_clipped_pct,
-        mq = digest.mean_quality,
-        minq = digest.min_quality,
-        pa = digest.peak_age_ms,
+        mq = shown(digest.mean_quality, 3, ""),
+        minq = shown(digest.min_quality, 3, ""),
+        pa = shown(digest.peak_age_ms, 1, "ms"),
         hs = digest.hold_or_stop_pct,
         sat = digest.saturation_pct,
         mm = digest.min_manipulability,
-        epi = digest
-            .max_epipolar_residual_px
-            .map_or_else(|| "none".to_owned(), |v| format!("{v:.2}")),
+        epi = shown(digest.max_epipolar_residual_px, 2, ""),
         rec = digest.recovery_events,
         fc = findings.len(),
         codes = findings
@@ -401,6 +412,38 @@ mod tests {
     use super::*;
     use vg_eval::run_scenario;
     use vg_eval::{ScenarioConfig, ScenarioId};
+
+    /// Steps before the first camera frame have no age and no quality.
+    #[test]
+    fn steps_without_a_frame_do_not_count_for_age_and_quality() {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E4SpecularGlare);
+        cfg.duration_s = 0.5;
+        let mut log = run_scenario(&cfg).unwrap();
+        let frame = log.steps.last().unwrap().observation.clone();
+        assert!(frame.seq.is_some() && frame.age_ms > 0.0);
+        let n = log.steps.len();
+        for (k, step) in log.steps.iter_mut().enumerate() {
+            step.observation = frame.clone();
+            if 2 * k < n {
+                step.observation.seq = None;
+                (step.observation.age_ms, step.observation.quality) = (0.0, 0.0);
+            }
+        }
+        let digest = build_mapmaker_report(&log).telemetry_digest;
+        assert!((digest.mean_age_ms.unwrap() - frame.age_ms).abs() < 1e-9);
+        assert_eq!(digest.min_quality, Some(frame.quality));
+        for step in &mut log.steps {
+            step.observation.seq = None;
+        }
+        let report = build_mapmaker_report(&log);
+        assert_eq!(report.telemetry_digest.mean_age_ms, None);
+        assert_eq!(report.telemetry_digest.mean_quality, None);
+        assert!(
+            report.text_map.contains("peak_age=none"),
+            "{}",
+            report.text_map
+        );
+    }
 
     #[test]
     fn mapmaker_uses_zero_ground_truth_fields() {

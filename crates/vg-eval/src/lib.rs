@@ -4,6 +4,8 @@
 mod calibration_fault;
 mod contour_travel;
 pub mod frame_sink;
+#[cfg(test)]
+mod gate_tests;
 pub mod golden;
 pub mod hybrid_eval;
 pub mod image_runner;

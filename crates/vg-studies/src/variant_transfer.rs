@@ -1366,40 +1366,39 @@ pub fn evaluate_l4_study(
             (!snap_vals.is_empty()).then(|| snap_vals.iter().sum::<f64>() / snap_vals.len() as f64);
         let mean_wrong = rows.iter().map(|r| r.wrong_feature_pct).sum::<f64>() / n as f64;
 
-        let (wins, losses, ties, p_val, gate_pass) = if name == "classical_similarity" {
-            (None, None, None, None, None)
-        } else {
-            let mut w = 0usize;
-            let mut l = 0usize;
-            let mut t = 0usize;
-            for (cand, base) in rows.iter().zip(&classical_rows) {
-                let c_err = cand.mean_snapped_err_mm.unwrap_or(999.0);
-                let b_err = base.mean_snapped_err_mm.unwrap_or(999.0);
-                if (c_err - b_err).abs() < 0.05
-                    && (cand.wrong_feature_pct - base.wrong_feature_pct).abs() < 1e-6
-                {
-                    t += 1;
-                } else if cand.wrong_feature_pct < base.wrong_feature_pct
-                    || (cand.wrong_feature_pct == base.wrong_feature_pct && c_err < b_err)
-                {
-                    w += 1;
-                } else {
-                    l += 1;
+        let (wins, losses, ties, p_val, gate_pass) =
+            if name == "classical_similarity" || classical_rows.is_empty() {
+                (None, None, None, None, None)
+            } else {
+                let mut w = 0usize;
+                let mut l = 0usize;
+                let mut t = 0usize;
+                for (cand, base) in rows.iter().zip(&classical_rows) {
+                    let c_err = cand.mean_snapped_err_mm.unwrap_or(999.0);
+                    let b_err = base.mean_snapped_err_mm.unwrap_or(999.0);
+                    if (c_err - b_err).abs() < 0.05
+                        && (cand.wrong_feature_pct - base.wrong_feature_pct).abs() < 1e-6
+                    {
+                        t += 1;
+                    } else if cand.wrong_feature_pct < base.wrong_feature_pct
+                        || (cand.wrong_feature_pct == base.wrong_feature_pct && c_err < b_err)
+                    {
+                        w += 1;
+                    } else {
+                        l += 1;
+                    }
                 }
-            }
-            let p = exact_sign_test_p_value(w, w + l);
-            let cls_wrong = classical_rows
-                .iter()
-                .map(|r| r.wrong_feature_pct)
-                .sum::<f64>()
-                / classical_rows.len().max(1) as f64;
-            let not_degraded = match (mean_snap, classical_mean_snap) {
-                (Some(c), Some(b)) => c <= b + 0.15 || mean_wrong < cls_wrong,
-                _ => true,
+                let p = exact_sign_test_p_value(w, w + l);
+                let cls_wrong = classical_rows
+                    .iter()
+                    .map(|r| r.wrong_feature_pct)
+                    .sum::<f64>()
+                    / classical_rows.len() as f64;
+                let not_degraded =
+                    l4_not_degraded(mean_snap, classical_mean_snap, mean_wrong < cls_wrong);
+                let pass = w > l && p < 0.05 && not_degraded;
+                (Some(w), Some(l), Some(t), Some(p), Some(pass))
             };
-            let pass = w > l && p < 0.05 && not_degraded;
-            (Some(w), Some(l), Some(t), Some(p), Some(pass))
-        };
 
         summaries.push(L4MethodSummary {
             method: name,
@@ -1428,6 +1427,17 @@ pub fn evaluate_l4_study(
         summaries,
         dev_layer_sweep: manifest.dev_layer_sweep,
     })
+}
+
+/// Whether a method keeps the keypoint error of the classical one (mean, mm), or makes up for it
+/// with fewer wrong features. A method without an error of its own does not keep it.
+fn l4_not_degraded(err: Option<f64>, classical: Option<f64>, fewer_wrong: bool) -> bool {
+    match (err, classical) {
+        (Some(err), Some(classical)) => err <= classical + 0.15 || fewer_wrong,
+        // The classical method found no keypoint: nothing to degrade.
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
 }
 
 /// Catalog summary for Guidance Studio (`GET /api/learned/l4/catalog`).
@@ -1670,6 +1680,15 @@ pub fn build_g6_run_config_for_l4_scene(
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn a_method_without_an_error_does_not_keep_that_of_the_classical_one() {
+        assert!(l4_not_degraded(Some(0.6), Some(0.5), false));
+        assert!(!l4_not_degraded(Some(0.7), Some(0.5), false));
+        assert!(l4_not_degraded(Some(0.7), Some(0.5), true));
+        assert!(l4_not_degraded(Some(0.7), None, false));
+        assert!(!l4_not_degraded(None, Some(0.5), true));
+    }
 
     #[test]
     fn canonical_keypoints_lie_on_bracket_boundary_and_spec_has_no_truth() {

@@ -487,7 +487,7 @@ mod tests {
             },
             actuator_saturated: true,
             manipulability: 0.5,
-            min_joint_margin_rad: 0.5,
+            min_joint_margin_rad: Some(0.5),
             error: TaskError {
                 cross_track_mm: Some(0.5),
                 along_track_mm: 0.5,
@@ -730,13 +730,13 @@ mod tests {
             run.golden_hashes().unwrap()
         };
         let before = hashes(&out);
-        out.report.symmetry_flips += 1;
-        let flips = hashes(&out);
-        assert_eq!(before.motion, flips.motion);
-        assert_ne!(before.rest, flips.rest);
+        out.report.frames.total += 1;
+        let frames = hashes(&out);
+        assert_eq!(before.motion, frames.motion);
+        assert_ne!(before.rest, frames.rest);
         // The carrier of the workpiece, not the computer.
         out.report.platform.half_x_mm += 1.0;
-        assert_ne!(flips.rest, hashes(&out).rest);
+        assert_ne!(frames.rest, hashes(&out).rest);
     }
 
     #[test]

@@ -21,6 +21,7 @@ import { TRANSPORT_H, TimelineDock } from "./components/TimelineDock";
 import { Toolbar } from "./components/Toolbar";
 import { Viewport3D } from "./components/Viewport3D";
 import { PresentView } from "./components/PresentView";
+import { measuredStats } from "./lib/objectFollow";
 import { parsePresent } from "./lib/present";
 import { usePlaybackClock } from "./lib/usePlaybackClock";
 import { checkSelectedCell } from "./store/useCellStore";
@@ -160,6 +161,8 @@ export function App() {
 
   const pr = runData?.pose_reach;
   const of = streaming ? undefined : runData?.object_follow;
+  const follow = measuredStats(of?.follow);
+  const estimate = measuredStats(of?.estimate);
   const statusEnd = of
     ? [
         { label: "Gate", value: summary && verdictText(summary) },
@@ -169,8 +172,8 @@ export function App() {
               label: "Final tool",
               value: `${of.static_guide.final_tool_mm.toFixed(2)} mm · ${of.static_guide.final_tool_deg.toFixed(2)}°`,
             }
-          : { label: "Follow RMS", value: of.follow.n > 0 ? `${of.follow.rms_mm.toFixed(2)} mm · ${of.follow.rms_deg.toFixed(2)}°` : "—" },
-        { label: "Estimate RMS", value: of.estimate.n > 0 ? `${of.estimate.rms_mm.toFixed(2)} mm` : "—" },
+          : { label: "Follow RMS", value: follow ? `${follow.rms_mm.toFixed(2)} mm · ${follow.rms_deg.toFixed(2)}°` : "—" },
+        { label: "Estimate RMS", value: estimate ? `${estimate.rms_mm.toFixed(2)} mm` : "—" },
         { label: "Lock-on", value: of.lock_time_s != null ? `${of.lock_time_s.toFixed(2)} s` : "never" },
         { label: "t_sim", value: current ? `${current.sim_time_s.toFixed(2)} s` : undefined },
       ]
