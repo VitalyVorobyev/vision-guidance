@@ -58,13 +58,16 @@ impl GuidedPoint {
 
 /// Tuning parameters for [`ContourFollowerController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ContourControlConfig {
     /// Nominal tangential inspection speed along the edge (m/s).
     pub nominal_speed_m_s: f64,
     /// Desired lateral offset on the `+normal` side of the observed contour (mm).
     pub desired_lateral_offset_mm: f64,
-    /// Desired height of the camera above the assumed worktable (m). The controllers do not read
-    /// it: whoever starts them gives them a [`GuidedPoint`].
+    /// Desired height of the camera above the assumed worktable (m). Absent: 0.35 m, or the height
+    /// that the tool of the cell gives. A cell with a tool refuses a value here.
+    ///
+    /// The controllers do not read it: whoever starts them gives them a [`GuidedPoint`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desired_standoff_m: Option<f64>,
     /// Lateral cross-track proportional gain (1/s).
@@ -73,20 +76,22 @@ pub struct ContourControlConfig {
     pub gain_standoff: f64,
     /// Orientation alignment gain (1/s).
     pub gain_yaw: f64,
-    /// Curvature-based tangential speed reduction factor (mm).
+    /// Slows the motion on curves: the speed is divided by 1 + this length × the curvature of the
+    /// path (mm). 0 keeps the nominal speed.
     pub curvature_slowdown_mm: f64,
-    /// Enable timestamp-aware linear edge Kalman filter delay compensation and velocity feedforward.
+    /// Predict the edge to the present time with a Kalman filter, against the delay of the camera,
+    /// and feed its velocity forward.
     #[serde(default, alias = "use_ekf_delay_comp")]
     pub use_delay_filter: bool,
-    /// Timestamp-aware linear edge filter parameters (used when `use_delay_filter` is `true`).
+    /// Settings of the filter that `use_delay_filter` switches on.
     #[serde(default, alias = "ekf")]
     pub delay_filter: EdgeFilterConfig,
-    /// Corridor-bounded predictive tangential speed & anti-windup integral governor (`LIT-009`, `F7`).
+    /// Governor that keeps the tool in a corridor around the path.
     #[serde(default)]
     pub bound_mpc: BoundMpcConfig,
     /// Safety hold/stop thresholds.
     pub safety: SafetyConfig,
-    /// DLS velocity resolution config.
+    /// How the motion of the camera becomes joint velocities.
     pub dls: DlsConfig,
 }
 

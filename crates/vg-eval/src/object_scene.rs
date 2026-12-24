@@ -72,6 +72,7 @@ const TEACH_SALT: u64 = 0x6700_7EAC;
 
 /// One kind of static distractor.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct DistractorSpec {
     /// Workpiece drawn (built-in or local slug).
@@ -137,6 +138,7 @@ impl DistractorSpec {
 /// Truth-derived proposals with configurable defects (ADR 0008 rule 4: labelled
 /// [`SIMULATED_PROPOSAL_PROVIDER`], no model name).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct SimulatedProposals {
     /// Standard deviation of the box-centre error per axis (px).
@@ -165,6 +167,7 @@ impl Default for SimulatedProposals {
 
 /// Where the understand stage gets its proposals.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum ProposalSource {
     /// No proposals: the classical baseline searches the whole region for the target model.
@@ -172,7 +175,9 @@ pub enum ProposalSource {
     None,
     /// Truth-derived proposals for every visible instance.
     Simulated(SimulatedProposals),
-    /// Replay of a frozen [`SceneProposalFile`] keyed by the survey-frame fingerprint.
+    /// Recorded proposals from a file, matched to the image of the survey.
+    ///
+    /// Replay of a [`SceneProposalFile`] keyed by the survey-frame fingerprint.
     Frozen {
         /// Path relative to the working directory or the workspace root, or absolute.
         path: String,
@@ -197,6 +202,7 @@ impl ProposalSource {
 /// Modelled cost of the classical part of the understand stage: it delays the result like
 /// inference time. Deterministic (host wall time is reported, never used).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct UnderstandCost {
     /// Cost per 1000 chamfer hypotheses (s).
@@ -224,6 +230,7 @@ impl Default for UnderstandCost {
 /// the ordinary local cold start (a ±40 mm window at the station) and keeps its appearance
 /// signature; the simulator only renders the image.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct AppearanceCheckSpec {
     /// What is compared, and the bounds.
@@ -250,11 +257,13 @@ impl Default for AppearanceCheckSpec {
 
 /// A cluttered G7 scene and its survey step (see the module docs).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct SceneSpec {
-    /// Half extents of the table region, around the nominal station
-    /// (`ScenarioConfig::initial_object_pose`), where the target's start is drawn (mm; table
-    /// frame). The start yaw is uniform.
+    /// Half extents of the region around the station in which the object starts, at a random place
+    /// and yaw (mm).
+    ///
+    /// The station is `ScenarioConfig::initial_object_pose`, in the table frame.
     pub target_region_half_mm: [f64; 2],
     /// Half extents of the region, around the station, where distractors are drawn (mm).
     pub clutter_region_half_mm: [f64; 2],
@@ -265,22 +274,21 @@ pub struct SceneSpec {
     /// Survey camera height above the support plane (m), looking straight down at the
     /// station.
     pub survey_height_m: f64,
-    /// Proposal source of the understand stage.
+    /// Where the proposals come from that narrow the search.
     pub proposals: ProposalSource,
     /// Margin between the survey frame's footprint on the support plane and the search area
     /// perception is told (mm).
     pub search_margin_mm: f64,
-    /// Hypotheses refined by the classical region-wide search.
+    /// Number of candidates that the search without proposals refines.
     pub search_refine_top: usize,
     /// A proposal box restricts the model centre to this fraction of the box (about its
     /// centre): a box spans the whole part, so its centre lies near the box centre.
     pub proposal_centre_fraction: f64,
-    /// Modelled cost of the classical search and refinement.
+    /// Computing time that the simulation charges for the search and the refinement.
     pub cost: UnderstandCost,
     /// Survey attempts before the robot holds for good.
     pub survey_attempts: usize,
-    /// Appearance identity check after the classical pose (`None` = off, the ADR 0017
-    /// behaviour).
+    /// Compare the look of every candidate with a taught image of the object. Absent: no check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<AppearanceCheckSpec>,
 }

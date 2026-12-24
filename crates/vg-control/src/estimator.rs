@@ -16,16 +16,18 @@ fn default_max_predict_s() -> f64 {
 
 /// Tuning parameters for [`EdgeStateEstimator`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EdgeFilterConfig {
-    /// Maximum horizon (s) for predicting state across brief frame dropouts before holding.
-    /// Automatically coupled to at least `SafetyConfig::max_stale_s` by [`ContourFollowerController`](crate::ContourFollowerController).
+    /// Longest time that the filter predicts without a frame before the robot holds (s). At least
+    /// `max_stale_s` of the safety limits is used.
     #[serde(default = "default_max_predict_s")]
     pub max_predict_s: f64,
     /// Process acceleration std dev on workpiece normal velocity (mm/s^2).
     pub sigma_accel_mm_s2: f64,
     /// Process angular acceleration std dev on workpiece yaw rate (deg/s^2).
     pub sigma_alpha_deg_s2: f64,
-    /// Normalized Mahalanobis gate threshold (`chi2`) against predicted inter-frame displacement.
+    /// Largest squared Mahalanobis distance at which a measured displacement is still accepted (no
+    /// unit, 2 degrees of freedom).
     pub chi2_gate: f64,
 }
 

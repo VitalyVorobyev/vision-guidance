@@ -8,6 +8,10 @@ authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# JSON Schema of the scenario configuration.
+schema = ["dep:schemars", "vg-core/schema"]
+
 [dependencies]
 calib-light-physics = { workspace = true }
 etendue-core = { workspace = true }
@@ -15,6 +19,7 @@ etendue-kinematics = { workspace = true }
 etendue-scene = { workspace = true }
 libm = { workspace = true }
 nalgebra = { workspace = true }
+schemars = { workspace = true, optional = true }
 RustyXML = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

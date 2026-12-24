@@ -35,13 +35,19 @@ use crate::workcell::Workcell;
 /// light the finish scatters out of the GGX lobe, at most `(1 − specular_scale) · R(0°)`. The
 /// planar renderer still uses [`Self::planar_legacy_material`] (backlog `F38`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PhotometricMaterialPreset {
+    /// Brushed steel.
     #[default]
     BrushedSteel,
+    /// Machined aluminium.
     MachinedAluminum,
+    /// Dark anodised surface.
     AnodizedDark,
+    /// Matt ceramic.
     CeramicMatte,
+    /// Glossy glass.
     GlossyGlass,
 }
 
@@ -141,11 +147,15 @@ impl PhotometricMaterialPreset {
 
 /// Linear polarizer configuration for LED emitters and camera analyzer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PhotometricPolarization {
+    /// No polarizers.
     #[default]
     Unpolarized,
+    /// A polarizer on the light and a crossed one on the camera, which suppresses reflections.
     CrossPolarized,
+    /// A polarizer on the light and a parallel one on the camera, which keeps reflections.
     ParallelPolarized,
 }
 
@@ -172,11 +182,15 @@ impl PhotometricPolarization {
 
 /// Spatial arrangement of SI LED light emitters in the workcell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PhotometricLightRig {
+    /// The panel light of the cell above the table.
     #[default]
     OverheadPanel,
+    /// A ring of LEDs around the camera that takes the image.
     CoaxialRing,
+    /// A ring of LEDs low above the table that lights the scene from the side.
     LowAngleDarkfield,
 }
 
@@ -207,37 +221,55 @@ fn default_table_material() -> PhotometricMaterialPreset {
 
 /// Physical radiometric, optical, polarization, and sensor parameters for [`super::raster::Shading::Photometric`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PhotometricConfig {
+    /// Material of the part in a contour run.
     #[serde(default)]
     pub part_material: PhotometricMaterialPreset,
+    /// Material of the table.
     #[serde(default = "default_table_material")]
     pub table_material: PhotometricMaterialPreset,
+    /// Where the LEDs are.
     #[serde(default)]
     pub light_rig: PhotometricLightRig,
+    /// Polarizers on the light and on the camera.
     #[serde(default)]
     pub polarization: PhotometricPolarization,
+    /// Optical power of all LEDs together (W).
     #[serde(default = "default_total_optical_power_w")]
     pub total_optical_power_w: f64,
+    /// Irradiance of the ambient light on the scene (W/m²).
     #[serde(default = "default_ambient_w_m2")]
     pub ambient_w_m2: f64,
+    /// Wavelength of the light (nm).
     #[serde(default = "default_wavelength_nm")]
     pub wavelength_nm: f64,
+    /// Exposure time that sets the brightness of the image (ms). Motion blur has its own,
+    /// `exposure_s` of the staged delay.
     #[serde(default = "default_exposure_ms")]
     pub exposure_ms: f64,
+    /// Aperture of the lens as f-number (no unit). A larger one gives a darker image that is sharp
+    /// over a larger range of distances.
     #[serde(default = "default_f_number")]
     pub f_number: f64,
+    /// Distance from the camera at which the image is sharp (m).
     #[serde(default = "default_focus_distance_m")]
     pub focus_distance_m: f64,
+    /// Blur the image as the lens does at the distance of the part.
     #[serde(default = "default_true")]
     pub enable_dof: bool,
+    /// Add the shot noise and the readout noise of the sensor (EMVA 1288).
     #[serde(default = "default_true")]
     pub enable_emva1288_noise: bool,
+    /// The arm of the robot hides parts of the image and casts shadows.
     #[serde(default = "default_true")]
     pub enable_arm_occlusion: bool,
-    /// Material of the workpieces of a mesh scene (G7): this preset's BRDF with each model
-    /// material's own diffuse albedo. `None` (default, not serialised): each model material
-    /// as the Blender-convention dielectric of the lit model. The planar renderer ignores it
-    /// (it uses `part_material`).
+    /// Material of the workpieces in an object-follow run, in place of the materials of their
+    /// models. Absent: those of the models. Contour runs use `part_material`.
+    ///
+    /// The preset gives the BRDF, each model material keeps its own diffuse albedo. Without it a
+    /// model material is the Blender-convention dielectric of the lit model. `None` is not
+    /// serialised.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_material: Option<PhotometricMaterialPreset>,
 }

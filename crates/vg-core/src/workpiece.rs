@@ -162,6 +162,17 @@ impl<'de> Deserialize<'de> for WorkpieceRef {
     }
 }
 
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for WorkpieceRef {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "WorkpieceRef".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string" })
+    }
+}
+
 /// One workpiece a [`WorkpieceLibrary`] offers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WorkpieceEntry {

@@ -21,6 +21,7 @@ use crate::safety::{SafetyConfig, SafetyMonitor, not_the_wrist_camera};
 
 /// Tuning parameters for [`PbvsController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PbvsConfig {
     /// Linear proportional gain (1/s).
     pub gain_pos: f64,

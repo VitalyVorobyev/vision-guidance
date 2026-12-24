@@ -60,6 +60,7 @@ pub use setup::{
 /// Desired camera pose relative to the object: looking at the model centre from `standoff_m`
 /// away, `elevation_deg` above the object's XY plane, at `azimuth_deg` about its `+Z`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct FollowGoal {
     /// Distance from the camera to the model centre (m).
@@ -101,6 +102,7 @@ impl FollowGoal {
 
 /// A pixel-space occluder (a hand or a tool passing in front of the wrist camera).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FollowOccluder {
     /// Start of the occlusion (s).
     pub start_s: f64,
@@ -114,33 +116,42 @@ pub struct FollowOccluder {
 
 /// Pre-registered gates of an object-follow run (all optional).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct ObjectFollowGates {
-    /// Steady-state follow position RMS (mm).
+    /// Largest RMS of the position error with which the camera follows the object, after
+    /// `steady_after_lock_s` (mm).
     pub max_follow_rms_mm: Option<f64>,
-    /// Steady-state follow rotation RMS (deg).
+    /// Largest RMS of the rotation error with which the camera follows the object, after
+    /// `steady_after_lock_s` (deg).
     pub max_follow_rms_deg: Option<f64>,
-    /// Steady-state follow position p95 (mm).
+    /// Largest 95th percentile of the position error with which the camera follows the object,
+    /// after `steady_after_lock_s` (mm).
     pub max_follow_p95_mm: Option<f64>,
-    /// Steady-state follow rotation p95 (deg).
+    /// Largest 95th percentile of the rotation error with which the camera follows the object,
+    /// after `steady_after_lock_s` (deg).
     pub max_follow_p95_deg: Option<f64>,
-    /// Steady-state estimate position RMS (mm).
+    /// Largest RMS of the error of the estimated object position, after `steady_after_lock_s` (mm).
     pub max_est_rms_mm: Option<f64>,
-    /// Steady-state estimate rotation RMS (deg).
+    /// Largest RMS of the error of the estimated object rotation, after `steady_after_lock_s`
+    /// (deg).
     pub max_est_rms_deg: Option<f64>,
-    /// Lock-on (first fused measurement) no later than this (s).
+    /// Latest time of the lock-on, the first measurement that the filter accepts (s).
     pub max_lock_time_s: Option<f64>,
-    /// Lost or ambiguous frames over all frames after lock.
+    /// Largest fraction of the frames after the lock-on in which the object is lost or ambiguous.
     pub max_lost_frame_frac: Option<f64>,
-    /// Symmetry flips of the estimate after lock.
+    /// Largest number of changes of the estimate to another symmetric copy of the object, after the
+    /// lock-on.
     pub max_symmetry_flips: Option<usize>,
-    /// Re-acquisition after the occluder leaves (s).
+    /// Longest time from the end of the occlusion to the next accepted measurement (s).
     pub max_reacquire_s: Option<f64>,
-    /// The controller must never latch `Stopped`.
+    /// The run fails if the controller stops.
     pub forbid_stop: bool,
-    /// Steps with the object out of the true view while the controller is tracking.
+    /// Largest number of simulation steps in which the object is outside the image while the
+    /// controller tracks it.
     pub max_fov_exit_steps: Option<usize>,
-    /// Minimum 95 % coverage of the 6-DoF estimate covariance (%).
+    /// Smallest share of the frames in which the true pose lies within the 95 % bounds of the
+    /// estimate (%).
     pub min_coverage_95_pct: Option<f64>,
 }
 
@@ -148,51 +159,52 @@ pub struct ObjectFollowGates {
 /// `ScenarioConfig::object_motion` (must be [`ObjectMotion::Rigid6Dof`]) from
 /// `ScenarioConfig::initial_object_pose` on the table.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct ObjectFollowSpec {
-    /// Workpiece: a built-in asset or a local slug, resolved through the run's
-    /// [`WorkpieceLibrary`] ([`RunOptions::workpieces`]).
+    /// Workpiece of the run: a built-in one or one of your own.
+    ///
+    /// Resolved through the run's [`WorkpieceLibrary`] ([`RunOptions::workpieces`]).
     pub asset: WorkpieceRef,
     /// Carrier platform under the workpiece.
     pub platform: PlatformSpec,
     /// Desired camera pose relative to the object.
     pub goal: FollowGoal,
-    /// Start camera offset from the goal (camera frame: x, y, z mm; roll about the optical
-    /// axis, deg).
+    /// Offset of the camera from its goal at the start: `[x, y, z, roll]` in the axes of the
+    /// camera, `z` positive away from the object, `roll` about the optical axis (mm, deg).
     pub start_offset_mm_deg: [f64; 4],
-    /// Wrist-camera resolution over that of the cell, in each direction, with the same field of
-    /// view (2 = 640 × 480 in the built-in cell).
+    /// Resolution of the wrist camera over that of the cell, in each direction, with the same field
+    /// of view (2 doubles the width and the height).
     pub eih_scale: f64,
     /// Cast panel shadows in the render.
     pub shadows: bool,
-    /// Worker threads of the mesh renderer (`0` = all cores; frames do not depend on it).
+    /// Worker threads of the renderer (0 = all cores). The images do not depend on it.
     pub render_threads: usize,
     /// Half extent of the detection search box around the expected position (mm).
     pub detect_half_extent_mm: f64,
-    /// Consecutive lost frames before perception falls back to cold-start detection.
+    /// Number of lost frames in a row after which the object is searched for anew.
     pub redetect_after_lost: usize,
-    /// Tracker and detector tuning.
+    /// Settings of the detection and of the tracking in the image.
     pub tracker: ObjectTrackerConfig,
-    /// Follower tuning.
+    /// Settings of the controller that follows the object.
     pub follow: ObjectFollowConfig,
-    /// Optional occluder.
+    /// Something that hides a part of the image for a time. Absent: nothing does.
     pub occluder: Option<FollowOccluder>,
     /// Scoring starts this long after lock-on (s).
     pub steady_after_lock_s: f64,
-    /// Gates.
+    /// Limits that the run has to meet.
     pub gates: ObjectFollowGates,
-    /// Where the task expects the part at `t = 0` (table frame). The detector searches around
-    /// it and the run starts with the camera over it. The part itself starts at
-    /// `ScenarioConfig::initial_object_pose`, which perception and control never see. Absent:
-    /// the part sits exactly on its station.
+    /// Where the task expects the object at the start, on the table. The detector searches around
+    /// it and the camera starts over it. The object itself starts at `initial_object_pose`, which
+    /// perception and control never see. Absent: the object lies exactly there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub station: Option<Pose2D>,
-    /// Cluttered scene with a survey step before detection (ADR 0017). Absent: one part at
-    /// the nominal station, detected from the start pose.
+    /// Cluttered scene that the robot surveys before it detects the object. Absent: one object near
+    /// its station, detected from the start pose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<SceneSpec>,
-    /// G8: a static (eye-to-hand) camera measures the part and guides a tool frame to a goal
-    /// relative to it (ADR 0018). Absent: the wrist camera follows the part (G7).
+    /// A fixed camera that measures the object and guides a tool to a goal relative to it. Absent:
+    /// the wrist camera follows the object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub static_camera: Option<StaticCameraSpec>,
 }

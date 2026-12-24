@@ -35,6 +35,7 @@ impl Default for TaskPrompt {
 
 /// Coarse pixel-space boundary proposal emitted by a learned, simulated or classical provider.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PriorProposal {
     /// Provider identifier (e.g. `"classical_otsu"`, `"truth_perturbed_sim"`). Must name
     /// what actually produced the boundary; a learned-model name is only valid on output

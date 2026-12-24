@@ -18,6 +18,7 @@ fn is_zero(v: &f64) -> bool {
 
 /// True 3D workpiece surface and seam geometry in world coordinates (SI metres).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Surface3D {
     /// Planar workpiece tilted in 3D with a central V-groove seam along local `+u`.
@@ -710,6 +711,7 @@ impl Surface3D {
 /// Optional photometric hazards for tier B laser-stripe rendering: secondary specular ghost
 /// stripe and bright weld spatter blobs near the stripe.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LaserRenderHazards {
     /// Relative intensity `[0.0, 1.0]` of a secondary ghost reflection stripe.
     #[serde(default)]
@@ -717,7 +719,7 @@ pub struct LaserRenderHazards {
     /// Horizontal pixel offset of the ghost reflection stripe (px).
     #[serde(default = "default_ghost_offset_px")]
     pub ghost_offset_px: f64,
-    /// Number of seeded Gaussian weld spatter spark blobs injected near the laser stripe.
+    /// Number of bright spots of weld spatter near the laser stripe.
     #[serde(default)]
     pub spatter_blob_count: usize,
     /// Peak brightness of spatter blobs (DN, `[0, 255]`).

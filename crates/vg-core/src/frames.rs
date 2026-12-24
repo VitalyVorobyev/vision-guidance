@@ -39,6 +39,7 @@ pub fn wrap_angle_rad(angle: f64) -> f64 {
 
 /// Planar SE(2) pose in SI metres and radians (`z = 0`, yaw around `+Z`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Pose2D {
     /// X position in metres.
     pub x_m: f64,

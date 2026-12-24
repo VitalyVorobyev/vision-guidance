@@ -59,6 +59,7 @@ use crate::workcell::scenario_workcell;
 
 /// Nominal geometry of the L-bracket part (origin at the centre of its bounding box).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PartSpec {
     /// Outer width along part X (mm).
     pub outer_w_mm: f64,
@@ -162,6 +163,7 @@ impl PartSpec {
 
 /// Box from which the part pose on the table is drawn (uniform, symmetric half-ranges).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PartPoseBox {
     /// Half-range of the part position along table X (mm).
     pub x_mm: f64,
@@ -173,6 +175,7 @@ pub struct PartPoseBox {
 
 /// Box from which the start camera pose is drawn, as an offset from the goal pose.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StartPoseBox {
     /// Half-range of the lateral offset along part X and Y (mm).
     pub xy_mm: f64,
@@ -186,6 +189,7 @@ pub struct StartPoseBox {
 
 /// Declared final-pose tolerance; also the band used for the time to converge.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PoseTolerance {
     /// Maximum position error of the camera relative to the part (mm).
     pub pos_mm: f64,
@@ -195,6 +199,7 @@ pub struct PoseTolerance {
 
 /// Pose-reach task definition and run parameters carried by a [`ScenarioConfig`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PoseReachSpec {
     /// Guidance law of this run.
     pub law: GuidanceLawKind,
@@ -213,17 +218,17 @@ pub struct PoseReachSpec {
     pub part_box: PartPoseBox,
     /// Box of start poses relative to the goal.
     pub start_box: StartPoseBox,
-    /// Final-pose tolerance.
+    /// Errors at the end within which the pose counts as reached.
     pub tolerance: PoseTolerance,
-    /// Look-then-move tuning.
+    /// Settings of the look-then-move law.
     pub look_then_move: LookThenMoveConfig,
-    /// Hybrid 2.5D tuning.
+    /// Settings of the hybrid law.
     pub hybrid: Hybrid25dConfig,
-    /// Target pose filter tuning.
+    /// Filter of the measured pose of the part.
     pub filter: TargetFilterConfig,
-    /// Tier B part-pose perception tuning.
+    /// Settings of the measurement of the part in the image.
     pub perception: PartPoseConfig,
-    /// Outer FOV-safe predictive reference governor (`LIT-010`, opt-in).
+    /// Keeps the part in the image during the motion.
     #[serde(default)]
     pub fov_governor: FovGovernorConfig,
 }

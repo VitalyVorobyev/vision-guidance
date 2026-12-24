@@ -66,8 +66,8 @@ use routes::{
     pose_reach::{pose_reach_compare_handler, pose_reach_monte_carlo_handler},
     runs::{
         frame_handler, health, preview_scene_handler, read_config_handler, run_config_handler,
-        run_handler, run_response_handler, saved_run_handler, scenario_config_handler, scenarios,
-        stereo_frame_handler,
+        run_handler, run_response_handler, saved_run_handler, scenario_config_handler,
+        scenario_schema_handler, scenarios, stereo_frame_handler,
     },
     workpieces::{workpiece_asset_handler, workpieces_handler},
 };
@@ -134,6 +134,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             post(l4_run_guidance_handler),
         )
         .route("/api/scenarios", get(scenarios))
+        .route("/api/scenario-schema", get(scenario_schema_handler))
         .route("/api/scenarios/{slug}/config", get(scenario_config_handler))
         .route("/api/run", post(run_handler))
         .route("/api/run-config", post(run_config_handler))

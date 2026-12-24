@@ -10,23 +10,25 @@ use vg_core::DeterministicRng;
 
 /// Conservative limits and physical imperfection parameters for the simulated robot actuator.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ActuatorLimits {
-    /// Fraction of manifest `max_velocity` permitted in simulation `(0, 1]`.
+    /// Fraction of the joint speed limits of the robot that the simulated arm can reach.
     pub velocity_scale: f64,
-    /// Fraction of manifest `max_acceleration` permitted in simulation `(0, 1]`.
+    /// Fraction of the joint acceleration limits of the robot that the simulated arm can reach.
     pub accel_scale: f64,
-    /// Safety buffer inside `[lower, upper]` joint limits (rad).
+    /// Distance that every joint keeps from the ends of its range (rad).
     pub position_margin_rad: f64,
-    /// Optional first-order velocity servo lag time constant (s; `0.0` = ideal).
+    /// Time constant of the lag with which the joints follow a commanded velocity (s, 0 = none).
     #[serde(default)]
     pub tau_servo_s: f64,
-    /// Integer simulation-step command transport delay (`0` = zero-step delay).
+    /// Delay of every command, in simulation steps (0 = none).
     #[serde(default)]
     pub command_delay_steps: usize,
-    /// Random per-step mechanical repeatability jitter on true joint angles (rad).
+    /// Standard deviation of the random error of the true joint angles in every step (rad).
     #[serde(default)]
     pub repeatability_std_rad: f64,
-    /// Unmodeled static joint encoder bias added strictly to true physical `q` (rad).
+    /// Constant error of every joint: the true angle minus the angle that the robot reports (rad).
+    /// The controller does not know it. Empty: none.
     #[serde(default)]
     pub joint_bias_rad: Vec<f64>,
 }

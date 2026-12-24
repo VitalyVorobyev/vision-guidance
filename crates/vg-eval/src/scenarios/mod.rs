@@ -8,6 +8,7 @@
 //! | `presets` | preset constructors, one module per experiment family |
 //! | `validate` | [`ScenarioConfig::validate`] |
 //! | `overrides` | [`ScenarioOverrides`]: the run-request knobs shared by the server, CLI and wasm |
+//! | `schema` | `scenario_schema`: JSON Schema of the configuration, behind the feature `schema` |
 //! | `stop_event` | [`ScenarioConfig::stop_event`]: when a run that loses its view has to stop |
 //! | `catalog` | [`list_scenarios`], descriptors, pipeline and [`ScenarioConfig::scheduled_events`] |
 
@@ -18,6 +19,8 @@ mod id;
 mod overrides;
 mod presets;
 mod registry;
+#[cfg(feature = "schema")]
+mod schema;
 mod stop_event;
 mod validate;
 
@@ -36,6 +39,8 @@ pub use content::ContentRef;
 pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
 pub use overrides::{OverrideError, ScenarioOverrides};
 pub use registry::{SCENARIOS, ScenarioSpec};
+#[cfg(feature = "schema")]
+pub use schema::scenario_schema;
 pub use stop_event::{StopEvent, TravelLimit};
 pub use validate::MAX_RUN_STEPS;
 pub(crate) use validate::gate_errors;

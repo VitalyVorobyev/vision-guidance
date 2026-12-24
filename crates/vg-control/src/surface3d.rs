@@ -71,9 +71,11 @@ pub enum LaserGuidancePhase {
 
 /// Tuning parameters for [`Surface3dController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Surface3dControlConfig {
-    /// Desired camera/tool stand-off distance along local outward surface normal (metres).
-    /// Absent: see [`Self::camera_standoff_m`].
+    /// Desired distance of the camera from the surface, along its normal (m). Absent: 0.35 m.
+    ///
+    /// The value that is used comes from [`Self::camera_standoff_m`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desired_standoff_m: Option<f64>,
     /// Nominal tangential feed speed along the 3D seam (m/s).
@@ -88,10 +90,11 @@ pub struct Surface3dControlConfig {
     pub max_angular_rad_s: f64,
     /// Safety hold/stop thresholds.
     pub safety: SafetyConfig,
-    /// DLS velocity resolver parameters.
+    /// How the motion of the camera becomes joint velocities.
     pub dls: DlsConfig,
-    /// Trailing physical tool offset behind the laser line along `-tangent` (m). Absent: see
-    /// [`Self::lookahead_m`].
+    /// Distance by which the tool trails the laser line along the seam (m). Absent: 0.
+    ///
+    /// The value that is used comes from [`Self::lookahead_m`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_lookahead_m: Option<f64>,
     /// Modulate feed speed inversely with measured groove area (`v ∝ A_nom / A_meas`).

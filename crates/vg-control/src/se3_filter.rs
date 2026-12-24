@@ -26,6 +26,7 @@ pub const CHI2_6_999: f64 = 22.458;
 
 /// Tuning of [`Se3CvFilter`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct Se3FilterConfig {
     /// Linear white-acceleration spectral density (m²/s³).
@@ -41,7 +42,8 @@ pub struct Se3FilterConfig {
     pub extra_pos_sigma_m: f64,
     /// Extra isotropic rotation noise added to every measurement (rad).
     pub extra_rot_sigma_rad: f64,
-    /// NIS gate (χ²₆ quantile); measurements above it are rejected.
+    /// Largest squared Mahalanobis distance at which a measurement is accepted (no unit; a quantile
+    /// of χ² with 6 degrees of freedom).
     pub nis_gate: f64,
     /// Consecutive rejected measurements that must agree with each other before the filter
     /// re-initialises from the last of them. They agree when each passes `nis_gate` (squared

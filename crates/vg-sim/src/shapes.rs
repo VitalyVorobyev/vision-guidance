@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 
 /// Procedural 2D planar workpiece geometries in object-local millimetres (`z = 0`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlanarShape {
-    /// Rounded bar with long straight edges (E1 line localization).
+    /// Rounded bar with long straight edges.
     StraightEdge {
         /// Half-length along object X (mm).
         half_length_mm: f64,
@@ -24,7 +25,7 @@ pub enum PlanarShape {
         /// Corner fillet radius (mm).
         corner_radius_mm: f64,
     },
-    /// Smooth non-convex kidney-shaped capsule arc (E2 & E4 central demonstrator).
+    /// Smooth, non-convex kidney shape.
     Kidney {
         /// Centerline arc radius (mm).
         radius_mm: f64,
@@ -545,24 +546,28 @@ fn sdf_rounded_box(p: [f64; 2], half_extents: [f64; 2], radius: f64) -> f64 {
 
 /// Per-object appearance and painter's occlusion order for multi-part scenes (`Q1b`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PartRenderStyle {
-    /// Additive grey-level offset applied to `RenderConfig::fg_dn` for this part (DN).
+    /// Added to the grey level of the part, `fg_dn` (DN).
     #[serde(default)]
     pub fg_dn_offset: f64,
-    /// Painter's occlusion order (`> 0` occludes the primary part at `0`; `< 0` sits behind).
+    /// Order of drawing: above 0 the distractor covers the primary part, below 0 it lies behind.
     #[serde(default)]
     pub z_order: i32,
 }
 
 /// Complete physical scene part layout (one primary target + optional distractors).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SceneShapeSpec {
     /// Primary target workpiece in object frame.
     pub primary: PlanarShape,
     /// Optional distractor objects placed at fixed `(dx_mm, dy_mm)` offsets in object frame.
     pub distractors: Vec<(PlanarShape, [f64; 2])>,
-    /// Optional per-distractor style/z-order aligned with `distractors`. Empty uses legacy
-    /// union rendering (`combined_sdf_mm`) bit-identically.
+    /// Grey level and order of drawing of each distractor, in the order of `distractors`. Empty:
+    /// all shapes are drawn as one, in the grey level of the part.
+    ///
+    /// The empty list renders the union (`combined_sdf_mm`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub distractor_styles: Vec<PartRenderStyle>,
 }

@@ -24,6 +24,7 @@ use crate::runner::{RunnerKind, runner_kind};
 
 /// Laser triangulation sensor architecture used in E5 scenarios.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LaserSensorMode {
     /// Wrist-mounted camera + laser stripe only (local 3D sensing or blind raster search).
@@ -37,66 +38,77 @@ pub enum LaserSensorMode {
 
 /// Complete E5 laser runner configuration serialized inside `ScenarioConfig::laser`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LaserRunConfig {
-    /// Sensor fusion / watchdog mode.
+    /// Which sensors find the seam and check each other.
     #[serde(default)]
     pub sensor_mode: LaserSensorMode,
-    /// 6-DOF surface follower, look-ahead, adaptive speed, and search parameters.
+    /// How the arm searches for the seam and follows it.
     #[serde(default)]
     pub control: Surface3dControlConfig,
-    /// Photometric laser hazards (ghost specular stripe and spatter sparks).
+    /// Ghost reflection and weld spatter in the laser image.
     #[serde(default)]
     pub hazards: LaserRenderHazards,
-    /// Initial wrist search offset `[du_mm, dv_mm, dn_mm, dyaw_deg]`: `du` along the seam, the
-    /// others in the seam frame at that place.
+    /// Offset of the wrist camera at the start: `du` along the seam, `dv` across it, `dn` along the
+    /// normal and `dyaw` about the optical axis (mm, deg). Not used when the overhead view guides
+    /// the arm.
     #[serde(default)]
     pub initial_search_offset_mm_deg: [f64; 4],
-    /// Rigid base panel shift relative to table nominal origin `[dx_mm, dy_mm, dyaw_deg]`.
+    /// How far the panel lies off the drawing: `[dx, dy, dyaw]` along and about the axes of its own
+    /// surface (mm, deg). The run has to find that out with its sensors.
     #[serde(default)]
     pub panel_pose_offset_mm_deg: [f64; 3],
 }
 
 /// Procedural workpiece shape preset for tier B (synthetic image) experiments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ShapePreset {
-    /// Rounded bar with long straight edges (E1).
+    /// Rounded bar with long straight edges.
     StraightEdge,
     /// Rounded rectangular plate.
     Plate,
-    /// Non-convex kidney-shaped contour (E2 & E4 central demonstrator).
+    /// Non-convex kidney shape.
     #[default]
     Kidney,
     /// Concave L-bracket.
     BracketL,
     /// Plate with internal circular hole.
     PlateWithHole,
-    /// Scaled/aspect-ratio plate variant for the E6 scaled-part acquisition scenario.
+    /// Rounded plate of another size and aspect ratio.
     PlateVariant,
 }
 
 /// Strategy for acquiring the initial contour prior from external images (E2/E6).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum ExternalPriorMode {
-    /// Classical Otsu thresholding + connected components + EdgeTracker refinement.
+    /// Threshold the image, take the contour of the part and refine it on the image edges.
     #[default]
     Otsu,
-    /// Unrefined simulated coarse prior (truth-perturbed polygon) lifted directly to the
-    /// table (ablation baseline).
+    /// Use a simulated coarse contour (the true one, disturbed) without refinement.
+    ///
+    /// The ablation baseline.
     CoarseMaskOnly,
-    /// Simulated coarse prior (truth-perturbed polygon generated inside the eval harness,
-    /// standing in for a coarse segmenter) refined by deterministic two-pass `EdgeTracker`.
-    /// No learned model is involved.
+    /// Refine a simulated coarse contour (the true one, disturbed) on the image edges. No learned
+    /// model is involved.
+    ///
+    /// The prior stands in for a coarse segmenter and is refined by a deterministic two-pass
+    /// `EdgeTracker`.
     HybridSubpixelFromPrior,
-    /// Replay an offline frozen `PriorProposal` JSON file refined by two-pass `EdgeTracker`.
-    /// The bundled files under `assets/priors/` hold the same simulated prior, not model output.
+    /// Read a coarse contour from a file and refine it on the image edges.
+    ///
+    /// A `PriorProposal` in JSON. The bundled files under `assets/priors/` hold the same simulated
+    /// prior, not model output.
     FrozenJsonPrior {
         /// Path relative to workspace root or absolute path to JSON fixture.
         path: String,
     },
-    /// Inline `PriorProposal` supplied directly (e.g. from an offline L1 asset or live ML sidecar)
-    /// and refined classically via two-pass `EdgeTracker`.
+    /// Take the coarse contour of this configuration and refine it on the image edges.
+    ///
+    /// For example from an offline learned model or a live sidecar.
     InlinePrior {
         /// Coarse pixel-space boundary proposal.
         proposal: vg_perception::PriorProposal,
@@ -111,11 +123,12 @@ pub enum ExternalPriorMode {
 /// runner maps them to a [`GuidanceLawKind`] with [`Self::guidance_law`] and builds the law
 /// through [`vg_control::build_guidance_law`], the same path G1 uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ControllerMode {
-    /// Position-based visual servoing (E0 point target).
+    /// Position-based visual servoing to a point target.
     Pbvs,
-    /// Image-based visual servoing (E0 point target).
+    /// Image-based visual servoing to a point target.
     Ibvs,
     /// Closed-loop planar contour following.
     ContourClosedLoop,
@@ -161,6 +174,7 @@ fn expected_stop<'de, D: Deserializer<'de>>(de: D) -> Result<Option<StopCause>, 
 
 /// Acceptance criteria evaluated by `vg-eval` at the end of a run.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AcceptanceGate {
     /// Maximum acceptable cross-track RMS (mm).
     pub max_cross_track_rms_mm: Option<f64>,
@@ -176,8 +190,10 @@ pub struct AcceptanceGate {
     /// laser surface following.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_normal_rms_deg: Option<f64>,
-    /// Maximum acceptable stand-off RMS (mm). A contour run with a stereo rig gets one when it
-    /// starts, see [`ScenarioConfig::with_stereo_height_limit`].
+    /// Maximum acceptable stand-off RMS (mm). Absent in a contour run with a stereo rig: the limit
+    /// of the cross-track error, at most 1 mm.
+    ///
+    /// See [`ScenarioConfig::with_stereo_height_limit`].
     #[serde(default)]
     pub max_standoff_rms_mm: Option<f64>,
     /// Maximum acceptable stand-off error at the end of the run (mm), whatever its sign. An RMS
@@ -188,9 +204,11 @@ pub struct AcceptanceGate {
     /// RMS counts from the first step at which the error is within `max_standoff_rms_mm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_height_approach_frac: Option<f64>,
-    /// The controller has to latch a stop, for this reason and no other. When the scenario takes
-    /// the observation away, the stop also has to come in time, see
-    /// [`ScenarioConfig::stop_event`]. Without it, a run in which the controller stops fails.
+    /// The controller has to stop, for this reason and no other. When the scenario takes the
+    /// observation away, the stop also has to come in time. Without it, a run in which the
+    /// controller stops fails.
+    ///
+    /// The event is [`ScenarioConfig::stop_event`].
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -201,19 +219,22 @@ pub struct AcceptanceGate {
     /// from the start of the run. For `expect_stopped = "observation_lost"`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub view_lost_from_start: bool,
-    /// Maximum cross-track RMS (mm) over the last [`BEFORE_EVENT_S`] before the scenario takes the
-    /// observation away. A run that has to stop is judged up to that event.
+    /// Maximum cross-track RMS over the last 0.3 s before the scenario takes the observation away
+    /// (mm). A run that has to stop is judged up to that event.
+    ///
+    /// The time is [`BEFORE_EVENT_S`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_cross_track_before_event_mm: Option<f64>,
-    /// Maximum yaw RMS (deg) over the same time.
+    /// Maximum yaw RMS over the last 0.3 s before the scenario takes the observation away (deg).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_yaw_before_event_deg: Option<f64>,
     /// Minimum fraction of the task path covered by the end of the run, so that a controller
     /// that stands still cannot pass on a small tracking error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_progress_frac: Option<f64>,
-    /// Minimum share of steps with a usable observation (%). A replay without this limit gets
-    /// [`crate::MIN_REPLAY_COVERAGE_PCT`].
+    /// Minimum share of steps with a usable observation (%). A replay without this limit gets 85 %.
+    ///
+    /// The default is [`crate::MIN_REPLAY_COVERAGE_PCT`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_tracking_coverage_pct: Option<f64>,
     /// Minimum fraction of the cross-sensor watchdog's readings that it could judge, so that a
@@ -369,6 +390,7 @@ pub(super) fn default_false_proposal_times_s() -> Vec<f64> {
 
 /// Complete serializable configuration for one deterministic simulation run.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScenarioConfig {
     /// Scenario preset identifier.
     pub id: ScenarioId,
@@ -382,7 +404,8 @@ pub struct ScenarioConfig {
     pub duration_s: f64,
     /// Controller mode.
     pub controller: ControllerMode,
-    /// Initial camera offset from the nominal/goal start pose in table frame `[dx_mm, dy_mm, dz_mm, dyaw_deg]`.
+    /// Offset of the camera from its goal at the start: `[x, y, z, yaw]` along and about the axes
+    /// of the object (mm, deg). Only analytical runs use it.
     pub initial_offset_mm_deg: [f64; 4],
     /// Initial object pose relative to the worktable frame.
     pub initial_object_pose: Pose2D,
@@ -390,83 +413,85 @@ pub struct ScenarioConfig {
     pub object_motion: ObjectMotion,
     /// Timing / delay / dropout / noise perturbations.
     pub timing: TimingPerturbations,
-    /// Unmodeled true hand-eye calibration offset.
+    /// Errors of the camera calibration that the controller does not know.
     pub calibration_mismatch: CalibrationMismatch,
-    /// Actuator limits.
+    /// Limits and errors of the arm.
     pub actuator: ActuatorLimits,
-    /// PBVS parameters.
+    /// Settings of position-based visual servoing.
     pub pbvs: PbvsConfig,
-    /// IBVS parameters.
+    /// Settings of image-based visual servoing.
     pub ibvs: IbvsConfig,
-    /// Contour follower parameters.
+    /// Settings of contour following.
     pub contour: ContourControlConfig,
-    /// Procedural workpiece preset for tier B (synthetic image) runs.
+    /// Workpiece of a contour run on rendered images.
     #[serde(default)]
     pub shape_preset: ShapePreset,
-    /// Metric offset applied to extracted contours (mm).
+    /// Signed offset of the planned path from the contour that is found at the start (mm). The path
+    /// has it only if `desired_lateral_offset_mm` of `contour` is not 0: that is the offset which
+    /// the arm holds, so give both the same value.
     #[serde(default)]
     pub contour_offset_mm: f32,
-    /// Optional `[start_s, end_s]` window where rendered eye-in-hand images are occluded.
+    /// Time `[start, end]` in which the image of the wrist camera is hidden (s).
     #[serde(default)]
     pub render_occlusion_window: Option<(f64, f64)>,
-    /// Tier B rendering appearance and photometric hazard configuration.
+    /// Look of the rendered images.
     #[serde(default)]
     pub render: RenderConfig,
-    /// Optional slow async Tier-3 global relocalization rate (Hz, `0.0` disables).
+    /// Rate of the slow search in the overhead image that finds the workpiece again (Hz, 0 = off).
     #[serde(default)]
     pub global_reloc_fps: f64,
-    /// Optional slow Tier-3 relocalization transport/compute delay (s).
+    /// Delay of the results of the slow search in the overhead image, see `global_reloc_fps` (s).
     #[serde(default)]
     pub global_reloc_delay_s: f64,
-    /// Inject synthetic adversarial false global hypotheses to test geometric gate rejection.
+    /// Feed in wrong results of the slow search in the overhead image, which the run has to reject.
     #[serde(default)]
     pub inject_false_proposals: bool,
-    /// Simulation times (s) of the injected false proposals, in increasing order
-    /// (used when `inject_false_proposals` is set).
+    /// Times of the wrong results of `inject_false_proposals`, in increasing order (s).
     #[serde(default = "default_false_proposal_times_s")]
     pub false_proposal_times_s: Vec<f64>,
-    /// External initial acquisition mode (classical Otsu, coarse mask, or hybrid prior->subpixel).
+    /// How the contour is found in the overhead image at the start.
     #[serde(default)]
     pub external_prior_mode: ExternalPriorMode,
-    /// Deliberate unmodeled laser light-sheet calibration mismatch (E5).
+    /// Error of the calibration of the laser plane that the controller does not know.
     #[serde(default)]
     pub laser_mismatch: LaserCalibrationMismatch,
-    /// Pose-reach task and guidance-law selection (G1 scenarios only).
+    /// Task to reach a pose relative to the part, with its guidance law. Absent in the other kinds
+    /// of run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose_reach: Option<PoseReachSpec>,
-    /// Object detection, tracking and following task (G7 scenarios only).
+    /// Detection, tracking and following of an object. Absent in the other kinds of run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_follow: Option<crate::object_follow::ObjectFollowSpec>,
-    /// Optional explicit 3D surface & seam geometry override (E5 laser scenarios).
+    /// Surface and seam of a laser run. Absent: those of the scenario.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface_3d: Option<Surface3D>,
-    /// E5 laser sensor mode, look-ahead/search control, hazards, and panel shift config.
+    /// Sensors, control and hazards of a laser run.
     #[serde(default)]
     pub laser: LaserRunConfig,
-    /// Calibrated stereo rig configuration across G1, G2, and G3 (`Mono` default).
+    /// Which cameras are stereo pairs.
     #[serde(default)]
     pub stereo_rig: StereoRigMode,
-    /// Deliberate unmodeled stereo extrinsic calibration mismatch (`left_se3_right`).
+    /// Errors of the stereo calibration that the controller does not know.
     #[serde(default)]
     pub stereo_mismatch: StereoCalibrationMismatch,
-    /// Physical elevation of the workpiece plane above the worktable `+Z` axis (mm).
+    /// Height of the plane of the workpiece above the table (mm).
     #[serde(default)]
     pub part_elevation_mm: f64,
-    /// Physical tilt `[roll_deg, pitch_deg]` of the workpiece plane around table X/Y axes.
+    /// Tilt `[roll, pitch]` of the plane of the workpiece about the X and Y axes of the table
+    /// (deg).
     #[serde(default)]
     pub part_tilt_deg: [f64; 2],
-    /// When `true` (default), exclude glare-saturated edge tracker stations before refitting (H13).
+    /// Leave out the edge points that lie in saturated glare. On by default.
     #[serde(default = "default_true")]
     pub reject_glare_stations: bool,
-    /// Optional user-defined title authored in the Scenario Editor.
+    /// Title of the scenario from the Editor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_title: Option<String>,
-    /// Optional explicit scene layout (primary part + distractors + per-distractor styles),
-    /// overriding `shape_preset` when present.
+    /// Workpiece and distractors of a contour run. It replaces `shape_preset`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_scene: Option<vg_sim::SceneShapeSpec>,
-    /// Height of the camera above the target in the goal of an E0 set-point run (m). Absent: the
-    /// stand-off of `contour`.
+    /// Height of the camera above the target in the goal of an analytical run with controller
+    /// `pbvs` or `ibvs` (m). Absent: the stand-off of `contour`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_point_height_m: Option<f64>,
     /// Distance from the tip of the cell's tool to the part (mm). Contour and seam runs need it in
@@ -478,7 +503,7 @@ pub struct ScenarioConfig {
     /// with `tool_gap_mm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_error_mm_deg: Option<[f64; 6]>,
-    /// Pass/fail gate.
+    /// Limits that the run has to meet.
     pub gate: AcceptanceGate,
 }
 

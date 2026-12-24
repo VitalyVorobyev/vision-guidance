@@ -136,6 +136,7 @@ impl<'a> MeshInstance<'a> {
 /// the mean albedo is unchanged, so a part with this marking has the same mean brightness as
 /// the plain part but a different appearance (simulation only).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StripeMarking {
     /// Material index the marking is printed on.
     pub material: usize,
