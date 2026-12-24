@@ -308,7 +308,9 @@ not fit clearly (`fit_unclear`, its state is `Degraded` or `Lost`), another pose
 (`needs_more_in_view`) in two cases: `fit_unclear` with less than 0.75 of the part in the image, and
 `poses_tie` if the edges outside the image could decide. In the first case less than 0.75 must also
 hold for the pose that finds the most of its edges, because a wrong pose can lie mostly outside and
-still fit the little it has in the image. The second case holds if the odds from the edges in the
+still fit the little it has in the image. This does not catch every such case: in 2,704 development
+scenes 7 had the advice although the first pose was more than 5 mm off and 0.75 or more of the part
+was in the image, and 4 of them keep it. One right advice of 1,299 is lost. The second case holds if the odds from the edges in the
 image, and the most that those outside could add if all of them were found, reach the limit. An end
 that is covered in the image is not blamed on the image border. While following, `Degraded` only lowers
 the trust in a frame; at the cold start it refuses the pose, because nothing else confirms it.
