@@ -91,6 +91,10 @@ Where the numbers come from:
 
 **Made stricter on 2026-12-24, before the final seeds:** a run counts as "reference fails" only if it misses the *same* limit as the reference, or stops for the same reason, and misses no other. Any other failure is a miss of the tool. The page states how many runs count this way, and also how many do the opposite, that is pass with the tool where the reference fails; those are no gain of the tool. At the seeds 1 and 2 every such run fails like its reference.
 
+**An exemption that was noticed late, written on 2026-12-24, after the development runs and before the final seeds:** `e4_photometric_metallic_glare` in T59, M and N counts as named in advance also where it is outside a bound against the reference, and at the seeds 1 and 2 it is (yaw 0.65 to 1.70 deg above, bound 0.05 deg). The table of named presets only allows it to fail its gate. The reason: in the reference the glare stops the robot before it moves, so its small errors are no measure for a run that works and follows the edge. No other run is exempt from the bounds, also none of the other presets that may fail.
+
+**The final runs are made and judged by a script**, [`scripts/tool_tip_confirmation.py`](../../../scripts/tool_tip_confirmation.py). It has the cells, seeds, bounds and named presets of this page, refuses another program or cell file, and gives no verdict before all runs are written. The program is the release build of `vg-cli` at a26ada59; its checksum is in the script. A rehearsal with seed 1 goes the same way and is marked as one.
+
 ### The tool stands perpendicular
 
 In M and N the camera is tilted by 9 deg. Without a tool the run points the camera straight down, so the tool leans by 9 deg. With a tool the tip stands perpendicular to the part, whatever the camera does. So in **every cell and every preset** the RMS of the lean over all steps of the run is at most **0.02 deg** above that of the tool link in the reference, which is at most 0.02 deg with the UR5e and at most 0.05 deg with the ABB. What remains there is the arm that follows its commands late. 0.02 deg is the bound for angles of section 3 as well.
@@ -152,15 +156,18 @@ Seeds 1 and 2, all six cells, before the review and before the final seeds. The 
 
 **The tool takes the 19 to 59 mm away.** Every run that steers by the edge and does not lose it has a cross-track RMS at most 0.11 mm above that with the camera on the tool axis.
 
-| Cell | Pass, seed 1 / 2 | Reference fails, seed 1 / 2 | Fail, seed 1 / 2 | Refused |
-|---|---:|---:|---:|---:|
-| T0 | 19 / 19 | 1 / 1 | 0 / 0 | 0 |
-| T10 | 19 / 18 | 1 / 1 | 0 / 1 | 0 |
-| T59 | 18 / 18 | 0 / 0 | 2 / 2 | 0 |
-| T90 | 19 / 19 | 1 / 1 | 0 / 0 | 0 |
-| M | 18 / 18 | 0 / 0 | 2 / 2 | 0 |
-| N | 16 / 16 | 1 / 1 | 2 / 2 | 1 |
+A run counts as a pass only if it keeps the limits of its preset *and* the bounds against the reference. Until 2026-12-24 this table counted the limits only; that count is now the last column.
 
+| Cell | Pass, seed 1 / 2 | Reference fails | Named in advance | Refused | Miss | Keeps the limits of its preset |
+|---|---:|---:|---:|---:|---:|---:|
+| T0 | 19 / 19 | 1 / 1 | 0 / 0 | 0 | 0 / 0 | 19 / 19 |
+| T10 | 19 / 18 | 1 / 1 | 0 / 0 | 0 | 0 / 1 | 19 / 18 |
+| T59 | 18 / 18 | 0 / 0 | 1 / 1 | 0 | 1 / 1 | 18 / 18 |
+| T90 | 19 / 19 | 1 / 1 | 0 / 0 | 0 | 0 / 0 | 19 / 19 |
+| M | 15 / 15 | 0 / 0 | 1 / 1 | 0 | 4 / 4 | 18 / 18 |
+| N | 15 / 15 | 1 / 1 | 1 / 1 | 1 | 2 / 2 | 16 / 16 |
+
+- The steady error of `e0_calibration_mismatch` is a criterion of its own. It is missed in every cell and in the reference, and is not in this table.
 - "Reference fails" is `e6_prior_guided_acquisition_moved` in T0, T10 and T90 and `e3_dynamic_constant_velocity` in N. Each misses the same limit as its reference, or stops for the same reason. The number of these runs is 4 of 119 at each seed.
 - The opposite, a pass where the reference fails: `e6_prior_guided_acquisition_moved` in T59 and M, 2 of 119 at each seed. The reference misses its yaw limit by 0.4 to 0.5 deg, and another view of the edge is enough to change that. The reviewer found the same in T59 at the seeds 101 and 103.
 - `e4_photometric_metallic_glare` fails in T59, M and N, as named in advance: beside the ring light nothing glares, the run works (0.47 to 0.51 mm) and the stop that the gate expects does not come.
