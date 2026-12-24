@@ -147,7 +147,9 @@ impl<'a> RunOptions<'a> {
         self
     }
 
-    /// These options with the files that the caller has read.
+    /// These options with the files that the caller has read, with the same workpiece library as
+    /// that of the run: only the names are compared, and two folders can have a workpiece of the
+    /// same name.
     #[must_use]
     pub const fn with_files(mut self, files: &'a RunFiles) -> Self {
         self.files = Some(files);

@@ -15,7 +15,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tokio::sync::Semaphore;
-use vg_core::WorkpieceLibrary;
+use vg_core::{LOCAL_WORKPIECES_DIR_ENV, WorkpieceLibrary};
 use vg_eval::{
     CancelFlag, ContentRef, InstallRoot, MAX_CONFIG_FILE_BYTES, ScenarioConfig, content_hash_here,
     install_root,
@@ -159,7 +159,12 @@ fn check_file(workpieces: &WorkpieceLibrary, content: &ContentRef<'_>) -> Result
             let file = install_root().resolve(path);
             let private = workpieces.local_dir();
             if private.is_some_and(|dir| is_inside(&file, dir)) {
-                return Err(refused_file(path, NOT_BY_PATH));
+                let why = format!(
+                    "it is in the folder of the local workpieces, which this server was started \
+                     with (`--workpiece-dir` or `{LOCAL_WORKPIECES_DIR_ENV}`), and no file there \
+                     is read by a path. Start the server with a folder that holds only workpieces"
+                );
+                return Err(refused_file(path, &why));
             }
             Ok(())
         }
@@ -365,6 +370,23 @@ mod tests {
             assert!(check_asset_file(&root, path).is_err(), "{path}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The folder of `--workpiece-dir` can lie anywhere under `assets/`.
+    #[test]
+    fn the_folder_of_the_local_workpieces_is_not_read_by_a_path() {
+        let folder = |path: &str| {
+            WorkpieceLibrary::with_local_dir(install_root().path().join("assets").join(path))
+        };
+        let file = ContentRef::File(CHECKOUT_FILE);
+        assert!(check_file(&WorkpieceLibrary::builtin_only(), &file).is_ok());
+        assert!(check_file(&folder("robots"), &file).is_ok());
+        for around in ["", "priors/learned", "priors/learned/l4_variant_tier_c"] {
+            let library = folder(around);
+            let error = check_file(&library, &file).unwrap_err().error;
+            assert!(error.contains("started with (`--workpiece-dir`"), "{error}");
+            assert_eq!(checked_hash(&library, &file).unwrap_err(), error);
+        }
     }
 
     /// The assets of a package replace those of the checkout, and nothing outside them is read.
