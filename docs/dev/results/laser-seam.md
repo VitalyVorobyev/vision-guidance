@@ -231,7 +231,7 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 
 ## The start of a seam, and one estimate of its direction (2026-12-23, tier B)
 
-**Limit of the whole start: after an overhead look at a leaning panel, a torch can hit the panel before the laser has seen the seam.** The point where a torch would work goes below the surface: by at most 7.3 mm with a tilt of up to 5°, 21.9 mm up to 10° and 36.6 mm up to 15°. A torch that works 10 mm above the surface would touch in 45 of 180 runs on the UR5e and 44 on the ABB. 25 and 23 of these runs pass, because only the part after the lock is scored. This was the same before this change (H125, [#329](https://github.com/VitalyVorobyev/vision-guidance/issues/329)). The camera itself stays about 290 mm away or more (calculated). [Numbers and what to do](#the-height-after-an-overhead-look).
+**Limit of the whole start: after an overhead look at a leaning panel, a torch can hit the panel before the laser has seen the seam.** The point where a torch would work goes below the surface: in the runs that were made by up to 7.3 mm with a tilt of up to 5°, 21.9 mm up to 10° and 36.6 mm up to 15°. A torch that works 10 mm above the surface would touch in 45 of 180 runs on the UR5e and 44 on the ABB. 25 and 23 of these runs pass, because only the part after the lock is scored. This was the same before this change (H125, [#329](https://github.com/VitalyVorobyev/vision-guidance/issues/329)). The camera itself stays about 290 mm away or more (calculated). [Numbers and what to do](#the-height-after-an-overhead-look).
 
 [ADR 0023](../adr/0023-one-profile-one-measurement.md) gives the rules. A profile no longer states a direction. The follower fits direction and normal once, to all samples, and says with a sigma when it knows them. Until then the stated travel direction only aims the tool. All values are measured with fixed development seeds.
 
@@ -263,7 +263,7 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 
 - **`e5_laser_calib_mismatch` stops after 0.7 s**: direction of the seam not known after 18 mm. This is not a check of the calibration. With 0.85 of its error, or with all of it and the opposite sign, the run goes on (chapter 7 of the book).
 
-**Scenes.** `scripts/seam_scenes.py`, 30 of each kind and 11 presets in each cell, development seeds 70000 to 85029, before / after. Of 1181 runs per cell 555 passed on the UR5e and 539 on the ABB, now 864 and 869.
+**Scenes.** `scripts/seam_scenes.py`, 30 of each kind and 11 presets in each cell, development seeds 70000 to 85029, before / after. Of 1181 runs per cell 555 passed on the UR5e and 539 on the ABB, now 866 and 870. For grooves with spatter, the rotation here and the table of changes below are from the state before the last correction of the groove measurement; passes and cross-track are not.
 
 | Scene | Passes of 30, UR5e | Passes of 30, ABB | Cross-track RMS, median (worst), UR5e (mm) | Rotation RMS, median (worst), UR5e (deg) |
 |---|---:|---:|---:|---:|
@@ -272,9 +272,9 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 | Curved panel, radius 280 mm | 0 / 30 | 0 / 30 | 0.01 (0.01) / 0.00 (0.02) | 0.04 (0.05) / 0.02 (0.04) |
 | Curved panel, radius 450 mm | 30 / 30 | 30 / 30 | 0.01 (0.01) / 0.00 (0.01) | 0.03 (0.04) / 0.02 (0.05) |
 | Curved panel, radius 900 mm | 30 / 30 | 30 / 30 | 0.01 (0.01) / 0.00 (0.01) | 0.02 (0.04) / 0.01 (0.02) |
-| Moving seam, spatter and ghost | 9 / 9 | 9 / 9 | 2.44 (3.40) / 2.36 (9.34) | 7.80 (10.76) / 7.38 (10.68) |
+| Moving seam, spatter and ghost | 9 / 8 | 9 / 9 | 2.44 (3.40) / 2.51 (9.34) | 7.80 (10.76) / 7.38 (10.68) |
 | Moving seam, clean image | 9 / 9 | 9 / 9 | 2.45 (3.41) / 2.25 (3.27) | 7.67 (10.79) / 7.79 (10.68) |
-| Still seam, spatter and ghost | 30 / 30 | 30 / 30 | 0.09 (0.25) / 0.01 (0.12) | 0.33 (1.56) / 0.03 (0.12) |
+| Still seam, spatter and ghost | 30 / 30 | 30 / 30 | 0.09 (0.25) / 0.01 (0.11) | 0.33 (1.56) / 0.03 (0.12) |
 | Flat panel, misplaced | 15 / 16 | 14 / 16 | 0.57 (1.85) / 0.58 (1.82) | 1.38 (2.94) / 1.14 (2.40) |
 | Lap joint, misplaced | 13 / 16 | 13 / 16 | 0.96 (2.48) / 0.45 (1.94) | 1.79 (4.11) / 1.68 (3.13) |
 | Fillet corner, misplaced | 7 / 16 | 7 / 16 | 1.25 (2.35) / 0.78 (1.70) | 2.70 (3.94) / 2.16 (2.74) |
@@ -298,23 +298,55 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 | Groove up to 25 mm deep, slightly misplaced, spatter | 27 / 27 | 27 / 27 | 0.30 (0.85) / 0.20 (0.75) | 0.93 (2.03) / 0.63 (1.25) |
 | Lap joint, slightly misplaced, spatter | 12 / 26 | 12 / 26 | 0.69 (11.79) / 0.36 (0.96) | 1.29 (31.01) / 0.96 (1.87) |
 | Fillet corner, slightly misplaced, spatter | 24 / 30 | 24 / 30 | 0.51 (1.21) / 0.35 (0.80) | 0.89 (1.94) / 0.77 (1.70) |
-| Overhead look, spatter | 15 / 23 | 15 / 27 | 0.83 (29.79) / 0.42 (61.06) | 2.32 (78.69) / 0.48 (4.01) |
+| Overhead look, spatter | 15 / 26 | 15 / 28 | 0.83 (29.79) / 0.38 (4.87) | 2.32 (78.69) / 0.48 (4.01) |
 | Feed of 4 to 12 mm/s | 30 / 30 | 30 / 30 | 0.01 (0.01) / 0.01 (0.03) | 0.02 (0.04) / 0.01 (0.02) |
 | Search, image noise 5 to 30 grey levels | 28 / 30 | 28 / 30 | 0.71 (0.90) / 0.41 (0.46) | 2.48 (2.78) / 0.23 (0.55) |
 | Overhead look, image noise 5 to 30 grey levels | 21 / 26 | 21 / 28 | 0.76 (2.77) / 0.47 (19.41) | 1.81 (2.61) / 0.34 (2.61) |
 
 The largest values belong to runs that stop while the tool is still far from the seam.
 
-**Runs that passed before and fail now:**
+**Runs that passed before and fail now.** All development scenes together, these and 1,530 runs of an independent test on other seeds (120000 to 123600), both cells, 3,892 runs. 17 runs are lost, from 12 scenes. A run lost by a stop is counted apart from one that goes on and misses another limit (a larger error, or too short a way):
 
-| Scene | Cell | What happens |
-|---|---|---|
-| Overhead look with spatter, 83005 | both | Stops: the direction is not known after 18 mm (sigma 1.8°). Spatter gives a false first place, and the count of the way begins there. |
-| Overhead look, 8 mm deep, tilt up to 15°, 79011 | UR5e | Stops after 0.44 s: too few points along the seam. The tool comes from 90 mm beside the seam, and its way there has a part along the stated direction that uses up the 18 mm. |
-| Moving panel (seed 913500 of the reviewer) | both | Cross-track 0.83 mm, limit 0.75 mm. The same panel at rest passes with 0.10 mm. Moving seams are the next step. |
-| Image noise of 45 grey levels, start from a search or an overhead look | UR5e | 5 of 20 runs pass, before 14; see the noise below. |
+| Class | Runs | Pass, before / after | Lost by a stop | Lost by another limit | Upper end of the 95 % interval, stop / other / both |
+|---|---:|---:|---:|---:|---:|
+| From the wrist, no spatter | 1380 | 535 / 916 | 0 | 0 | 0.3 / 0.3 / 0.3 % |
+| From the wrist, spatter | 450 | 278 / 436 | 0 | 0 | 0.8 / 0.8 / 0.8 % |
+| From the wrist, moving | 500 | 186 / 202 | 0 | 4 | 0.7 / 2.0 / 2.0 % |
+| Search | 500 | 348 / 500 | 0 | 0 | 0.7 / 0.7 / 0.7 % |
+| Overhead look | 450 | 175 / 320 | 1 | 0 | 1.2 / 0.8 / 1.2 % |
+| Overhead look, spatter | 290 | 149 / 250 | 5 | 1 | 4.0 / 1.9 / 4.4 % |
+| Overhead look, noisy image | 100 | 63 / 91 | 0 | 0 | 3.6 / 3.6 / 3.6 % |
+| Overhead look, stripe lost for up to 0.42 s | 40 | 23 / 27 | 0 | 5 | 8.8 / 26.8 / 26.8 % |
+| Overhead look or search, moving | 160 | 62 / 100 | 0 | 1 | 2.3 / 3.4 / 3.4 % |
+| Presets | 22 | 14 / 18 | 0 | 0 | the same runs every time |
 
-- The same stop, in runs that failed before too, ends 27 of the other 178 overhead runs on the UR5e and 2 of the 30 moving seams with spatter.
+- **After short losses of the stripe one of eight overhead looks is lost**: 5 of 40, two by a larger error and three because the way is too short (0.36, limit 0.40).
+- **Overhead look with spatter:** 6 of 290. Five stop because the direction is not known after 18 mm, one gets too short a way.
+- **Overhead look, 79011 (UR5e):** stops after 0.44 s, too few points along the seam. The tool comes from 90 mm beside the seam, and its way there has a part along the stated direction that uses up the 18 mm.
+- **Moving seams:** the five lost runs miss a limit by at most 6 %, for example 3.59° or 3.52° of rotation with a limit of 3.5°. Moving seams are the next step. A moving panel of another test (seed 913500) is lost too: 0.83 mm across the seam, limit 0.75 mm; at rest it passes with 0.10 mm.
+- **Noise of 45 grey levels**, after a search or an overhead look, UR5e: 5 of 20 runs pass, before 14; see the noise below.
+- In both sets 10 of the 290 overhead runs with spatter end with that stop, runs that failed before included.
+
+**Conditions for the last test**, written before it. It runs once, on seeds that nobody has used (base 90000), 30 scenes of each kind in both cells, before and after. Nothing is changed on those scenes afterwards.
+
+1. In each class not more runs are lost than the upper end above allows:
+
+   | Class | Runs | Lost by a stop, at most | Lost by another limit, at most | Both, at most | False alarm |
+   |---|---:|---:|---:|---:|---:|
+   | From the wrist, no spatter | 1140 | 3 | 3 | 3 | below 1 % |
+   | From the wrist, spatter | 240 | 1 | 1 | 1 | 3 % |
+   | From the wrist, moving | 240 | 1 | 4 | 4 | 7 % |
+   | Search, also with a noisy image | 360 | 2 | 2 | 2 | 1 % |
+   | Overhead look | 240 | 2 | 1 | 2 | 5 % |
+   | Overhead look, spatter | 60 | 2 | 1 | 2 | 15 % |
+   | Overhead look, noisy image | 60 | 2 | 2 | 2 | below 1 % |
+   | Presets | 22 | 0 | 0 | 0 | none |
+
+   The last column is the probability that the condition for both is missed although the rate is that of the development scenes. It treats all runs as independent.
+2. In no class at rest do fewer runs pass than before.
+
+Short losses of the stripe and moving scenes with a search or an overhead look are not in the last test.
+
 - **Counting only the commanded advance instead of the way of the tool is not better.** It saves 6 of 120 overhead runs in a clean image and loses 6 of 30 with spatter (tried once with a simple version, UR5e).
 - **Runs that pass before and after got worse in places**, inside their limits. The largest differences are in the overhead look at a groove 16 mm deep: cross-track 0.57 mm, tilt 0.63° (at 3.5 mm), stand-off 0.35 mm (at 8 mm, ABB), rotation 0.40° (with spatter). In the search they are 0.41 mm across the seam and 0.25 mm in stand-off. A deep groove is measured later now, because the profile first has to show both of its edges. Most runs got better; the change of the RMS error from before to after, median (95 % of the runs are below):
 
@@ -346,7 +378,28 @@ The largest values belong to runs that stop while the tool is still far from the
 | 40 overhead runs with a tilt up to 15° | 0 / 0 |
 | 90 runs with 2 to 25 grey levels of noise | 0 / 0 |
 | 30 lap joints with spatter | 18 / 0 of 2040 |
-| 150 other runs with spatter | 159 / 49 of about 10,500 |
+
+**A plate beside a groove** moved the point to the side without a sign: the line over the groove ran from the surface on one side to the plate on the other. Now the two surfaces have to be at the same height, to 0.8 mm or two sigma of the step. Synthetic profiles of grooves 3.5 to 12 mm deep with a plate 1 to 10 mm higher or 1 to 3 mm lower, 0 to 15 mm beside the edge, both sides, tool turned by 0° and 4°, 1,920 per row, before / after:
+
+| Noise of the image | No point | More than 0.6 mm off | More than 1 mm off | Largest error (mm) |
+|---:|---:|---:|---:|---:|
+| none | 0 / 514 | 1608 / 0 | 1284 / 0 | 5.66 / 0.53 |
+| 25 grey levels | 0 / 452 | 1655 / 28 | 1260 / 12 | 5.70 / 1.20 |
+
+- The 28 points have a plate of at most 2 mm, whose step is hidden in the noise. Nine of them are worse than before, by 0.11 to 0.26 mm.
+- Two plates to be welded that are more than 0.8 mm out of line give no point either.
+
+**A notch between pieces of spatter** counted as the groove. Now a groove needs two straight flanks that meet at its deepest place. 460 runs on flat panels at rest with spatter, start from the wrist, a search and an overhead look; the old rule was applied to the same profiles afterwards:
+
+| | Before | After |
+|---|---:|---:|
+| Profiles with a point | 37,984 | 35,913 of 39,660 |
+| Points outside the groove | 224 | 0 |
+| Points more than 1 mm off across the seam | 1,402 | 438 |
+
+The price is fewer points in spatter. A groove with a flat or a round bottom gives no point, and neither does one with fewer than four points on a flank: with the UR5e camera that is a groove narrower than about 6.5 mm (calculated).
+
+**A panel that is curved across the seam** has no straight surface beside the groove. Synthetic profiles gave no point at a radius of up to 280 mm and in half of the cases at 500 mm; from 1200 mm on all gave one. Before, there was a point, up to 6.8 mm off.
 
 **Spatter beside a lap joint** made the step in the profile too high or too low. The points of the two sheets were averaged, and one blob moved the line. A step of 4 mm, 68 profiles per run, number of profiles more than 0.3 mm off, and stand-off RMS:
 
@@ -369,14 +422,23 @@ The largest values belong to runs that stop while the tool is still far from the
 - **The correction cannot follow itself.** The direction is fitted to the lit points, and those are the same bit by bit with one direction, with another and with none (`what_the_profile_shows_does_not_depend_on_the_direction`).
 - **A moving seam is not solved.** Its measured point got worse: 0.38 to 0.47 mm with spatter, 0.29 to 0.38 mm without, 0.37 to 0.41 mm in a groove 8 mm deep and 0.57 to 0.62 mm at 12 mm (median RMS). In each of these kinds of scenes 97.5 % of the frames or more are within 1.96 sigma. In two harder scenes of an independent test, deep grooves that move, only 58 % and 31 % were.
 
-**The height of the tool while the direction is unknown.** It does not come below the height that it had at the first sample, over the surface *as the samples show it*. How the surface slopes along the seam is not known then, so over the true surface it can come lower. Height at the first sample minus the lowest height, 344 runs, both cells:
+**The height of the tool while the direction is unknown.** It does not come below the height that it had at the first sample, over the surface *as the samples show it*. How the surface slopes along the seam is not known then, so over the true surface it can come lower. Height at the first sample minus the lowest height, runs of the independent test and the overhead looks with spatter, both cells:
 
-| Start | Tilt of the panel | Runs | More than 0.1 mm lower | Largest |
-|---|---|---:|---:|---:|
-| Search | up to 15° | 152 | 0 | 0.04 mm |
-| Overhead look | up to 5° | 44 | 9 | 0.27 mm |
-| Overhead look | up to 10° | 119 | 43 | 4.0 mm |
-| Overhead look | up to 15° | 29 | 21 | 7.0 mm |
+| Start | Tilt of the panel | Image | Runs | 95 % of the runs below (mm) | Largest (mm) |
+|---|---|---|---:|---:|---:|
+| Overhead look | up to 5° | clean | 50 | 0.15 | 0.71 |
+| Overhead look | up to 5° | spatter | 140 | 1.31 | 3.92 |
+| Overhead look | up to 5° | stripe lost for up to 0.42 s | 18 | 0.83 | 0.83 |
+| Overhead look | 5 to 10° | clean | 80 | 0.73 | 3.79 |
+| Overhead look | 5 to 10° | spatter | 130 | 2.62 | 6.85 |
+| Overhead look | 5 to 10° | stripe lost for up to 0.42 s | 22 | 5.45 | 5.88 |
+| Overhead look | 10 to 15° | clean | 120 | 3.06 | **13.90** |
+| Overhead look | 10 to 15° | spatter | 20 | 2.03 | 4.07 |
+| Search | up to 15° | all | 220 | 0.54 or less | 0.54 |
+
+Overhead looks at a moving panel: at most 1.73 mm in 80 runs.
+
+**These numbers are no bound, and no height to plan with.** They are what a limited number of simulated runs gave, and the largest value grows with the number of runs: 344 earlier runs had a largest value of 7.0 mm. The answer is an approach that does not need them (H125).
 
 ### The height after an overhead look
 
@@ -394,7 +456,7 @@ No run of a laser seam has a torch yet. What is scored is the point where its ti
 - **The run does not show it.** Only the part after the lock is scored, and nothing in the simulator checks for contact. Of these runs 25 pass on the UR5e and 23 on the ABB.
 - **It is not new.** On the UR5e the same scenes gave 49 runs below −10 mm before this change, with the same lowest value.
 - **The search from the wrist does not do this.** Its lowest height is that of its own start, −7.6 mm in these scenes.
-- **What to do on a robot:** let the overhead look end higher, by at least the lowest value of the table: 8 mm for a tilt of up to 5°, 22 mm for 10° and 37 mm for 15°. These numbers hold for this panel and this way to it. A start that is raised by them is not tested, and the presets do not do it.
+- **No height is recommended for a robot.** The values of the table are the lowest of a few runs with this panel and this way to it, and no bound. The approach itself has to change: a safe height for the declared tilt, and closer only when the laser has measured the surface (H125).
 
 **How good the first known direction is.** The limit of 1° is the sigma in the middle of the samples. At the stripe the curvature that is not known adds to it, and the stated sigma is 1.3°. Error there, 60 runs per row (flat panel, search, overhead look), UR5e, declared noise 0.15 px:
 
@@ -430,6 +492,6 @@ In the image, declared 0.15 px. More noise than declared shows in the scatter of
 | 25 grey levels | 0.35 px | 8 / 10 | 6 / 10 |
 | 45 grey levels | 0.7 px | 9 / 4 | 5 / 1 |
 
-- **At 25 grey levels the slower advance decides.** Without it 7 of the 10 overhead runs passed (an earlier state of this change). The rule: after 12 mm a quarter of the feed, if noise is what hides the direction.
+- **At 25 grey levels the slower advance decides.** Without it 7 of the 10 overhead runs passed (an earlier state of this change). The rule: after 12 mm a quarter of the feed, if noise is what hides the direction. It costs accuracy in single runs: in scene 120917 on the ABB the cross-track RMS is 0.98 mm with it and 0.77 mm without.
 - **At 45 grey levels most runs stop**, and before most of them passed. The tool then does not start on a direction that it does not know.
 - The reason of the stop states the sigma and its limit.
