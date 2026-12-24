@@ -18,7 +18,7 @@ use vg_sim::{
     project_target_points_with_calib,
 };
 
-use crate::contour_travel::PartJump;
+use crate::contour_travel::{PartJump, followed};
 use crate::frame_sink::{CancelFlag, EihFrameSink, RunOptions};
 use crate::laser_runner::{initial_wrist_camera_pose, panel_base_delta_iso, surface_for_scenario};
 use crate::metrics::{SweepPoint, compute_2d_nees, summarize_contour};
@@ -425,8 +425,8 @@ struct AnalyticalMode {
     /// before the start of the line is no progress.
     lowest_x_m: f64,
     part_jump: PartJump,
-    /// How far jumps of the part moved the tool along the line (m).
-    jumped_x_m: f64,
+    /// The stretches of the line that the tool followed before each jump of the part (m).
+    before_jumps: Vec<[f64; 2]>,
 }
 
 impl AnalyticalMode {
@@ -507,7 +507,7 @@ impl AnalyticalMode {
             edge: ObsChannel::new(),
             lowest_x_m: f64::INFINITY,
             part_jump: PartJump::default(),
-            jumped_x_m: 0.0,
+            before_jumps: Vec::new(),
         };
         Ok((mode, q0))
     }
@@ -619,11 +619,20 @@ impl AnalyticalMode {
             let position = Point3::from(tcp_in_obj.translation.vector);
             let jump = self.part_jump.since_last_step(&cfg.object_motion, s);
             if let Some(before_se3_now) = jump {
-                self.jumped_x_m += position.x - (before_se3_now * position).x;
+                let before_x_m = (before_se3_now * position).x;
+                self.before_jumps.push([self.lowest_x_m, before_x_m]);
+                self.lowest_x_m = position.x;
             }
-            let x_m = position.x - self.jumped_x_m;
-            self.lowest_x_m = self.lowest_x_m.min(x_m).max(LINE_START_X_M);
-            let progress_frac = ((x_m - self.lowest_x_m) / LINE_LENGTH_M).clamp(0.0, 1.0);
+            self.lowest_x_m = self.lowest_x_m.min(position.x).max(LINE_START_X_M);
+            let followed_m = if self.before_jumps.is_empty() {
+                position.x - self.lowest_x_m
+            } else {
+                let now = [self.lowest_x_m, position.x];
+                let stretches = self.before_jumps.iter().copied().chain([now]);
+                let line = [LINE_START_X_M, LINE_START_X_M + LINE_LENGTH_M];
+                followed(stretches, line, |from, to| to - from)
+            };
+            let progress_frac = (followed_m / LINE_LENGTH_M).clamp(0.0, 1.0);
             TaskError {
                 cross_track_mm: Some(ct_mm),
                 along_track_mm: m_to_mm(tcp_in_obj.translation.vector.x),

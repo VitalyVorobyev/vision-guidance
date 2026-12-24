@@ -298,7 +298,7 @@ impl LaserMode {
             watchdog_tripped: false,
             false_alarm: None,
             seam_lock_emitted: false,
-            travel: SeamTravel::new(path_start_u(cfg)),
+            travel: SeamTravel::new(path_start_u(cfg), TOTAL_TRAVEL_SPAN_M),
             panel_jump: PartJump::default(),
             p0_raw: Vector3::from_row_slice(&f0_raw.point_world_m),
             t0_raw: Vector3::from_row_slice(&f0_raw.tangent_world),

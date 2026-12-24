@@ -1378,13 +1378,12 @@ impl ImageMode {
         if let Some(before_se3_now) = self.part_jump.since_last_step(&cfg.object_motion, s) {
             let before = before_se3_now * Point3::from(eval_pose_obj.translation.vector);
             let before_mm = [m_to_mm(before.x), m_to_mm(before.y)];
-            travel.advance_to(before_mm);
             travel.part_jumped(before_mm, tcp_xy_mm);
         }
-        let travelled_mm = travel.advance_to(tcp_xy_mm);
         let path_len_mm = self
             .open_path_len_mm
             .unwrap_or_else(|| travel.loop_length_mm());
+        let travelled_mm = travel.advance_to(path_len_mm, tcp_xy_mm);
 
         TaskError {
             cross_track_mm: Some(cross_track_mm),
