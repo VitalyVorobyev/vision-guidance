@@ -21,6 +21,7 @@ export function DemoBar() {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const active = useGuidanceStore((s) => s.activeScenario);
   const select = useGuidanceStore((s) => s.selectScenario);
+  const loading = useGuidanceStore((s) => s.running);
   return (
     <header className="flex flex-col gap-1.5 border-b border-line bg-surface px-3 py-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -45,7 +46,14 @@ export function DemoBar() {
           </button>
         ))}
       </nav>
-      <p className="max-w-[130ch] text-[13px] leading-snug text-fg">{WATCH[active]}</p>
+      <p className="max-w-[130ch] text-[13px] leading-snug text-fg">
+        {loading && (
+          <strong role="status" className="mr-1.5 font-semibold text-signal">
+            Loading the run…
+          </strong>
+        )}
+        {WATCH[active]}
+      </p>
     </header>
   );
 }
