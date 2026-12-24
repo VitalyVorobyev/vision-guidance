@@ -264,7 +264,7 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 - **`e5_spatter_and_moving_seam` still fails, with less error than before the change.** The check of the flanks costs a part of the gain: without it the values were 2.328 mm and 7.352°. It refuses 7 of the 72 profiles, because spatter covers the groove. The tool holds in 37 of the 360 steps, and the seam moves on meanwhile. Of the refused points one was 1.6 mm off, five by 0.04 to 0.59 mm, which is usual for a moving seam, and one has no error in the log.
 - **`e5_laser_calib_mismatch` stops after 0.7 s**: direction of the seam not known after 18 mm. This is not a check of the calibration. With 0.85 of its error, or with all of it and the opposite sign, the run goes on (chapter 7 of the book).
 
-**Scenes.** `scripts/seam_scenes.py`, 30 of each kind and 11 presets in each cell, development seeds 70000 to 85029, before / after. Of 1181 runs per cell 555 passed on the UR5e and 539 on the ABB, now 866 and 870. **What was measured with the final program:** the 650 runs with a groove and spatter (passes, cross-track, lost runs) and the presets. The other rows, the rotation in the rows with a groove and spatter and the table of changes below are from the state before the last correction of the groove measurement (508 synthetic profiles of grooves in noise, at the end of the laser line and with dips from spatter gave no fewer points after it than before).
+**Scenes.** `scripts/seam_scenes.py`, 30 of each kind and 11 presets in each cell, development seeds 70000 to 85029, before / after. Of 1181 runs per cell 555 passed on the UR5e and 539 on the ABB, now 865 and 868. The passes are those of the final program. The errors in the table and the tables of lost runs and of changes below are from the state before the last rule, that a flank has to reach the edge of the groove. That rule changed the passes of two rows, by at most one run per cell.
 
 | Scene | Passes of 30, UR5e | Passes of 30, ABB | Cross-track RMS, median (worst), UR5e (mm) | Rotation RMS, median (worst), UR5e (deg) |
 |---|---:|---:|---:|---:|
@@ -273,7 +273,7 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 | Curved panel, radius 280 mm | 0 / 30 | 0 / 30 | 0.01 (0.01) / 0.00 (0.02) | 0.04 (0.05) / 0.02 (0.04) |
 | Curved panel, radius 450 mm | 30 / 30 | 30 / 30 | 0.01 (0.01) / 0.00 (0.01) | 0.03 (0.04) / 0.02 (0.05) |
 | Curved panel, radius 900 mm | 30 / 30 | 30 / 30 | 0.01 (0.01) / 0.00 (0.01) | 0.02 (0.04) / 0.01 (0.02) |
-| Moving seam, spatter and ghost | 9 / 8 | 9 / 9 | 2.44 (3.40) / 2.51 (9.34) | 7.80 (10.76) / 7.38 (10.68) |
+| Moving seam, spatter and ghost | 9 / 8 | 9 / 8 | 2.44 (3.40) / 2.51 (9.34) | 7.80 (10.76) / 7.38 (10.68) |
 | Moving seam, clean image | 9 / 9 | 9 / 9 | 2.45 (3.41) / 2.25 (3.27) | 7.67 (10.79) / 7.79 (10.68) |
 | Still seam, spatter and ghost | 30 / 30 | 30 / 30 | 0.09 (0.25) / 0.01 (0.11) | 0.33 (1.56) / 0.03 (0.12) |
 | Flat panel, misplaced | 15 / 16 | 14 / 16 | 0.57 (1.85) / 0.58 (1.82) | 1.38 (2.94) / 1.14 (2.40) |
@@ -299,7 +299,7 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 | Groove up to 25 mm deep, slightly misplaced, spatter | 27 / 27 | 27 / 27 | 0.30 (0.85) / 0.20 (0.75) | 0.93 (2.03) / 0.63 (1.25) |
 | Lap joint, slightly misplaced, spatter | 12 / 26 | 12 / 26 | 0.69 (11.79) / 0.36 (0.96) | 1.29 (31.01) / 0.96 (1.87) |
 | Fillet corner, slightly misplaced, spatter | 24 / 30 | 24 / 30 | 0.51 (1.21) / 0.35 (0.80) | 0.89 (1.94) / 0.77 (1.70) |
-| Overhead look, spatter | 15 / 26 | 15 / 28 | 0.83 (29.79) / 0.38 (4.87) | 2.32 (78.69) / 0.48 (4.01) |
+| Overhead look, spatter | 15 / 25 | 15 / 27 | 0.83 (29.79) / 0.38 (4.87) | 2.32 (78.69) / 0.48 (4.01) |
 | Feed of 4 to 12 mm/s | 30 / 30 | 30 / 30 | 0.01 (0.01) / 0.01 (0.03) | 0.02 (0.04) / 0.01 (0.02) |
 | Search, image noise 5 to 30 grey levels | 28 / 30 | 28 / 30 | 0.71 (0.90) / 0.41 (0.46) | 2.48 (2.78) / 0.23 (0.55) |
 | Overhead look, image noise 5 to 30 grey levels | 21 / 26 | 21 / 28 | 0.76 (2.77) / 0.47 (19.41) | 1.81 (2.61) / 0.34 (2.61) |
@@ -348,6 +348,24 @@ The largest values belong to runs that stop while the tool is still far from the
 
 Short losses of the stripe and moving scenes with a search or an overhead look are not in the last test.
 
+**The last test: not passed.** Run once on 24 December 2026, 4,724 runs. Two of the eight classes lost more runs than allowed, so this change was not merged.
+
+| Class | Runs | Pass, before / after | Lost by a stop (limit) | Lost by another limit (limit) | Both (limit) | Result |
+|---|---:|---:|---:|---:|---:|---|
+| From the wrist, no spatter | 1140 | 378 / 768 | 0 (3) | 0 (3) | 0 (3) | met |
+| From the wrist, spatter | 240 | 195 / 226 | 0 (1) | 0 (1) | 0 (1) | met |
+| From the wrist, moving | 240 | 74 / 76 | 0 (1) | 0 (4) | 0 (4) | met |
+| Search, also with a noisy image | 360 | 273 / 360 | 0 (2) | 0 (2) | 0 (2) | met |
+| Overhead look | 240 | 119 / 193 | 5 (2) | 3 (1) | 8 (2) | **missed** |
+| Overhead look, spatter | 60 | 34 / 51 | 1 (2) | 1 (1) | 2 (2) | met |
+| Overhead look, noisy image | 60 | 42 / 54 | 3 (2) | 0 (2) | 3 (2) | **missed** |
+| Presets | 22 | 14 / 18 | 0 (0) | 0 (0) | 0 (0) | met |
+
+- In no class do fewer runs pass than before; together 1,129 before and 1,746 after.
+- All 13 lost runs start with an overhead look. Nine stop because the direction of the seam is not known after 18 mm, and four get too short a way (0.27 to 0.36, limit 0.40).
+- The development scenes had 1 lost run in 240 of the overhead look, so they understated the rate.
+- The seeds from 90000 are used now. A new attempt needs others.
+
 - **Counting only the commanded advance instead of the way of the tool is not better.** It saves 6 of 120 overhead runs in a clean image and loses 6 of 30 with spatter (tried once with a simple version, UR5e).
 - **Runs that pass before and after got worse in places**, inside their limits. The largest differences are in the overhead look at a groove 16 mm deep: cross-track 0.57 mm, tilt 0.63° (at 3.5 mm), stand-off 0.35 mm (at 8 mm, ABB), rotation 0.40° (with spatter). In the search they are 0.41 mm across the seam and 0.25 mm in stand-off. A deep groove is measured later now, because the profile first has to show both of its edges. Most runs got better; the change of the RMS error from before to after, median (95 % of the runs are below):
 
@@ -389,7 +407,17 @@ Short losses of the stripe and moving scenes with a search or an overhead look a
 
 - The 28 points have a plate of at most 2 mm, whose step is hidden in the noise. Nine of them are worse than before, by 0.11 to 0.26 mm.
 - Two plates to be welded that are more than 0.8 mm out of line give no point either.
-- **Not solved: two raised plates of about the same height, one on each side of the groove**, as clamping strips are. The line then runs over the plates, and the point is as wrong in height as the plates are high and up to 3.8 mm to the side, without a sign (239 of 250 clean profiles of an independent test).
+- **Two raised plates of about the same height, one on each side of the groove**, as clamping strips are, were the worst case: the line ran over the plates, and the point was as wrong in height as they are high and up to 3.5 mm to the side, without a sign. Now the line of each flank has to reach the surface within 2.5 mm of the edge of the groove. Synthetic profiles with random plates, seeds not used before, 400 per row, without / with that rule:
+
+  | Two plates | Noise of the image | Points | More than 1 mm wrong | More than 1 mm to the side |
+  |---|---:|---:|---:|---:|
+  | same height | none | 288 / 113 | 184 / 18 | 84 / 0 |
+  | same height | 25 grey levels | 291 / 113 | 185 / 16 | 88 / 0 |
+  | different heights | none | | 12 / 2 | |
+  | different heights | 25 grey levels | | 13 / 2 | |
+
+- **What is left of it:** where the strip between groove and plate is about as wide as the plate is high, the line of the flank meets the edge of the plate. The point is then as wrong in height as the plate is high.
+- A stricter limit than 2.5 mm refuses grooves with a dip from spatter in them.
 
 **A notch between pieces of spatter** counted as the groove. Now a groove needs two straight flanks that meet at its deepest place. 460 runs on flat panels at rest with spatter, start from the wrist, a search and an overhead look; the old rule was applied to the same profiles afterwards:
 
