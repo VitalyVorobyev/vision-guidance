@@ -1,0 +1,54 @@
+name: Hosted demo
+
+# Builds the Studio with recorded runs, plays them in a browser from a plain file server, and
+# keeps the result for book-pages.yml. A pull request that changes the page tries it too.
+
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - "web/**"
+      - ".github/workflows/demo.yml"
+      - ".github/actions/robot-meshes/**"
+
+permissions: {}
+
+jobs:
+  demo:
+    name: Record and play the demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: demo
+      - uses: ./.github/actions/robot-meshes
+      - name: Install cwebp
+        run: sudo apt-get update -q && sudo apt-get install -yq webp
+      - name: Build the server that is recorded
+        run: cargo build --release --locked -p vg-server
+      - name: Build the page and record the runs
+        working-directory: web
+        run: bun install --frozen-lockfile && bun run build:demo
+      - name: Play every run in a browser
+        working-directory: web
+        run: bunx playwright install --with-deps chromium-headless-shell && node scripts/check-demo.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-demo
+          path: web/dist-demo
+          retention-days: 7
+          if-no-files-found: error

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "../api/client";
 import { errorMessages } from "../lib/apiError";
+import { DEMO } from "../lib/demo";
 import { FrameScheduler } from "../lib/frameScheduler";
 import { frameStepFor } from "../lib/g7Story";
 import { otherCamera, primaryCamera, hasStereoPairForCamera, withRunOverlay } from "../lib/frameOverlay";
@@ -490,6 +491,8 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         made: { runId: data.run_id, asked },
       });
       requestFrame();
+      // A visitor of the demo came to watch.
+      if (DEMO) get().setPlaying(true);
     } catch (err) {
       if (signal.aborted) return;
       set({ running: false, error: { source: "studio", messages: errorMessages(err) } });

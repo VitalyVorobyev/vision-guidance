@@ -89,6 +89,17 @@ The pinned tool versions are in `.github/actions/book-tools/action.yml`.
 
 Never commit `.DS_Store`, `target/`, `node_modules/`, or `runs/`.
 
+## Hosted demo
+
+<https://vitalyvorobyev.github.io/vision-guidance/demo/> is the Studio with five recorded runs, for visitors who install nothing. `.github/workflows/demo.yml` records them, plays them in a browser and passes them to the Pages workflow; nothing recorded is committed. The runs are `FEATURED` in `web/src/lib/scenarioBrowser.ts`, and the text above each is in `web/src/components/DemoBar.tsx`: check its numbers when a result changes.
+
+```bash
+cargo build --release -p vg-server
+cd web && bun run build:demo && node scripts/check-demo.mjs   # needs cwebp, the robot meshes and Playwright's Chromium
+```
+
+A run may take at most 10 MiB to load.
+
 ## README Media
 
 The hero image and clips in `docs/media/` are captured from the Studio's presentation mode (`/?present=1&scenario=…&shape=…&seed=…`). Regenerate them after a visible change to the cell, the renderer or the Studio:

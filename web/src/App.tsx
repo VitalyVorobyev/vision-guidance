@@ -10,6 +10,7 @@ import {
 import { Activity, ChartScatter, Eye, GitCompare, ScanSearch, SlidersHorizontal } from "lucide-react";
 import { CameraStage2D } from "./components/CameraStage2D";
 import { CompareWorkspace } from "./components/CompareWorkspace";
+import { DemoBar } from "./components/DemoBar";
 import { MonteCarloPanel } from "./components/MonteCarloPanel";
 import { EditorBoundary } from "./components/EditorBoundary";
 import { Inspector } from "./components/Inspector";
@@ -21,8 +22,10 @@ import { TRANSPORT_H, TimelineDock } from "./components/TimelineDock";
 import { Toolbar } from "./components/Toolbar";
 import { Viewport3D } from "./components/Viewport3D";
 import { PresentView } from "./components/PresentView";
+import { DEMO } from "./lib/demo";
 import { measuredStats } from "./lib/objectFollow";
 import { parsePresent } from "./lib/present";
+import { FEATURED } from "./lib/scenarioBrowser";
 import { usePlaybackClock } from "./lib/usePlaybackClock";
 import { checkSelectedCell } from "./store/useCellStore";
 import { useGuidanceStore, useStaleReason, type WorkspaceTab } from "./store/useGuidanceStore";
@@ -93,6 +96,8 @@ function finalPoseError(run: ShownRun | null) {
   ];
 }
 
+const DEMO_STATUS = [{ label: "Simulated", value: "the images are drawn by a program, no camera took them" }];
+
 export function App() {
   const init = useGuidanceStore((s) => s.init);
   const workspaceTab = useGuidanceStore((s) => s.workspaceTab);
@@ -105,10 +110,13 @@ export function App() {
 
   useEffect(() => {
     initTheme();
+    if (DEMO) window.__vgStore = useGuidanceStore; // for scripts/check-demo.mjs
     void init(
       PRESENT.present
         ? { scenario: PRESENT.scenario, shape: PRESENT.shape, seed: PRESENT.seed, skipCompare: true }
-        : undefined,
+        : DEMO
+          ? { scenario: PRESENT.scenario ?? FEATURED[0], skipCompare: true }
+          : undefined,
     );
   }, [init]);
 
@@ -228,8 +236,8 @@ export function App() {
         storageKey="vision-guidance-shell-v2"
         rightSize={{ defaultSize: 360, minSize: 300, maxSize: 560, collapsible: true }}
         rightLabel="Inspector"
-        header={<Toolbar />}
-        rail={
+        header={DEMO ? <DemoBar /> : <Toolbar />}
+        rail={DEMO ? undefined : (
           <NavRail
             value={workspaceTab}
             onValueChange={(v) => setWorkspaceTab(v as WorkspaceTab)}
@@ -257,10 +265,10 @@ export function App() {
             />
             <NavRailItem value="sweep" label="Sweep" icon={<Activity className="size-4" />} />
           </NavRail>
-        }
+        )}
         main={mainSurface}
-        right={workspaceTab === "studio" ? <Inspector /> : undefined}
-        bottom={<StatusBar start={statusStart} end={statusEnd} />}
+        right={workspaceTab === "studio" && !DEMO ? <Inspector /> : undefined}
+        bottom={<StatusBar start={DEMO ? DEMO_STATUS : statusStart} end={statusEnd} />}
       />
       <Toaster />
     </TooltipProvider>

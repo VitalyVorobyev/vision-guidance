@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Five runs to try in the browser,** without installing anything: <https://vitalyvorobyev.github.io/vision-guidance/demo/> shows the Studio with recorded simulations.
+
 ### Removed
 
 - **Parts that led nowhere:** the MapMaker tab, the study of paths on part variants (L4), the sequence study (L3), and the comparison with an embedded device that never existed. With them go their commands (`l3-export-seq`, `l3-eval`, `l4-export-spec`, `l4-eval`, `diff-embedded`), the `/api/learned/l4/*` and `/api/runs/{id}/mapmaker` routes, the options `--l4-dataset-dir` and `--l4-priors-dir`, and their data. The measured results stay in `docs/dev/results/learned.md`.

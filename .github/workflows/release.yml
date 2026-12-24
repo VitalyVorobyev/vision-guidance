@@ -86,24 +86,8 @@ jobs:
       - name: Build the page
         working-directory: web
         run: bun install --frozen-lockfile && bun run build
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.13.10"
-          enable-cache: false
-      # etendue at the pinned revision converts the meshes from Universal Robots' description.
-      # They fit only the kinematic model they were made with, so that must be ours.
       - name: Build the robot meshes
-        env:
-          ETENDUE_DIR: ${{ runner.temp }}/etendue
-        run: |
-          rev="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["dependencies"]["etendue-core"]["rev"])')"
-          git init -q "$ETENDUE_DIR"
-          git -C "$ETENDUE_DIR" fetch -q --depth 1 https://github.com/VitalyVorobyev/etendue.git "$rev"
-          git -C "$ETENDUE_DIR" checkout -q FETCH_HEAD
-          scripts/fetch-robot-meshes.sh
-          for f in robot.json robot.urdf LICENSE; do
-            cmp "$ETENDUE_DIR/assets/robots/ur5e/$f" "assets/robots/ur5e/$f"
-          done
+        uses: ./.github/actions/robot-meshes
       - uses: dtolnay/rust-toolchain@stable
       # Not in git; Cargo knows the pinned etendue that has them.
       - name: Copy the robots of the other cells
