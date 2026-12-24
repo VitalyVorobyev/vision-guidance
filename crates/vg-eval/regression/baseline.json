@@ -1013,6 +1013,8 @@
         "object_pos_mm": 0.1228210859647908,
         "object_rot_deg": 0.019067797689777625,
         "symmetry_flips": 0.0,
+        "tool_without_joint_error_deg": 0.07441415540746457,
+        "tool_without_joint_error_mm": 0.3325257614482061,
         "true_blind_fraction": 0.6333333333333333
       }
     },
