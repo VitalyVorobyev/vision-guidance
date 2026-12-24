@@ -1963,7 +1963,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vg-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1979,7 +1979,7 @@ dependencies = [
 
 [[package]]
 name = "vg-control"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "approx",
  "etendue-core",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "vg-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "approx",
  "etendue-core",
@@ -2017,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "vg-eval"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "approx",
@@ -2037,7 +2037,7 @@ dependencies = [
 
 [[package]]
 name = "vg-perception"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "approx",
  "etendue-core",
@@ -2052,11 +2052,11 @@ dependencies = [
 
 [[package]]
 name = "vg-program"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "vg-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2086,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "vg-sim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "RustyXML",
  "approx",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "vg-studies"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "approx",
@@ -2125,7 +2125,7 @@ dependencies = [
 
 [[package]]
 name = "vg-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nalgebra",
  "serde",

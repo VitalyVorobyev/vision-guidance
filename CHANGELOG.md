@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
+A release for people who see the project for the first time. The robot moves as in 0.1.0; what changed is what you see. Everything is still simulated, and no real robot is moved.
+
 ### Added
 
 - **Five runs to try in the browser,** without installing anything: <https://vitalyvorobyev.github.io/vision-guidance/demo/> shows the Studio with recorded simulations.
@@ -25,6 +29,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Without WebGL only the 3D view is replaced by a message (#339).** Before, the whole page went blank.
 - **The image of the ceiling camera no longer carries lines of the wrist image**, which lay beside the part in laser runs, pose reach and part following.
+
+### Known limitations
+
+- **Laser seams are still the weakest task** (#226). Three of the included seam scenarios fail. A new start of the seam passed 1,746 instead of 1,129 of 2,362 test runs, but missed two of the eight limits that were set before the test, so it is not included.
+- The other limitations of 0.1.0 remain. They are in `docs/dev/status.md`.
+
+### Downloads
+
+Archives for Linux (x86-64), Windows (x86-64) and macOS (Apple silicon), without installation. They are not signed; `README.txt` in the archive says how to start them. They contain saved results of SAM 2.1, SAM 3 and DINOv3 on simulated images, not the models. The crates are not on crates.io.
 
 ## [0.1.0] - 2026-12-24
 
