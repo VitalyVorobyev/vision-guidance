@@ -205,14 +205,14 @@ impl<'a> EdgeOverlay<'a> {
         minima.into_iter().map(turned).collect()
     }
 
-    /// `pose` set upright near the height `z_m` of the world, at the place at which the model's
-    /// edges lie closest to image edges.
+    /// `pose` set upright at the heights near `z_m` of the world at which the model's edges lie
+    /// closer to image edges than at the heights next to them, each at its best place sideways.
     fn near_support_plane(
         &self,
         pose: &Isometry3<f64>,
         z_m: f64,
         world_se3_camera: &Isometry3<f64>,
-    ) -> Isometry3<f64> {
+    ) -> Vec<Isometry3<f64>> {
         let camera_se3_world = world_se3_camera.inverse();
         let at = world_se3_camera * pose;
         let x = at.rotation * Vector3::x();
@@ -221,17 +221,28 @@ impl<'a> EdgeOverlay<'a> {
             let n = (half_m / step_m).round() as i32;
             (-n..=n).map(move |k| f64::from(k) * step_m)
         };
-        let sideways = || steps(PLANE_START_HALF_M, PLANE_START_STEP_M);
-        steps(PLANE_START_HALF_HEIGHT_M, PLANE_START_HEIGHT_STEP_M)
-            .flat_map(|dz| sideways().flat_map(move |dx| sideways().map(move |dy| [dx, dy, dz])))
-            .map(|[dx, dy, dz]| {
-                let place =
-                    Translation3::new(at.translation.x + dx, at.translation.y + dy, z_m + dz);
-                let pose = camera_se3_world * Isometry3::from_parts(place, upright);
-                (self.cost(&pose), pose)
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map_or(*pose, |(_, pose)| pose)
+        let best_at = |dz: f64| {
+            steps(PLANE_START_HALF_M, PLANE_START_STEP_M)
+                .flat_map(|dx| {
+                    steps(PLANE_START_HALF_M, PLANE_START_STEP_M).map(move |dy| [dx, dy])
+                })
+                .map(|[dx, dy]| {
+                    let place =
+                        Translation3::new(at.translation.x + dx, at.translation.y + dy, z_m + dz);
+                    let pose = camera_se3_world * Isometry3::from_parts(place, upright);
+                    (self.cost(&pose), pose)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+        };
+        let by_height: Vec<(f64, Isometry3<f64>)> =
+            steps(PLANE_START_HALF_HEIGHT_M, PLANE_START_HEIGHT_STEP_M)
+                .filter_map(best_at)
+                .collect();
+        let cost = |k: usize| by_height.get(k).map_or(f64::INFINITY, |h| h.0);
+        (0..by_height.len())
+            .filter(|&k| cost(k) <= cost(k.wrapping_sub(1)) && cost(k) <= cost(k + 1))
+            .map(|k| by_height[k].1)
+            .collect()
     }
 }
 
@@ -401,17 +412,18 @@ pub(super) fn refine_and_verify(
             rank(refined);
         };
     let overlay = EdgeOverlay::new(img, cam, model, cfg);
-    // The tracker can take one edge of the part for the one above it and settle one plate
-    // thickness off the support plane. A start near the plane adds the pose that rests on it,
-    // and the ranking decides.
+    // The tracker can take one edge of the part for the one above it, or the border of a shadow for
+    // an edge, and settle a few millimetres off the support plane. The lowest cost near the plane
+    // can lie at that wrong height as well, so each height that fits better than its neighbours
+    // gets a start, and the ranking decides.
     if let (Some((best, _)), Some(seed)) = (refined.first(), search.seeds_world_se3_object.first())
     {
-        let prior = overlay.near_support_plane(
+        let priors = overlay.near_support_plane(
             &best.camera_se3_object,
             seed.translation.z,
             world_se3_camera,
         );
-        refine_from(vec![prior], &mut refined);
+        refine_from(priors, &mut refined);
     }
     // A near-symmetric model (the snowflake's six arms) must have every near-symmetric copy of
     // the best pose tested explicitly: only the small symmetry-breaking feature tells them

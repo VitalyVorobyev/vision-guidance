@@ -46,6 +46,26 @@ fn a_pose_far_from_every_hypothesis_is_found() {
     }
 }
 
+/// Domes partly outside the image, with a soft shadow beside the plate. A pose about 3 mm too high
+/// fits the border of the shadow on two sides and passes every limit. The right pose fits much
+/// better, but the tracker reaches it only from a start at the right height.
+#[test]
+fn the_border_of_a_shadow_does_not_lift_the_dome() {
+    for seed in [2_110_460, 2_110_562] {
+        let cfg = ColdStartConfig {
+            trials: 1,
+            base_seed: seed,
+            in_view: Some([0.4, 0.9]),
+            ..ColdStartConfig::new(ScenarioId::G7DomeConveyorWobble)
+        };
+        let r = run_cold_start_study(&cfg, &WorkpieceLibrary::default()).expect("study");
+        let t = &r.trials[0];
+        assert_eq!(t.outcome, ColdStartOutcome::Right, "{t:?}");
+        let [mm, deg] = t.error_mm_deg.expect("a first pose");
+        assert!(mm < 1.5 && deg < 1.0, "{t:?}");
+    }
+}
+
 /// A snowflake whose short arm is in the image. A pose turned by 120° has the fewest missing edges,
 /// but of the 22 edges that only it has the image shows none, and 20 of the 23 of the right one.
 #[test]
