@@ -1,8 +1,9 @@
 /**
  * Checks the table of settings that a run does not read (`src/lib/allSettings.ts`): for every kind
- * of run it changes all settings that the form hides, and the logged steps must stay the same.
+ * of run it changes all settings that the form hides, and the logged steps, the verdict and its
+ * reasons must stay the same.
  *
- * Start `cargo run --release -p vg-server`, then `bun scripts/check-unread-settings.ts` in `web/`.
+ * Start `cargo run --release -p vg-server` (a debug build takes too long), then `bun scripts/check-unread-settings.ts` in `web/`.
  * `VG_SERVER` names another address. The exit code is 1 if a run reads a setting that is hidden.
  */
 
@@ -18,11 +19,13 @@ const RUNS: [slug: string, seconds: number, change?: (cfg: ScenarioConfig) => Pa
   ["e0_ibvs_converge", 2],
   [CONTOUR, 2, () => ({ fidelity: "analytical" })],
   [CONTOUR, 2],
-  [CONTOUR, 1, (cfg) => ({ render: { ...cfg.render, shading: "photometric", noise_std_dn: 2 } })],
+  [CONTOUR, 0.5, (cfg) => ({ render: { ...cfg.render, shading: "photometric", noise_std_dn: 2 } })],
   ["e5_tilted_plane_laser", 2],
   ["e5_cross_sensor_calib_watchdog", 2],
   ["e5_overhead_guided_laser_lock", 2],
   ["g1_pose_reach_nominal", 2],
+  // A limit of an error that the run does not measure fails it, so the form may not hide it.
+  ["g1_pose_reach_nominal", 2, (cfg) => ({ gate: { ...cfg.gate, max_tilt_rms_deg: 50 } })],
   ["g1_pose_reach_nominal", 2, () => ({ fidelity: "synthetic_image" })],
   ["g7_occlusion_reacquire", 4],
   ["g8_static_guide", 2],
@@ -37,25 +40,31 @@ const get = async (path: string) => {
 type Step = Record<string, unknown>;
 interface Refusal { path: string; text: string }
 
-/** The steps of the run, or what the server refuses. */
-async function run(config: ScenarioConfig): Promise<{ steps?: Step[]; refused: Refusal[] }> {
+interface Answer { steps?: Step[]; verdict?: string; refused: Refusal[] }
+
+/** The steps and the verdict of the run, or what the server refuses. */
+async function run(config: ScenarioConfig): Promise<Answer> {
   const answer = await fetch(`${SERVER}/api/run-config`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ config }),
   });
   const body = await answer.json();
-  if (answer.ok) return { steps: body.log.steps, refused: [] };
+  if (answer.ok) {
+    const { success, failure_reasons } = body.log.summary;
+    return { steps: body.log.steps, verdict: JSON.stringify([success, failure_reasons]), refused: [] };
+  }
   if (!body.validation_errors) throw new Error(JSON.stringify(body));
   return { refused: body.validation_errors };
 }
 
 /** The logged values that differ, without the time of the computer. */
-function differing(a: Step[], b: Step[]): string[] {
+function differing({ steps: a = [], ...before }: Answer, { steps: b = [], ...after }: Answer): string[] {
   const text = (v: unknown) => JSON.stringify(v, (key, inner) => (key.includes("wall") ? undefined : inner));
   const keys = [...new Set([...a, ...b].flatMap(Object.keys))].filter((key) => !key.includes("wall"));
   if (a.length !== b.length) return ["number of steps"];
-  return keys.filter((key) => a.some((step, i) => text(step[key]) !== text(b[i]![key])));
+  const steps = keys.filter((key) => a.some((step, i) => text(step[key]) !== text(b[i]![key])));
+  return before.verdict === after.verdict ? steps : [...steps, `verdict: ${before.verdict} and ${after.verdict}`];
 }
 
 /** Paths of the numbers and switches at and below `path`. */
@@ -98,7 +107,7 @@ for (const [slug, seconds, change] of RUNS) {
   }
   // A run with the static camera logs the true pose of the wrist camera, but nothing in it uses that camera.
   const logged = cfg.object_follow?.static_camera ? ["true_world_se3_cam"] : [];
-  const others = differing(before.steps, after.steps);
+  const others = differing(before, after);
   const moved = others.filter((key) => !logged.includes(key));
   const name = [slug, ...Object.keys(change?.(preset) ?? {})].join(" ");
   console.log(`${name}: ${paths.length} of ${all} changed, ${before.steps.length} steps, other values: ${others.join(", ") || "none"}`);
@@ -109,7 +118,7 @@ for (const [slug, seconds, change] of RUNS) {
     const own = paths.filter((path) => `${path}.`.startsWith(`${block}.`));
     if (own.length === 0) continue;
     const alone = await run(changed(schema, cfg, own));
-    const keys = alone.steps ? differing(before.steps, alone.steps) : [];
+    const keys = alone.steps ? differing(before, alone) : [];
     if (keys.length > 0) console.log(`  reads ${block}: ${keys.join(", ")}`);
   }
 }

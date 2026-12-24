@@ -352,6 +352,16 @@ it("a raised part can be put back on the table after a change to a run without i
   expect(page.textContent).not.toContain("Elevation (mm)");
 });
 
+it("a limit of an error that the run does not measure can be removed", async () => {
+  const gate = { ...platform.gate, max_yaw_rms_deg: 1, max_tilt_rms_deg: null, max_normal_rms_deg: null };
+  const limited = { ...platform, gate };
+  await open("task", limited);
+  expect(page.textContent).toContain("This kind of run does not measure the yaw error, so it fails while such a limit is set.");
+  expect(page.textContent).toContain("Max yaw RMS (°)");
+  await open("task", { ...limited, gate: { ...gate, max_yaw_rms_deg: null } });
+  expect(page.textContent).not.toMatch(/does not measure|Max yaw RMS/);
+});
+
 describe("the form offers nothing that the scenario's runner never reads", () => {
   const CONTOUR_FOLLOWER = /^(contour\.(?!safety\.|dls\.)|controller$|external_prior_mode)/;
   const NO_IMAGE = /^(render\.|render_occlusion_window|stereo_)/;
@@ -377,7 +387,9 @@ describe("the form offers nothing that the scenario's runner never reads", () =>
       [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_mismatch\.eih/, /search_enabled/],
     ],
     "3D part": [
-      lit(platform), "calibration_mismatch.eih_dx_mm", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /^gate\.max_yaw/],
+      // A limit that is set stays on the page, because it fails the run.
+      lit({ ...platform, gate: { ...platform.gate, max_yaw_rms_deg: null } }), "calibration_mismatch.eih_dx_mm",
+      [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /^gate\.max_yaw/],
     ],
     "3D part, static camera": [
       lit(staticCamera), "render.noise_std_dn", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /^calibration_mismatch/],

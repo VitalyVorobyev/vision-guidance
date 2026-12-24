@@ -31,6 +31,8 @@ let root: Root;
 let page: HTMLElement;
 let current: ScenarioConfig;
 let unread: string[];
+/** Takes another configuration, as a preset or a file does. */
+let load: (next: ScenarioConfig) => Promise<void>;
 
 /** Show the form of `draft`, made from `preset`. */
 async function open(draft: ScenarioConfig, problems: ConfigError[] = [], preset = draft) {
@@ -40,8 +42,18 @@ async function open(draft: ScenarioConfig, problems: ConfigError[] = [], preset 
   const { AllSettingsSection } = await import("./AllSettingsSection");
   function Form() {
     const [config, setConfig] = useState(draft);
+    const [source, setSource] = useState("0");
     current = config;
-    return <AllSettingsSection draft={config} update={setConfig} problems={problems} onUnread={(paths) => (unread = paths)} />;
+    load = (next) => {
+      answers.scenarioConfig.mockResolvedValue(next);
+      return act(async () => {
+        setConfig(next);
+        setSource((n) => `${n}+`);
+      });
+    };
+    return (
+      <AllSettingsSection draft={config} update={setConfig} source={source} problems={problems} onUnread={(paths) => (unread = paths)} />
+    );
   }
   await act(async () =>
     root.render(
@@ -219,6 +231,92 @@ it("a number that the page cannot hold is refused at its field", async () => {
   await type(control("Seed")!, "8");
   expect(current.seed).toBe(8);
   expect(page.querySelector("[role=alert]")).toBeNull();
+});
+
+const FRAMES_GROUP = "Frame rate, delay and lost frames";
+
+describe("input that is not used", () => {
+  const other = { ...contour, id: "e3_dynamic_sinusoidal", seed: 77 } as ScenarioConfig;
+
+  it("goes when another configuration is loaded", async () => {
+    await open(contour);
+    await type(control("Seed")!, "-1");
+    expect(unread).toEqual(["seed"]);
+    expect(control("Seed")!.value).toBe("-1");
+    await load(other);
+    expect(unread).toEqual([]);
+    expect(control("Seed")!.value).toBe("77");
+    expect(page.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("can be taken back with all settings when it is the only change", async () => {
+    await open(contour);
+    expect(button("Reset all").disabled).toBe(true);
+    await type(control("Seed")!, "-1");
+    await act(async () => button("Reset all").click());
+    expect(unread).toEqual([]);
+    expect(control("Seed")!.value).toBe(String(contour.seed));
+    expect(current).toEqual(contour);
+  });
+
+  it("holds the run back also when the page cannot hold the number", async () => {
+    await open(contour);
+    await type(control("Seed")!, "9007199254740993");
+    expect(unread).toEqual(["seed"]);
+    await load(other);
+    expect(unread).toEqual([]);
+    expect(page.textContent).not.toContain("The value is still");
+    await type(control("Seed")!, "9007199254740993");
+    // Typing the value in use again settles it.
+    await type(control("Seed")!, "77");
+    expect(unread).toEqual([]);
+  });
+
+  it("an emptied field that needs a number keeps the value in use", async () => {
+    await open(contour);
+    await toggle(FRAMES_GROUP);
+    for (const label of ["Duration", "Camera fps"]) {
+      const before = control(label)!.value;
+      await type(control(label)!, "");
+      expect(current).toEqual(contour);
+      expect(unread).toHaveLength(1);
+      expect(page.querySelector("[role=alert]")!.textContent).toBe(`This setting needs a number. The value in use is still ${before}.`);
+      await type(control(label)!, before);
+      expect(unread).toEqual([]);
+    }
+  });
+
+  it("an emptied limit is removed", async () => {
+    await open(contour);
+    await toggle("Limits for a passed run");
+    await type(control("Max tilt rms")!, "");
+    expect(current.gate.max_tilt_rms_deg ?? null).toBeNull();
+    expect(unread).toEqual([]);
+  });
+});
+
+it("a limit of an error that the run does not measure is shown while it is set", async () => {
+  await open({ ...target, gate: { ...target.gate, max_tilt_rms_deg: 50 } });
+  await toggle("Limits for a passed run");
+  expect(groupOf("Limits for a passed run").textContent).toContain("This kind of run does not measure this error");
+  await type(control("Max tilt rms")!, "");
+  expect(control("Max tilt rms")).toBeNull();
+  expect(current.gate.max_tilt_rms_deg ?? null).toBeNull();
+});
+
+it("a block that is switched on and off again leaves the configuration as it was", async () => {
+  const { render_occlusion_window: _, ...without } = contour as unknown as Record<string, unknown>;
+  await open(without as unknown as ScenarioConfig);
+  await toggle(FRAMES_GROUP);
+  const flip = () => {
+    const names = [...groupOf(FRAMES_GROUP).querySelectorAll<HTMLElement>('[role="switch"]')];
+    const block = names.find((b) => b.closest("label, div")!.textContent!.startsWith("Pipeline latency"))!;
+    return act(async () => block.click());
+  };
+  await flip();
+  expect(current.timing.pipeline_latency).toBeTruthy();
+  await flip();
+  expect(JSON.stringify(current)).toBe(JSON.stringify(without));
 });
 
 it("what is not a list does not replace a list", async () => {

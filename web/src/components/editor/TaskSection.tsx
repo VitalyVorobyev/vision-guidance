@@ -3,9 +3,11 @@ import { configFamily, familyFlags } from "../../lib/runFamily";
 import { Field, Section } from "@vitavision/ui";
 import type { FidelityTier, StopCause } from "../../types/api";
 import { STOP_CAUSE_TEXT } from "../../lib/runModel";
-import { runnerReads } from "../../lib/runnerReads";
+import { runnerReads, unmeasuredLimits } from "../../lib/runnerReads";
 import { ChoiceGroup } from "../ChoiceGroup";
 import { NumberField, OptionalNumberField, type SectionProps } from "./shared";
+
+const LIMIT_NAMES = { max_yaw_rms_deg: "the yaw error", max_tilt_rms_deg: "the tilt", max_normal_rms_deg: "the normal error" };
 
 export function TaskSection({ draft, update }: SectionProps) {
   const isLaser = familyFlags(configFamily(draft)).laser;
@@ -72,7 +74,7 @@ export function TaskSection({ draft, update }: SectionProps) {
               update((c) => ({ ...c, gate: { ...c.gate, max_cross_track_rms_mm: v } }))
             }
           />
-          {runnerReads(draft).normalGate && (
+          {(runnerReads(draft).normalGate || draft.gate.max_normal_rms_deg != null) && (
             <OptionalNumberField
               label="Max normal error RMS (°)"
               value={draft.gate.max_normal_rms_deg ?? null}
@@ -84,7 +86,7 @@ export function TaskSection({ draft, update }: SectionProps) {
               tip="Angle between the tool axis and the surface normal."
             />
           )}
-          {runnerReads(draft).yawGate && (
+          {(runnerReads(draft).yawGate || draft.gate.max_yaw_rms_deg != null) && (
             <OptionalNumberField
               label={isLaser ? "Max rotation about normal RMS (°)" : "Max yaw RMS (°)"}
               value={draft.gate.max_yaw_rms_deg}
@@ -93,7 +95,7 @@ export function TaskSection({ draft, update }: SectionProps) {
               onChange={(v) => update((c) => ({ ...c, gate: { ...c.gate, max_yaw_rms_deg: v } }))}
             />
           )}
-          {runnerReads(draft).tiltGate && (
+          {(runnerReads(draft).tiltGate || draft.gate.max_tilt_rms_deg != null) && (
             <OptionalNumberField
               label="Max tilt RMS (°)"
               value={draft.gate.max_tilt_rms_deg ?? null}
@@ -102,6 +104,12 @@ export function TaskSection({ draft, update }: SectionProps) {
               onChange={(v) => update((c) => ({ ...c, gate: { ...c.gate, max_tilt_rms_deg: v } }))}
               tip="Lean of the tool along and across the path together. The yaw has its own limit."
             />
+          )}
+          {unmeasuredLimits(draft).length > 0 && (
+            <p className="text-xs text-fg">
+              This kind of run does not measure{" "}
+              {unmeasuredLimits(draft).map((key) => LIMIT_NAMES[key]).join(" and ")}, so it fails while such a limit is set.
+            </p>
           )}
           <OptionalNumberField
             label="Max standoff RMS (mm)"

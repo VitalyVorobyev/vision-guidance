@@ -126,6 +126,8 @@ interface EditorState {
   draft: ScenarioConfig | null;
   /** The JSON section's text: the draft's, unless `entry` says otherwise. */
   rawJson: string;
+  /** Counts the configurations taken as a whole; input that a form still holds belongs to the one before. */
+  loads: number;
   entry: TextEntry | null;
   /** What the server ignored or changed in the JSON the draft came from (`readNotes`). */
   notes: string[];
@@ -195,6 +197,7 @@ for (const s of found) known.add(s.id);
 export const useEditorStore = create<EditorState>((set, get) => ({
   draft: null,
   rawJson: "",
+  loads: 0,
   entry: null,
   notes: [],
   loadingConfig: false,
@@ -217,6 +220,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       preset = { slug, text: JSON.stringify(cfg, null, 2) };
       set({
         draft: cfg,
+        loads: get().loads + 1,
         rawJson: preset.text,
         entry: null,
         notes: [],
@@ -279,7 +283,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     try {
       const draft = await api.readConfig(text, useCellStore.getState().selected);
       if (seq !== checkSeq) return;
-      set({ draft, entry: null, notes: readNotes(text, draft), loadError: null });
+      set({ draft, loads: get().loads + 1, entry: null, notes: readNotes(text, draft), loadError: null });
       await get().requestPreview();
     } catch (err) {
       if (seq !== checkSeq) return;

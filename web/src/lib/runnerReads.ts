@@ -41,6 +41,19 @@ export interface RunnerReads {
   controllers: readonly ControllerMode[];
 }
 
+/**
+ * The limits of `gate` that are set although the run does not measure their error. Such a run
+ * fails, so a form has to show them.
+ */
+export function unmeasuredLimits(cfg: ScenarioConfig): ("max_yaw_rms_deg" | "max_tilt_rms_deg" | "max_normal_rms_deg")[] {
+  const reads = runnerReads(cfg);
+  const measured = { max_yaw_rms_deg: reads.yawGate, max_tilt_rms_deg: reads.tiltGate, max_normal_rms_deg: reads.normalGate };
+  return (["max_yaw_rms_deg", "max_tilt_rms_deg", "max_normal_rms_deg"] as const).filter((key) => !measured[key] && cfg.gate[key] != null);
+}
+
+export const UNMEASURED_LIMIT =
+  "This kind of run does not measure this error, so the run fails while a limit is set. Empty the field to remove the limit.";
+
 export function runnerReads(cfg: ScenarioConfig): RunnerReads {
   const family = configFamily(cfg);
   const laser = family === "laser";

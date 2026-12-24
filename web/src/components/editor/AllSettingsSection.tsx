@@ -9,6 +9,7 @@ import {
   fieldMessages,
   hiddenFields,
   isHidden,
+  limitRemarks,
   schemaFor,
   settingsGroups,
   unreadSettings,
@@ -64,6 +65,11 @@ function refusedEdit(schema: JsonSchema, draft: ScenarioConfig, next: unknown, p
   return null;
 }
 
+/** Whether the user leaves a number field empty; the form then writes a default, for a required one too. */
+function isEmptied(field: EventTarget): boolean {
+  return field instanceof HTMLInputElement && field.type === "number" && field.value === "" && !field.validity.badInput;
+}
+
 /**
  * `preset` for a comparison with `draft`: with the draft's name, which is no setting, and with an
  * absent value written as the draft writes it (`null` or no key).
@@ -81,9 +87,12 @@ function comparable(preset: ScenarioConfig, draft: ScenarioConfig): unknown {
 export function AllSettingsSection({
   draft: written,
   update,
+  source,
   problems,
   onUnread,
 }: SectionProps & {
+  /** Changes when another configuration or cell is loaded: input that the form still holds goes with the one before. */
+  source: string;
   problems: ConfigError[];
   /** The fields with an input that cannot be read, and so is not in the draft. */
   onUnread: (paths: string[]) => void;
@@ -100,8 +109,17 @@ export function AllSettingsSection({
   /** Counts the resets: a field keeps a text that it could not read until the form is made anew. */
   const [resets, setResets] = useState(0);
   /** The fields of each group with an input that the form did not take. */
-  const unread = useRef<Record<string, string[]>>({});
-  const [refused, setRefused] = useState<{ path: string; text: string } | null>(null);
+  const [held, setHeld] = useState<Record<string, string[]>>({});
+  /** An input that this section did not take; its field shows the value in use again. */
+  const [lastRefused, setRefused] = useState<{ source: string; path: string; text: string } | null>(null);
+  const refused = lastRefused?.source === source ? lastRefused : null;
+  const emptied = useRef(false);
+  const unread = [...new Set([...Object.values(held).flat(), ...(refused ? [refused.path] : [])])].join("\n");
+  useEffect(() => {
+    onUnread(unread === "" ? [] : unread.split("\n"));
+    return () => onUnread([]);
+    // Only the fields count, not the function that hears of them.
+  }, [unread]);
 
   const draft = useMemo(() => (schema.value ? withDefaults(schema.value, written) : written), [schema.value, written]);
   const baseline = useMemo(() => {
@@ -135,15 +153,26 @@ export function AllSettingsSection({
   const change = (next: unknown) => {
     const edited = diffPaths(next, draft);
     for (const path of edited) {
-      const text = refusedEdit(form, draft, next, path);
-      if (text) return setRefused({ path, text });
+      const value = getAtPath(draft, path);
+      const text =
+        emptied.current && typeof value === "number" && fieldAt(form, path, form, draft)?.required
+          ? `This setting needs a number. The value in use is still ${value}.`
+          : refusedEdit(form, draft, next, path);
+      if (text) return setRefused({ source, path, text });
     }
     setRefused(null);
-    update(() => withoutDefaults(schema.value!, written, next));
+    update(() => withoutDefaults(schema.value!, written, preset.value, next));
   };
 
   return (
-    <div className="flex flex-col gap-2">
+    <div
+      className="flex flex-col gap-2"
+      onInputCapture={() => setRefused(null)}
+      onBlurCapture={(e) => (emptied.current = isEmptied(e.target))}
+      onBlur={() => (emptied.current = false)}
+      onKeyDownCapture={(e) => (emptied.current = e.key === "Enter" && isEmptied(e.target))}
+      onKeyDown={() => (emptied.current = false)}
+    >
       <div className="flex items-start justify-between gap-2 text-xs text-fg-muted">
         <p>
           {baseline
@@ -164,12 +193,12 @@ export function AllSettingsSection({
           <Button
             size="sm"
             variant="secondary"
-            disabled={!baseline || changed.length === 0}
+            disabled={!baseline || (changed.length === 0 && unread === "")}
             onClick={() => {
               if (!baseline) return;
               setRefused(null);
               setResets((n) => n + 1);
-              update(() => withoutDefaults(schema.value!, written, baseline));
+              update(() => withoutDefaults(schema.value!, written, preset.value, baseline));
             }}
           >
             Reset all
@@ -186,17 +215,14 @@ export function AllSettingsSection({
           onOpen={(is) => setOpen((o) => ({ ...o, [group.id]: is }))}
         >
           <SchemaValueForm
-            key={resets}
+            key={`${source} ${resets}`}
             schema={form}
             value={draft}
             onValueChange={change}
-            onRefusedChange={(paths) => {
-              unread.current[group.id] = paths;
-              onUnread(Object.values(unread.current).flat());
-            }}
+            onRefusedChange={(paths) => setHeld((h) => ({ ...h, [group.id]: paths }))}
             baseline={baseline}
             messages={messages}
-            ui={{ fields: { ...AS_LIST, ...hidden, ...othersHidden(form, group), ...unframed(group) }, order: group.fields }}
+            ui={{ fields: { ...AS_LIST, ...hidden, ...limitRemarks(draft), ...othersHidden(form, group), ...unframed(group) }, order: group.fields }}
           />
         </Group>
       ))}
