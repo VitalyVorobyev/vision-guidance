@@ -38,6 +38,7 @@ use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{LoopKernel, ObsChannel, run_loop};
 use crate::static_camera::{
     ObjectFrameError, OcclusionScore, StaticCameraSpec, StaticColdStart, StaticGuideReport,
+    ToolWithoutJointError,
 };
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
@@ -514,6 +515,7 @@ struct StaticState {
     last_hidden: (Option<f64>, Option<f64>),
     mask_score: OcclusionScore,
     final_tool: (f64, f64),
+    tool_left: Option<ToolWithoutJointError>,
 }
 
 struct ObjectFollowMode<'a> {

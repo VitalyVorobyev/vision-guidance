@@ -1,14 +1,15 @@
 //! The G8 static camera: the predicted-robot mask of a capture, the per-step static-view
 //! record, truth-scored occlusion and the truth-side report.
 
+use nalgebra::Isometry3;
 use vg_control::Se3UpdateOutcome;
 use vg_core::StaticViewStep;
 use vg_perception::{ObjectTrackOutcome, OcclusionMask};
 
-use crate::sim_loop::{LoopKernel, StepCtx};
+use crate::sim_loop::{LoopKernel, StepCtx, apply_joint_bias};
 use crate::static_camera::{
-    MaskAtEstimate, StaticColdStart, StaticGuideReport, object_frame_error, predicted_occluders,
-    score_occlusion, true_edge_samples, true_occluders,
+    MaskAtEstimate, StaticColdStart, StaticGuideReport, ToolWithoutJointError, object_frame_error,
+    predicted_occluders, score_occlusion, true_edge_samples, true_occluders,
 };
 
 use super::{ObjectFollowMode, StaticState};
@@ -36,6 +37,21 @@ pub(super) fn static_mask(
     })
 }
 
+/// Where the tool is by the reported joint angles, and where it would be with the joint error that
+/// the scenario declares. The true joints of the simulator are not used, so an error that it
+/// applies and the scenario does not state stays in the score. `None` without a declared error.
+pub(super) fn joint_error_effect(
+    k: &LoopKernel<'_>,
+    tool0_se3_tool: &Isometry3<f64>,
+) -> Option<(Isometry3<f64>, Isometry3<f64>)> {
+    let limits = &k.cfg.actuator;
+    let declared = limits.joint_bias_rad.iter().any(|b| *b != 0.0);
+    declared.then(|| {
+        let tool = |q: &[f64]| k.cell.resolve_true_poses(q).world_se3_tcp * tool0_se3_tool;
+        (tool(&k.q), tool(&apply_joint_bias(&k.q, limits)))
+    })
+}
+
 impl ObjectFollowMode<'_> {
     /// The static-view record of this step and the run's static bookkeeping (G8). Truth is
     /// used here for scoring only.
@@ -44,8 +60,8 @@ impl ObjectFollowMode<'_> {
         k: &LoopKernel<'_>,
         s: &StepCtx,
         info: &vg_control::ObjectFollowStepInfo,
-        tool_mm: f64,
-        tool_deg: f64,
+        final_tool: (f64, f64),
+        tool_left: Option<ToolWithoutJointError>,
         locked: bool,
     ) -> Option<StaticViewStep> {
         let symmetry = self.symmetry.clone();
@@ -54,9 +70,12 @@ impl ObjectFollowMode<'_> {
         let st = self.stat.as_mut()?;
         let mut view = st.view.take().unwrap_or_default();
         view.goal_world_se3_tool = info.goal_world_se3_cam;
-        view.tool_err_mm = Some(tool_mm);
-        view.tool_err_deg = Some(tool_deg);
-        st.final_tool = (tool_mm, tool_deg);
+        view.tool_err_mm = Some(final_tool.0);
+        view.tool_err_deg = Some(final_tool.1);
+        view.tool_err_without_joint_error_mm = tool_left.map(|t| t.pos_mm);
+        view.tool_err_without_joint_error_deg = tool_left.map(|t| t.rot_deg);
+        st.final_tool = final_tool;
+        st.tool_left = tool_left;
         if let Some((ambiguous, est)) = st.first_detection
             && st.cold_start.is_none()
         {
@@ -189,6 +208,7 @@ pub(super) fn static_report(st: &StaticState) -> StaticGuideReport {
         mask_false_fraction: st.mask_score.false_mask_fraction(),
         final_tool_mm: st.final_tool.0,
         final_tool_deg: st.final_tool.1,
+        tool_without_joint_error: st.tool_left,
         failure_reasons: Vec::new(),
     };
     r.failure_reasons = r.gate_failures(&st.spec.gates);

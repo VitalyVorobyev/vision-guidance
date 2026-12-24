@@ -338,7 +338,7 @@ The named reason also showed that one condition was met for the wrong reason: `e
 
 **No decision changed.** For every preset the hash of the motion without the new field `stop_cause` is the hash from before. This shows it for the presets and nothing more.
 
-**No limit, with the reason in the catalogue:** `e4_open_loop_baseline`, `e4_photometric_metallic_glare`, `e5_grazing_ray_guard`, `e5_cross_sensor_calib_watchdog` and `g8_static_guide_joint_error`.
+**No limit, with the reason in the catalogue:** `e4_open_loop_baseline`, `e4_photometric_metallic_glare`, `e5_grazing_ray_guard` and `e5_cross_sensor_calib_watchdog`.
 
 ## Tilt of the tool in planar runs: the limit (2026-12-23, written before the values)
 

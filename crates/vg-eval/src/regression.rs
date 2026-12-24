@@ -229,6 +229,17 @@ fn scenario_case(
         if let Some(sg) = &r.static_guide {
             metrics.insert("final_tool_mm".into(), sg.final_tool_mm);
             metrics.insert("final_tool_deg".into(), sg.final_tool_deg);
+            let left = sg.tool_without_joint_error;
+            insert_opt(
+                &mut metrics,
+                "tool_without_joint_error_mm",
+                left.map(|t| t.pos_mm),
+            );
+            insert_opt(
+                &mut metrics,
+                "tool_without_joint_error_deg",
+                left.map(|t| t.rot_deg),
+            );
             insert_opt(&mut metrics, "blind_fraction", sg.blind_fraction);
             insert_opt(&mut metrics, "true_blind_fraction", sg.true_blind_fraction);
             insert_opt(&mut metrics, "object_pos_mm", sg.measured.map(|m| m.pos_mm));

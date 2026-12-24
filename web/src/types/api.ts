@@ -645,6 +645,9 @@ export interface StaticViewStep {
   tool_err_mm?: number;
   /** Truth: rotation error of the controlled tool frame to the true goal (deg). */
   tool_err_deg?: number;
+  /** Truth: the two errors without the effect of the declared joint error (runs with one only). */
+  tool_err_without_joint_error_mm?: number;
+  tool_err_without_joint_error_deg?: number;
 }
 
 export interface RunSummary {
@@ -1102,6 +1105,8 @@ export interface StaticGuideReport {
   mask_false_fraction?: number;
   final_tool_mm: number;
   final_tool_deg: number;
+  /** Only in a run with a declared joint error. */
+  tool_without_joint_error?: ToolWithoutJointError;
   /** Static gate failures (empty = pass); also merged into the report's `failure_reasons`. */
   failure_reasons: string[];
 }
@@ -1276,12 +1281,23 @@ export interface HeldToolSpec {
   tool0_se3_plate: PoseMmDeg;
 }
 
+/** The final tool error without the effect of the joint error (`vg_eval::ToolWithoutJointError`). */
+export interface ToolWithoutJointError {
+  pos_mm: number;
+  rot_deg: number;
+  /** How far the declared joint error moves and turns the tool. */
+  effect_mm: number;
+  effect_deg: number;
+}
+
 /** Pre-registered gates of a static-camera run (`vg_eval::StaticGates`). */
 export interface StaticGates {
   max_object_pos_mm?: number | null;
   max_object_rot_deg?: number | null;
   max_final_tool_mm?: number | null;
   max_final_tool_deg?: number | null;
+  max_tool_without_joint_error_mm?: number;
+  max_tool_without_joint_error_deg?: number;
   require_hidden_at_end?: boolean;
 }
 

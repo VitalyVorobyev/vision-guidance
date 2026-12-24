@@ -88,8 +88,8 @@ pub use scenarios::{
 };
 pub use static_camera::{
     HeldToolSpec, MaskAtEstimate, ObjectFrameError, OcclusionMaskSpec, OcclusionScore, PoseMmDeg,
-    StaticCameraSpec, StaticColdStart, StaticGates, StaticGuideReport, object_frame_error,
-    predicted_occluders, score_occlusion, true_occluders,
+    StaticCameraSpec, StaticColdStart, StaticGates, StaticGuideReport, ToolWithoutJointError,
+    object_frame_error, predicted_occluders, score_occlusion, true_occluders,
 };
 pub use tip::{PRESET_TOOL_GAP_MM, describe_tool, fit_to_tool, preset_in};
 pub use workcell::{

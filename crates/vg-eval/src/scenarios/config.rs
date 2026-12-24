@@ -496,7 +496,10 @@ impl ScenarioConfig {
         };
         match &follow.static_camera {
             None => follow.gates.max_follow_rms_mm.is_some(),
-            Some(camera) if camera.guide => camera.gates.max_final_tool_mm.is_some(),
+            Some(camera) if camera.guide => {
+                let g = &camera.gates;
+                g.max_final_tool_mm.is_some() || g.max_tool_without_joint_error_mm.is_some()
+            }
             Some(camera) => camera.gates.max_object_pos_mm.is_some(),
         }
     }

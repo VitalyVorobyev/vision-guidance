@@ -545,6 +545,7 @@ fn every_preset_limits_the_scored_error_or_says_why_not() {
             follow.gates.max_follow_rms_mm = None;
             if let Some(camera) = &mut follow.static_camera {
                 camera.gates.max_final_tool_mm = None;
+                camera.gates.max_tool_without_joint_error_mm = None;
                 if !camera.guide {
                     camera.gates.max_object_pos_mm = None;
                 }

@@ -17,11 +17,12 @@ use crate::metrics::summarize_scenario;
 use crate::sim_loop::{Capture, LoopKernel, LoopMode, StepCtx, StepExtras};
 
 use super::gates::gate_failures;
-use super::static_cam::static_report;
+use super::static_cam::{joint_error_effect, static_report};
 use super::{
     FollowFrameCounts, ObjectFollowMode, ObjectFollowOutcome, ObjectFollowReport, PoseErrorStats,
     ScoredEstimate, Stage,
 };
+use crate::static_camera::{ToolWithoutJointError, without_joint_error};
 
 impl LoopMode for ObjectFollowMode<'_> {
     type Outcome = ObjectFollowOutcome;
@@ -148,20 +149,36 @@ impl LoopMode for ObjectFollowMode<'_> {
         let true_cam = s.poses.world_se3_cam_eih;
         let centre_w = s.true_world_se3_object * self.model.center_obj_m();
         let (mut rot_deg, mut d_goal, mut cam_mm) = (f64::INFINITY, Vector3::zeros(), 0.0);
+        let mut tool_left = None;
         if let Some(st) = &self.stat {
             // G8: the controlled tool frame (true joints, nominal mount) against the true goal,
             // in the goal frame's axes.
             let true_tool = s.poses.world_se3_tcp * st.tool0_se3_tool;
-            for sym in &self.symmetry {
-                let goal = s.true_world_se3_object * sym * st.object_se3_tool;
-                let e = goal.inverse() * true_tool;
-                let d = e.rotation.angle().to_degrees();
-                if d < rot_deg {
-                    rot_deg = d;
-                    d_goal = e.translation.vector;
-                    cam_mm = d_goal.norm() * 1e3;
+            let to_goal = |tool: &Isometry3<f64>| {
+                let mut nearest = (f64::INFINITY, Vector3::zeros());
+                for sym in &self.symmetry {
+                    let goal = s.true_world_se3_object * sym * st.object_se3_tool;
+                    let e = goal.inverse() * tool;
+                    let d = e.rotation.angle().to_degrees();
+                    if d < nearest.0 {
+                        nearest = (d, e.translation.vector);
+                    }
                 }
-            }
+                nearest
+            };
+            (rot_deg, d_goal) = to_goal(&true_tool);
+            cam_mm = d_goal.norm() * 1e3;
+            tool_left = joint_error_effect(k, &st.tool0_se3_tool).map(|(reported, with_error)| {
+                let (rot_deg, d) =
+                    to_goal(&without_joint_error(&true_tool, &reported, &with_error));
+                let effect = reported.inverse() * with_error;
+                ToolWithoutJointError {
+                    pos_mm: d.norm() * 1e3,
+                    rot_deg,
+                    effect_mm: effect.translation.vector.norm() * 1e3,
+                    effect_deg: effect.rotation.angle().to_degrees(),
+                }
+            });
         } else {
             for sym in &self.symmetry {
                 let goal = s.true_world_se3_object * sym * self.object_se3_cam_goal;
@@ -253,7 +270,7 @@ impl LoopMode for ObjectFollowMode<'_> {
                 .map(|o| o.residual_px),
             object_in_view: in_view,
             scene: self.scene.as_mut().and_then(|sc| sc.record.take()),
-            static_view: self.static_step(k, s, &info, pos_mm, rot_deg, locked),
+            static_view: self.static_step(k, s, &info, (pos_mm, rot_deg), tool_left, locked),
             ..ObjectPoseStep::default()
         };
         if let Some(u) = info.update {
