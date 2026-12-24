@@ -202,7 +202,7 @@ export function TrackingErrorPlot({ run }: { run: ShownRun }) {
     sgates?.max_final_tool_mm != null
       ? "Good: the tool error falls under the dashed final limit by the end."
       : sgates?.max_tool_without_joint_error_mm != null
-        ? "No limit is drawn: this is the full error, and the run limits only what is left of it without the effect of the joint error (Task tab)."
+        ? "No limit is drawn: this is the full error, and the run limits only what is left of it without the effect of the joint error (Live tab)."
         : "This run does not limit the tool error.";
   const errName = sg ? "Tool error to the goal" : "Follow error";
   const errTag = sg ? "tool" : "follow";
