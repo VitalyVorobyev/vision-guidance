@@ -76,6 +76,8 @@ pub(crate) struct LookAgain {
     agreeing: Vec<(f64, Point3<f64>)>,
     /// Why the robot stays although the search was refused.
     stays: Option<String>,
+    /// The latest image whose way was checked (s). The check is long, so it runs once per image.
+    way_checked_s: Option<f64>,
 }
 
 impl LookAgain {
@@ -142,7 +144,10 @@ impl LookAgain {
         if let Phase::Collecting = self.phase
             && self.agreeing.len() >= IMAGES
             && let Some(view) = view
+            && let latest_s = self.agreeing.last().map(|(t, _)| *t)
+            && self.way_checked_s != latest_s
         {
+            self.way_checked_s = latest_s;
             match check_way(model, q, assumed, resolver, &view.world_se3_cam) {
                 Ok(()) => self.phase = Phase::Moving(view.world_se3_cam, t_s),
                 Err(why) => self.stays = Some(why.to_owned()),

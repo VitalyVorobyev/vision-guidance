@@ -284,6 +284,29 @@ mod tests {
     }
 
     #[test]
+    fn zz_probe() {
+        let model = ObjectModel::builtin(WorkpieceAssetId::BeadSnowflake);
+        let cfg = ObjectTrackerConfig::default();
+        let cam = Cam::new(&camera()).unwrap();
+        for h in [0.28, 0.30, 0.34, 0.38] {
+            for deg in 0..12 {
+                let (_, part) = view([0.0, 0.0], h);
+                let part = part * UnitQuaternion::from_axis_angle(&Vector3::z_axis(), f64::from(deg) * 0.5);
+                let n = near_cyclic_order(model);
+                let t: Vec<_> = (0..n).map(|k| {
+                    let turn = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), std::f64::consts::TAU * f64::from(k) / f64::from(n));
+                    edges_in_image(&cam, model, &(part * turn), &cfg)
+                }).collect();
+                let px = 2.0 * widen(cfg.verify_tolerance_px, ModelTolerance::of(model, cam.focal_px(), &part).px);
+                let mut all: Vec<f64> = vec![];
+                for i in 0..t.len() { for j in 0..t.len() { if i != j { all.push(expected_log10_odds(&t[i], &t[j], px)); } } }
+                all.sort_by(f64::total_cmp);
+                println!("PROBE h {h} yaw {} n {n} samples {} apart {px:.2} least {:.2} median {:.2} most {:.2}", f64::from(deg)*0.5, t[0].len(), all[0], all[all.len()/2], all[all.len()-1]);
+            }
+        }
+    }
+
+    #[test]
     fn no_view_is_offered_that_would_not_help() {
         let model = ObjectModel::builtin(WorkpieceAssetId::BeadSnowflake);
         let cfg = ObjectTrackerConfig::default();
