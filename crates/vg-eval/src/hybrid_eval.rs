@@ -27,7 +27,7 @@ use vision_metrology::curve::Curve;
 use crate::run_files::RunFiles;
 use crate::scenarios::{ExternalPriorMode, ScenarioConfig, ScenarioId};
 use crate::workcell::scenario_workcell;
-use crate::{RunOptions, compare_logs, run_scenario_with};
+use crate::{RunOptions, compare_logs, joint_was_held, run_scenario_with};
 
 /// Provider label emitted by [`PerturbedMaskPriorProvider`].
 pub const TRUTH_PERTURBED_SIM_PROVIDER: &str = "truth_perturbed_sim";
@@ -507,7 +507,10 @@ pub fn run_e2_hybrid_ablation(cell: &Cell, seed: u64) -> Result<E2HybridAblation
     let success = improvement >= 2.5
         && within(hybrid_log.summary.cross_track_rms_mm)
         && within(frozen_log.summary.cross_track_rms_mm)
-        && within(cluttered_hybrid_rms);
+        && within(cluttered_hybrid_rms)
+        && [&coarse_log, &hybrid_log, &frozen_log]
+            .iter()
+            .all(|log| !joint_was_held(&log.summary));
 
     let cases = vec![
         E2HybridAblationCase {

@@ -341,7 +341,9 @@ pub struct NeesRun {
     pub nees_double_sigma: Option<MeanNees>,
     /// Without the drawn error, on the filter's covariance alone. `None` for the static camera.
     pub nees_rest: Option<MeanNees>,
-    /// Gates of the scenario that failed. With the drawn errors they are expected to.
+    /// Gates of the scenario that failed. With the drawn errors they are expected to. They are only
+    /// reported, also a joint that the simulator held at its position limit: the check compares
+    /// the reported covariance with the error of the estimate, whatever motion led there.
     pub scenario_failures: Vec<String>,
     /// Wall time (s). Not reproducible: left out of the JSON.
     #[serde(skip)]
