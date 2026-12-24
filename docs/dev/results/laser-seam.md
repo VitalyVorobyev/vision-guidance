@@ -237,75 +237,159 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 
 | Scenario | Cross-track RMS (mm) | Stand-off RMS (mm) | Normal error RMS (deg) | Rotation RMS (deg) | Progress | Passes |
 |---|---:|---:|---:|---:|---:|---|
-| `e5_tilted_plane_laser` | 0.009 / 0.007 | 0.037 / 0.029 | 0.011 / 0.001 | 0.018 / 0.016 | 0.92 / 0.92 | yes / yes |
-| `e5_curved_surface_seam` | 0.014 / 0.008 | 0.064 / 0.057 | 3.642 / 1.552 | 0.028 / 0.027 | 0.51 / 1.00 | **no / yes** |
-| `e5_laser_calib_mismatch` | 0.053 / 0.061 | 14.868 / 12.910 | 0.250 / 0.002 | 0.021 / 0.000 | 0.92 / 0.17 | no / no |
-| `e5_lap_joint_laser` | 0.007 / 0.091 | 0.028 / 0.073 | 0.026 / 0.036 | 0.021 / 0.082 | 0.98 / 0.98 | yes / yes |
+| `e5_tilted_plane_laser` | 0.009 / 0.006 | 0.037 / 0.046 | 0.011 / 0.006 | 0.018 / 0.013 | 0.92 / 0.92 | yes / yes |
+| `e5_curved_surface_seam` | 0.014 / 0.005 | 0.064 / 0.076 | 3.642 / 1.530 | 0.028 / 0.016 | 0.51 / 1.00 | **no / yes** |
+| `e5_laser_calib_mismatch` | 0.053 / 0.042 | 14.868 / 13.292 | 0.250 / 0.000 | 0.021 / 0.000 | 0.91 / 0.16 | no / no |
+| `e5_lap_joint_laser` | 0.007 / 0.098 | 0.028 / 0.027 | 0.026 / 0.015 | 0.021 / 0.089 | 0.97 / 0.98 | yes / yes |
 | `e5_fillet_corner_laser` | 0.007 / 0.024 | 0.014 / 0.004 | 0.004 / 0.005 | 0.016 / 0.013 | 0.98 / 0.98 | yes / yes |
-| `e5_variable_gap_adaptive_speed` | 1.281 / 0.418 | 0.047 / 0.033 | 0.021 / 0.004 | 7.042 / 1.664 | 1.00 / 1.00 | **no / yes** |
-| `e5_blind_search_and_lock` | 0.695 / 0.302 | 0.089 / 0.216 | 0.066 / 0.081 | 2.475 / 0.268 | 1.00 / 1.00 | yes / yes |
-| `e5_overhead_guided_laser_lock` | 0.113 / 0.171 | 0.032 / 0.027 | 0.111 / 0.082 | 0.237 / 0.055 | 0.86 / 0.61 | yes / yes |
-| `e5_cross_sensor_calib_watchdog` | 0.061 / 0.193 | 4.405 / 3.834 | 0.024 / 0.070 | 0.003 / 0.010 | 0.02 / 0.02 | yes / yes |
-| `e5_spatter_and_moving_seam` | 2.966 / 2.361 | 0.535 / 0.452 | 1.244 / 1.182 | 8.636 / 7.291 | 0.87 / 1.00 | no / no |
+| `e5_variable_gap_adaptive_speed` | 1.281 / 0.386 | 0.047 / 0.045 | 0.021 / 0.015 | 7.042 / 1.718 | 1.00 / 1.00 | **no / yes** |
+| `e5_blind_search_and_lock` | 0.695 / 0.398 | 0.089 / 0.122 | 0.066 / 0.037 | 2.475 / 0.170 | 1.00 / 1.00 | yes / yes |
+| `e5_overhead_guided_laser_lock` | 0.113 / 0.174 | 0.032 / 0.042 | 0.111 / 0.098 | 0.237 / 0.065 | 0.86 / 0.61 | yes / yes |
+| `e5_cross_sensor_calib_watchdog` | 0.061 / 0.187 | 4.405 / 3.833 | 0.024 / 0.070 | 0.003 / 0.010 | 0.02 / 0.02 | yes / yes |
+| `e5_spatter_and_moving_seam` | 2.966 / 2.328 | 0.535 / 0.419 | 1.244 / 1.213 | 8.636 / 7.352 | 0.87 / 1.00 | no / no |
 
 `e5_grazing_ray_guard` does not change.
 
-- **`e5_overhead_guided_laser_lock` gets less far**, 0.61 instead of 0.86 (limit 0.40). It locks 37 mm before the start of the seam instead of 15 mm, because the advance ends when the direction is known, so more of the run time goes into the part before the start. The progress of a run is the place that the tool reaches, so it counts the advance.
-- **The lock comes later**: after 1.22 s instead of 1.12 s in this preset, after 1.02 s instead of 0.97 s in the blind search. Part of it is probably the turn about the process point, which takes camera speed from the way to the seam; the causes were not separated.
-- **The blind search has 0.13 mm more stand-off error**, because the tool stays at its height until the direction is known.
+- **`e5_overhead_guided_laser_lock` gets less far**, 0.61 instead of 0.86 (limit 0.40). It locks 37 mm before the start of the seam instead of 15 mm, because the advance ends when the direction is known, so more of the run time goes into the part before the start. The progress of a run is the place that the tool reaches, so it counts the advance. In the ABB cell its cross-track error also grows, by 0.17 mm to 0.27 mm (limit 0.90 mm).
 - **`e5_cross_sensor_calib_watchdog`**: the tool is 0.004 mm beside the seam when it stops and 0.198 mm while the joints brake, one of them within 10 ms and another in 50 ms. A stop is not delayed for a better path.
-- **`e5_laser_calib_mismatch` stops after 0.6 s**: direction of the seam not known after 18 mm. This is not a check of the calibration. With 0.85 of its error, or with all of it and the opposite sign, the run goes on (chapter 7 of the book).
+- **`e5_lap_joint_laser` gets 0.09 mm worse across the seam.** The step is one image row high in the profile, so its measured place moves by up to 0.05 mm while the tool moves over the rows. Before, this preset happened to stay on one row.
+- **`e5_laser_calib_mismatch` stops after 0.7 s**: direction of the seam not known after 18 mm. This is not a check of the calibration. With 0.85 of its error, or with all of it and the opposite sign, the run goes on (chapter 7 of the book).
 
-**Scenes: no kind loses, and no run fails that passed before.** `scripts/seam_scenes.py`, 30 of each kind and 11 presets in each cell, development seeds 70000 to 78029, before / after:
+**Scenes.** `scripts/seam_scenes.py`, 30 of each kind and 11 presets in each cell, development seeds 70000 to 85029, before / after. Of 1181 runs per cell 555 passed on the UR5e and 539 on the ABB, now 864 and 869.
 
-| Scene | Passes, UR5e | Passes, ABB | Cross-track RMS, median (worst), UR5e (mm) | Rotation RMS, median (worst), UR5e (deg) |
+| Scene | Passes of 30, UR5e | Passes of 30, ABB | Cross-track RMS, median (worst), UR5e (mm) | Rotation RMS, median (worst), UR5e (deg) |
 |---|---:|---:|---:|---:|
-| Variable gap | 20 / 30 | 20 / 30 | 0.64 (1.42) / 0.18 (0.43) | 3.49 (7.95) / 1.08 (2.01) |
-| Curved panel, radius 180 mm | 0 / 30 | 0 / 30 | 0.01 (0.02) / 0.01 (0.02) | 0.04 (0.06) / 0.02 (0.05) |
-| Curved panel, radius 280 mm | 0 / 30 | 0 / 30 | 0.01 (0.01) / 0.01 (0.02) | 0.04 (0.05) / 0.02 (0.04) |
-| Curved panel, radius 450 mm | 30 / 30 | 30 / 30 | 0.01 (0.01) / 0.01 (0.02) | 0.03 (0.04) / 0.02 (0.04) |
-| Curved panel, radius 900 mm | 30 / 30 | 30 / 30 | 0.01 (0.01) / 0.01 (0.02) | 0.02 (0.04) / 0.01 (0.03) |
-| Moving seam, spatter and ghost | 9 / 9 | 9 / 9 | 2.44 (3.40) / 2.27 (3.32) | 7.80 (10.76) / 7.55 (10.53) |
-| Moving seam, clean image | 9 / 9 | 9 / 9 | 2.45 (3.41) / 2.28 (3.31) | 7.67 (10.79) / 7.79 (10.78) |
-| Still seam, spatter and ghost | 30 / 30 | 30 / 30 | 0.09 (0.25) / 0.03 (0.24) | 0.33 (1.56) / 0.07 (0.51) |
-| Flat panel, misplaced | 15 / 16 | 14 / 16 | 0.57 (1.85) / 0.58 (1.82) | 1.38 (2.94) / 1.12 (2.40) |
-| Lap joint, misplaced | 13 / 16 | 13 / 16 | 0.96 (2.48) / 0.45 (1.94) | 1.79 (4.11) / 1.68 (3.03) |
+| Variable gap | 20 / 30 | 20 / 30 | 0.64 (1.42) / 0.14 (0.46) | 3.49 (7.95) / 1.01 (2.11) |
+| Curved panel, radius 180 mm | 0 / 30 | 0 / 30 | 0.01 (0.02) / 0.01 (0.01) | 0.04 (0.06) / 0.02 (0.03) |
+| Curved panel, radius 280 mm | 0 / 30 | 0 / 30 | 0.01 (0.01) / 0.00 (0.02) | 0.04 (0.05) / 0.02 (0.04) |
+| Curved panel, radius 450 mm | 30 / 30 | 30 / 30 | 0.01 (0.01) / 0.00 (0.01) | 0.03 (0.04) / 0.02 (0.05) |
+| Curved panel, radius 900 mm | 30 / 30 | 30 / 30 | 0.01 (0.01) / 0.00 (0.01) | 0.02 (0.04) / 0.01 (0.02) |
+| Moving seam, spatter and ghost | 9 / 9 | 9 / 9 | 2.44 (3.40) / 2.36 (9.34) | 7.80 (10.76) / 7.38 (10.68) |
+| Moving seam, clean image | 9 / 9 | 9 / 9 | 2.45 (3.41) / 2.25 (3.27) | 7.67 (10.79) / 7.79 (10.68) |
+| Still seam, spatter and ghost | 30 / 30 | 30 / 30 | 0.09 (0.25) / 0.01 (0.12) | 0.33 (1.56) / 0.03 (0.12) |
+| Flat panel, misplaced | 15 / 16 | 14 / 16 | 0.57 (1.85) / 0.58 (1.82) | 1.38 (2.94) / 1.14 (2.40) |
+| Lap joint, misplaced | 13 / 16 | 13 / 16 | 0.96 (2.48) / 0.45 (1.94) | 1.79 (4.11) / 1.68 (3.13) |
 | Fillet corner, misplaced | 7 / 16 | 7 / 16 | 1.25 (2.35) / 0.78 (1.70) | 2.70 (3.94) / 2.16 (2.74) |
-| Blind search | 24 / 30 | 26 / 30 | 0.34 (0.82) / 0.35 (0.55) | 1.65 (3.42) / 0.46 (1.21) |
-| Groove 3.5 mm deep, turned by 3° | 19 / 30 | 17 / 30 | 0.59 (0.66) / 0.59 (0.60) | 1.44 (1.46) / 1.20 (1.25) |
-| Groove 8 mm deep, turned by 3° | 21 / 30 | 24 / 30 | 0.58 (0.65) / 0.58 (0.59) | 1.46 (1.48) / 1.20 (1.24) |
-| Groove 15 mm deep, turned by 3° | 2 / 30 | 5 / 30 | 0.61 (0.65) / 0.57 (0.58) | 1.59 (1.60) / 1.20 (1.23) |
-| Groove 20 mm deep, turned by 3° | 0 / 30 | 0 / 30 | 0.67 (0.69) / 0.56 (0.58) | 1.76 (1.79) / 1.20 (1.22) |
-| Groove 30 mm deep, turned by 3° | 0 / 30 | 0 / 30 | 1.00 (1.03) / 0.54 (0.56) | 2.47 (2.53) / 1.21 (1.24) |
-| Groove of these five depths, turned by 6° | 0 / 0 of 150 | 0 / 0 of 150 | 1.19 to 2.02 / 1.11 to 1.19 (medians) | 2.94 to 4.96 / 2.30 to 2.33 (medians) |
-| Moving groove, 8 mm deep | 13 / 14 | 13 / 14 | 1.07 (3.00) / 0.87 (2.45) | 3.80 (12.57) / 3.64 (11.09) |
-| Moving groove, 12 mm deep | 12 / 14 | 12 / 14 | 0.95 (2.71) / 0.69 (1.91) | 3.97 (13.35) / 3.70 (11.03) |
+| Blind search | 24 / 30 | 26 / 30 | 0.34 (0.82) / 0.36 (0.54) | 1.65 (3.42) / 0.45 (1.25) |
+| Groove 3.5 mm deep, turned by 3° | 19 / 30 | 17 / 30 | 0.59 (0.66) / 0.59 (0.60) | 1.44 (1.46) / 1.20 (1.23) |
+| Groove 8 mm deep, turned by 3° | 21 / 30 | 24 / 30 | 0.58 (0.65) / 0.58 (0.58) | 1.46 (1.48) / 1.20 (1.22) |
+| Groove 15 mm deep, turned by 3° | 2 / 30 | 5 / 30 | 0.61 (0.65) / 0.56 (0.57) | 1.59 (1.60) / 1.20 (1.22) |
+| Groove 20 mm deep, turned by 3° | 0 / 30 | 0 / 30 | 0.67 (0.69) / 0.55 (0.57) | 1.76 (1.79) / 1.21 (1.22) |
+| Groove 30 mm deep, turned by 3° | 0 / 30 | 0 / 30 | 1.00 (1.03) / 0.55 (0.55) | 2.47 (2.53) / 1.22 (1.24) |
+| Groove of these five depths, turned by 6°, each | 0 / 0 | 0 / 0 | 1.19 to 2.02 / 1.11 to 1.19 (medians) | 2.94 to 4.96 / 2.30 to 2.31 (medians) |
+| Moving groove, 8 mm deep | 13 / 14 | 13 / 14 | 1.07 (3.00) / 0.85 (2.41) | 3.80 (12.57) / 3.65 (11.08) |
+| Moving groove, 12 mm deep | 12 / 14 | 12 / 14 | 0.95 (2.71) / 0.65 (1.86) | 3.97 (13.35) / 3.69 (11.02) |
+| Search, tilt up to 15°, 3.5 mm deep | 30 / 30 | 30 / 30 | 0.71 (0.72) / 0.41 (0.43) | 2.48 (2.48) / 0.17 (0.21) |
+| Search, tilt up to 15°, 8 mm deep | 28 / 30 | 28 / 30 | 0.74 (0.90) / 0.41 (0.43) | 2.51 (2.51) / 0.18 (0.25) |
+| Search, tilt up to 15°, 12 mm deep | 0 / 30 | 0 / 30 | 0.98 (1.25) / 0.41 (0.43) | 2.57 (2.61) / 0.23 (0.25) |
+| Search, tilt up to 15°, 16 mm deep | 27 / 30 | 12 / 30 | 0.30 (0.92) / 0.33 (0.43) | 0.20 (3.12) / 0.23 (0.25) |
+| Overhead look, tilt up to 15°, 3.5 mm deep | 16 / 22 | 15 / 21 | 0.67 (6.17) / 0.44 (37.50) | 1.06 (2.46) / 0.36 (2.48) |
+| Overhead look, tilt up to 15°, 8 mm deep | 14 / 21 | 12 / 22 | 0.67 (4.84) / 0.44 (37.94) | 0.94 (2.51) / 0.33 (2.40) |
+| Overhead look, tilt up to 15°, 12 mm deep | 10 / 23 | 11 / 23 | 0.74 (4.18) / 0.43 (34.18) | 0.87 (2.61) / 0.23 (3.62) |
+| Overhead look, tilt up to 15°, 16 mm deep | 12 / 23 | 8 / 22 | 0.70 (3.49) / 0.39 (20.84) | 0.44 (3.28) / 0.23 (3.69) |
+| Groove up to 25 mm deep, slightly misplaced, spatter | 27 / 27 | 27 / 27 | 0.30 (0.85) / 0.20 (0.75) | 0.93 (2.03) / 0.63 (1.25) |
+| Lap joint, slightly misplaced, spatter | 12 / 26 | 12 / 26 | 0.69 (11.79) / 0.36 (0.96) | 1.29 (31.01) / 0.96 (1.87) |
+| Fillet corner, slightly misplaced, spatter | 24 / 30 | 24 / 30 | 0.51 (1.21) / 0.35 (0.80) | 0.89 (1.94) / 0.77 (1.70) |
+| Overhead look, spatter | 15 / 23 | 15 / 27 | 0.83 (29.79) / 0.42 (61.06) | 2.32 (78.69) / 0.48 (4.01) |
+| Feed of 4 to 12 mm/s | 30 / 30 | 30 / 30 | 0.01 (0.01) / 0.01 (0.03) | 0.02 (0.04) / 0.01 (0.02) |
+| Search, image noise 5 to 30 grey levels | 28 / 30 | 28 / 30 | 0.71 (0.90) / 0.41 (0.46) | 2.48 (2.78) / 0.23 (0.55) |
+| Overhead look, image noise 5 to 30 grey levels | 21 / 26 | 21 / 28 | 0.76 (2.77) / 0.47 (19.41) | 1.81 (2.61) / 0.34 (2.61) |
 
-- **The tilt on curved panels** falls from 5.88° to 2.51° in the median at a radius of 180 mm and from 3.64° to 1.55° at 280 mm.
-- **Grooves turned by 6° miss only the cross-track limit of 0.60 mm.** The reason is the distance and not the angle: the turn is about the table's origin, so the seam starts 5.6 mm beside the tool, and the way to it counts. In the flat preset with this turn the error over the run is 1.17 mm and from 0.5 s on 0.10 mm. At 3° the seam starts 2.8 mm beside, and the shallow grooves pass just inside the limit.
-- **Search scenes that passed before got worse in single runs**, inside their limits: cross-track by up to 0.24 mm, stand-off by up to 0.23 mm, tilt by up to 0.49°.
+The largest values belong to runs that stop while the tool is still far from the seam.
 
-**The point of a deep, turned groove** (RMS error, median of 30 runs, UR5e, before / after). It does not grow along the seam any more, and the ABB cell agrees to 0.004 mm:
+**Runs that passed before and fail now:**
 
-| Depth (mm) | Turned by 3° (mm) | Turned by 6° (mm) | NEES on the same frames, 6° |
+| Scene | Cell | What happens |
+|---|---|---|
+| Overhead look with spatter, 83005 | both | Stops: the direction is not known after 18 mm (sigma 1.8°). Spatter gives a false first place, and the count of the way begins there. |
+| Overhead look, 8 mm deep, tilt up to 15°, 79011 | UR5e | Stops after 0.44 s: too few points along the seam. The tool comes from 90 mm beside the seam, and its way there has a part along the stated direction that uses up the 18 mm. |
+| Moving panel (seed 913500 of the reviewer) | both | Cross-track 0.83 mm, limit 0.75 mm. The same panel at rest passes with 0.10 mm. Moving seams are the next step. |
+| Image noise of 45 grey levels, start from a search or an overhead look | UR5e | 5 of 20 runs pass, before 14; see the noise below. |
+
+- The same stop, in runs that failed before too, ends 27 of the other 178 overhead runs on the UR5e and 2 of the 30 moving seams with spatter.
+- **Counting only the commanded advance instead of the way of the tool is not better.** It saves 6 of 120 overhead runs in a clean image and loses 6 of 30 with spatter (tried once with a simple version, UR5e).
+- **Runs that pass before and after got worse in places**, inside their limits. The largest differences are in the overhead look at a groove 16 mm deep: cross-track 0.57 mm, tilt 0.63° (at 3.5 mm), stand-off 0.35 mm (at 8 mm, ABB), rotation 0.40° (with spatter). In the search they are 0.41 mm across the seam and 0.25 mm in stand-off. A deep groove is measured later now, because the profile first has to show both of its edges.
+- **The tilt on curved panels** falls from 5.88° to 2.50° in the median at a radius of 180 mm and from 3.64° to 1.53° at 280 mm.
+- **Grooves turned by 6° miss only the cross-track limit of 0.60 mm.** The reason is the distance and not the angle: the turn is about the table's origin, so the seam starts 5.6 mm beside the tool, and the way to it counts. In the flat preset with this turn the error over the run is 1.17 mm and from 0.5 s on 0.10 mm. At 3° the seam starts 2.8 mm beside, and the grooves pass just inside the limit.
+
+**A groove that the laser line shows only in part** gave a point up to 2.5 mm off. Now it gives none. Refused profiles after the first one with a point, before / after:
+
+| Runs | Refused profiles |
+|---|---:|
+| 8 presets at rest and moving | 0 / 0 |
+| 200 runs of search and overhead look, 3.5 to 16 mm deep, both cells | 0 / 0 |
+| 40 overhead runs with a tilt up to 15° | 0 / 0 |
+| 90 runs with 2 to 25 grey levels of noise | 0 / 0 |
+| 30 lap joints with spatter | 18 / 0 of 2040 |
+| 150 other runs with spatter | 159 / 49 of about 10,500 |
+
+**Spatter beside a lap joint** made the step in the profile too high or too low. The points of the two sheets were averaged, and one blob moved the line. A step of 4 mm, 68 profiles per run, number of profiles more than 0.3 mm off, and stand-off RMS:
+
+| Seed | Before | After |
+|---|---:|---:|
+| 913401 | 28, 0.347 mm | 0, 0.060 mm |
+| 913402 | 20, 0.549 mm | 0, 0.028 mm |
+| 913403 | 28, 0.689 mm | 0, 0.040 mm |
+
+**The point of a deep, turned groove** (RMS error, median of 30 runs, UR5e, before / after). It does not grow along the seam any more:
+
+| Depth (mm) | Turned by 3° (mm) | Turned by 6° (mm) | Mean NEES of a run, 6° |
 |---:|---:|---:|---:|
-| 3.5 | 0.059 / 0.018 | 0.117 / 0.021 | 0.033 / 0.003 |
-| 8 | 0.140 / 0.017 | 0.282 / 0.018 | 0.185 / 0.002 |
-| 15 | 0.286 / 0.027 | 0.572 / 0.027 | 0.826 / 0.001 |
-| 20 | 0.424 / 0.044 | 0.855 / 0.044 | 2.006 / 0.001 |
-| 30 | 0.890 / 0.139 | 1.794 / 0.144 | 10.332 / 0.002 |
+| 3.5 | 0.059 / 0.013 | 0.117 / 0.013 | 0.049 / 0.004 |
+| 8 | 0.140 / 0.012 | 0.282 / 0.012 | 0.278 / 0.002 |
+| 15 | 0.286 / 0.013 | 0.572 / 0.014 | 1.139 / 0.001 |
+| 20 | 0.424 / 0.018 | 0.855 / 0.018 | 2.536 / 0.000 |
+| 30 | 0.890 / 0.030 | 1.794 / 0.030 | 11.038 / 0.000 |
 
 - **The correction cannot follow itself.** The direction is fitted to the lit points, and those are the same bit by bit with one direction, with another and with none (`what_the_profile_shows_does_not_depend_on_the_direction`).
-- **The sigma covers the start of a variable gap.** Of the frames in the first 14 mm, 90 % were within 1.96 sigma, now 100 %. There are fewer of them, 88 instead of 270: a groove has no seam point while the direction is not known, and the log counts the frames that are left out.
-- **A moving seam is not solved.** Its measured point got slightly worse, 0.38 to 0.43 mm with spatter and 0.29 to 0.34 mm without (median RMS). In the moving grooves the first 14 mm are within 1.96 sigma in about 80 % of the frames, before in all of them. The NEES on the same frames falls from 1.16 to 0.76 at a depth of 8 mm and from 3.00 to 0.95 at 12 mm.
+- **A moving seam is not solved.** Its measured point got worse: 0.38 to 0.47 mm with spatter, 0.29 to 0.38 mm without, 0.37 to 0.41 mm in a groove 8 mm deep and 0.57 to 0.62 mm at 12 mm (median RMS). In these scenes 98 % of the frames or more are within 1.96 sigma. In two harder scenes of an independent test, deep grooves that move, only 58 % and 31 % were.
 
-**New limitation: a declared image noise of 0.5 px or more stops the start in the UR5e cell.** Before, the flat preset and the overhead lock passed there even with 1.5 px. The sigma of the direction is about the noise of one point divided by the spread of the points along the seam, and it has to be at most 1° after 18 mm. Measured with `uncertainty.pixel_noise_floor_px`, one run per preset and value; the noise of the image itself was the same in all runs:
+**The height of the tool while the direction is unknown.** It does not come below the height that it had at the first sample, over the surface *as the samples show it*. How the surface slopes along the seam is not known then, so over the true surface it can come lower. Height at the first sample minus the lowest height, 344 runs, both cells:
 
-| Cell | Presets | Declared | Starts up to | Stops from |
+| Start | Tilt of the panel | Runs | More than 0.1 mm lower | Largest |
 |---|---|---:|---:|---:|
-| UR5e, focal length 520 px | tilted plane, curved seam, variable gap, moving seam | 0.15 px | 0.45 px | 0.5 px |
-| UR5e | overhead lock | 0.15 px | 0.5 px | 0.75 px |
-| ABB with other cameras, 870 px | the same four | 0.15 px | 0.75 px | 1.0 px |
-| ABB with other cameras | overhead lock | 0.15 px | 0.5 px | 0.75 px |
+| Search | up to 15° | 152 | 0 | 0.04 mm |
+| Overhead look | up to 5° | 44 | 9 | 0.27 mm |
+| Overhead look | up to 10° | 119 | 43 | 4.0 mm |
+| Overhead look | up to 15° | 29 | 21 | 7.0 mm |
 
-With more noise the seam is also followed later: from 17 mm on at 0.45 px, from 9 mm on at 0.15 px (tilted plane, UR5e). The reason of the stop states the sigma and its limit. A slower feed until the direction is known should allow more noise; it is not measured ([H117](../../BACKLOG.md)).
+- **Plan this much more height for the overhead look**: 0.3 mm for a panel that is level to 5°, 4 mm for 10° and 7 mm for 15°.
+- **The first sample itself can be far too low or too high.** The overhead look does not know the tilt, and the tool comes from 90 mm beside the seam. At the first sample it was between 28 mm above and 26 mm below the plane of the panel. This was so before too.
+
+**How good the first known direction is.** The limit of 1° is the sigma in the middle of the samples. At the stripe the curvature that is not known adds to it, and the stated sigma is 1.3°. Error there, 60 runs per row (flat panel, search, overhead look), UR5e, declared noise 0.15 px:
+
+| Noise of the image | Noise of a point (px) | Error, RMS (largest) | Within 1.96 sigma |
+|---:|---:|---:|---:|
+| 2 grey levels (presets) | below 0.05 | 0.17° (0.44°) | 60 of 60 |
+| 10 grey levels | 0.11 | 0.58° (1.40°) | 60 of 60 |
+| 25 grey levels | 0.35 | 1.16° (3.54°) | 59 of 60 |
+
+An independent test with a pixel noise of 0.15 px found 1.07° RMS before the last changes to the fit.
+
+**Noise and the start.** The direction has to be known to 1° after 18 mm. Two kinds of noise count: the one that the cell file declares, and the one in the image.
+
+Declared with `uncertainty.pixel_noise_floor_px`, the image unchanged, one run per preset and value. **This is a new limitation:** before, the flat preset and the overhead look passed on the UR5e even with 1.5 px.
+
+| Cell (declared: 0.15 px) | Presets | Starts up to | Stops from |
+|---|---|---:|---:|
+| UR5e, focal length 520 px | tilted plane, curved seam, variable gap | 0.6 px | 0.75 px |
+| UR5e | overhead look | 0.75 px | 0.9 px |
+| UR5e | moving seam with spatter | 0.15 px | 0.3 px |
+| ABB with other cameras, 870 px | tilted plane, curved seam, variable gap | 0.9 px | 1.0 px (variable gap), 1.25 px |
+| ABB with other cameras | overhead look | 0.6 px | 0.75 px |
+| ABB with other cameras | moving seam with spatter | 0.75 px | 0.9 px |
+
+With more noise the seam is followed later: from 16.5 mm on at 0.6 px, from 9 mm on at 0.15 px (tilted plane, UR5e).
+
+In the image, declared 0.15 px. More noise than declared shows in the scatter of the points, so the sigma grows by itself. Runs that pass, of 10, UR5e, before / after:
+
+| Noise of the image | Noise of a point | Search | Overhead look |
+|---:|---:|---:|---:|
+| 2 grey levels | below 0.05 px | 10 / 10 | 5 / 9 |
+| 10 grey levels | 0.11 px | 9 / 10 | 6 / 9 |
+| 25 grey levels | 0.35 px | 8 / 10 | 6 / 10 |
+| 45 grey levels | 0.7 px | 9 / 4 | 5 / 1 |
+
+- **At 25 grey levels the slower advance decides.** Without it 7 of the 10 overhead runs passed (an earlier state of this change). The rule: after 12 mm a quarter of the feed, if noise is what hides the direction.
+- **At 45 grey levels most runs stop**, and before most of them passed. The tool then does not start on a direction that it does not know.
+- The reason of the stop states the sigma and its limit.
