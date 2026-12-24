@@ -20,7 +20,7 @@ Presets (release, one run each at the preset seed; first measured 2026-12-09, re
 | `g8_static_guide` (882) | 100 mm tool to 40 mm above the part, arm partly in view (up to 64 samples masked) | 0.138 mm / 0.020° | **0.157 mm / 0.022°** | 0 / 0 | 100 % / 47.0 % | 6.1 s |
 | `g8_static_guide_occluded` (883) | plate face to 30 mm above the part; part hidden from 2.6 s | 0.120 mm / 0.019° | **0.323 mm / 0.071°** (part hidden) | **0.68 / 0.64** | 100 % / 12.4 % | 6.2 s |
 | `g8_static_guide_calib_error` (884) | as above, camera 0.92 mm / 0.047° off its calibration | 1.153 mm / 0.070° | **1.310 mm / 0.145°** | 0.68 / 0.65 | 100 % / 12.0 % | 6.2 s |
-| `g8_static_guide_joint_error` (885, added 2026-12-10) | as the occluded guide, hidden 5 mrad bias on every joint (alternating signs) and 0.2 mrad repeatability: the predicted robot is not the drawn one | 0.123 mm / 0.019° | 3.699 mm / 0.694° (reported, not gated: the joint error moves the tool) | 0.68 / 0.63 | 99.8 % / 15.6 % | 7.5 s (machine shared with other builds) |
+| `g8_static_guide_joint_error` (885, added 2026-12-10) | as the occluded guide, hidden 5 mrad bias on every joint (alternating signs) and 0.2 mrad repeatability: the predicted robot is not the drawn one | 0.123 mm / 0.019° | 3.699 mm / 0.694° (reported: the joint error moves the tool); **0.333 mm / 0.074°** without the effect of the joint error | 0.68 / 0.63 | 99.8 % / 15.6 % | 7.5 s (machine shared with other builds) |
 
 Every preset is hidden at the end on truth where its gate asks for it (occluded, calibration error, joint error).
 
@@ -67,7 +67,7 @@ Per-stage wall time (`g8_static_guide_occluded`, release, 12-core M4 Pro, 2026-1
 
 ## A hidden joint error: the limit for the tool (2026-12-23, written before the values)
 
-`g8_static_guide_joint_error` passes wherever the tool is: the error of the tool is reported and has no limit.
+`g8_static_guide_joint_error` passed wherever the tool was: the error of the tool was reported and had no limit.
 
 **What the preset shows.** Every joint angle that the robot reports is wrong by 5 mrad, with alternating signs, and scatters by 0.2 mrad. The robot is drawn where it is, and the mask of the robot in the image is predicted from the reported angles. The part must still be measured well enough. The camera does not see the tool, so nothing in this cell can correct the joint error at the tool. The error belongs in the result, but it is not an error of the guidance.
 
@@ -82,6 +82,30 @@ Per-stage wall time (`g8_static_guide_occluded`, release, 12-core M4 Pro, 2026-1
 **What a user has to see.** The full error stays in the summary and in the Studio, next to the judged one, with a sentence that a robot with this joint error is really off by the full amount.
 
 **Known before the limit was set:** the limits and results of the sister presets in the table above were there to read, but the error of the tool in this preset had not been read, neither here nor in the baseline of `regress`.
+
+**What the run gives** (read after the limit was committed; tier B, one run per seed):
+
+| Seed | Full error of the tool | Without the effect of the joint error |
+|---|---|---|
+| 885 (preset) | 3.699 mm / 0.694° | 0.333 mm / 0.074° |
+| 1 | 3.611 mm / 0.701° | 0.334 mm / 0.075° |
+| 2 | 3.802 mm / 0.722° | 0.330 mm / 0.080° |
+| 3 | 3.809 mm / 0.720° | 0.257 mm / 0.070° |
+| 4 | 3.783 mm / 0.724° | 0.358 mm / 0.076° |
+| 5 | 3.636 mm / 0.686° | 0.286 mm / 0.092° |
+
+All pass. What is left is as large as the error of the same task without a joint error (0.323 mm / 0.071°, seed 883). The scatter of the joints is part of it: over the last second of the preset the rest is between 0.11 and 0.64 mm, and the judged value is that of the last step.
+
+**The check is not empty.** The declared joint error moves the tool by 3.78 mm and turns it by 0.70° in the preset, both more than the limits. Two deliberate faults show it:
+
+| Fault | Judged error | Verdict |
+|---|---|---|
+| The effect is taken out with the wrong sign | 7.47 mm / 1.39° | fails both limits |
+| The simulator applies twice the declared joint error | 1.82 mm / 0.35° | fails by the position |
+
+The second one is not far above the limit, so a simulated error only a little different from the declared one passes.
+
+No robot moves differently: the hash of the motion is the old one in all presets. Only the values outside the motion of this preset changed, by the new fields.
 
 ## NEES once per camera frame (2026-12-22, tier B)
 

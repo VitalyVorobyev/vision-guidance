@@ -653,6 +653,8 @@ bias, so the robot predicted from the encoders is not the one drawn. The margin 
 (recall 99.8 %), and the part is measured as well as before (0.123 mm), but the tool ends
 3.7 mm from the goal: the same joint error moves the tool, and the static camera does not
 look at the tool. Over 50 trials with ±5 mrad per joint the final tool p95 is 6.5 mm.
+The preset judges the guidance without this effect: the known bias is taken out as a pose, and
+0.33 mm of 1.5 mm allowed are left. A robot with such joints is still off by the full 3.7 mm.
 
 **Limits.** The model that draws the image is the model matched, as everywhere at tier B.
 The robot model that predicts the occlusion is the robot that is drawn, apart from the

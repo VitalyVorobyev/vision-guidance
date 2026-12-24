@@ -230,10 +230,12 @@ vg-cli g8-compare study_main.json study_nomask.json   # the --out of the two arm
 A new Showcase preset, seed 885: the occluded guide with a hidden bias of 5 mrad on every
 joint (alternating signs) and 0.2 mrad (1σ) of per-step repeatability, so the robot predicted
 from the encoders is not the robot drawn. Gates: measured pose ≤ 1.0 mm / 0.5° and hidden at
-the end on truth; the final tool error is reported, not gated, because the same joint error
-moves the tool and the static camera does not see the tool. Result: measured 0.123 mm /
+the end on truth. The same joint error moves the tool, and the static camera does not see the
+tool. So the final tool error is limited without the effect of the declared joint error, to
+1.5 mm / 0.5°, and reported in full
+([static-camera.md](../results/static-camera.md#a-hidden-joint-error-the-limit-for-the-tool-2026-12-23-written-before-the-values)). Result: measured 0.123 mm /
 0.019°, mask recall 99.84 %, false-mask fraction 15.6 %, hidden at the end, final tool
-3.699 mm / 0.694°. The study arm `--joint-bias-mrad 5` draws ±5 mrad with random signs per
+3.699 mm / 0.694° in full and 0.333 mm / 0.074° without the joint error. The study arm `--joint-bias-mrad 5` draws ±5 mrad with random signs per
 joint and trial (after the placement and calibration draws, which stay paired with the main
 arm): object position RMS 0.656 mm, rotation RMS 0.044°, 0 / 50 wrong, mean NEES 2.91,
 hidden at the end 50 / 50 on truth, mask recall 99.99 % (86 truly hidden samples left in,

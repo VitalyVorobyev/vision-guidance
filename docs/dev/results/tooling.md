@@ -82,7 +82,7 @@ Six components of the true pose, against the pose that the task asks for. **Limi
 | G7 | limited (total, RMS) | limited (total, RMS) | limited (total, RMS) | limited (total angle, RMS) | limited (total angle, RMS) | the part as the camera sees it |
 | G8 guide, guide occluded | limited (total, at the end) | limited (total, at the end) | limited (total, at the end) | limited (total angle, at the end) | limited (total angle, at the end) | tool |
 | G8 calibration error | limited (total, at the end) | limited (total, at the end) | limited (total, at the end) | reported (total angle) | reported (total angle) | tool |
-| G8 joint error | reported | reported | reported | reported | reported | tool (the measured pose of the part is limited) |
+| G8 joint error | limited (total, at the end) | limited (total, at the end) | limited (total, at the end) | limited (total angle, at the end) | limited (total angle, at the end) | tool without the effect of the declared joint error; the full error is reported |
 | Replay with object truth | reported | limited (RMS) | **absent** | **absent** | **absent** | assumed camera |
 
 Presets outside their family's row: `e4_open_loop_baseline` limits nothing with one camera, and only the height (1.0 mm) with a stereo rig; `e0_lost_observation_stop` and `e4_occlusion_hold_stop` limit across and rotation over the last 0.3 s before the view is lost, and the second one its progress; `e4_photometric_metallic_glare`, `e5_grazing_ray_guard` and `e5_cross_sensor_calib_watchdog` limit no component, and with a stereo rig the height of the two E4 presets is limited; `g8_static_measure` does not move the robot.
