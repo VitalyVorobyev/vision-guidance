@@ -7,7 +7,9 @@ use anyhow::Result;
 use clap::Args;
 use vg_core::{WorkpieceLibrary, WorkpieceRef};
 use vg_eval::ScenarioId;
-use vg_studies::{ColdStartConfig, format_cold_start_markdown, run_cold_start_study};
+use vg_studies::{
+    ColdStartConfig, Lamp, LampChoice, format_cold_start_markdown, run_cold_start_study,
+};
 
 use crate::args::{parse_scenario, parse_share_range, parse_workpiece};
 
@@ -33,6 +35,13 @@ pub struct G7ColdStartArgs {
     /// albedo: 1 is the same finish, 1.5 the bright twin of the clutter scenario.
     #[arg(long)]
     pub second_part: Option<f64>,
+    /// Another lamp than the cell's: `random` for another one in each scene, or its centre in the
+    /// table frame and its size, `x,y,z,width,depth` (m).
+    #[arg(long, value_parser = parse_lamp, allow_hyphen_values = true)]
+    pub lamp: Option<LampChoice>,
+    /// The search assumes the support plane this much higher than it is (mm).
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    pub plane_error_mm: f64,
     /// Workpiece to use instead of the scenario's: a built-in asset or a local slug.
     #[arg(long, value_parser = parse_workpiece)]
     pub asset: Option<WorkpieceRef>,
@@ -45,6 +54,20 @@ pub struct G7ColdStartArgs {
     pub out: Option<PathBuf>,
 }
 
+fn parse_lamp(s: &str) -> Result<LampChoice, String> {
+    if s.trim() == "random" {
+        return Ok(LampChoice::Random);
+    }
+    let numbers: Option<Vec<f64>> = s.split(',').map(|x| x.trim().parse().ok()).collect();
+    match numbers.as_deref() {
+        Some(&[x, y, z, width, depth]) => Ok(LampChoice::At(Lamp {
+            position_m: [x, y, z],
+            size_m: [width, depth],
+        })),
+        _ => Err("must be `random` or `x,y,z,width,depth` in metres".to_owned()),
+    }
+}
+
 pub fn run(args: G7ColdStartArgs) -> Result<()> {
     let workpieces = WorkpieceLibrary::from_dir_or_env(args.workpiece_dir);
     let report = run_cold_start_study(
@@ -55,6 +78,8 @@ pub fn run(args: G7ColdStartArgs) -> Result<()> {
             in_view: args.in_view,
             second_part: args.second_part,
             asset: args.asset,
+            lamp: args.lamp,
+            plane_error_mm: args.plane_error_mm,
             ..ColdStartConfig::new(args.scenario)
         },
         &workpieces,

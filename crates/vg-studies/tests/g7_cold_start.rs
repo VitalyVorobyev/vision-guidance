@@ -2,7 +2,7 @@
 
 use vg_core::{ObjectDetectRefusal, WorkpieceLibrary};
 use vg_eval::ScenarioId;
-use vg_studies::{ColdStartConfig, ColdStartOutcome, run_cold_start_study};
+use vg_studies::{ColdStartConfig, ColdStartOutcome, Lamp, LampChoice, run_cold_start_study};
 
 #[test]
 fn cold_start_study_classifies_and_is_deterministic() {
@@ -138,4 +138,68 @@ fn a_second_part_close_by_is_noticed() {
 fn cold_start_study_rejects_other_families() {
     let cfg = ColdStartConfig::new(ScenarioId::G1PoseReachNominal);
     assert!(run_cold_start_study(&cfg, &WorkpieceLibrary::default()).is_err());
+}
+
+/// Domes partly outside the image under other lamps. A pose 3 to 4 mm too high fits the border of the
+/// shadow. In the first three the right pose is no candidate if the search starts only at heights that
+/// fit better than their neighbours. In the last two both are candidates, and the number of missing
+/// edges does not tell them apart.
+#[test]
+fn no_lamp_lifts_the_dome() {
+    let panel = |x, y, z, size_m| {
+        LampChoice::At(Lamp {
+            position_m: [x, y, z],
+            size_m,
+        })
+    };
+    let left = panel(-0.7, 0.18, 1.3, [0.8, 0.6]);
+    let mut wrong = Vec::new();
+    for (seed, lamp) in [
+        (2_911_039, panel(0.7, 0.18, 1.3, [0.8, 0.6])),
+        (2_911_103, panel(0.5, 0.5, 1.0, [0.1, 0.1])),
+        (2_932_384, left),
+        (2_932_427, left),
+        (2_932_030, left),
+    ] {
+        let cfg = ColdStartConfig {
+            trials: 1,
+            base_seed: seed,
+            in_view: Some([0.75, 0.9]),
+            lamp: Some(lamp),
+            ..ColdStartConfig::new(ScenarioId::G7DomeConveyorWobble)
+        };
+        let r = run_cold_start_study(&cfg, &WorkpieceLibrary::default()).expect("study");
+        let t = &r.trials[0];
+        let [mm, deg] = t.error_mm_deg.expect("a first pose");
+        if t.outcome != ColdStartOutcome::Ambiguous && (mm > 3.0 || deg > 5.0) {
+            wrong.push(format!("{seed}: {mm:.2} mm, {deg:.2} deg"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Every scene gets another lamp, and nothing else of the scene changes with it.
+#[test]
+fn a_random_lamp_leaves_the_placement_as_it_is() {
+    let cfg = ColdStartConfig {
+        trials: 2,
+        in_view: Some([0.75, 0.9]),
+        ..ColdStartConfig::new(ScenarioId::G7DomeConveyorWobble)
+    };
+    let run = |cfg: &ColdStartConfig| {
+        run_cold_start_study(cfg, &WorkpieceLibrary::default())
+            .expect("study")
+            .trials
+    };
+    let here = run(&cfg);
+    let there = run(&ColdStartConfig {
+        lamp: Some(LampChoice::Random),
+        ..cfg
+    });
+    assert!(here.iter().all(|t| t.lamp.is_none()));
+    assert!(there[0].lamp.is_some() && there[0].lamp != there[1].lamp);
+    for (a, b) in here.iter().zip(&there) {
+        assert_eq!(a.placement_mm_deg, b.placement_mm_deg);
+        assert_eq!(a.in_view, b.in_view);
+    }
 }

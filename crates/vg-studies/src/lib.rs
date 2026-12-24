@@ -61,7 +61,8 @@ pub use nees_gate::{
 };
 pub use object_follow_study::{
     COLD_START_RIGHT_DEG, COLD_START_RIGHT_MM, ColdStartConfig, ColdStartOutcome, ColdStartReport,
-    ColdStartTrial, format_cold_start_markdown, run_cold_start_study,
+    ColdStartTrial, Lamp, LampChoice, RANDOM_LAMP_HEIGHT_M, RANDOM_LAMP_SIDE_M,
+    RANDOM_LAMP_SIDEWAYS_M, format_cold_start_markdown, run_cold_start_study,
 };
 pub use real_robot::{RealRobotReport, format_real_robot_markdown, run_real_robot_eval};
 pub use scene_draw::{RobotErrorLevel, SceneSampling, draw_planar_scene};

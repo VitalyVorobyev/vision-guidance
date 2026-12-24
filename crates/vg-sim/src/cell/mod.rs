@@ -988,6 +988,20 @@ impl Cell {
         cell.spec.validate()?;
         Ok(cell)
     }
+
+    /// This cell with its light panel at another place (centre in the table frame, m) and of another
+    /// size (m).
+    ///
+    /// # Errors
+    /// [`SimError::UnsupportedCell`] when the panel does not hang above the table or does not light
+    /// its centre.
+    pub fn with_light_panel(&self, position_m: [f64; 3], size_m: [f64; 2]) -> Result<Self> {
+        let mut cell = self.clone();
+        let light = &mut cell.spec.appearance.light;
+        (light.position_m, light.size_m) = (position_m, size_m);
+        cell.spec.validate()?;
+        Ok(cell)
+    }
 }
 
 #[cfg(test)]

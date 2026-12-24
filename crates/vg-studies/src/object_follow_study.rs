@@ -30,6 +30,57 @@ pub const COLD_START_RIGHT_DEG: f64 = 1.0;
 /// Largest gap to the part of [`ColdStartConfig::second_part`].
 pub const SECOND_PART_GAP_MM: f64 = 10.0;
 
+/// Ranges of [`LampChoice::Random`], in the table frame: the centre sideways of the table centre and
+/// above it (m), and the side of the square panel (m), drawn evenly on a logarithmic scale.
+pub const RANDOM_LAMP_SIDEWAYS_M: f64 = 0.9;
+/// See [`RANDOM_LAMP_SIDEWAYS_M`].
+pub const RANDOM_LAMP_HEIGHT_M: [f64; 2] = [0.5, 1.5];
+/// See [`RANDOM_LAMP_SIDEWAYS_M`].
+pub const RANDOM_LAMP_SIDE_M: [f64; 2] = [0.1, 1.0];
+/// The lamp has its own random numbers, so a scene has the same placement and camera with any lamp.
+const LAMP_STREAM: u64 = 0x6c61_6d70_0000_0000;
+
+/// A light panel that faces down.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lamp {
+    /// Centre in the table frame (m).
+    pub position_m: [f64; 3],
+    /// Size (m).
+    pub size_m: [f64; 2],
+}
+
+/// The lamp of the scenes, if it is not the one of the cell.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LampChoice {
+    /// The same lamp in every scene.
+    At(Lamp),
+    /// Another lamp in each scene, above the table or beside it.
+    Random,
+}
+
+impl LampChoice {
+    fn for_scene(self, seed: u64) -> Lamp {
+        match self {
+            Self::At(lamp) => lamp,
+            Self::Random => {
+                let mut rng = DeterministicRng::new(seed ^ LAMP_STREAM);
+                let side = RANDOM_LAMP_SIDEWAYS_M;
+                let (x, y) = (
+                    rng.uniform_range(-side, side),
+                    rng.uniform_range(-side, side),
+                );
+                let z = rng.uniform_range(RANDOM_LAMP_HEIGHT_M[0], RANDOM_LAMP_HEIGHT_M[1]);
+                let [least, most] = RANDOM_LAMP_SIDE_M.map(f64::ln);
+                Lamp {
+                    position_m: [x, y, z],
+                    size_m: [rng.uniform_range(least, most).exp(); 2],
+                }
+            }
+        }
+    }
+}
+
 /// Configuration of [`run_cold_start_study`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ColdStartConfig {
@@ -52,6 +103,20 @@ pub struct ColdStartConfig {
     /// Another workpiece than the scenario's (built-in or local slug).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<WorkpieceRef>,
+    /// Another lamp than the one of the cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lamp: Option<LampChoice>,
+    /// The search assumes the support plane this much higher than it is (mm).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub plane_error_mm: f64,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
 }
 
 impl ColdStartConfig {
@@ -67,6 +132,8 @@ impl ColdStartConfig {
             in_view: None,
             second_part: None,
             asset: None,
+            lamp: None,
+            plane_error_mm: 0.0,
         }
     }
 }
@@ -100,6 +167,9 @@ pub struct ColdStartTrial {
     /// [`ColdStartConfig::second_part`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub second_part_mm: Option<[f64; 2]>,
+    /// The lamp of this scene. Only with [`ColdStartConfig::lamp`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lamp: Option<Lamp>,
     /// Outcome.
     pub outcome: ColdStartOutcome,
     /// Why the detection was refused.
@@ -182,7 +252,7 @@ pub fn run_cold_start_study(
         );
     let half = spec.detect_half_extent_mm * 1e-3;
     let hint = SupportPlaneHint {
-        world_z_m: hint_station.translation.vector.z,
+        world_z_m: hint_station.translation.vector.z + config.plane_error_mm * 1e-3,
         search_center_m: [
             hint_station.translation.vector.x,
             hint_station.translation.vector.y,
@@ -214,9 +284,19 @@ pub fn run_cold_start_study(
                 (cam, Some(seen))
             }
         };
+        let lamp = config.lamp.map(|choice| choice.for_scene(seed));
+        let relit;
+        let cell = match lamp {
+            None => &cell,
+            Some(l) => {
+                let lit = vg_sim::Cell::built_in().with_light_panel(l.position_m, l.size_m)?;
+                relit = scenario_workcell(&lit, &cfg)?;
+                &relit
+            }
+        };
         let (img, second_part_mm) = match config.second_part {
             None => (
-                render_object_follow_view(&cfg, &cell, workpieces, &cache, &cam, &truth, &mut rng)?,
+                render_object_follow_view(&cfg, cell, workpieces, &cache, &cam, &truth, &mut rng)?,
                 None,
             ),
             Some(albedo_scale) => {
@@ -227,7 +307,7 @@ pub fn run_cold_start_study(
                 let apart_mm = (second.translation.vector - truth.translation.vector).norm() * 1e3;
                 let img = render_object_follow_view_with_second_part(
                     &cfg,
-                    &cell,
+                    cell,
                     workpieces,
                     &cache,
                     &cam,
@@ -274,6 +354,7 @@ pub fn run_cold_start_study(
             placement_mm_deg: [dx, dy, dyaw],
             in_view,
             second_part_mm,
+            lamp,
             outcome,
             refusal: det.refusal,
             needs_more_in_view: det.needs_more_in_view,
