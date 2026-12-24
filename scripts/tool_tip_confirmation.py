@@ -95,14 +95,26 @@ OWN_SEED = 9004
 REHEARSAL_SEEDS = (1,)
 REHEARSAL_CELLS = ("T0", "T59")
 
-# Named in advance. "may fail" is no miss; the others are what has to happen.
+# Named in advance: the only reasons a run may fail by without a miss, as `kinds` writes them.
+OVER_CROSS_TRACK = "cross_track_rms_mm # > gate #"
+OVER_YAW = "yaw_rms_deg # > gate #"
+NO_STOP = "controller did not stop; expected a stop because of lost observations at # to # s"
 MAY_FAIL = {
-    "T59": {"e3_multirate_occlusion_recovery", GLARE},
-    "M": {"e2_hybrid_textured_ablation", GLARE},
-    "N": {"e2_hybrid_textured_ablation", GLARE},
+    "T59": {"e3_multirate_occlusion_recovery": {OVER_CROSS_TRACK, OVER_YAW}, GLARE: {NO_STOP}},
+    "M": {"e2_hybrid_textured_ablation": {OVER_YAW}, GLARE: {NO_STOP}},
+    "N": {"e2_hybrid_textured_ablation": {OVER_YAW}, GLARE: {NO_STOP}},
 }
+# The glare preset has no limits for a run that works. These are the ones of the preset that differs
+# from it only by the filters, `e4_photometric_cross_polarized`: field of the summary, limit.
+GLARE_LIMITS = (("cross_track_rms_mm", 0.55), ("yaw_rms_deg", 4.0))
+GLARE_PROGRESS = 0.15
+# A run that fails like its reference may stop this much earlier (s).
+STOPS_EARLIER_S = 0.5
 FAILS_LIKE_REFERENCE = {("N", "e3_dynamic_constant_velocity")}
-REFUSED = {("N", SCALED)}
+REFUSED = {
+    ("N", SCALED): "Error: perception failed: Hybrid EdgeTracker rejected contour "
+    "(provider=truth_perturbed_sim, support=0.00, reject=Some(TooFewObserved))",
+}
 # Known before the final seeds. It only marks a line and never changes a verdict.
 EXPECTED_MISSES = {
     ("T0", CALIBRATION),
@@ -111,8 +123,10 @@ EXPECTED_MISSES = {
     ("T10", SCALED),
     *((cell, "e4_photometric_cross_polarized") for cell in ("T59", "M", "N")),
 }
+POSSIBLE_MISSES = {("T90", "e4_specular_glare")}
 SEEN_BEFORE = {
-    *((cell, slug) for cell in ("T0", "T59", "T90") for slug in ("e0_line_follow_disturbance", "e1_external_line_open_loop")),
+    *((cell, "e0_line_follow_disturbance") for cell in ("T0", "T59", "T90")),
+    *((cell, "e1_external_line_open_loop") for cell in CELLS),
     ("OWN", CONTOUR),
 }
 # Steady cross-track (mm) and yaw error (deg) of `e0_calibration_mismatch`, as calculated.
@@ -337,42 +351,78 @@ def kinds(log: dict) -> set[str]:
     return {re.sub(r"[-+]?\d+(\.\d+)?", "#", re.sub(r"\(.*\)", "", why)).strip() for why in log["summary"]["failure_reasons"]}
 
 
-def outside(cell: str, slug: str, log: dict, reference: dict, given_reference: dict | None, length_mm: float) -> list[str]:
-    """The bounds against the reference that the run does not keep."""
+def outside(cell: str, slug: str, log: dict, reference: dict, given_reference: dict | None, length_mm: float) -> dict[str, str]:
+    """The bounds against the reference that the run does not keep, each with its text."""
     both_ways, limits = bounds(cell, slug, reference, length_mm)
     # On a given path the camera takes no part, so T10, T59 and T90 are compared with T0.
     against = given_reference if slug in GIVEN_PATH and cell in ("T10", "T59", "T90") else reference
-    texts = []
+    texts = {}
     for (name, field, unit), limit in zip(
         (("cross-track", "cross_track_mm", "mm"), ("yaw", "yaw_deg", "deg"), ("height", "standoff_mm", "mm")), limits
     ):
         before, now = error_rms(against, field), error_rms(log, field)
         change = now - before
         if limit is not None and not (abs(change) if both_ways else change) <= limit:
-            texts.append(f"{name} {before:.3f} -> {now:.3f} {unit} ({change:+.3f}, bound {limit:.3f})")
+            texts[name] = f"{name} {before:.3f} -> {now:.3f} {unit} ({change:+.3f}, bound {limit:.3f})"
     before, now = (x["summary"]["tilt_rms_deg"] for x in (reference, log))
     if not now - before <= TILT_ABOVE_REFERENCE_DEG:
-        texts.append(f"tilt {before:.3f} -> {now:.3f} deg (bound +{TILT_ABOVE_REFERENCE_DEG})")
+        texts["tilt"] = f"tilt {before:.3f} -> {now:.3f} deg (bound +{TILT_ABOVE_REFERENCE_DEG})"
     return texts
 
 
-def verdict(cell: str, slug: str, log: dict | None, reference: dict | None, beyond: list[str]) -> str:
+def stop_time(log: dict) -> float | None:
+    return next((s["sim_time_s"] for s in log["steps"] if s["command"]["status"] == "stopped"), None)
+
+
+def stop_and_progress(log: dict) -> str:
+    stop = stop_time(log)
+    return f"{'no stop' if stop is None else f'stop at {stop:.2f} s'}, progress {log['summary']['final_progress_frac']:.3f}"
+
+
+def fails_like_reference(log: dict, reference: dict) -> bool:
+    """Whether both miss the same limits, or stop for the same reason, and the run not much earlier."""
+    if reference["summary"]["success"] or not kinds(log) or not kinds(log) <= kinds(reference):
+        return False
+    stop, reference_stop = stop_time(log), stop_time(reference)
+    if stop is None:
+        return True
+    return reference_stop is not None and stop >= reference_stop - STOPS_EARLIER_S - 1e-9
+
+
+def beyond_glare_limits(log: dict) -> list[str]:
+    """The limits that a run keeps where the glare does not stop it."""
+    summary = log["summary"]
+    texts = [
+        f"{name} {summary[name]} > {limit}, the limit with crossed filters"
+        for name, limit in GLARE_LIMITS
+        if summary[name] is None or not summary[name] <= limit
+    ]
+    progress = summary["final_progress_frac"]
+    if progress is None or not progress >= GLARE_PROGRESS:
+        texts.append(f"progress {progress} < {GLARE_PROGRESS}, the limit with crossed filters")
+    return texts
+
+
+def verdict(cell: str, slug: str, log: dict | None, reference: dict | None, beyond: dict[str, str], output: str) -> str:
+    """`output` is the last line that the program printed."""
     if log is None:
-        return "refused" if (cell, slug) in REFUSED else "MISS"
+        return "refused" if REFUSED.get((cell, slug)) == output else "MISS"
     if (cell, slug) in REFUSED or reference is None:
         return "MISS"
     passed, reference_passed = log["summary"]["success"], reference["summary"]["success"]
     if (cell, slug) in FAILS_LIKE_REFERENCE and (passed or reference_passed):
         return "MISS"
-    may_fail = slug in MAY_FAIL.get(cell, ())
-    # The glare stops the reference before it moves, so its errors are no measure for a run that works.
-    if beyond and not (may_fail and slug == GLARE):
+    named = bool(kinds(log)) and kinds(log) <= MAY_FAIL.get(cell, {}).get(slug, set())
+    if named and slug == GLARE:
+        # The glare stops the reference before it moves, so its yaw is no measure for a run that works.
+        return "named" if beyond.keys() <= {"yaw"} and not beyond_glare_limits(log) else "MISS"
+    if beyond:
         return "MISS"
     if passed:
         return "pass"
-    if not reference_passed and kinds(log) <= kinds(reference):
+    if fails_like_reference(log, reference):
         return "reference fails"
-    return "named" if may_fail else "MISS"
+    return "named" if named else "MISS"
 
 
 def last_second(log: dict, name: str) -> float:
@@ -392,8 +442,9 @@ def judge(out: Path) -> None:
     def one(cell: str, slug: str, seed: int | None, reference_name: str, length_mm: float) -> str:
         log, reference = load(out, (cell, slug, seed)), load(out, (reference_name, slug, seed))
         given = load(out, ("T0", slug, seed)) if cell in ("T10", "T59", "T90") else None
-        beyond = [] if log is None or reference is None else outside(cell, slug, log, reference, given, length_mm)
-        result = verdict(cell, slug, log, reference, beyond)
+        beyond = {} if log is None or reference is None else outside(cell, slug, log, reference, given, length_mm)
+        printed = result_path(out, (cell, slug, seed)).with_suffix(".txt").read_text().strip().splitlines()[-1:]
+        result = verdict(cell, slug, log, reference, beyond, "".join(printed))
         if log is not None and log["summary"]["success"]:
             inside_limits[cell, show(seed)] = inside_limits.get((cell, show(seed)), 0) + 1
         if log is not None and reference is not None:
@@ -404,10 +455,13 @@ def judge(out: Path) -> None:
         marks = [text for there, text in (
             (seed is None and (cell, slug) in SEEN_BEFORE, "seen before"),
             ((cell, slug) in EXPECTED_MISSES, "expected"),
+            ((cell, slug) in POSSIBLE_MISSES, "possible miss"),
         ) if there]
-        why = beyond + ([] if log is None else log["summary"]["failure_reasons"])
-        if log is None:
-            why = result_path(out, (cell, slug, seed)).with_suffix(".txt").read_text().strip().splitlines()[-1:]
+        why = printed if log is None else [*beyond.values(), *log["summary"]["failure_reasons"]]
+        if log is not None and slug == GLARE and not log["summary"]["success"]:
+            why += beyond_glare_limits(log)
+        if log is not None and reference is not None and not log["summary"]["success"] and not reference["summary"]["success"]:
+            why.append(f"{stop_and_progress(log)}; reference: {stop_and_progress(reference)}")
         line = f"{cell} {show(seed)} {slug}{' [' + ', '.join(marks) + ']' if marks else ''}: {'; '.join(why) or 'inside all bounds'}"
         if result == "MISS":
             misses.append(line)
