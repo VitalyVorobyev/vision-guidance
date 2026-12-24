@@ -615,7 +615,19 @@ pub(super) fn refine_and_verify(
         None
     };
     let needs_more_in_view = match refusal {
-        Some(ObjectDetectRefusal::FitUnclear) => best.in_view_ratio < cfg.degraded_in_view_ratio,
+        // A wrong pose can lie mostly outside and still fit what little it has in the image. The
+        // pose that finds the most of its edges shows how much of the part is in it.
+        Some(ObjectDetectRefusal::FitUnclear) => {
+            let outside = |o: &ObjectTrackOutcome| o.in_view_ratio < cfg.degraded_in_view_ratio;
+            let supported = |o: &ObjectTrackOutcome| {
+                let edges = support_of(&o.camera_se3_object).inside;
+                edges.iter().filter(|e| e.supported).count()
+            };
+            outside(&best)
+                && (refined.iter().map(|(o, _)| o))
+                    .max_by_key(|o| supported(o))
+                    .is_some_and(outside)
+        }
         Some(ObjectDetectRefusal::PosesTie) => ties_outside,
         Some(ObjectDetectRefusal::SecondPart) | None => false,
     };
