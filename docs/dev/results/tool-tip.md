@@ -2,7 +2,7 @@
 
 Step 2 of [ADR 0022](../adr/0022-tool-point.md): contour runs (E0 to E4, E6) steer, score and bring the tip of the cell's tool to the edge. "Contour runs" are the 20 presets that follow an edge. `e0_pbvs_converge` and `e0_ibvs_converge` are not among them: they bring the camera to a set point and score the camera, also in a cell with a tool.
 
-The criteria come first, as they were fixed. The [results of the development runs](#results-development-runs-2026-12-23) follow. The final seeds have not run yet.
+The criteria come first, as they were fixed. The [results of the final seeds](#results-final-seeds-2026-12-24) and those of the [development runs](#results-development-runs-2026-12-23) follow.
 
 ## Criteria, fixed before the first run
 
@@ -161,6 +161,80 @@ A tool that is mounted with a tilt has both errors, because the tip then moves w
 - The 20 contour presets run in the built-in cell and in the first ABB cell.
 - In a cell without a tool a contour run is refused if the camera is beside the tool link by more than a tenth of the run's cross-track limit, or turned by more than a tenth of its yaw limit; that is where the note begins today. A limit wider than the widest one of the presets counts as that one, 7.5 mm and 10 deg, so no scenario is let through beyond 0.75 mm beside or 1 deg turned. So all 20 are refused with the camera 59 mm beside or turned by 90 deg, and the message says which of the two, how much, and that the cell needs a tool.
 - A camera that is only tilted gives the note and runs. Pose reach, part following and laser runs start as today.
+
+## Results, final seeds (2026-12-24)
+
+**36 of the 480 runs in the six cells are misses, 27 of them expected and 9 not; 432 of the 480 keep the limits of their preset.** They ran once and were judged once, by the script above. Mac, release build of a26ada59.
+
+What it means for a user:
+
+- **The tip follows the edge, wherever the camera is.** Except for the runs that stop because they do not find the edge, the cross-track RMS is at most 0.12 mm above that with the camera on the tool axis. Without the tool in the cell file the error was the whole distance between the two, 19 to 59 mm.
+- **The tool stands perpendicular**, within 0.002 deg of the reference (RMS), also with a camera tilted by 9 deg.
+- **It does not find the edge** in `e4_photometric_cross_polarized` in T59, M and N: brushed steel, a ring light around the camera, crossed filters and a camera that looks from the side. The image is too dark. The robot stops before it moves.
+- **Two E6 presets lie close to their yaw limit of 4.0 deg**, and a small change of the image decides between pass and fail: `e6_prior_guided_acquisition_moved` in T0, T10, T90 and their reference without a tool, and `e6_prior_guided_acquisition_scaled` in T10.
+
+Each cell of the table shows the seed of the preset / 9001 / 9002 / 9003, 20 presets each.
+
+| Cell | Pass | Reference fails | Named in advance | Refused | Miss | Keeps the limits of its preset |
+|---|---:|---:|---:|---:|---:|---:|
+| T0 | 18 / 18 / 18 / 18 | 0 / 1 / 1 / 0 | 0 | 0 | 2 / 1 / 1 / 2 | 20 / 19 / 19 / 20 |
+| T10 | 19 / 17 / 18 / 19 | 0 / 1 / 1 / 0 | 0 | 0 | 1 / 2 / 1 / 1 | 19 / 17 / 18 / 19 |
+| T59 | 18 / 17 / 18 / 18 | 0 / 1 / 0 / 0 | 1 at each seed | 0 | 1 / 1 / 1 / 1 | 18 / 17 / 18 / 18 |
+| T90 | 20 / 18 / 19 / 19 | 0 / 1 / 1 / 0 | 0 | 0 | 0 / 1 / 0 / 1 | 20 / 18 / 19 / 19 |
+| M | 15 / 14 / 15 / 16 | 1 / 0 / 0 / 0 | 1 at each seed | 0 | 3 / 5 / 4 / 3 | 17 / 17 / 18 / 18 |
+| N | 16 / 16 / 16 / 16 | 1 at each seed | 1 at each seed | 1 at each seed | 1 / 1 / 1 / 1 | 16 / 16 / 16 / 16 |
+| Sum | 416 | 12 | 12 | 4 | 36 | 432 |
+
+The ABB cell with its own, measured tool is not in the table. `e4_eye_in_hand_contour_follow` passes there at the seed of the preset (seen before) and at 9004 (unseen): cross-track RMS 0.469 mm at both, reference 0.454 and 0.455 mm.
+
+Of the 416 passes, 9 were seen before: `e1_external_line_open_loop` in all six cells and `e0_line_follow_disturbance` in T0, T59 and T90, at the seeds of the presets.
+
+### The nine misses that were not expected
+
+| Run | Value | Bound or limit |
+|---|---|---|
+| `e6_prior_guided_acquisition_moved`, T0, seed of the preset | yaw RMS 3.681 to 3.455 deg, **0.226 deg better** than the reference | 0.050 deg, better or worse |
+| the same, T0, 9003 | cross-track RMS 0.187 to 0.224 mm, +0.037 | 0.020 mm |
+| the same, T10, 9001 | yaw RMS 4.098 deg, reference 3.943 | limit 4.0 deg |
+| the same, T10, 9003 | yaw RMS 4.263 deg, reference 3.960 | limit 4.0 deg |
+| the same, T90, 9001 | yaw RMS 4.264 deg, reference 3.943 | limit 4.0 deg |
+| the same, T90, 9003 | yaw RMS 4.014 deg, reference 3.960; cross-track RMS +0.035 mm | limit 4.0 deg; 0.030 mm |
+| the same, M, 9001 | cross-track RMS 0.179 to 0.282 mm, +0.102 | 0.030 mm |
+| the same, M, 9002 | cross-track RMS 0.151 to 0.215 mm, +0.064 | 0.030 mm |
+| `e2_hybrid_textured_ablation`, M, 9001 | yaw RMS 3.663 deg, reference 3.354, +0.310; both miss the limit of 3.0 deg | 0.206 deg |
+
+**`e6_prior_guided_acquisition_moved`: the bounds were too narrow for this preset.** That is a finding about the criteria and changes no verdict.
+
+- *Measured:* in T0 at the seed of the preset the cameras of the two runs are 0.0001 mm and 0.0003 deg apart when image 43 is taken, with the same noise. The measured direction of the edge is 37.5 deg off in one and 7.5 deg in the other. From there on the runs differ. At 9001 and 9003 the same happens later in the run, at 9002 not at all. In the reference 0 to 5 of the 71 images of a run are off by more than 10 deg.
+- *Read:* the bound of T0 has no term for noise. The one of T10, T90 and M takes the median change from image to image, and a median does not see a few images that are far off.
+- *Not proven:* why the direction jumps in these images. Suspected is the way the tracker takes the direction and samples the edge (`H118`, `H121`). Until that is corrected, this preset says little about a tool: its reference passes at three of the four final seeds and at none of the seeds 1 and 2.
+
+**`e2_hybrid_textured_ablation` in M: another overhead camera.** The path of this preset comes from the overhead camera, and the one in M hangs 130 mm higher than in its reference. The bound did not have that in it. At the seeds 1 to 5 the reference cell with only this camera raised changes the yaw RMS by -0.16 to +0.44 deg, and M is then within 0.12 deg of it (measured). So this is not the tool.
+
+### The expected misses
+
+| Preset | Cells | Final seeds | Value | Bound or limit |
+|---|---|---:|---|---|
+| `e4_photometric_cross_polarized` | T59, M, N | 12 of 12 | stop at 0.50 s without having seen the edge | must pass |
+| `e3_multirate_occlusion_recovery` | M | 4 of 4 | yaw RMS +0.49 to +0.57 deg | 0.30 to 0.31 deg |
+| `e3_false_proposal_rejection` | M | 4 of 4 | cross-track RMS +0.11 mm; at 9001 also yaw +0.278 deg | 0.07 mm; 0.270 deg |
+| `e0_calibration_mismatch` | T0 | 4 of 4 | cross-track RMS 0.19 mm better | 0.07 mm, better or worse |
+| `e6_prior_guided_acquisition_scaled` | T10 | 3 of 4 | yaw RMS 4.07 to 4.09 deg, +0.49 to +0.51 | limit 4.0 deg; 0.27 to 0.28 deg |
+
+The causes are those of the [development runs](#what-misses-the-criteria). At 9003 `e6_prior_guided_acquisition_scaled` is inside all bounds in T10, and so is `e4_specular_glare` in T90 at all four seeds, which was named as possible.
+
+**The steady error of `e0_calibration_mismatch` misses its own criterion** in all six cells and in all three references, at every seed: the cross-track error is 0.30 to 0.33 mm above the calculated one, with a bound of 0.03 mm. The formula lacked a term, `feed x sin(1.5 deg) / lateral gain = 0.294 mm` ([below](#the-steady-error-with-a-wrong-hand-eye-calibration)). These 36 checks are not in the 480 runs. The yaw error is inside its bound everywhere.
+
+### What is no plain pass, and no miss
+
+- **Reference fails, 12 runs.** Each misses the same limit as its reference, or stops for the same reason. `e2_hybrid_textured_ablation`: T0, T10, T59 and T90 at 9001, M at the seed of the preset. `e6_prior_guided_acquisition_moved`: T0, T10 and T90 at 9002. `e3_dynamic_constant_velocity`: N at all four seeds; it stops at 4.12 to 4.16 s.
+- **The opposite, 2 runs** that pass where the reference fails: `e6_prior_guided_acquisition_moved` in T59 and M at 9002. They are no gain of the tool.
+- **Named in advance, 12 runs:** `e4_photometric_metallic_glare` in T59, M and N. The glare does not stop the run, and it works: cross-track RMS 0.47 to 0.51 mm, yaw RMS 0.95 to 2.07 deg. Its yaw is above that of the reference by 0.62 to 1.71 deg, which is the exemption that was noticed late.
+- **Refused, 4 runs:** `e6_prior_guided_acquisition_scaled` in N, with the expected text.
+
+### What the misses mean for the merge
+
+The criteria did not say beforehand what a miss means for the merge. Decided on 2026-12-24, with these results known: the change is merged. Without a tool nothing changes (all 52 presets keep both hashes). With a tool the alternative is a refusal or a tool that runs beside the edge. The misses stay open as listed here; after the tracker is corrected (`H118`) the cells are measured again with other seeds.
 
 ## Results, development runs (2026-12-23)
 
