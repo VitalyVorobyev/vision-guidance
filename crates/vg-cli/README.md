@@ -22,7 +22,7 @@ Add `--release` for speed: the closed-loop E4 run takes about 5 s in a debug bui
 | `pose-reach-mc <g1 scenario> [--trials 50] [--base-seed 1000] [--laws a,b] [--estimator off\|on\|both] [--stereo mono\|wrist\|ceiling\|dual] [--elevation-mm X] [--tilt-deg R,P] [--out report.json]` | Seeded Monte Carlo comparison of guidance laws on a pose-reach scenario: prints a Markdown table (success rate with counts, error p50/p95, time to converge, loss and saturation figures) and optionally writes every trial as JSON. |
 | `compare <baseline> <candidate> [--baseline-controller ...]` | Run two scenarios and print the difference. |
 | `sweep <scenario> [--delays-ms 0,20,40,80,120]` | Observation-delay sweep. |
-| `replay <log.json> [--workpiece-dir DIR]` | Print the summary of a saved `ExperimentLog`, and name each local workpiece or frozen file whose content is not known to be that of the run, and the program version if it is not the same. |
+| `replay <log.json> [--workpiece-dir DIR]` | Print the summary of a saved `ExperimentLog`, and name each local workpiece or frozen file whose content is not known to be that of the run, and the program version or the platform if it is not the same. |
 | `e2-suite [--seed N]` | Unknown-contour extraction benchmark over four shapes. |
 | `e2-hybrid [--seed N] [--write-assets DIR]` | Coarse-prior vs subpixel-refined ablation with a **simulated** prior; `--write-assets` regenerates `assets/priors/*.json`. |
 | `bench [--tier all\|nominal\|photometric\|timing] [--seeds N] [--base-seed N] [--out report.json]` | Multi-seed benchmark across perturbation sets. |

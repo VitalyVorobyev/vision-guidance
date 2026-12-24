@@ -739,6 +739,8 @@ export interface ExperimentLog {
   upstream_pins: string;
   /** The program that wrote the log, `0.1.0 (0123456789ab)`. Absent in logs of older versions. */
   program?: string;
+  /** Where the run was computed, `aarch64-macos`. Absent in logs of older versions. */
+  host_platform?: string;
   /** The cell of the run. Absent in logs of older versions. */
   cell?: CellId;
   /** Id of the tool of the cell. Absent for a cell without a tool. */
@@ -865,8 +867,8 @@ export interface RunResponse {
    */
   no_repeat?: string[];
   /**
-   * Only a saved run has it: that another version of the program made it, or one that is not
-   * known, so that a repeat can differ. Information, no warning.
+   * Only a saved run has it: that another version of the program made it, one that is not known, or
+   * the same one on another platform, so that a repeat can differ. Information, no warning.
    */
   program_note?: string;
   /** Only a saved run has it: what the 3D view and the camera images can show wrongly. */

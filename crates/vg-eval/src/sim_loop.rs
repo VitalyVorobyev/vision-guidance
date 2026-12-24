@@ -42,6 +42,7 @@ use vg_sim::{ActuatorLimits, ActuatorState, ObservationQueue, TimingPerturbation
 use vision_metrology::Image;
 
 use crate::frame_sink::{EihFrameSink, RunCancelled, StepSink};
+use crate::golden::GoldenHashes;
 use crate::run_files::RunFiles;
 use crate::runner::UPSTREAM_PINS;
 use crate::scenarios::ScenarioConfig;
@@ -674,6 +675,7 @@ pub(crate) fn build_experiment_log(
         seed,
         upstream_pins: UPSTREAM_PINS.to_owned(),
         program: None,
+        host_platform: Some(GoldenHashes::platform_key()),
         cell: Some(cell),
         tool: None,
         config,

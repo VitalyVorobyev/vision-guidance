@@ -283,7 +283,7 @@ pub(crate) fn run_image_scenario(
 ) -> Result<ExperimentLog> {
     let frame_sink = opts.frame_sink;
     let run_clock = WallClock::start();
-    let files = RunFiles::of(cfg, opts.workpieces)?;
+    let files = RunFiles::for_run(cfg, opts.files, opts.workpieces)?;
     let cell = scenario_workcell(cell, cfg)?;
     let mut rng = DeterministicRng::new(cfg.seed);
     let (mode, q0) = ImageMode::new(cfg, &cell, &files, &mut rng)?;

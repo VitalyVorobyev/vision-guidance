@@ -136,6 +136,9 @@ fn reduce(mut run: Value, run_id: &str) -> Value {
     if run["log"]["program"] == vg_program::PROGRAM {
         run["log"]["program"] = Value::from(FIXTURE_PROGRAM);
     }
+    if run["log"]["host_platform"] == platform_key() {
+        run["log"]["host_platform"] = Value::from("aarch64-macos");
+    }
     if let Some(note) = run.get("program_note").and_then(Value::as_str) {
         run["program_note"] = note.replace(vg_program::PROGRAM, FIXTURE_PROGRAM).into();
     }

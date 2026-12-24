@@ -1546,6 +1546,11 @@ pub struct ExperimentLog {
     /// logs of older versions and of a program that does not name itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
+    /// Where the run was computed, `<arch>-<os>`. The same program can give other last digits on
+    /// another platform, whose mathematical functions round differently. Absent in logs of older
+    /// versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_platform: Option<String>,
     /// The cell of the run. Absent in logs of older versions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell: Option<CellId>,
@@ -1554,8 +1559,9 @@ pub struct ExperimentLog {
     pub tool: Option<String>,
     /// Serialized scenario configuration JSON.
     pub config: serde_json::Value,
-    /// Content of every file that `config` names: a local workpiece, a frozen prior or frozen
-    /// proposals. Empty without such a file, and in logs of older versions.
+    /// Content of the files that the configuration of a scenario names: local workpieces, a frozen
+    /// prior, frozen proposals. Empty without such a file and in logs of older versions. Empty also
+    /// in the log of a replayed dataset, although that run reads images.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileContent>,
     /// Ordered per-step records.
@@ -1623,6 +1629,7 @@ mod tests {
                 content_hash: "0123456789abcdef".to_owned(),
             }),
             program: Some("0.1.0 (0123456789ab)".to_owned()),
+            host_platform: Some("aarch64-macos".to_owned()),
             tool: None,
             config: serde_json::json!({"dt_s": 0.01}),
             files: vec![FileContent {

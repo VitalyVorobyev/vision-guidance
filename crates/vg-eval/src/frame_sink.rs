@@ -7,6 +7,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::run_files::RunFiles;
 use vg_core::{StepRecord, WorkpieceLibrary};
 use vision_metrology::Image;
 
@@ -113,6 +114,8 @@ pub struct RunOptions<'a> {
     /// Where object-follow (G7) runs resolve their workpiece. `None` = the built-in assets
     /// only; a local slug then fails with a configuration error.
     pub workpieces: Option<&'a WorkpieceLibrary>,
+    /// The files of the configuration, if the caller has read them. `None`: the run reads them.
+    pub files: Option<&'a RunFiles>,
     /// Per-step observer that may cancel the run (live streaming). `None` leaves behaviour
     /// and output exactly as without it.
     pub step_sink: Option<&'a mut dyn StepSink>,
@@ -124,8 +127,7 @@ impl<'a> RunOptions<'a> {
     pub fn with_frame_sink(sink: &'a mut dyn EihFrameSink) -> Self {
         Self {
             frame_sink: Some(sink),
-            workpieces: None,
-            step_sink: None,
+            ..Self::default()
         }
     }
 
@@ -142,6 +144,13 @@ impl<'a> RunOptions<'a> {
     #[must_use]
     pub fn and_step_sink(mut self, sink: &'a mut dyn StepSink) -> Self {
         self.step_sink = Some(sink);
+        self
+    }
+
+    /// These options with the files that the caller has read.
+    #[must_use]
+    pub const fn with_files(mut self, files: &'a RunFiles) -> Self {
+        self.files = Some(files);
         self
     }
 

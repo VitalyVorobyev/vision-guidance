@@ -1,15 +1,24 @@
 //! The files that a run reads besides its cell, and whether they are still those of a saved run.
 
-use anyhow::{Context, Result};
+use std::io::Read;
+
+use anyhow::{Context, Result, ensure};
 use vg_core::{ExperimentLog, FileContent, WorkpieceLibrary, content_hash};
 
+use crate::golden::GoldenHashes;
 use crate::install::resolve_prior_path;
 use crate::scenarios::{ContentRef, ScenarioConfig};
 
+/// Largest file that a run reads by the path in its configuration (bytes, 16 MiB).
+pub const MAX_CONFIG_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
 /// Every file that a configuration names ([`ScenarioConfig::content_refs`]), read once when the
 /// run begins. The run takes the text from here, so that its log cannot name another content.
+///
+/// A caller that needs a file after the run reads them itself, gives them to the run
+/// ([`RunOptions::with_files`](crate::RunOptions::with_files)) and keeps them.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct RunFiles {
+pub struct RunFiles {
     contents: Vec<FileContent>,
     /// Path in the configuration and text of the files that are no workpieces.
     texts: Vec<(String, String)>,
@@ -17,8 +26,28 @@ pub(crate) struct RunFiles {
 
 impl RunFiles {
     /// Read the files of `cfg`. Without `workpieces` there are only the built-in ones.
-    pub(crate) fn of(cfg: &ScenarioConfig, workpieces: Option<&WorkpieceLibrary>) -> Result<Self> {
+    ///
+    /// # Errors
+    /// A file or a workpiece cannot be read.
+    pub fn of(cfg: &ScenarioConfig, workpieces: Option<&WorkpieceLibrary>) -> Result<Self> {
         Self::read(&cfg.content_refs(), workpieces)
+    }
+
+    /// The files of a run of `cfg`: those that its caller has read (`given`), or read now.
+    pub(crate) fn for_run(
+        cfg: &ScenarioConfig,
+        given: Option<&Self>,
+        workpieces: Option<&WorkpieceLibrary>,
+    ) -> Result<Self> {
+        let Some(given) = given else {
+            return Self::of(cfg, workpieces);
+        };
+        let given_names = given.contents.iter().map(|f| f.name.as_str());
+        ensure!(
+            given_names.eq(cfg.content_refs().iter().map(ContentRef::name)),
+            "the files given to the run are not those of its configuration"
+        );
+        Ok(given.clone())
     }
 
     pub(crate) fn read(
@@ -60,9 +89,22 @@ impl RunFiles {
     }
 }
 
+const TOO_LARGE: &str = "it is larger than 16 MiB";
+
 fn read_text(path: &str) -> Result<String> {
-    std::fs::read_to_string(resolve_prior_path(path))
-        .with_context(|| format!("cannot read the file `{path}`"))
+    let read = || {
+        let file = resolve_prior_path(path);
+        // Before it is opened: to open a named pipe waits for a writer.
+        let about = std::fs::metadata(&file)?;
+        ensure!(about.is_file(), "it is not a regular file");
+        ensure!(about.len() <= MAX_CONFIG_FILE_BYTES, TOO_LARGE);
+        let mut text = String::new();
+        let mut limited = std::fs::File::open(&file)?.take(MAX_CONFIG_FILE_BYTES + 1);
+        limited.read_to_string(&mut text)?;
+        ensure!(text.len() as u64 <= MAX_CONFIG_FILE_BYTES, TOO_LARGE);
+        Ok(text)
+    };
+    read().with_context(|| format!("cannot read the file `{path}`"))
 }
 
 /// [`content_hash`] of what `content` holds now, as a run would read it.
@@ -144,7 +186,8 @@ pub fn file_note(content: &ContentRef<'_>, doubt: &FileDoubt) -> String {
 }
 
 /// What to know about the program that wrote a log before its run is repeated with the program
-/// `here`: nothing if both were built from the same commit without other changes.
+/// `here`: nothing if both were built from the same commit without other changes and run on the same
+/// platform.
 ///
 /// A program is named by its version and its commit, `0.1.0 (0123456789ab)`. A commit that ends in
 /// `-dirty` had changes that no commit holds, and two such programs can differ under the same
@@ -162,12 +205,23 @@ pub fn program_note(log: &ExperimentLog, here: &str) -> Option<String> {
             "This is a saved run of version {then}. A repeat with this version, {here}, can differ."
         ));
     }
+    let platform = GoldenHashes::platform_key();
     let why = if !here.ends_with(')') {
         "The name does not say from which commit it was built"
     } else if here.ends_with("-dirty)") {
         "It was built with changes that are in no commit"
     } else {
-        return None;
+        return match log.host_platform.as_deref() {
+            Some(then) if then == platform => None,
+            Some(then) => Some(format!(
+                "This run was made by the same version of the program on another platform ({then}; \
+                 this one is {platform}). A repeat can differ in the last digits."
+            )),
+            None => Some(format!(
+                "This run was made by the same version of the program, but the log does not name \
+                 its platform (this one is {platform}). A repeat can differ in the last digits."
+            )),
+        };
     };
     Some(format!(
         "This is a saved run of version {then}, and this program has the same name. {why}, so a \
@@ -178,7 +232,7 @@ pub fn program_note(log: &ExperimentLog, here: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ScenarioId, run_scenario};
+    use crate::{RunOptions, ScenarioId, run_scenario};
 
     /// A short run that reads a file, without the time that a whole one takes.
     fn log_of(id: ScenarioId) -> (ScenarioConfig, ExperimentLog) {
@@ -240,6 +294,67 @@ mod tests {
         assert!(unknown.contains(path) && unknown.contains("does not say which content"));
     }
 
+    /// The log of somebody else can name any path. A named pipe would block who opens it.
+    #[test]
+    fn only_a_regular_file_of_a_limited_size_is_read() {
+        let dir = std::env::temp_dir().join(format!("vg-run-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |name: &str| {
+            let path = dir.join(name).to_str().unwrap().to_owned();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let library = WorkpieceLibrary::builtin_only();
+                let hash = content_hash_here(&ContentRef::File(&path), &library);
+                tx.send(hash.map_err(|e| format!("{e:#}")))
+            });
+            rx.recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the reader does not wait for the file")
+        };
+        let large = std::fs::File::create(dir.join("large.json")).unwrap();
+        large.set_len(16 * 1024 * 1024 + 1).unwrap();
+        let error = read("large.json").unwrap_err();
+        assert!(error.contains("larger than 16 MiB"), "{error}");
+        large.set_len(16 * 1024 * 1024).unwrap();
+        read("large.json").unwrap();
+        #[cfg(unix)]
+        {
+            let pipe = dir.join("pipe.json");
+            let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+            assert!(made.unwrap().success());
+            let error = read("pipe.json").unwrap_err();
+            assert!(error.contains("not a regular file"), "{error}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The outline that is drawn after the run is that of the content that the log names.
+    #[test]
+    fn a_file_replaced_during_a_run_does_not_reach_what_is_drawn_after_it() {
+        let cell = vg_sim::Cell::built_in();
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E6PriorGuidedAcquisitionScaled);
+        cfg.duration_s = 0.1;
+        let source = resolve_prior_path(cfg.content_refs()[0].name());
+        let copy = std::env::temp_dir().join(format!("vg-replaced-{}.json", std::process::id()));
+        std::fs::copy(source, &copy).unwrap();
+        cfg.external_prior_mode = crate::ExternalPriorMode::FrozenJsonPrior {
+            path: copy.to_str().unwrap().to_owned(),
+        };
+        let files = RunFiles::of(&cfg, None).unwrap();
+        let draw = |files| crate::extract_external_overlay_for_run(cell, &cfg, files).unwrap();
+        let before = draw(&files);
+        std::fs::remove_file(&copy).unwrap();
+        let opts = RunOptions::default().with_files(&files);
+        let log = crate::run_scenario_with(cell, &cfg, opts).unwrap();
+        assert_eq!(log.files, files.contents());
+        assert_eq!(
+            serde_json::to_value(draw(&files)).unwrap(),
+            serde_json::to_value(before).unwrap()
+        );
+        let other = ScenarioConfig::preset(ScenarioId::E0PbvsConverge);
+        let opts = RunOptions::default().with_files(&files);
+        assert!(crate::run_scenario_with(cell, &other, opts).is_err());
+    }
+
     #[test]
     fn a_missing_file_ends_the_run_before_it_begins() {
         let mut cfg = ScenarioConfig::preset(ScenarioId::E6PriorGuidedAcquisitionScaled);
@@ -274,5 +389,14 @@ mod tests {
             assert!(note(unsure, clean).is_some());
             assert!(note(clean, unsure).is_some());
         }
+
+        log.program = Some(clean.to_owned());
+        log.host_platform = Some("riscv64-linux".to_owned());
+        let platform = program_note(&log, clean).unwrap();
+        assert!(platform.contains("(riscv64-linux; this one is "));
+        assert!(platform.contains("in the last digits"));
+        log.host_platform = None;
+        let unknown = program_note(&log, clean).unwrap();
+        assert!(unknown.contains("does not name its platform") && !unknown.contains("another"));
     }
 }

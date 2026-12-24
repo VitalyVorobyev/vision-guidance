@@ -187,7 +187,7 @@ pub fn run_laser_scenario_with(
 ) -> Result<E5RunDiagnostics> {
     let frame_sink = opts.frame_sink;
     let run_clock = WallClock::start();
-    let files = RunFiles::of(cfg, opts.workpieces)?;
+    let files = RunFiles::for_run(cfg, opts.files, opts.workpieces)?;
     let cell = scenario_workcell(cell, cfg)?;
     let rng = DeterministicRng::new(cfg.seed);
     let (mut mode, q0) = LaserMode::new(cfg, &cell)?;

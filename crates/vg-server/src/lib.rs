@@ -36,9 +36,10 @@ use tower_http::trace::TraceLayer;
 
 pub use cells::MAX_LISTED_CELLS;
 pub use error::ApiError;
-pub use guard::{MAX_ADMITTED_JOBS, MAX_CONCURRENT_JOBS, MAX_CONFIG_FILE_BYTES};
+pub use guard::{MAX_ADMITTED_JOBS, MAX_CONCURRENT_JOBS};
 pub use saved_log::{MAX_LOG_BYTES, read_log};
 pub use state::AppState;
+pub use vg_eval::MAX_CONFIG_FILE_BYTES;
 pub use wire::{
     CellInfo, CellList, CellQuery, CellState, CellWire, CompareRequest, CompareResponse,
     ConfigPayloadRequest, DrawnRun, EstimatorMode, FrameQuery, FrameResponse, FrameSource,

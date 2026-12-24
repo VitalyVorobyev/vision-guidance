@@ -10,9 +10,9 @@ use vg_core::{
     CameraCalibration, CellId, ExperimentLog, OverlaySnapshot2D, StepRecord, WorkpieceLibrary,
 };
 use vg_eval::{
-    CancelFlag, CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
-    ScenarioEvent, StepSink, extract_external_overlay_for_run, install_root, run_memory,
-    run_object_follow_with, run_pose_reach_with, run_scenario_with, scenario_workcell,
+    CancelFlag, CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunFiles, RunOptions,
+    ScenarioConfig, ScenarioEvent, StepSink, extract_external_overlay_for_run, install_root,
+    run_memory, run_object_follow_with, run_pose_reach_with, run_scenario_with, scenario_workcell,
     scene_shape_for_config, surface_for_scenario,
 };
 use vg_program::PROGRAM;
@@ -467,11 +467,13 @@ pub(crate) fn scene_shape_for_cfg(cfg: &ScenarioConfig) -> SceneShapeSpec {
     }
 }
 
-/// `cell` is the one of the run, without the deviations of `cfg`.
+/// `cell` is the one of the run, without the deviations of `cfg`, and `files` are those that the run
+/// has read.
 pub(crate) fn build_cached_run(
     cell: &Cell,
     cfg: ScenarioConfig,
     log: ExperimentLog,
+    files: &RunFiles,
     eih_frames: Vec<CapturedEihFrame>,
     reports: RunReports,
     workpieces: Arc<WorkpieceLibrary>,
@@ -490,7 +492,7 @@ pub(crate) fn build_cached_run(
         && cfg.pose_reach.is_none()
         && cfg.object_follow.is_none()
     {
-        extract_external_overlay_for_run(given, &cfg).ok()
+        extract_external_overlay_for_run(given, &cfg, files).ok()
     } else {
         None
     };
@@ -592,11 +594,14 @@ pub(crate) fn run_and_cache(
 ) -> Result<(String, Arc<CachedRun>), RunFailure> {
     check_config(state, cell, &cfg).map_err(RunFailure::Api)?;
     let workpieces = Arc::clone(&state.workpieces);
+    // Kept for the outline that is drawn after the run.
+    let files = RunFiles::of(&cfg, Some(&workpieces)).map_err(RunFailure::from_run)?;
     // Passive sink: records the exact eye-in-hand images the tracker processes.
     let mut eih_frames: Vec<CapturedEihFrame> = Vec::new();
     let mut reports = RunReports::default();
     let opts = RunOptions::with_frame_sink(&mut eih_frames)
         .with_workpieces(&workpieces)
+        .with_files(&files)
         .and_step_sink(step_sink);
     let mut log = if cfg.pose_reach.is_some() {
         let outcome = run_pose_reach_with(cell, &cfg, opts).map_err(RunFailure::from_run)?;
@@ -611,7 +616,7 @@ pub(crate) fn run_and_cache(
     };
     log.program = Some(PROGRAM.to_owned());
     let cached = Arc::new(
-        build_cached_run(cell, cfg, log, eih_frames, reports, workpieces)
+        build_cached_run(cell, cfg, log, &files, eih_frames, reports, workpieces)
             .map_err(RunFailure::from_run)?,
     );
     let run_id = state.alloc_run_id();
@@ -666,6 +671,7 @@ mod tests {
             seed: cfg.seed,
             upstream_pins: String::new(),
             program: None,
+            host_platform: None,
             cell: None,
             tool: None,
             config: serde_json::Value::Null,
@@ -677,7 +683,16 @@ mod tests {
         let library = Arc::new(WorkpieceLibrary::builtin_only());
         let reports = RunReports::default();
         Arc::new(
-            build_cached_run(Cell::built_in(), cfg, log, Vec::new(), reports, library).unwrap(),
+            build_cached_run(
+                Cell::built_in(),
+                cfg,
+                log,
+                &RunFiles::default(),
+                Vec::new(),
+                reports,
+                library,
+            )
+            .unwrap(),
         )
     }
 
