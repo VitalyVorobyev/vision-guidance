@@ -1,6 +1,6 @@
 # The direction of the measured edge
 
-The wrist camera measures the point and the direction of the edge in each image. On curved edges the direction is wrong by several degrees. This page holds the cause, and the criteria for the correction, written before its first run. No result of a correction is on this page yet.
+The wrist camera measures the point and the direction of the edge in each image. On curved edges the direction is wrong by several degrees. This page holds the cause, the criteria for the correction, written before its first run, and the first results on single images. **State on 2026-12-24:** the correction removes most of the influence of the prior, but misses the limit of 0.5 deg on straight sides and on the arc of 61 mm. There the simulated image is the limit, not the tracker ([below](#is-the-tracker-or-the-image-the-limit)). No preset has been run with the correction, and it is not merged.
 
 ## The cause, from existing logs
 
@@ -139,8 +139,8 @@ Also measured before and after: the stereo rigs, the search for a lost edge, the
 
 The window follows, in each image, from what the controller has: the points found in this image. The true outline, the settings of the simulator and the prior are not used.
 
-1. **Spacing `h`:** the mean distance between neighbouring points on the plane (2.7 mm at 350 mm height).
-2. **Noise `n`:** a parabola through each five neighbouring points, and the RMS of what remains, for two degrees of freedom. `n` is the median over the image, so corners and false points do not count. It is at least 0.03 px.
+1. **Spacing `h`:** the median distance between neighbouring points on the plane (2.7 mm at 350 mm height).
+2. **Noise `n`:** a parabola through each five neighbouring points, and the RMS of what remains, for two degrees of freedom. `n` is the median over the image divided by 0.83 (the median of this quantity for normal noise with a standard deviation of 1), so corners and false points hardly count. It is at least 0.03 px. With fewer than five points in the image the window is its upper bound.
 3. **Radius `R`:** from the parabola through the points within `2 h` of the reported point.
 4. **Window:** the slope of the fit has a standard deviation of `n · sqrt(3 h / (2 w³))`. Twice this value may be 0.5 deg, so `w = (1.5 h · (2 · 57.3 · n / 0.5)²)^(1/3)`, to each side.
 5. **Bounds:** at least `2 h`, at most `R / 2`, and at most 8 mm. If `R / 2` is below `2 h`, the window is `2 h`.
@@ -175,3 +175,100 @@ Each step is its own commit and is measured alone:
 1. Direction and normal from the fit.
 2. The place of the edge and the curvature from the same fit, both at the point nearest to the camera point. Today the curvature is taken at the middle vertex.
 3. After a report of what steps 1 and 2 did to it: the stated sigma.
+
+## Results on single images (2026-12-24)
+
+Step 1 only: the direction. 49,935 images of the bench, each with both priors, with the program before and after. "Away" is more than 8.7 mm from a change of curvature. No limit was changed.
+
+### Two changes after the first look
+
+A first run of the bench was made before these numbers. It led to two changes:
+
+- **The bench:** the edge always lay at the middle of a pixel, so the error within a pixel had the same sign in every image. It now lies anywhere within a pixel. Both programs were measured again.
+- **The search for false points:** it looked only at the points of the window, often five, and with two false ones among them no group of four is left. It now looks at the points within 8 mm, before the radius and the window are taken. This is a change of the rule in section 2. If the points that agree would not surround the reported point, all points stay.
+
+### Away from changes of curvature
+
+Error of the direction (deg), 95 % / largest:
+
+| Edge | Prior | Before | After | Limit 0.5 / 1.5 |
+|---|---|---:|---:|---|
+| Convex, 16 mm | true | 4.50 / 4.83 | 0.21 / 0.32 | met |
+| | rough | 37.62 / 51.81 | 0.18 / 0.43 | met |
+| Concave, 29 mm | true | 2.64 / 3.20 | 0.44 / 0.85 | met |
+| | rough | 33.89 / 45.56 | 0.59 / 0.96 | **missed** |
+| Convex, 28 mm (plate) | true | 2.74 / 3.32 | 0.77 / 1.03 | **missed** |
+| | rough | 36.65 / 45.75 | 0.75 / 1.34 | **missed** |
+| Convex, 61 mm | true | 1.69 / 2.37 | 0.97 / 1.41 | **missed** |
+| | rough | 35.41 / 50.49 | 0.92 / 2.34 | **missed** |
+| Straight (plate) | true | 1.11 / 1.62 | 0.97 / 1.56 | **missed** |
+| | rough | 35.30 / 45.55 | 1.03 / 1.65 | **missed** |
+| Straight (bracket) | true | 1.13 / 1.62 | 1.08 / 1.57 | **missed** |
+| | rough | 34.71 / 49.71 | 1.03 / 1.65 | **missed** |
+
+### Influence of the prior
+
+Difference between the directions with the true and the rough prior (deg), 95 % / largest; limit 0.2 / 0.5:
+
+| Part | Before | After | |
+|---|---:|---:|---|
+| Kidney | 35.48 / 50.49 | 0.51 / 1.77 | **missed** |
+| Plate | 36.13 / 46.35 | 0.50 / 1.18 | **missed** |
+| Bracket | 34.82 / 49.53 | 0.19 / 0.67 | 95 % met, largest **missed** |
+
+What remains is not the shape of the prior. Another prior puts the search lines at other places of the edge, and there the error within a pixel is another one.
+
+### Near changes of curvature
+
+- **Kidney:** the error is above 0.5 deg in more than 5 % of the images up to 4.0 mm from the change, and with the rough prior also in one group at 8 mm. The limit is the window plus 2.7 mm: met.
+- **Plate and bracket:** no reach can be given, because the error is above 0.5 deg in 14 to 34 % of the images further away too.
+- **Largest error near an arc end:** 8.6 deg at the kidney and 3.4 deg at the plate. By calculation plus 1 deg: 9.2 and 4.0. Met.
+- **Corners of the bracket:** at a corner or a fillet of 4 mm about half of the images are refused within 1.5 mm, with the true prior. Where a direction is given, it is off by up to 84 deg.
+
+### Too few and false points
+
+More than 12 mm from a change of curvature, all three parts:
+
+| Case | Limit | Result | |
+|---|---|---|---|
+| One side covered | all refused | 82 % refused, largest error 35.5 deg | **missed** |
+| Image border | all refused | 86 % refused, largest error 5.1 deg | **missed** |
+| Gap of one point | direction in 95 % | direction in 79 %, largest error 1.8 deg | **missed** |
+| Gap of two or three points | refused or within 1.5 deg | 99.4 %, largest error 35.0 deg | **missed** |
+| Gap of five points | all refused | all refused | met |
+| Two false points | 95 % within 1 deg or refused | 66 % (without the search 3 %) | **missed** |
+| Three false points | 95 % within 2 deg or refused | 53 % (without the search 2 %) | **missed** |
+
+So the fit is **not robust** against a displaced stretch of edge beside the reported point. The search for false points helps much and costs little: without false points at most 0.8 % of the images of any edge away from changes are refused. The values without the search are from a copy of the fit in Python, which gives another answer than the program in 3 to 4 % of the kidney and plate images.
+
+The image border case is not only straight edges: a curved edge can come back into the image behind the reported point.
+
+### Stated uncertainty
+
+Not changed yet. Away from changes the mean of the squared error divided by sigma² is at most 0.25 (limits 0.5 to 1.5), and all errors are within 2 sigma (limit 99.5 %). So sigma is too large everywhere: **missed**, as expected before step 3.
+
+## Is the tracker or the image the limit?
+
+The same bench and the same tracker with other images. The renderer takes the brightness at the centre of each pixel. The other images average 4 x 4 samples over the area of the pixel. Noise and camera poses are the same; 2,750 images of each kind, each with both priors. The images keep their 8 bits: rounding adds 0.3 grey levels to a noise of 2.
+
+Error of the direction away from changes (deg), 95 %, true / rough prior:
+
+| Edge | Pixel centres, as in the runs | Area of the pixel | Area, no noise | Area, blur of 1 px |
+|---|---:|---:|---:|---:|
+| Convex, 16 mm | 0.11 / 0.20 | 0.09 / 0.19 | 0.07 / 0.15 | 0.18 / 0.26 |
+| Concave, 29 mm | 0.42 / 0.56 | 0.29 / 0.34 | 0.27 / 0.37 | 0.25 / 0.33 |
+| Convex, 28 mm (plate) | 0.56 / 0.67 | 0.29 / 0.38 | 0.26 / 0.34 | 0.32 / 0.35 |
+| Convex, 61 mm | 0.83 / 0.89 | 0.42 / 0.43 | 0.40 / 0.41 | 0.31 / 0.31 |
+| Straight (plate) | 0.95 / 0.96 | 0.48 / 0.48 | 0.43 / 0.45 | 0.29 / 0.33 |
+| Straight (bracket) | 0.99 / 1.00 | 0.49 / 0.48 | 0.46 / 0.45 | 0.28 / 0.32 |
+| Largest of all | 1.59 | 0.65 | 0.64 | 0.54 |
+| Influence of the prior, kidney / plate / bracket | 0.45 / 0.39 / 0.18 | 0.22 / 0.20 / 0.18 | 0.22 / 0.20 / 0.17 | 0.17 / 0.14 / 0.18 |
+
+**The simulated image is the limit.** Averaging over the area of the pixel alone halves the error, and every edge is within 0.5 deg. But on straight sides the margin is only 0.01 to 0.02 deg. For an edge turned by 2 deg against the pixel rows, taken for itself, it is 0.51 to 0.52 deg.
+
+- **The noise is not the cause:** without it the values fall by at most 0.05 deg.
+- **The rest comes from the sharpness of the edge.** The blur is 0.24 mm, or 0.36 px, and at such an edge the detector has an error of its own. With a blur of 1 px, as a lens may give, all edges are within 0.35 deg. That value is an example here, not a measured lens.
+- **Why the straight sides are worst:** at 2 deg against the pixel rows the error repeats only every 19 mm along the edge. No window up to 8 mm averages it.
+- **What better images do not change:** the error near changes of curvature (kidney 6.3 deg in 95 % of the images for both), the refused images at corners, and probably the false points, which were not measured with these images.
+
+So the limit of 0.5 deg stays, and is missed with the images of today.
