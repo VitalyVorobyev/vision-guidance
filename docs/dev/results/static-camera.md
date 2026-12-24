@@ -107,7 +107,18 @@ All pass. What is left is as large as the error of the same task without a joint
 | The scoring takes out only half of the declared joint error | 3.699 mm / 0.694° | 1.824 mm / 0.347° | fails by the position |
 | The scoring takes the effect out with the wrong sign | 3.699 mm / 0.694° | 7.470 mm / 1.394° | fails both limits |
 
-A fault of the simulator changes the full error, and a fault of the scoring does not. A simulated joint error that is 20 % larger than the declared one still passes.
+A fault of the simulator changes the full error, and a fault of the scoring does not.
+
+**What the check does not see.** A simulated joint error between 0.66 and 1.40 times the declared one passes (1.436 and 1.451 mm); 0.64 and 1.42 times fail (1.509 and 1.527 mm). An error in a single joint on top of the declared ones passes up to this size (preset, seed 885, runs in steps of 0.25 mrad):
+
+| Joint | Largest positive error | Largest negative error | Limit that ends it |
+|---|---:|---:|---|
+| 1 | 3.25 mrad | 2.50 mrad | position |
+| 2 | 3.50 mrad | 2.50 mrad | position |
+| 3 | 3.25 mrad | 2.00 mrad | position |
+| 4 | 8.00 mrad | 7.75 mrad | rotation, and position for the negative one |
+| 5 | 7.75 mrad | 9.75 mrad | rotation |
+| 6 | 8.00 mrad | 9.00 mrad | rotation |
 
 No robot moves differently: the hash of the motion is the old one in all presets. Only the values outside the motion of this preset changed, by the new fields.
 
