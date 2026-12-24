@@ -989,6 +989,9 @@ pub struct SweepPoint {
     pub final_pose_rot_deg: Option<f64>,
     /// Whether the scenario's acceptance gate passed.
     pub success: bool,
+    /// Why not, one text per limit: [`RunSummary::failure_reasons`] of the run.
+    #[serde(default)]
+    pub failure_reasons: Vec<String>,
     /// See [`RunSummary::stop_not_judged`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_not_judged: Option<String>,

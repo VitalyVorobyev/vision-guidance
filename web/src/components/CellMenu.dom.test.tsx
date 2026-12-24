@@ -128,7 +128,7 @@ for (const [name, Panel, run] of [
 }
 
 it("a sweep keeps the name of its scenario when another one is chosen", async () => {
-  const point = { param_name: "delay_ms", param_value: 0, success: true, wall_time_ms: 1 };
+  const point = { param_name: "delay_ms", param_value: 0, success: true, failure_reasons: [], wall_time_ms: 1 };
   useGuidanceStore.setState({ sweepData: [point], sweepScenario: "e0_line_follow_disturbance", activeScenario: "e0_line_follow_disturbance" });
   await show(<SweepPanel />);
   expect(page.textContent).toContain("Result for e0_line_follow_disturbance");
@@ -139,22 +139,23 @@ it("a sweep keeps the name of its scenario when another one is chosen", async ()
 });
 
 it("a sweep of runs to a pose shows how the pose error grows with the delay", async () => {
-  const point = { param_name: "delay_ms", param_value: 0, success: true, wall_time_ms: 1 };
+  const point = { param_name: "delay_ms", param_value: 0, success: true, failure_reasons: [], wall_time_ms: 1 };
+  const failure_reasons = ["follow_rms_mm 1.234 > gate 1.000", "the controller stopped"];
   const sweepData = [
     { ...point, final_pose_pos_mm: 0.04, final_pose_rot_deg: 0.01 },
-    { ...point, param_value: 120, success: false, final_pose_pos_mm: 35.5, final_pose_rot_deg: 2.25 },
+    { ...point, param_value: 120, success: false, failure_reasons, final_pose_pos_mm: 35.5, final_pose_rot_deg: 2.25 },
   ];
   useGuidanceStore.setState({ sweepData, sweepScenario: "e0_pbvs_converge" });
   await show(<SweepPanel />);
   const rows = [...page.querySelectorAll("tr")].map((r) => r.textContent ?? "");
-  expect(rows).toContain("120" + "35.500" + "2.250" + "failed");
+  expect(rows).toContain("120" + "35.500" + "2.250" + "failed" + failure_reasons.join(""));
   expect(page.textContent).not.toContain("CT RMS");
   const charts = [...page.querySelectorAll("svg[role=img]")].map((c) => c.getAttribute("aria-label"));
   expect(charts).toEqual(["Position error to the goal at the end, by delay", "Rotation error to the goal at the end, by delay"]);
 });
 
 it("a sweep says at which delay the time of the stop was not judged", async () => {
-  const point = { param_name: "delay_ms", param_value: 0, success: true, wall_time_ms: 1 };
+  const point = { param_name: "delay_ms", param_value: 0, success: true, failure_reasons: [], wall_time_ms: 1 };
   const why = "Neither the time of the stop nor the path before it is judged: the frames arrive too late or out of order.";
   useGuidanceStore.setState({ sweepData: [point, { ...point, param_value: 240, stop_not_judged: why }] });
   await show(<SweepPanel />);

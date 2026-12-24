@@ -794,6 +794,7 @@ pub fn run_sweep_with(
             final_pose_pos_mm: last.and_then(|s| s.error.pose_pos_mm),
             final_pose_rot_deg: last.and_then(|s| s.error.pose_rot_deg),
             success: log.summary.success,
+            failure_reasons: log.summary.failure_reasons,
             stop_not_judged: log.summary.stop_not_judged,
             wall_time_ms: log.summary.total_wall_time_ms,
         });
@@ -808,6 +809,7 @@ mod tests {
 
     #[test]
     fn a_sweep_has_the_pose_error_of_a_run_to_a_pose_and_the_contour_errors_of_the_others() {
+        let mut failed = 0;
         for (id, seconds, to_pose) in [
             (ScenarioId::E0PbvsConverge, None, true),
             (ScenarioId::G1PoseReachNominal, Some(0.3), true),
@@ -827,7 +829,11 @@ mod tests {
             assert_eq!(pose, if to_pose { expected } else { [None; 2] }, "{id:?}");
             assert_eq!(pose[0].is_some(), to_pose, "{id:?}");
             assert_eq!(point.cross_track_rms_mm, log.summary.cross_track_rms_mm);
+            assert_eq!(point.failure_reasons, log.summary.failure_reasons, "{id:?}");
+            assert_eq!(point.failure_reasons.is_empty(), point.success, "{id:?}");
+            failed += usize::from(!point.success);
         }
+        assert!(failed > 0, "a run of 0.3 s does not reach its goal");
     }
 
     #[test]
