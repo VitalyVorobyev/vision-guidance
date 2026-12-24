@@ -1492,7 +1492,8 @@ pub struct RunSummary {
     /// 95th-percentile observation age (ms) on usable steps. Absent without a usable step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub p95_latency_ms: Option<f64>,
-    /// Final normalized progress along the task path.
+    /// Final progress. On a path it is the share that the tool followed: a stretch counts once, one
+    /// that a jump of the part skipped does not count, and neither does what lies past the end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_progress_frac: Option<f64>,
     /// Joint command jerk RMS across the run (rad/s^3). Absent in a run of fewer than three steps.
