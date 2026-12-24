@@ -187,7 +187,7 @@ impl AppState {
             None => Arc::clone(self.cells.built_in()),
         };
         let unfit = |why: String| format!("The configuration in the log cannot be drawn: {why}.");
-        cfg.validate()
+        cfg.validate_to_draw()
             .map_err(|errors| unfit(ConfigError::join(&errors)))?;
         check_files_and_workpiece(self, cfg).map_err(|e| unfit(e.error))?;
         check_joints(&cell.cell, log)?;
@@ -253,6 +253,10 @@ fn no_repeat(
              this server has ({UPSTREAM_PINS}).",
             log.upstream_pins
         ));
+    }
+    let ignored = cfg.ignored_settings();
+    if !ignored.is_empty() {
+        reasons.push(refusal(cfg, &ConfigError::join(&ignored)));
     }
     let unknown = unknown_fields(&log.config);
     if !unknown.is_empty() {

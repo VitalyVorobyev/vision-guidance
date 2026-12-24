@@ -1764,6 +1764,12 @@ async fn a_saved_log_says_why_its_run_cannot_be_repeated() {
         assert_eq!(reasons.as_array().map(Vec::len), Some(1), "{reasons}");
         reasons[0].as_str().unwrap().to_owned()
     };
+    // It had no effect when the run was made, so the run can be drawn, but it is refused now.
+    let ignored = opened(&|l| l.config["timing"]["pixel_noise_std_px"] = 0.3.into());
+    let ignored = one(saved_run(ignored).await);
+    assert!(ignored.contains("refuses to repeat"), "{ignored}");
+    assert!(ignored.contains("timing.pixel_noise_std_px"), "{ignored}");
+
     let unknown = opened(&|l| {
         l.config["warp_drive"] = 9.into();
         l.config["timing"]["old_delay"] = serde_json::json!({ "ms": 5 });
