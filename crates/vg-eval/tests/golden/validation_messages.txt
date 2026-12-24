@@ -1,3 +1,4 @@
+ | contour_offset_mm and contour.desired_lateral_offset_mm must be finite and equal: the path is planned with the first one and the arm holds the second one, so set both
  | object_follow and pose_reach are exclusive
  | object_follow.static_camera and object_follow.scene are exclusive
  | part_elevation_mm and part_tilt_deg have no effect in an analytical run, whose part lies flat on the table: contour runs with fidelity synthetic_image and pose reach use them

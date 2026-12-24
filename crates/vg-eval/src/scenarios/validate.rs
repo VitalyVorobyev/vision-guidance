@@ -170,6 +170,16 @@ impl ScenarioConfig {
                 "must be within [0.01, 2.0]",
             ));
         }
+        // A user interface may send the same number to both, and one of them has single precision.
+        let held_mm = self.contour.desired_lateral_offset_mm;
+        if !held_mm.is_finite() || self.contour_offset_mm != held_mm as f32 {
+            errors.push(ConfigError::new(
+                "",
+                "contour_offset_mm and contour.desired_lateral_offset_mm must be finite and equal: \
+                 the path is planned with the first one and the arm holds the second one, so set \
+                 both",
+            ));
+        }
         let standoff = self.contour.desired_standoff_m;
         if standoff.is_some_and(|m| !(0.10..=1.0).contains(&m)) {
             errors.push(ConfigError::at(
