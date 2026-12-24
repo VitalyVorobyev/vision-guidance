@@ -1,31 +1,9 @@
-# Self-Improvement Memory (SIM) Ledger
+# Ledger of experiments (archive)
 
-Inspired by *Self-Improvement Memory Enables Continual Recursive Self-Improvement* ([arXiv:2611.18856](https://arxiv.org/abs/2611.18856)), this file and [`sim-memory.jsonl`](sim-memory.jsonl) maintain an **untruncated, inspectable memory** of harness changes, experimental hypotheses, accepted improvements, **reverted / negative results**, **confounded ablations**, and **cross-tier transfers**.
-
-Keeping negative and confounded outcomes in view prevents subsequent sessions, agents, and cross-benchmark transfers from repeating refuted ideas or mistaking seed luck for systematic gains.
-
-## Protocol for Agents & Contributors
-
-1. **Read in full before designing changes** to perception, control, simulation, evaluation, or ML harnesses (alongside [`status.md`](status.md), [`../BACKLOG.md`](../BACKLOG.md), and [`../literature/INDEX.md`](../literature/INDEX.md)).
-2. **Append both wins and failures** to `docs/dev/sim-memory.jsonl` (one JSON object per line, sequential `SIM-NNNN` IDs, linking `parent_sim_ids` and `literature_refs`), then regenerate the digest table below with `python3 scripts/sim_ledger.py --render` whenever a PR or experiment uncovers:
-   - a verified improvement (`verdict: "retained"`),
-   - a reverted or bug-exposed hypothesis (`verdict: "reverted"`),
-   - a multi-seed refutation (`verdict: "seed_luck"`),
-   - a confounded benchmark setup (`verdict: "confounded"`), or
-   - a cross-fidelity re-evaluation (`verdict: "transfer_check"`).
-3. **Never fabricate metrics:** record exact `fidelity_tier`, `scenarios`, `seeds`, and `n_trials`. Keep this markdown digest compact (`< 150` lines) and validate with `python3 scripts/sim_ledger.py --check`.
-
-## Continual Recursive Self-Improvement Loop
-
-1. **Literature Hypothesis:** Ground the candidate mechanism in a [`docs/literature/`](../literature/INDEX.md) card (`LIT-NNN`).
-2. **Pre-Register & Isolate:** Fix the hypothesis, primary metric, and comparator before held-out evaluation; separate unrelated safety/filter toggles (`H13`).
-3. **Dev Study -> Held-Out Gate (`T9`):** Tune on dev seeds only; verify on held-out seeds (`N >= 30` for viewpoint/policy claims) via `vg-cli study` with Wilson/Student-t bounds, sign-test `p < 0.05`, and `final_progress_frac` + `hold_fraction`.
-4. **Retain or Revert + Record:** Keep only held-out winners; append every outcome (`retained`, `reverted`, `seed_luck`, `confounded`) to `sim-memory.jsonl`.
-5. **Cross-Tier Transfer:** When upgrading sensor fidelity (e.g., `Tier B -> Tier C`), re-test prior verdicts (`parent_sim_ids`) rather than extrapolating across tiers.
+This ledger was kept until 24 December 2026 and is closed. It lists earlier attempts and what came of them, also the failed ones, so that nobody repeats them by accident. New results, positive and negative, go to the results file of their family under [`results/`](results/). Commands and files that it names may no longer exist; the git history has them.
 
 ## Ledger Digest
 
-<!-- BEGIN SIM-LEDGER-DIGEST -->
 | ID | Area | Verdict | Context | Refs | Lesson / Transfer Rule |
 |---|---|---|---|---|---|
 | `SIM-0001` | control | `seed_luck` | tier_b_lit_vs_flat · e4_active_glare_avoidance (`N=10`) | `LIT-001`, `LIT-014` | Never assert or gate a heuristic perception/viewpoint policy on N=1. Require multi-seed evaluation (N>=30) with confidence bounds and verify across lighting models. |
@@ -56,4 +34,3 @@ Keeping negative and confounded outcomes in view prevents subsequent sessions, a
 | `SIM-0026` | perception / eval | `transfer_check` | tier_b_lit · 2 scenarios (`N=30`) | — | (1) Replace the pass counts of SIM-0009 for glare; its cross-track values stay. (2) Two eyes that agree on the edge say nothing about the height. (3) A value that is logged and not limited can hide a failure: list which part of the pose each gate limits. |
 | `SIM-0027` | control / perception / eval | `transfer_check` | tier_b_laser · e5_curved_surface_seam (`N=1`) | — | (1) Score the point where the tool works: on a curved part the camera's foot point shows only R / (R + stand-off) of the tilt. (2) A wrong start value can hide a second defect. The follower steers by a sample 18 mm ahead until the tool reaches the first one, so the start direction and the start of the controller must be corrected together. (3) A tool that turns with a panel moves its process point at R / (R + stand-off) of the camera's speed, also without a lag. |
 | `SIM-0028` | perception / eval | `retained` | tier_b · 4 scenarios (`N=16800`) | — | (1) 200 scenes do not show rates of 0.05 to 0.35 %: a claim of no wrong pose needs thousands, also with a neighbour and with part of the piece outside the image. (2) Weigh two poses by the edges that differ, not by a count over all edges. (3) The edges left in the image can all fit a wrong pose: limit the share that is in the image. (4) A limit set from about 250 development scenes can be missed by chance or for a reason: state the miss and do not tune on the scenes of the test. |
-<!-- END SIM-LEDGER-DIGEST -->

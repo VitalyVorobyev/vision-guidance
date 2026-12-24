@@ -7,7 +7,7 @@ The current state. Measured tables are in [`results/`](results/), open work is i
 Tiers are defined in [ADR 0008](adr/0008-fidelity-vocabulary.md).
 
 - **Every closed loop is simulated**, at tier A (analytical) or tier B (synthetic image). The robot is kinematic: limits and an optional first-order lag, no dynamics and no contact.
-- **Tier C (Blender Cycles) is offline.** Four committed datasets are replayed in CI without Blender: `e4_tier_c_cycles` (15 frames), `l3_occlusion_seq` (24), `l4_variant_tier_c` (25) and `q9_stereo_tier_c` (one stereo pair).
+- **Tier C (Blender Cycles) is offline.** Two committed datasets are replayed in CI without Blender: `e4_tier_c_cycles` (15 frames) and `q9_stereo_tier_c` (one stereo pair).
 - **Tier R (real images) is one open-loop study** on 94 photographs of chessboards from two robot arms. The edge tracker measures 0.16 and 0.27 px (median image), against 1.9 and 1.5 px for the robot chain alone. The stereo gate and the uncertainty gate of that study failed ([real-robot.md](results/real-robot.md)). No real workpiece has been measured.
 - **Tier L (live hardware) does not exist.** This code has moved no robot and has run on no embedded device.
 - **Learned models run in the Python sidecar, never inside a control loop.** Their output is a region that a classical stage verifies and refines. It reaches a run as a frozen file or from the Vision Lab. CI loads no model.
@@ -58,5 +58,4 @@ Evaluation:
 
 - **Most presets are one seed:** a mechanism, not a statistic.
 - **The mono arm of the stereo pose-reach study is a weak baseline**: the part is raised and tilted, which the mono method assumes away.
-- **The desktop-to-device comparison leaves out** angular twist, joint commands, yaw observations and timing. Tested only on a perturbed desktop log.
 - **A replay dataset declares its own evidence tier.** Nothing checks it.

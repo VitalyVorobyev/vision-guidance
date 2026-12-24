@@ -21,7 +21,7 @@
 - [Uncertainty](ch09-uncertainty.md)
 - [Robustness](ch10-robustness.md)
 - [Learned perception](ch11-learned-perception.md)
-- [Embedded deployment and the parity contract](ch12-embedded.md)
+- [Recorded images and embedded deployment](ch12-embedded.md)
 - [Detecting and following 3D objects](ch13-3d-objects.md)
 
 # Reference

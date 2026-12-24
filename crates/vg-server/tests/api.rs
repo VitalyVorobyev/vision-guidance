@@ -1154,63 +1154,6 @@ async fn photometric_scenario_run_and_frame_api_work() {
 }
 
 #[tokio::test]
-async fn l4_variant_transfer_catalog_scene_image_and_g6_guidance_work() {
-    let app = build_router(AppState::new(), None);
-
-    let (status, body) = get_json(&app, "/api/learned/l4/catalog").await;
-    assert_eq!(status, StatusCode::OK);
-    let cat: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(cat["study_id"], "l4_variant_tier_c");
-    assert_eq!(cat["scenes"].as_array().unwrap().len(), 24);
-    assert_eq!(cat["summaries"].as_array().unwrap().len(), 7);
-    assert!(!cat["dev_layer_sweep"].as_array().unwrap().is_empty());
-
-    let (s_status, s_body) = get_json(&app, "/api/learned/l4/scenes/l4_aspect_stretch_02").await;
-    assert_eq!(s_status, StatusCode::OK);
-    let insp: Value = serde_json::from_slice(&s_body).unwrap();
-    assert_eq!(insp["scene_id"], "l4_aspect_stretch_02");
-    assert_eq!(insp["methods"].as_array().unwrap().len(), 7);
-
-    let (img_status, img_bytes) = get_json(&app, "/api/learned/l4/images/ref_00.png").await;
-    assert_eq!(img_status, StatusCode::OK);
-    assert!(img_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-
-    let (bad_status, _) = get_json(&app, "/api/learned/l4/images/..%2Fscenes.json").await;
-    assert_eq!(bad_status, StatusCode::BAD_REQUEST);
-
-    let (run_status, run_json) = post_json(
-        &app,
-        "/api/learned/l4/run-guidance",
-        serde_json::json!({
-            "scene_id": "l4_appearance_shift_02",
-            "method": "dinov3_vits16_interm"
-        }),
-    )
-    .await;
-    assert_eq!(run_status, StatusCode::OK);
-    assert!(!run_json["log"]["steps"].as_array().unwrap().is_empty());
-    assert!(
-        run_json["log"]["summary"]["tracking_coverage_pct"]
-            .as_f64()
-            .unwrap()
-            > 50.0
-    );
-
-    let run_id = run_json["run_id"].as_str().unwrap();
-    let (mm_status, mm_bytes) = get_json(&app, &format!("/api/runs/{run_id}/mapmaker")).await;
-    assert_eq!(mm_status, StatusCode::OK);
-    let mm: Value = serde_json::from_slice(&mm_bytes).unwrap();
-    assert_eq!(mm["schema"], "vg-mapmaker/1");
-    assert!(
-        mm["text_map"]
-            .as_str()
-            .unwrap()
-            .contains("MEANDER-MAPMAKER")
-    );
-    assert!(!mm["findings"].as_array().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn governor_toggles_reach_the_config_and_are_rejected_on_the_wrong_scenario_family() {
     let app = build_router(AppState::new(), None);
     let run = post_run(
@@ -1562,7 +1505,6 @@ async fn malformed_bodies_are_refused_with_the_json_error_shape() {
         "/api/pose-reach/monte-carlo",
         "/api/learned/propose",
         "/api/learned/run-guidance",
-        "/api/learned/l4/run-guidance",
     ] {
         for (content_type, body, expected) in [
             (json, "{ not json", StatusCode::BAD_REQUEST),

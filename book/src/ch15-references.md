@@ -336,5 +336,5 @@ quality-driven view planning and online Jacobian estimation (not run in this pro
 - `docs/dev/results/` — the measured results, with the commands that produce them.
 - `docs/literature/INDEX.md` and `docs/REFERENCES.md` — curated research knowledge
   base and structured paper summaries.
-- `docs/dev/sim-memory.md` and `docs/dev/sim-memory.jsonl` — untruncated
+- `docs/dev/sim-memory.md` (closed) — untruncated
   Self-Improvement Memory ledger.

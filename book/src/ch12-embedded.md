@@ -1,4 +1,4 @@
-# Embedded deployment and the parity contract
+# Recorded images and embedded deployment
 
 ## The idea
 
@@ -12,11 +12,11 @@ from a camera. Two questions separate the one from the other.
 2. **Does the embedded computer compute the same thing as the desktop?** A different
    processor, compiler target and numerical library give slightly different results.
    Small differences are harmless; a different branch taken in the tracker is not. This
-   needs an agreed, step-by-step comparison of two runs on the same input, with stated
-   tolerances: a *parity contract*.
+   needs a comparison of two runs on the same input, step by step.
 
-The project has a file format for the first and a comparison function for the second.
-**It has nothing else.** No embedded device has run the code, and no device log exists.
+The project has a file format for the first and **nothing for the second.** No embedded device
+has run the code. An earlier function that compared two logs was removed, because there was
+never a log from a device to compare with.
 Real photographs have been measured only one at a time (section "Real photographs"
 below), not as a recorded sequence. This chapter is short because there is little to
 report, and it says exactly what the pieces do.
@@ -91,44 +91,9 @@ What replay is and is not:
   camera poses are logged in separate fields, and `has_ground_truth_poses` says whether
   the true ones came from the dataset; if not, they hold the identity.
 
-## The parity contract
-
-`compare_desktop_vs_device` in `crates/vg-studies/src/embedded_contract.rs` compares two
-`ExperimentLog`s step by step:
-
-```rust
-pub struct ParityTolerance {
-    pub max_obs_lat_diff_mm: f64,          // default 0.05
-    pub max_sigma_diff_mm: f64,            // default 0.05
-    pub max_twist_diff_mps: f64,           // default 0.005
-    pub require_exact_status_match: bool,  // default true
-}
-```
-
-| Compared at each step | Tolerance |
-|---|---|
-| observed lateral offset of the edge | 0.05 mm |
-| reported lateral standard deviation | 0.05 mm |
-| commanded flange twist, **three linear components** | 5 mm/s each |
-| `ObservationStatus` | identical |
-| `ControllerStatus` | identical |
-
-A different number of steps is a failure.
-
-The choice of quantities follows the structure of the pipeline. The observed offset
-tests perception numerically. The statuses test its *decisions*: a tracker that
-reports `Lost` on the device where the desktop reports `Valid` has taken a different
-branch, however close the numbers. The twist tests control.
-
-**What is not compared**, as the module's own documentation states: the three angular
-components of the twist, the joint velocity commands, the measured direction of the
-edge, and all timing. A device that computed a wrong rotation command, or took ten
-times as long, would pass. The 5 mm/s tolerance on the linear twist is also wide
-against travel speeds of 30–45 mm/s.
-
 ## Showcase
 
-Both pieces are exercised by one test, on simulated data:
+One test uses the format, on simulated data:
 
 ```bash
 cargo test --release -p vg-eval --test replay -- --nocapture
@@ -158,25 +123,6 @@ tracked, with a mean measurement error of 0.017 mm, against 0.072 mm on the simu
 images of the same poses (15 frames, one trajectory, seed 401). The replayed trajectory is
 the recorded one, so this compares images, not robot behaviour. The test
 `crates/vg-studies/tests/tier_c_replay.rs` repeats it without Blender.
-
-The comparison can be run on any two logs:
-
-```bash
-vg-cli run e4_eye_in_hand_contour_follow --out e4.json
-vg-cli diff-embedded --desktop e4.json --device e4.json
-```
-
-```text
-Log parity comparison (linear twist only): steps=450 max_obs_lat_diff=0.0000mm max_sigma_diff=0.0000mm max_twist_diff=0.00000m/s status_mismatches=0 mode_mismatches=0 passed=true
-```
-
-A log compared with itself passes. That is all this output shows. The parity test in
-the repository does one thing more: it compares a log with a copy altered by hand, and
-checks that small alterations (0.012 mm, 1 mm/s) pass and large ones (an offset of
-0.95 mm, one changed status) fail. It tests the comparison function. It is not a
-comparison between two machines.
-
-To see a comparison fail, compare the logs of two different scenarios.
 
 There is no Studio view for this chapter.
 
@@ -210,7 +156,7 @@ vg-cli real-eval        # the committed subset: 8 poses, 15 images of arm 1
 
 ## What would be needed
 
-For the record, the steps between the present state and a parity result, none of which
+For the record, the steps between the present state and a comparison of two machines, none of which
 has been taken:
 
 1. Record images from a real camera with synchronised joint data, with calibration
@@ -218,17 +164,15 @@ has been taken:
 2. Build the perception and control crates for the embedded target and run a replay
    dataset there, writing an `ExperimentLog`.
 3. Compare that log with the desktop log of the same dataset.
-4. Extend the comparison to angular twist, joint commands and per-stage timing, and
-   set tolerances from measured platform differences instead of assumed ones.
+   Offset, statuses, the whole commanded twist, joint commands and the time of each stage
+   all matter, with tolerances taken from measured differences between platforms.
 
 ## Limitations
 
-- **No device log exists.** Every statement about embedded behaviour would be
+- **No embedded device has run the code.** Every statement about embedded behaviour would be
   speculation; the book makes none.
 - **No recorded sequence exists.** The replay path has run on simulator frames (tier B)
   and on Blender renders (tier C), never on images from a real camera.
-- **The comparison covers linear twist only**, with tolerances that were chosen, not
-  derived.
 - **Replay is open-loop**, one step per frame, for one task.
 - **The tier label of a dataset is unverified.**
 
@@ -248,7 +192,6 @@ No literature is cited for this chapter. Project documents (listed in
 2. Replay is open-loop for the robot. Give an example of a controller defect that
    replay would reveal, and one that it cannot reveal.
 3. Two platforms produce observed lateral offsets that differ by 0.03 mm on every
-   frame, and one frame in 500 where one reports `Lost` and the other `Valid`. Does
-   the comparison pass? Which of the two differences matters more in operation?
+   frame, and one frame in 500 where one reports `Lost` and the other `Valid`. Which of the two differences matters more in operation?
 4. Propose tolerances for the angular twist and for per-step processing time, and
    state what measurement each tolerance should be derived from.

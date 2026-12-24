@@ -613,14 +613,14 @@ wrist-camera loop, which then follows a moved or differently shaped part to 0.18
 They do not show that any model, learned or otherwise, can produce the prior; there is no
 taught reference and no learned model in these runs.
 
-## Replay and parity
+## Replay of recorded images
 
 | | |
 |---|---|
-| **Goal** | Exercise the replay dataset format and the log comparison |
-| **Command** | `cargo test --release -p vg-eval --test replay -- --nocapture`; `vg-cli diff-embedded --desktop a.json --device b.json` |
-| **Result** | 15 simulator frames written as PNG and replayed: 15 of 15 tracked, 0.179 mm RMS (**tier B, one run**). A log compared with itself passes |
-| **Note** | No log from an embedded device exists. The comparison covers linear twist only (chapter 12) |
+| **Goal** | Exercise the replay dataset format |
+| **Command** | `cargo test --release -p vg-eval --test replay -- --nocapture` |
+| **Result** | 15 simulator frames written as PNG and replayed: 15 of 15 tracked, 0.179 mm RMS (**tier B, one run**) |
+| **Note** | The images come from the simulator. No recorded sequence of a real camera exists (chapter 12) |
 | **Used in** | chapter 12 |
 
 ## Offline study of learned models (tier B)

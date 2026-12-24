@@ -294,7 +294,7 @@ impl JobGate {
 mod tests {
     use super::*;
 
-    const CHECKOUT_FILE: &str = "assets/priors/learned/l4_variant_tier_c/manifest.json";
+    const CHECKOUT_FILE: &str = "assets/priors/learned/l1_clutter_lit/manifest.json";
 
     fn check(pairs: &[(&'static str, &'static str)]) -> bool {
         let mut h = HeaderMap::new();
@@ -381,7 +381,7 @@ mod tests {
         let file = ContentRef::File(CHECKOUT_FILE);
         assert!(check_file(&WorkpieceLibrary::builtin_only(), &file).is_ok());
         assert!(check_file(&folder("robots"), &file).is_ok());
-        for around in ["", "priors/learned", "priors/learned/l4_variant_tier_c"] {
+        for around in ["", "priors/learned", "priors/learned/l1_clutter_lit"] {
             let library = folder(around);
             let error = check_file(&library, &file).unwrap_err().error;
             assert!(error.contains("started with (`--workpiece-dir`"), "{error}");

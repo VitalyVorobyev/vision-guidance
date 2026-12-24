@@ -60,3 +60,7 @@ The decision above stands as a description of two interfaces. Its wording claime
 ## Amendment (2026-12-22)
 
 Points "No tier C or tier R data exists" above predate the tier C work and are no longer true. Tier C data exists since 2026-12-07: `assets/datasets/{e4_tier_c_cycles, l3_occlusion_seq, l4_variant_tier_c, q9_stereo_tier_c}`, rendered offline with Blender Cycles and replayed in tests. No real (tier R) image has been processed at this date. Current state: [`status.md`](../status.md).
+
+## Amendment (2026-12-24): the comparison is removed
+
+Section 2 no longer applies. `compare_desktop_vs_device` and `vg-cli diff-embedded` are removed, because no device ever produced a log and the function was only tested on altered copies of a desktop log. Whoever runs the code on a device first should write the comparison then, with tolerances from measured differences. The replay manifest of section 1 stays. The datasets `l3_occlusion_seq` and `l4_variant_tier_c` named above are removed with their studies.
