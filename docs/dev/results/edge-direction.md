@@ -27,11 +27,11 @@ The same images, with three ways to take the direction. The error is against the
 
 "One piece" is recomputed from the overlay and takes the other piece in some images, so it differs from the logged error (RMS 7.58 deg and largest 37.5 deg at the own seed).
 
-So a wider chord of the tracked curve, the correction planned first, removes most of the error but keeps a part of the prior. **The correction takes the direction from the points found in the image**: a parabola through the points within the window, with the weights of the tracker, and its slope at the point nearest to the camera point. If fewer than four points are in the window, or none on one side, it takes the chord of the tracked curve. These images are counted.
+So a wider chord of the tracked curve, the correction planned first, removes most of the error but keeps a part of the prior. **The correction takes the direction from the points found in the image**: a parabola through the points within the window, and its slope at the reported point. The prior says where to search and nothing about the result.
 
 ## Criteria, fixed before the first run
 
-Written on 2026-12-24. A result outside a limit is a finding. No limit, gain or window is changed afterwards.
+Written on 2026-12-24, and completed on the same day after a review: the rules for too few and for false points, the limit for the influence of the prior, and a window from what the controller knows. Nothing had been run in between. A result outside a limit is a finding. No limit, gain or window is changed afterwards.
 
 **Known before they were written:** the tables above, the split below, and the results of the presets with today's program. With the window of 5.4 mm, the fit on the four E6 runs was off by at most 0.99 deg in 95 % of the images on straight sides, 0.83 deg on arcs and 2.13 deg near the ends of arcs. The limit of 0.5 deg is older than these numbers, and at this window it would be missed.
 
@@ -52,6 +52,32 @@ The truth is the tangent of the true outline (`nearest_boundary_and_tangent_mm`)
 | Error away from changes of curvature; straight, convex and concave each for itself, and each prior for itself | 95 % of the images within **0.5 deg**, none above 1.5 deg |
 | Distance from a change or corner at which the error is above 0.5 deg in more than 5 % of the images | at most the window plus one piece (2.7 mm) |
 | Largest error near the end of an arc of 16 mm or more | at most the error of the fit without noise at that window (table below) plus 1 deg |
+
+**Influence of the prior.** This is the fault itself. The same image is measured with the true and with the rough prior. Away from changes of curvature the two directions differ by at most **0.2 deg** in 95 % of the images, and never by more than 0.5 deg.
+
+**Too few points.** A direction is given only if, in the window,
+
+- there are at least four points,
+- the reported point lies between two of them, and
+- these two are not further apart than the window is long to one side (`w`).
+
+Otherwise the image counts as not measured: status `Lost` and no observation, as today when the tracker finds too few points. The robot then goes on with the last measurement until that is too old, and holds. Neither the prior nor the tracked curve replaces the points.
+
+| Bench case, on a straight side and on the arcs | Limit |
+|---|---|
+| Three missing points: one side of the reported point is empty (image border, cover) | every image refused |
+| A gap around the reported point of one missing point | a direction in at least 95 % of the images, within the limits of the first table |
+| A gap of five missing points | every image refused |
+| A gap of two or three missing points | refused, or within 1.5 deg |
+
+**False points.** The edge is moved outwards by 1, 1.5 and 2 mm over a length of two or three points, beside or at the reported point. The true edge is not visible there, which is the hard case. The fit first takes all points. If one is further from the parabola than four times the noise, it looks for the parabola through three of the points that has the most points within this distance, and fits these again; they have to be at least four and more than half. If there is no such group, as at a sharp corner, all points stay in the fit.
+
+| Case, reported point on the true edge | Limit |
+|---|---|
+| Two false points | 95 % of the images within 1 deg or refused |
+| Three false points | 95 % within 2 deg or refused |
+
+A window holds five to seven points, so three false ones are close to what any fit can stand. Both cases are measured with and without the search for false points. If the search does not help, it is left out.
 
 **Runs.** All images with an edge, near and away together, at the own seed and the final seeds:
 
@@ -111,13 +137,17 @@ Also measured before and after: the stereo rigs, the search for a lost edge, the
 
 ### 4. The window
 
-The window follows from the noise and the curvature of the parts, before any preset runs:
+The window follows, in each image, from what the controller has: the points found in this image. The true outline, the settings of the simulator and the prior are not used.
 
-1. **Noise.** On the bench, on straight sides only and with the true prior: the RMS distance `n` of the found points from the true edge, in pixels, without their mean, over all turns of the camera.
-2. **Smallest window for this noise.** For points every `h` = 4 px, the slope of the fit has a standard deviation of `n · sqrt(3 h / (2 w³))`. Twice this value may be 0.5 deg, so `w = (6 · (2 · 57.3 · n / 0.5)²)^(1/3)` px.
-3. **Bounds.** At least two pieces (8 px), so that five points are in a window on average. At most half the smallest radius of the parts: 8 mm, for the arc of 16 mm. If the noise asks for more, the window is 8 mm and the limit of 0.5 deg is missed; that is then reported.
+1. **Spacing `h`:** the mean distance between neighbouring points on the plane (2.7 mm at 350 mm height).
+2. **Noise `n`:** a parabola through each five neighbouring points, and the RMS of what remains, for two degrees of freedom. `n` is the median over the image, so corners and false points do not count. It is at least 0.03 px.
+3. **Radius `R`:** from the parabola through the points within `2 h` of the reported point.
+4. **Window:** the slope of the fit has a standard deviation of `n · sqrt(3 h / (2 w³))`. Twice this value may be 0.5 deg, so `w = (1.5 h · (2 · 57.3 · n / 0.5)²)^(1/3)`, to each side.
+5. **Bounds:** at least `2 h`, at most `R / 2`, and at most 8 mm. If `R / 2` is below `2 h`, the window is `2 h`.
 
-The smallest window is taken, because the zone near corners grows with it:
+The upper bound of 8 mm is a design value: beyond it the reach near corners grows further. If the noise asks for more, the limit of 0.5 deg is missed, and that is reported.
+
+The smallest window that the noise allows is taken, because the zone near corners grows with it:
 
 | Noise `n` (px) | 0.03 | 0.05 | 0.07 | 0.085 |
 |---|---:|---:|---:|---:|
@@ -134,9 +164,9 @@ The error of the fit without noise, by calculation:
 | 90 deg with a fillet of 4 mm | 17.7 / 4.4 | 21.6 / 5.6 | 21.6 / 6.2 |
 | 90 deg, sharp | 59.5 / 5.2 | 58.4 / 6.6 | 57.7 / 7.6 |
 
-So 0.5 deg cannot hold at the ends of arcs with any of these windows.
+So 0.5 deg cannot hold at the ends of arcs with any of these windows. This is a named limit of the method, with its reach in mm in the table. A second model for the ends of arcs is not part of this correction.
 
-**A known limit of the rule:** it takes the noise of neighbouring points as independent. The place error within a pixel is not: along an edge that is almost parallel to the pixel rows it changes slowly and looks like a turn of the edge. This is a separate fault with its own correction. The bench turns the camera to show it. If it makes the direction miss 0.5 deg, that is the result here.
+**A known limit of the rule:** it takes the noise of neighbouring points as independent. The place error within a pixel is not, and rule 2 sees only a part of it: along an edge that is almost parallel to the pixel rows it changes slowly and looks like a turn of the edge. This is a separate fault with its own correction. The bench turns the camera to show it. If it makes the direction miss 0.5 deg, that is the result here.
 
 ## Order of the work
 
