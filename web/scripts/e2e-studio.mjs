@@ -14,7 +14,7 @@
  *
  * Then it chooses a cell from a cell folder that it writes itself: a bench with a larger table must
  * run, a file with an error must be listed with its message, an edited file must be reported, and the
- * way back to the built-in cell must work.
+ * way back to the built-in cell must work. Last, two tabs save a scenario each, and both are kept.
  *
  * Needs: `bun run build` (web/dist), `cargo build --release -p vg-server`, and Playwright's
  * Chromium (`bunx playwright install chromium`). The UR5e meshes are optional: without them the
@@ -314,6 +314,31 @@ async function checkCells(page, cells) {
   return failures;
 }
 
+/** Two tabs of one browser save a scenario each: both must be there, in the storage and in both lists. */
+async function checkTwoTabs(browser) {
+  const failures = [];
+  const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  const tabs = [await context.newPage(), await context.newPage()];
+  for (const [i, tab] of tabs.entries()) {
+    await tab.goto(BASE);
+    await tab.getByText("Editor", { exact: true }).first().click();
+    await tab.getByLabel("Custom scenario title").fill(`tab ${i}`);
+  }
+  const both = ["tab 1", "tab 0"];
+  for (const tab of tabs) await tab.getByRole("button", { name: "Save", exact: true }).click();
+  for (const [i, tab] of tabs.entries()) {
+    const names = () => tab.locator('select[aria-label="Load saved custom scenario"] option').allTextContents();
+    await tab.waitForFunction(() => document.body.textContent.includes("Saved (2)"), null, { timeout: 10_000 }).catch(() => {});
+    const listed = (await names()).slice(1);
+    if (listed.join() !== both.join()) failures.push(`tab ${i} lists: ${listed.join(", ")}`);
+  }
+  await tabs[0].reload();
+  const stored = await tabs[0].evaluate(() => JSON.parse(localStorage.getItem("vg-custom-scenarios-v1")).map((s) => s.name));
+  if (stored.join() !== both.join()) failures.push(`the storage has: ${stored.join(", ")}`);
+  await context.close();
+  return failures;
+}
+
 /** Collect what failed; an empty list means the showcase rendered. */
 async function check(page, slug, plot, strip, verdict, hidden) {
   const failures = [];
@@ -396,6 +421,12 @@ async function main() {
     else {
       failed = true;
       console.error(`FAIL cells of a folder\n  ${cellFailures.join("\n  ")}`);
+    }
+    const tabFailures = await checkTwoTabs(browser);
+    if (tabFailures.length === 0) console.log("ok   saved scenarios of two tabs");
+    else {
+      failed = true;
+      console.error(`FAIL saved scenarios of two tabs\n  ${tabFailures.join("\n  ")}`);
     }
     if (errors.length > 0) {
       failed = true;
