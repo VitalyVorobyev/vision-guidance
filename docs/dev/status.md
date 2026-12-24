@@ -1,6 +1,6 @@
 # Implementation status
 
-The current state on one page: what the evidence is, what works, and what limits it. Measured tables are in [`results/`](results/), open work is in [`BACKLOG.md`](../BACKLOG.md), changes are in [`CHANGELOG.md`](../../CHANGELOG.md).
+The current state. Measured tables are in [`results/`](results/), open work is in [`BACKLOG.md`](../BACKLOG.md), changes are in [`CHANGELOG.md`](../../CHANGELOG.md).
 
 ## Evidence level
 
@@ -38,6 +38,7 @@ Tracking and control:
 - **Staleness needs synchronised clocks.** A camera clock ahead shows only beyond latency plus 40 ms.
 - **A stereo pair checks only its own pitch**, not under glare. Other rig errors need a known target.
 - **The laser watchdog takes any thin bright line for the stripe.**
+- **A step beside a V-groove shifts the seam point**, by up to 5.7 mm.
 - **Three laser presets fail**: rotation 7.0° of 4.5° and 8.5° of 3.5°, tilt 3.6° of 3.5° (curved panel): [laser-seam.md](results/laser-seam.md).
 - **BoundMPC and the delay filter at constant speed miss their gates** on new scenes per seed. Most older multi-seed tables use one scene with many noise draws.
 
@@ -58,4 +59,4 @@ Evaluation:
 - **Most presets are one seed:** a mechanism, not a statistic.
 - **The mono arm of the stereo pose-reach study is a weak baseline**: the part is raised and tilted, which the mono method assumes away.
 - **The desktop-to-device comparison leaves out** angular twist, joint commands, yaw observations and timing. Tested only on a perturbed desktop log.
-- **A replay dataset declares its own evidence tier.** It is copied into the log unchecked.
+- **A replay dataset declares its own evidence tier.** Nothing checks it.
