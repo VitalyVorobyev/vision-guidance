@@ -62,7 +62,11 @@ impl GuidedPoint {
 pub struct ContourControlConfig {
     /// Nominal tangential inspection speed along the edge (m/s).
     pub nominal_speed_m_s: f64,
-    /// Desired lateral offset on the `+normal` side of the observed contour (mm).
+    /// Distance from the edge that the arm holds (mm). Positive: to the left of the travel, seen
+    /// from above. The arm goes clockwise around a closed part, so that is outside the part, and a
+    /// negative value is inside. Give `contour_offset_mm` the same value.
+    ///
+    /// Counted along the normal of the observed edge.
     pub desired_lateral_offset_mm: f64,
     /// Desired height of the camera above the assumed worktable (m). Absent: 0.35 m, or the height
     /// that the tool of the cell gives. A cell with a tool refuses a value here.

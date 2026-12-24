@@ -1,5 +1,7 @@
-use vg_core::{ControllerStatus, FidelityTier};
+use nalgebra::Vector2;
+use vg_core::{ControllerStatus, FidelityTier, StereoRigMode};
 use vg_eval::{ScenarioConfig, ScenarioId, compare_logs, run_e2_contour_suite, run_scenario};
+use vg_sim::ObjectMotion;
 
 #[test]
 fn e1_external_lsd_line_open_loop_succeeds() {
@@ -249,4 +251,101 @@ fn a_tool_that_leans_on_a_tilted_part_fails() {
         "{:?}",
         s.failure_reasons
     );
+}
+
+/// The explanation of `contour_offset_mm` and of `contour.desired_lateral_offset_mm` states the
+/// side: the arm goes clockwise around a closed part, seen from above, and a positive offset lies
+/// to the left of the travel, outside the part. Measured on the true tool and the true part, not
+/// with the errors of the log, whose sign follows the same setting.
+#[test]
+fn a_positive_offset_lies_to_the_left_of_the_travel_and_outside_the_part() {
+    for (id, rig) in [
+        (ScenarioId::E2UnknownContourSuite, StereoRigMode::Mono),
+        (
+            ScenarioId::E2UnknownContourSuite,
+            StereoRigMode::CeilingStereo,
+        ),
+        (ScenarioId::E4EyeInHandContourFollow, StereoRigMode::Mono),
+        (
+            ScenarioId::E4EyeInHandContourFollow,
+            StereoRigMode::CeilingStereo,
+        ),
+        (
+            ScenarioId::E4EyeInHandContourFollow,
+            StereoRigMode::DualStereo,
+        ),
+        (
+            ScenarioId::E6PriorGuidedAcquisitionMoved,
+            StereoRigMode::Mono,
+        ),
+    ] {
+        for offset_mm in [3.0_f32, -3.0] {
+            let mut cfg = ScenarioConfig::preset(id);
+            cfg.stereo_rig = rig;
+            cfg.object_motion = ObjectMotion::Static;
+            cfg.contour_offset_mm = offset_mm;
+            cfg.contour.desired_lateral_offset_mm = f64::from(offset_mm);
+            let log = run_scenario(&cfg).unwrap();
+            let part = vg_eval::scene_shape_for_config(&cfg).primary;
+            let tool_mm: Vec<_> = log
+                .steps
+                .iter()
+                .map(|s| {
+                    let tool = s.true_world_se3_object.inverse() * s.true_world_se3_tcp;
+                    tool.translation.vector.xy() * 1000.0
+                })
+                .collect();
+            let moves = tool_mm.windows(2).skip(tool_mm.len() / 2);
+            let count = moves.len() as f64;
+            let (mut left_mm, mut outside_mm, mut around) = (0.0, 0.0, 0.0);
+            for step in moves {
+                let travel = (step[1] - step[0]).normalize();
+                let (edge, distance_mm, _) = part.nearest_boundary_and_tangent_mm(step[0].into());
+                left_mm += travel.perp(&(step[0] - Vector2::from(edge))) / count;
+                outside_mm += distance_mm / count;
+                around += step[0].perp(&step[1]);
+            }
+            println!(
+                "{id:?} {rig:?} {offset_mm:+}: left {left_mm:+.2}, outside {outside_mm:+.2} mm"
+            );
+            let set_mm = f64::from(offset_mm);
+            assert!(
+                (left_mm - set_mm).abs() < 1.0,
+                "{id:?} {rig:?}: {left_mm} mm"
+            );
+            assert!(
+                (outside_mm - set_mm).abs() < 1.0,
+                "{id:?} {rig:?}: {outside_mm} mm"
+            );
+            assert!(
+                around < 0.0,
+                "{id:?} {rig:?}: the arm goes counter-clockwise"
+            );
+        }
+    }
+}
+
+/// Without images the part has one straight edge along its `+X`, and the arm goes that way. The
+/// offset lies to the left there too, which is `+Y` of the part.
+#[test]
+fn a_positive_offset_lies_to_the_left_of_the_travel_without_images() {
+    for offset_mm in [3.0_f32, -3.0] {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E0LineFollowDisturbance);
+        cfg.object_motion = ObjectMotion::Static;
+        cfg.contour_offset_mm = offset_mm;
+        cfg.contour.desired_lateral_offset_mm = f64::from(offset_mm);
+        let log = run_scenario(&cfg).unwrap();
+        let at_mm = |step: &vg_core::StepRecord| {
+            let tool = step.true_world_se3_object.inverse() * step.true_world_se3_tcp;
+            tool.translation.vector.xy() * 1000.0
+        };
+        let (middle, last) = (
+            &log.steps[log.steps.len() / 2],
+            &log.steps[log.steps.len() - 1],
+        );
+        let (from, to) = (at_mm(middle), at_mm(last));
+        println!("{offset_mm:+}: from {from:?} to {to:?} mm");
+        assert!(to.x > from.x + 5.0, "the arm does not go along +X");
+        assert!((to.y - f64::from(offset_mm)).abs() < 0.5, "{} mm", to.y);
+    }
 }

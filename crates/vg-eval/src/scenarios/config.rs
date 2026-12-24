@@ -426,9 +426,10 @@ pub struct ScenarioConfig {
     /// Workpiece of a contour run on rendered images.
     #[serde(default)]
     pub shape_preset: ShapePreset,
-    /// Signed offset of the planned path from the contour that is found at the start (mm). The path
-    /// has it only if `desired_lateral_offset_mm` of `contour` is not 0: that is the offset which
-    /// the arm holds, so give both the same value.
+    /// Distance of the planned path from the contour that is found at the start (mm). Positive: to
+    /// the left of the travel, seen from above. The arm goes clockwise around a closed part, so
+    /// that is outside the part, and a negative value is inside. `desired_lateral_offset_mm` of
+    /// `contour` is the distance that the arm holds, so give both the same value.
     #[serde(default)]
     pub contour_offset_mm: f32,
     /// Time `[start, end]` in which the image of the wrist camera is hidden (s).
