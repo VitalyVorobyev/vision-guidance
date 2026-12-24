@@ -159,8 +159,20 @@ impl PlatformSpec {
 /// Why a 6-DoF motion setting is rejected.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MotionValidationError {
-    /// A parameter is non-finite or out of range.
-    InvalidParameter(&'static str),
+    /// A setting of the motion is not finite or out of range.
+    Motion {
+        /// Field of [`Motion6Dof`].
+        field: &'static str,
+        /// What the field has to satisfy.
+        rule: &'static str,
+    },
+    /// A size of the platform is not finite or out of range.
+    Platform {
+        /// Field of [`PlatformSpec`].
+        field: &'static str,
+        /// What the field has to satisfy.
+        rule: &'static str,
+    },
     /// The platform can reach the work plane: lowest slab point (mm) below the clearance.
     PlatformPenetration {
         /// Worst-case height of the lowest slab corner above the work plane (mm).
@@ -171,10 +183,15 @@ pub enum MotionValidationError {
 impl std::fmt::Display for MotionValidationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match *self {
-            Self::InvalidParameter(name) => write!(f, "invalid 6-DoF motion parameter `{name}`"),
+            Self::Motion { field, rule } | Self::Platform { field, rule } => {
+                write!(f, "{field} {rule}")
+            }
             Self::PlatformPenetration { lowest_mm } => write!(
                 f,
-                "6-DoF motion drives the platform into the work plane (lowest corner {lowest_mm:.1} mm)"
+                "the lowest corner of the platform must stay at least {} mm above the table, but \
+                 the motion can bring it to {lowest_mm:.1} mm: raise base_height_mm, or reduce the \
+                 wobble, the heave or the size of the platform",
+                Motion6Dof::MIN_CLEARANCE_MM
             ),
         }
     }
@@ -232,20 +249,58 @@ impl Motion6Dof {
             ("heave_amp_mm", self.heave_amp_mm),
             ("heave_freq_hz", self.heave_freq_hz),
         ];
-        if let Some((name, _)) = fields.iter().find(|(_, v)| !v.is_finite()) {
-            return Err(MotionValidationError::InvalidParameter(name));
+        if let Some((field, _)) = fields.iter().find(|(_, v)| !v.is_finite()) {
+            return Err(MotionValidationError::Motion {
+                field,
+                rule: "must be finite",
+            });
         }
-        if self.start_s < 0.0 || self.ramp_s < 0.0 {
-            return Err(MotionValidationError::InvalidParameter("start_s"));
+        for (field, value) in [("start_s", self.start_s), ("ramp_s", self.ramp_s)] {
+            if value < 0.0 {
+                return Err(MotionValidationError::Motion {
+                    field,
+                    rule: "must be >= 0 s",
+                });
+            }
         }
-        if self.wobble_freq_hz < 0.0 || self.heave_freq_hz < 0.0 {
-            return Err(MotionValidationError::InvalidParameter("frequency"));
+        for (field, value) in [
+            ("wobble_freq_hz", self.wobble_freq_hz),
+            ("heave_freq_hz", self.heave_freq_hz),
+        ] {
+            if value < 0.0 {
+                return Err(MotionValidationError::Motion {
+                    field,
+                    rule: "must be >= 0 Hz",
+                });
+            }
         }
-        if self.wobble_roll_deg.abs() > 30.0 || self.wobble_pitch_deg.abs() > 30.0 {
-            return Err(MotionValidationError::InvalidParameter("wobble amplitude"));
+        for (field, value) in [
+            ("wobble_roll_deg", self.wobble_roll_deg),
+            ("wobble_pitch_deg", self.wobble_pitch_deg),
+        ] {
+            if value.abs() > 30.0 {
+                return Err(MotionValidationError::Motion {
+                    field,
+                    rule: "must be within [-30, 30] deg",
+                });
+            }
         }
-        if !(platform.half_x_mm > 0.0 && platform.half_y_mm > 0.0 && platform.thickness_mm >= 0.0) {
-            return Err(MotionValidationError::InvalidParameter("platform"));
+        for (field, value) in [
+            ("half_x_mm", platform.half_x_mm),
+            ("half_y_mm", platform.half_y_mm),
+        ] {
+            if value <= 0.0 || value.is_nan() {
+                return Err(MotionValidationError::Platform {
+                    field,
+                    rule: "must be > 0 mm",
+                });
+            }
+        }
+        if platform.thickness_mm < 0.0 || platform.thickness_mm.is_nan() {
+            return Err(MotionValidationError::Platform {
+                field: "thickness_mm",
+                rule: "must be >= 0 mm",
+            });
         }
         let theta = self.max_tilt_rad();
         let pivot = Vector3::new(0.0, 0.0, self.pivot_height_mm);
@@ -758,8 +813,17 @@ mod motion6dof_tests {
         };
         assert_eq!(
             nan.validate(&platform),
-            Err(MotionValidationError::InvalidParameter("turntable_deg_s"))
+            Err(MotionValidationError::Motion {
+                field: "turntable_deg_s",
+                rule: "must be finite",
+            })
         );
+        let backwards = Motion6Dof {
+            ramp_s: -1.0,
+            ..wobble()
+        };
+        let refused = backwards.validate(&platform).unwrap_err();
+        assert_eq!(refused.to_string(), "ramp_s must be >= 0 s");
     }
 
     #[test]

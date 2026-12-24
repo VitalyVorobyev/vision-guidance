@@ -32,7 +32,9 @@ object_follow.gates.min_coverage_95_pct | object_follow.gates.min_coverage_95_pc
 object_follow.goal | object_follow.goal: standoff_m within [0.15, 0.6], elevation_deg within [30, 90]
 object_follow.occluder | object_follow.occluder: start_s <= end_s
 object_follow.occluder | object_follow.static_camera has no pixel occluder (the robot occludes)
-object_follow.platform | object_motion: invalid 6-DoF motion parameter `platform`
+object_follow.platform.half_x_mm | object_follow.platform.half_x_mm must be > 0 mm
+object_follow.platform.half_y_mm | object_follow.platform.half_y_mm must be > 0 mm
+object_follow.platform.thickness_mm | object_follow.platform.thickness_mm must be >= 0 mm
 object_follow.static_camera | object_follow.static_camera: ext_mismatch within ±50 mm / ±5 deg
 object_follow.static_camera | object_follow.static_camera: ext_sigma within [0, 10] mm and [0, 5] deg
 object_follow.static_camera.aim_mm | object_follow.static_camera: aim_mm within ±400 mm
@@ -47,10 +49,13 @@ object_follow.static_camera.search_half_extent_mm | object_follow.static_camera:
 object_follow.station | object_follow.station applies to a single part under the wrist camera; scene and static_camera have their own
 object_follow.station | object_follow.station must be finite and on the table
 object_motion | object_follow needs a rigid6_dof object_motion
-object_motion | object_motion: 6-DoF motion drives the platform into the work plane 
-object_motion | object_motion: invalid 6-DoF motion parameter `frequency`
-object_motion | object_motion: invalid 6-DoF motion parameter `start_s`
-object_motion | object_motion: invalid 6-DoF motion parameter `wobble amplitude`
+object_motion | object_motion: the lowest corner of the platform must stay at least 2 mm above the table, but the motion can bring
+object_motion.heave_freq_hz | object_motion.heave_freq_hz must be >= 0 Hz
+object_motion.ramp_s | object_motion.ramp_s must be >= 0 s
+object_motion.start_s | object_motion.start_s must be >= 0 s
+object_motion.wobble_freq_hz | object_motion.wobble_freq_hz must be >= 0 Hz
+object_motion.wobble_pitch_deg | object_motion.wobble_pitch_deg must be within [-30, 30] deg
+object_motion.wobble_roll_deg | object_motion.wobble_roll_deg must be within [-30, 30] deg
 part_elevation_mm | part_elevation_mm must be finite and within [-150, 150] mm
 part_tilt_deg | part_tilt_deg angles must be finite and within [-35, 35] deg
 pose_reach.start_box.z_mm | pose_reach.start_box.z_mm must be [min, max]
@@ -64,11 +69,13 @@ render.shading | object_follow renders with lit or photometric shading, not flat
 render_occlusion_window | render_occlusion_window must satisfy 0 <= start_s < end_s
 set_point_height_m | set_point_height_m is only for an analytical run with controller pbvs or ibvs
 set_point_height_m | set_point_height_m must be within [0.10, 1.0] m
-surface_3d | surface_3d.groove_depth_{min,max}_m invalid
-surface_3d | surface_3d.groove_half_width_{min,max}_m invalid
+surface_3d | surface_3d.groove_depth_max_m must be >= groove_depth_min_m
+surface_3d | surface_3d.groove_half_width_max_m must be >= groove_half_width_min_m
 surface_3d.dihedral_deg | surface_3d.dihedral_deg must be in [85, 150] deg
 surface_3d.groove_depth_m | surface_3d.groove_depth_m must be in [0, 0.03] m
+surface_3d.groove_depth_min_m | surface_3d.groove_depth_min_m must be >= 0.0005 m
 surface_3d.groove_half_width_m | surface_3d.groove_half_width_m must be in [0.0005, 0.05] m
+surface_3d.groove_half_width_min_m | surface_3d.groove_half_width_min_m must be >= 0.001 m
 surface_3d.lateral_amp_m | surface_3d.lateral_amp_m must be in [-0.04, 0.04] m
 surface_3d.lateral_wavelength_m | surface_3d.lateral_wavelength_m must be >= 0.03 m
 surface_3d.radius_m | surface_3d.radius_m must be in [0.05, 5.0] m
