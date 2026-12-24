@@ -73,7 +73,7 @@ impl FastTri {
     #[cfg(test)]
     fn hit(&self, x: f64, y: f64) -> Option<f64> {
         let det = self.det(x, y);
-        self.inside(x, y, det).then(|| self.tn / det)
+        self.inside(x, y, det).then_some(self.tn / det)
     }
 
     /// Classify a box `[x0, x1, y0, y1]` of normalised rays from the extremes of the three

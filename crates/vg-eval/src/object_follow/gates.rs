@@ -12,7 +12,7 @@ pub(crate) fn gate_failures(r: &ObjectFollowReport, g: &ObjectFollowGates) -> Ve
         out.push("no steady-state window after lock-on".to_owned());
     }
     let f = &r.frames;
-    let lost = (f.after_lock > 0).then(|| f.lost_after_lock as f64 / f.after_lock as f64);
+    let lost = (f.after_lock > 0).then_some(f.lost_after_lock as f64 / f.after_lock as f64);
     let count = |n: Option<usize>| n.map(|n| n as f64);
     for (name, unit, digits, value, max) in [
         ("lock-on", " s", 2, r.lock_time_s, g.max_lock_time_s),

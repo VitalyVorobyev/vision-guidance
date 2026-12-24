@@ -121,7 +121,7 @@ impl TellingEdges {
 
     /// Share of these edges with support. `None` without telling edges.
     fn support(self) -> Option<f64> {
-        (self.n > 0).then(|| self.supported as f64 / self.n as f64)
+        (self.n > 0).then_some(self.supported as f64 / self.n as f64)
     }
 }
 

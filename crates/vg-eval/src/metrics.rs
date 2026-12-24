@@ -296,7 +296,7 @@ fn summarize(
         .collect();
     let observed = observed && total_steps > 0;
     let tracking_coverage_pct =
-        observed.then(|| 100.0 * usable_latencies.len() as f64 / total_steps as f64);
+        observed.then_some(100.0 * usable_latencies.len() as f64 / total_steps as f64);
     let lost_steps = observed.then(|| total_steps - usable_latencies.len());
     let has_latency = !usable_latencies.is_empty();
     let mean_latency_ms =
@@ -509,7 +509,7 @@ fn summarize(
         .count();
     let readings = residuals.len() + blind;
     let cross_sensor_evaluated_frac =
-        (readings > 0).then(|| residuals.len() as f64 / readings as f64);
+        (readings > 0).then_some(residuals.len() as f64 / readings as f64);
 
     let mut failure_reasons = Vec::new();
     if steps.is_empty() {

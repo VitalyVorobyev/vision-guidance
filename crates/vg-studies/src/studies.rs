@@ -392,7 +392,8 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             progress: s.final_progress_frac,
             hold_frac: s.hold_fraction,
             jerk: s.control_jerk_rms_rad_s3,
-            quality: (r.frames.total > 0).then(|| r.frames.tracked as f64 / r.frames.total as f64),
+            quality: (r.frames.total > 0)
+                .then_some(r.frames.tracked as f64 / r.frames.total as f64),
             nees: r.nees_mean,
             // The report's coverage is that of the whole pose, not of a lateral interval.
             lat_cov_pct: None,
