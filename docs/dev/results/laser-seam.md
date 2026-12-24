@@ -263,7 +263,7 @@ The laser sheet is inclined by 35°. A point that lies a height *h* below the su
 
 - **`e5_laser_calib_mismatch` stops after 0.7 s**: direction of the seam not known after 18 mm. This is not a check of the calibration. With 0.85 of its error, or with all of it and the opposite sign, the run goes on (chapter 7 of the book).
 
-**Scenes.** `scripts/seam_scenes.py`, 30 of each kind and 11 presets in each cell, development seeds 70000 to 85029, before / after. Of 1181 runs per cell 555 passed on the UR5e and 539 on the ABB, now 866 and 870. For grooves with spatter, the rotation here and the table of changes below are from the state before the last correction of the groove measurement; passes and cross-track are not.
+**Scenes.** `scripts/seam_scenes.py`, 30 of each kind and 11 presets in each cell, development seeds 70000 to 85029, before / after. Of 1181 runs per cell 555 passed on the UR5e and 539 on the ABB, now 866 and 870. **What was measured with the final program:** the 650 runs with a groove and spatter (passes, cross-track, lost runs) and the presets. The other rows, the rotation in the rows with a groove and spatter and the table of changes below are from the state before the last correction of the groove measurement (508 synthetic profiles of grooves in noise, at the end of the laser line and with dips from spatter gave no fewer points after it than before).
 
 | Scene | Passes of 30, UR5e | Passes of 30, ABB | Cross-track RMS, median (worst), UR5e (mm) | Rotation RMS, median (worst), UR5e (deg) |
 |---|---:|---:|---:|---:|
