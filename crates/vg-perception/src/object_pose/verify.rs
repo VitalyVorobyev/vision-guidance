@@ -5,7 +5,7 @@
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
-use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
+use nalgebra::{Isometry3, Rotation2, Translation3, UnitQuaternion, Vector2, Vector3};
 use vg_core::{
     AssumedCalibration, CameraCalibration, ObjectDetectRefusal, ObjectModel, ObjectTrackState,
 };
@@ -235,17 +235,20 @@ impl<'a> EdgeOverlay<'a> {
     }
 
     /// `pose` set upright at the heights near `z_m` of the world at which the model's edges lie
-    /// closer to image edges than at the heights next to them, each at its best place sideways.
+    /// closer to image edges than at the heights next to them, each at its best place sideways. The
+    /// steps sideways follow axes that lie at `axes_yaw_rad` in the world.
     fn near_support_plane(
         &self,
         pose: &Isometry3<f64>,
         z_m: f64,
+        axes_yaw_rad: f64,
         world_se3_camera: &Isometry3<f64>,
     ) -> Vec<Isometry3<f64>> {
         let camera_se3_world = world_se3_camera.inverse();
         let at = world_se3_camera * pose;
         let x = at.rotation * Vector3::x();
         let upright = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), x.y.atan2(x.x));
+        let axes = Rotation2::new(axes_yaw_rad);
         let steps = |half_m: f64, step_m: f64| {
             let n = (half_m / step_m).round() as i32;
             (-n..=n).map(move |k| f64::from(k) * step_m)
@@ -256,8 +259,8 @@ impl<'a> EdgeOverlay<'a> {
                     steps(PLANE_START_HALF_M, PLANE_START_STEP_M).map(move |dy| [dx, dy])
                 })
                 .map(|[dx, dy]| {
-                    let place =
-                        Translation3::new(at.translation.x + dx, at.translation.y + dy, z_m + dz);
+                    let xy = at.translation.vector.xy() + axes * Vector2::new(dx, dy);
+                    let place = Translation3::new(xy.x, xy.y, z_m + dz);
                     let pose = camera_se3_world * Isometry3::from_parts(place, upright);
                     (self.cost(&pose), pose)
                 })
@@ -451,6 +454,7 @@ pub(super) fn refine_and_verify(
         let priors = overlay.near_support_plane(
             &best.camera_se3_object,
             seed.translation.z,
+            search.axes_yaw_rad,
             world_se3_camera,
         );
         refine_from(priors, &mut refined);

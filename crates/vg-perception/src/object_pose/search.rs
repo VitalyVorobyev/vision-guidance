@@ -240,6 +240,8 @@ pub struct ObjectSearchResult {
     pub seeds_world_se3_object: Vec<Isometry3<f64>>,
     /// Chamfer hypotheses evaluated.
     pub hypotheses: usize,
+    /// [`SupportPlaneHint::axes_yaw_rad`] of the search. The refinement steps along the same axes.
+    pub axes_yaw_rad: f64,
 }
 
 /// The search half of [`detect_object_pose`](super::detect_object_pose): an oriented chamfer search over `(x, y, yaw)` on
@@ -331,6 +333,7 @@ pub(super) fn search_hypotheses(
                 return ObjectSearchResult {
                     seeds_world_se3_object: Vec::new(),
                     hypotheses: 0,
+                    axes_yaw_rad: hint.axes_yaw_rad,
                 };
             }
         },
@@ -450,6 +453,7 @@ pub(super) fn search_hypotheses(
             })
             .collect(),
         hypotheses,
+        axes_yaw_rad: hint.axes_yaw_rad,
     }
 }
 
