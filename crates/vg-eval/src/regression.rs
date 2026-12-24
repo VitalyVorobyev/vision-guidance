@@ -208,17 +208,21 @@ fn scenario_case(
         passed = m.success;
     } else if let ScenarioRun::ObjectFollow(out) = &run {
         let r = &out.report;
-        metrics.insert("follow_rms_mm".into(), r.follow.rms_mm);
-        metrics.insert("follow_rms_deg".into(), r.follow.rms_deg);
-        metrics.insert("follow_p95_mm".into(), r.follow.p95_mm);
-        metrics.insert("estimate_rms_mm".into(), r.estimate.rms_mm);
-        metrics.insert("estimate_rms_deg".into(), r.estimate.rms_deg);
+        for (key, value) in [
+            ("follow_rms_mm", r.follow.map(|e| e.rms_mm)),
+            ("follow_rms_deg", r.follow.map(|e| e.rms_deg)),
+            ("follow_p95_mm", r.follow.map(|e| e.p95_mm)),
+            ("estimate_rms_mm", r.estimate.map(|e| e.rms_mm)),
+            ("estimate_rms_deg", r.estimate.map(|e| e.rms_deg)),
+            ("symmetry_flips", r.symmetry_flips.map(|n| n as f64)),
+            ("fov_exit_steps", r.fov_exit_steps.map(|n| n as f64)),
+        ] {
+            insert_opt(&mut metrics, key, value);
+        }
         insert_opt(&mut metrics, "nees_mean", r.nees_mean);
         insert_opt(&mut metrics, "lock_time_s", r.lock_time_s);
         insert_opt(&mut metrics, "reacquire_s", r.reacquire_s);
         metrics.insert("lost_after_lock".into(), r.frames.lost_after_lock as f64);
-        metrics.insert("symmetry_flips".into(), r.symmetry_flips as f64);
-        metrics.insert("fov_exit_steps".into(), r.fov_exit_steps as f64);
         // Cluttered scenes only (absent otherwise, so other cases keep their metrics).
         if let Some(sc) = &r.scene {
             let correct = sc.score == Some(crate::object_scene::SceneScore::FoundCorrect);

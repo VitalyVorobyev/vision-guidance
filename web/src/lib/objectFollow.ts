@@ -221,11 +221,16 @@ export function objectTravelCentre(steps: readonly Pick<StepRecord, "true_world_
   return [(lo[0]! + hi[0]!) / 2, (lo[1]! + hi[1]!) / 2, (lo[2]! + hi[2]!) / 2];
 }
 
+/** `stats` if they come from a measurement: a report from before has zeros with `n` = 0. */
+export const measuredStats = (stats: PoseErrorStats | undefined): PoseErrorStats | undefined =>
+  stats && stats.n > 0 ? stats : undefined;
+
 /** What a finished G7 run measured, kept to compare it with a run that differs in one switch. */
 export interface FollowRecord {
   feedforward: boolean;
   fovGovernor: boolean;
-  follow: PoseErrorStats;
+  /** Absent if the run did not measure it. */
+  follow?: PoseErrorStats | undefined;
   /** The true camera path, every `CAM_PATH_STRIDE`-th step (world, m), for a ghost in 3D. */
   camPath: [number, number, number][];
 }
@@ -262,7 +267,7 @@ export function recordFollow(history: Readonly<Record<string, FollowRecord>>, ru
     ...history,
     [followKey(run.log.cell, run.log.scenario_id, run.log.seed, sw.feedforward, sw.fovGovernor)]: {
       ...sw,
-      follow: rep.follow,
+      follow: measuredStats(rep.follow),
       camPath: run.log.steps
         .filter((_, k) => k % CAM_PATH_STRIDE === 0)
         .map((s) => [...s.true_world_se3_cam.translation] as [number, number, number]),

@@ -106,9 +106,13 @@ pub struct L3MethodSummary {
     pub mean_err_mm: Option<f64>,
     pub p95_err_mm: Option<f64>,
     pub occluded_frames: usize,
-    pub occlusion_true_reject_pct: f64,
+    /// Share of the occluded frames without a pose (%). Absent without an occluded frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occlusion_true_reject_pct: Option<f64>,
     pub reacquire_frames: Option<usize>,
-    pub mean_latency_ms: f64,
+    /// Absent when the method has no frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_latency_ms: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -414,12 +418,10 @@ fn score_method_proposals(
     };
     let cov_pct = 100.0 * visible_tracked as f64 / visible_frames.max(1) as f64;
     let ci = wilson_interval_95(visible_tracked, visible_frames.max(1));
-    let occ_pct = 100.0 * occ_rejected as f64 / occluded_frames.max(1) as f64;
-    let mean_lat = if latencies.is_empty() {
-        0.0
-    } else {
-        latencies.iter().sum::<f64>() / latencies.len() as f64
-    };
+    let occ_pct =
+        (occluded_frames > 0).then(|| 100.0 * occ_rejected as f64 / occluded_frames as f64);
+    let mean_lat =
+        (!latencies.is_empty()).then(|| latencies.iter().sum::<f64>() / latencies.len() as f64);
 
     Ok(L3MethodSummary {
         method,
@@ -517,7 +519,7 @@ pub fn format_l3_markdown(r: &L3SequenceReport) -> String {
             .reacquire_frames
             .map_or_else(|| "—".to_owned(), |v| v.to_string());
         out.push_str(&format!(
-            "| `{}` | {}/{} ({:.1}% [{:.1}%, {:.1}%]) | {} | {} | {:.1}% | {} | {:.2} |\n",
+            "| `{}` | {}/{} ({:.1}% [{:.1}%, {:.1}%]) | {} | {} | {} | {} | {} |\n",
             s.method,
             s.visible_tracked,
             s.visible_frames,
@@ -526,9 +528,11 @@ pub fn format_l3_markdown(r: &L3SequenceReport) -> String {
             s.coverage_ci95_pct[1],
             mean_s,
             p95_s,
-            s.occlusion_true_reject_pct,
+            s.occlusion_true_reject_pct
+                .map_or_else(|| "—".to_owned(), |v| format!("{v:.1}%")),
             req_s,
             s.mean_latency_ms
+                .map_or_else(|| "—".to_owned(), |v| format!("{v:.2}"))
         ));
     }
     out

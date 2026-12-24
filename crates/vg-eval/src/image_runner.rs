@@ -134,11 +134,17 @@ pub fn scene_shape_for_config(cfg: &ScenarioConfig) -> SceneShapeSpec {
         .unwrap_or_else(|| scene_shape_for_preset(cfg.shape_preset))
 }
 
+/// RMS and largest distance of the curve from the outline of `shape` (mm).
+///
+/// # Errors
+/// A curve without points has no distance.
 fn evaluate_curve_against_shape_mm(
     curve_table_mm: &Curve,
     table_se3_obj: &Isometry3<f64>,
     shape: &PlanarShape,
-) -> (f64, f64) {
+) -> Result<(f64, f64)> {
+    let n = curve_table_mm.points().len();
+    anyhow::ensure!(n > 0, "the extracted contour has no points");
     let mut sum_sq = 0.0_f64;
     let mut max_err = 0.0_f64;
     let inv_obj = table_se3_obj.inverse();
@@ -149,8 +155,7 @@ fn evaluate_curve_against_shape_mm(
         sum_sq += d_mm * d_mm;
         max_err = max_err.max(d_mm);
     }
-    let rms = (sum_sq / curve_table_mm.points().len().max(1) as f64).sqrt();
-    (rms, max_err)
+    Ok(((sum_sq / n as f64).sqrt(), max_err))
 }
 
 /// Execute the E2 unknown planar contour benchmark suite (`Kidney`, `BracketL`,
@@ -238,12 +243,12 @@ pub fn run_e2_contour_suite(cell: &Cell, seed: u64) -> Result<E2SuiteReport> {
             &extracted.staircase_table_mm,
             &table_se3_obj,
             &scene_shape.primary,
-        );
+        )?;
         let (ref_rms, ref_max) = evaluate_curve_against_shape_mm(
             &extracted.refined_table_mm,
             &table_se3_obj,
             &scene_shape.primary,
-        );
+        )?;
 
         // Test a large offset on each shape to verify explicit offset defect detection.
         let large_off = extracted

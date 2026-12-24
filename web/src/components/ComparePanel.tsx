@@ -4,6 +4,7 @@ import { LineChart, type Series } from "@vitavision/charts";
 import { Badge, Button, ReadoutStrip, Table, type Column } from "@vitavision/ui";
 import { GitCompare, RefreshCw } from "lucide-react";
 import { notesOfRuns } from "../lib/cells";
+import { measuredStats } from "../lib/objectFollow";
 import { useGuidanceStore, type ComparePresetId } from "../store/useGuidanceStore";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { familyFlags, runFamily } from "../lib/runFamily";
@@ -106,7 +107,7 @@ function poseErrors(run: RunResponse) {
       points: steps.map((s) => ({ x: s.sim_time_s, y: s.error.pose_pos_mm ?? NaN })),
     };
   }
-  const steady = follow.follow.n > 0 ? follow.follow : undefined;
+  const steady = measuredStats(follow.follow);
   return {
     name: "Steady Follow",
     posMm: steady?.rms_mm,

@@ -51,8 +51,8 @@ fn l3_sequence_replay_is_deterministic_and_handles_occlusion_and_glare() {
         .iter()
         .find(|s| s.method == "dinov3_vits16_l8_seq")
         .unwrap();
-    assert!((classical.occlusion_true_reject_pct - 100.0).abs() < 1e-6);
-    assert!((dino.occlusion_true_reject_pct - 100.0).abs() < 1e-6);
+    assert!((classical.occlusion_true_reject_pct.unwrap() - 100.0).abs() < 1e-6);
+    assert!((dino.occlusion_true_reject_pct.unwrap() - 100.0).abs() < 1e-6);
     assert_eq!(dino.reacquire_frames, Some(1));
     assert!(
         dino.visible_coverage_pct >= 70.0,

@@ -216,7 +216,8 @@ export interface PoseReachInfo {
     rejected_draws: number;
     initial_q: number[];
   };
-  detection: {
+  /** Absent without a measurement. A report from before has it with a count of 0. */
+  detection?: {
     count: number;
     first: DetectionSample | null;
     last: DetectionSample | null;
@@ -447,7 +448,8 @@ export interface StepRecord {
   command: RobotCommand;
   actuator_saturated: boolean;
   manipulability: number;
-  min_joint_margin_rad: number;
+  /** Absent in a replay, which moves no joint. */
+  min_joint_margin_rad?: number;
   error: TaskError;
   /** Laser: angle between the tool axis and the true surface normal (deg). */
   normal_err_deg?: number;
@@ -693,10 +695,12 @@ export interface RunSummary {
   tool_miss_if_goal_from_part_mm?: number;
   tool_miss_if_goal_from_part_deg?: number;
   settling_time_s: number | null;
-  overshoot_mm: number;
+  /** Absent without a cross-track error. */
+  overshoot_mm?: number;
   saturation_fraction: number;
   min_manipulability: number;
-  min_joint_margin_rad: number;
+  /** Absent in a replay. */
+  min_joint_margin_rad?: number;
   tracking_coverage_pct: number;
   lost_steps: number;
   mean_latency_ms?: number;
@@ -704,7 +708,7 @@ export interface RunSummary {
   final_progress_frac?: number;
   control_jerk_rms_rad_s3?: number;
   /** RMS of planar TCP speed minus the logged commanded speed, which on a joint-limited step is
-   *  the one before scaling (mm/s). */
+   *  the one before scaling (mm/s). Absent when the robot never follows. */
   along_track_speed_err_rms_mm_s?: number;
   recovery_count?: number;
   mean_time_to_recovery_s?: number | null;
@@ -993,20 +997,24 @@ export interface ObjectFollowReport {
   lock_time_s: number | null;
   /** Start of the steady-state scoring window (s). */
   steady_from_s: number | null;
-  /** Steady-state follow error at the workpiece. */
-  follow: PoseErrorStats;
+  /**
+   * Steady-state follow error at the workpiece. Absent without a steady window, as the next two; a
+   * report from before has zeros with `n` = 0, see `measuredStats`.
+   */
+  follow?: PoseErrorStats;
   /** Steady-state follow error at the camera. */
-  follow_camera: PoseErrorStats;
+  follow_camera?: PoseErrorStats;
   /** Steady-state estimate error vs the true object. */
-  estimate: PoseErrorStats;
+  estimate?: PoseErrorStats;
   nees_mean: number | null;
   coverage_95_pct: number | null;
   frames: FollowFrameCounts;
-  symmetry_flips: number;
+  /** Absent without a lock-on, as `max_coast_s` and `fov_exit_steps`. */
+  symmetry_flips?: number;
   /** Time from the occluder leaving to the next fused measurement (s). */
   reacquire_s: number | null;
-  max_coast_s: number;
-  fov_exit_steps: number;
+  max_coast_s?: number;
+  fov_exit_steps?: number;
   stopped: boolean;
   /** Gate failures (empty = pass). */
   failure_reasons: string[];
@@ -2181,10 +2189,11 @@ export interface SupervisorAction {
 export interface MapMakerTelemetryDigest {
   usable_obs_pct: number;
   lost_or_clipped_pct: number;
-  mean_quality: number;
-  min_quality: number;
-  peak_age_ms: number;
-  mean_age_ms: number;
+  /** Quality and age count the steps with a camera frame, and are absent without one. */
+  mean_quality?: number;
+  min_quality?: number;
+  peak_age_ms?: number;
+  mean_age_ms?: number;
   max_sigma_lat_mm?: number | null;
   min_manipulability: number;
   saturation_pct: number;

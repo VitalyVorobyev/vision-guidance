@@ -350,12 +350,17 @@ pub struct SceneStudyArmSummary {
     pub wrong_upper_95_pct: f64,
     /// Found-correct rate on the scenes with a geometry-identical twin in the searched area.
     pub correct_with_twin: Rate,
-    /// Mean position error of correct detections (mm) and its Student-t 95 % CI.
-    pub err_mm_mean_ci: (f64, [f64; 2]),
-    /// Mean rotation error of correct detections (deg) and its Student-t 95 % CI.
-    pub err_deg_mean_ci: (f64, [f64; 2]),
-    /// Mean measured wall time of the stage (ms) and its 95 % CI.
-    pub wall_ms_mean_ci: (f64, [f64; 2]),
+    /// Mean position error of correct detections (mm) and its Student-t 95 % CI. Absent without
+    /// a correct detection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub err_mm_mean_ci: Option<(f64, [f64; 2])>,
+    /// Mean rotation error of correct detections (deg) and its Student-t 95 % CI. Absent as the
+    /// position error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub err_deg_mean_ci: Option<(f64, [f64; 2])>,
+    /// Mean measured wall time of the stage (ms) and its 95 % CI. Absent without a scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_ms_mean_ci: Option<(f64, [f64; 2])>,
     /// Mean modelled latency (s).
     pub latency_s_mean: f64,
     /// Mean chamfer hypotheses.
@@ -384,9 +389,10 @@ pub struct SceneGateResult {
     /// (a) fewer failures, p < 0.05.
     pub fewer_failures: bool,
     /// Upper end of the arm's Student-t 95 % CI of the position error of correct finds and
-    /// the comparator's mean (mm).
-    pub err_upper_vs_comparator_mean_mm: (f64, f64),
-    /// (b) the upper end is at most 0.1 mm above the comparator's mean.
+    /// the comparator's mean (mm), each absent without a correct find.
+    pub err_upper_vs_comparator_mean_mm: (Option<f64>, Option<f64>),
+    /// (b) the upper end is at most 0.1 mm above the comparator's mean. False for an arm without
+    /// a correct find; true for any other arm if the comparator has none.
     pub pose_not_worse: bool,
     /// Confidently wrong (wrong object or pose) of the arm, and the comparator's one-sided
     /// 95 % upper bound as a count.
@@ -598,10 +604,7 @@ pub fn run_scene_study(
                     .filter_map(|t| t.error_mm_deg.map(|e| e[i]))
                     .collect()
             };
-            let (mm, _, mm_ci) = mean_ci_95(&errs(0));
-            let (deg, _, deg_ci) = mean_ci_95(&errs(1));
             let walls: Vec<f64> = ts.iter().map(|t| t.wall_time_ms).collect();
-            let (wall, _, wall_ci) = mean_ci_95(&walls);
             #[allow(clippy::cast_precision_loss)]
             let mean = |f: &dyn Fn(&SceneStudyTrial) -> f64| {
                 ts.iter().map(|t| f(t)).sum::<f64>() / ts.len().max(1) as f64
@@ -633,9 +636,9 @@ pub fn run_scene_study(
                         .count(),
                     twin.len(),
                 ),
-                err_mm_mean_ci: (mm, mm_ci),
-                err_deg_mean_ci: (deg, deg_ci),
-                wall_ms_mean_ci: (wall, wall_ci),
+                err_mm_mean_ci: mean_ci_95(&errs(0)),
+                err_deg_mean_ci: mean_ci_95(&errs(1)),
+                wall_ms_mean_ci: mean_ci_95(&walls),
                 latency_s_mean: mean(&|t| t.modelled_latency_s),
                 hypotheses_mean: mean(&|t| t.hypotheses as f64),
                 vs_first: (wins, losses, exact_sign_test_p_value(wins, wins + losses)),
@@ -669,8 +672,8 @@ pub fn run_scene_study(
     })
 }
 
-/// Mean `wall_ms` of the entries of a frozen proposal file (`None` for other sources or an
-/// unreadable file).
+/// Mean `wall_ms` of the entries of a frozen proposal file (`None` for other sources and for a
+/// file that is unreadable or has no entry).
 fn frozen_wall_ms_mean(source: &ProposalSource) -> Option<f64> {
     let ProposalSource::Frozen { path, .. } = source else {
         return None;
@@ -679,9 +682,8 @@ fn frozen_wall_ms_mean(source: &ProposalSource) -> Option<f64> {
         &vg_eval::object_scene::resolve_proposal_path(path),
     )
     .ok()?;
-    #[allow(clippy::cast_precision_loss)]
-    let n = f.scenes.len().max(1) as f64;
-    Some(f.scenes.iter().map(|e| e.wall_ms).sum::<f64>() / n)
+    let walls: Vec<f64> = f.scenes.iter().map(|e| e.wall_ms).collect();
+    mean_ci_95(&walls).map(|(mean, _)| mean)
 }
 
 /// One-sided exact sign test: `P(X ≥ wins)` for `X ~ Binomial(non_ties, 1/2)`.
@@ -703,6 +705,16 @@ pub fn sign_test_one_sided(wins: usize, non_ties: usize) -> f64 {
         .map(|k| (ln_choose(non_ties, k) + ln_half_n).exp())
         .sum::<f64>()
         .min(1.0)
+}
+
+/// Condition (b) of the gate: the upper end of the arm's error against the comparator's mean (mm).
+fn pose_not_worse(err_upper: Option<f64>, comp_mean: Option<f64>) -> bool {
+    match (err_upper, comp_mean) {
+        (Some(upper), Some(mean)) => upper <= mean + 0.1,
+        // No correct finds in the comparator: nothing to degrade.
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
 }
 
 fn evaluate_gate(
@@ -734,10 +746,9 @@ fn evaluate_gate(
     let failures = (n - arm.found_correct.k, n - comp.found_correct.k);
     let p = sign_test_one_sided(b, b + c);
     let fewer_failures = failures.0 < failures.1 && p < 0.05;
-    let err_upper = arm.err_mm_mean_ci.1[1];
-    let comp_mean = comp.err_mm_mean_ci.0;
-    // No correct finds in the comparator: nothing to degrade.
-    let pose_not_worse = comp.found_correct.k == 0 || err_upper <= comp_mean + 0.1;
+    let err_upper = arm.err_mm_mean_ci.map(|(_, ci)| ci[1]);
+    let comp_mean = comp.err_mm_mean_ci.map(|(mean, _)| mean);
+    let pose_not_worse = pose_not_worse(err_upper, comp_mean);
     let wrong = arm.wrong_object.k + arm.wrong_pose.k;
     #[allow(clippy::cast_precision_loss)]
     let comp_upper = comp.wrong_upper_95_pct / 100.0 * n as f64;
@@ -789,9 +800,16 @@ pub fn format_scene_study_markdown(r: &SceneStudyReport) -> String {
         )
     };
     let short = |x: &Rate| format!("{}/{}", x.k, x.n);
+    let mean_ci = |x: Option<(f64, [f64; 2])>, digits: usize| {
+        x.map_or_else(
+            || "—".to_owned(),
+            |(mean, [lo, hi])| format!("{mean:.digits$} [{lo:.digits$}, {hi:.digits$}]"),
+        )
+    };
+    let mm = |x: Option<f64>| x.map_or_else(|| "—".to_owned(), |v| format!("{v:.2}"));
     for a in &r.arms {
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {:.2} [{:.2}, {:.2}] / {:.2} [{:.2}, {:.2}] | {:.0} [{:.0}, {:.0}] | {:.3} | {:.0} | {}/{}, p = {:.3} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} / {} | {} | {:.3} | {:.0} | {}/{}, p = {:.3} |\n",
             a.label,
             rate(&a.found_correct),
             short(&a.wrong_object),
@@ -799,15 +817,9 @@ pub fn format_scene_study_markdown(r: &SceneStudyReport) -> String {
             short(&a.ambiguous),
             short(&a.not_found),
             short(&a.correct_with_twin),
-            a.err_mm_mean_ci.0,
-            a.err_mm_mean_ci.1[0],
-            a.err_mm_mean_ci.1[1],
-            a.err_deg_mean_ci.0,
-            a.err_deg_mean_ci.1[0],
-            a.err_deg_mean_ci.1[1],
-            a.wall_ms_mean_ci.0,
-            a.wall_ms_mean_ci.1[0],
-            a.wall_ms_mean_ci.1[1],
+            mean_ci(a.err_mm_mean_ci, 2),
+            mean_ci(a.err_deg_mean_ci, 2),
+            mean_ci(a.wall_ms_mean_ci, 0),
             a.latency_s_mean,
             a.hypotheses_mean,
             a.vs_first.0,
@@ -833,7 +845,7 @@ pub fn format_scene_study_markdown(r: &SceneStudyReport) -> String {
         out.push_str("\n| Gate: arm vs comparator | Failures | Discordant (arm right / comparator right) | p (one-sided sign test) | (a) fewer failures | Error upper 95 % vs comparator mean, mm | (b) pose | Confidently wrong vs comparator upper 95 % | (c) wrong | Pass |\n|---|---|---|---:|---|---|---|---|---|---|\n");
         for g in &r.gates {
             out.push_str(&format!(
-                "| {} vs {} | {} vs {} | {} / {} | {:.2e} | {} | {:.2} vs {:.2} | {} | {} vs {:.1} | {} | **{}** |\n",
+                "| {} vs {} | {} vs {} | {} / {} | {:.2e} | {} | {} vs {} | {} | {} vs {:.1} | {} | **{}** |\n",
                 g.arm,
                 g.comparator,
                 g.failures.0,
@@ -842,8 +854,8 @@ pub fn format_scene_study_markdown(r: &SceneStudyReport) -> String {
                 g.discordant.1,
                 g.p_one_sided,
                 g.fewer_failures,
-                g.err_upper_vs_comparator_mean_mm.0,
-                g.err_upper_vs_comparator_mean_mm.1,
+                mm(g.err_upper_vs_comparator_mean_mm.0),
+                mm(g.err_upper_vs_comparator_mean_mm.1),
                 g.pose_not_worse,
                 g.wrong_vs_comparator_upper.0,
                 g.wrong_vs_comparator_upper.1,
@@ -858,6 +870,16 @@ pub fn format_scene_study_markdown(r: &SceneStudyReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An arm that finds nothing has no error, so it does not keep the error of the comparator.
+    #[test]
+    fn an_arm_without_a_correct_find_does_not_keep_the_pose_error() {
+        assert!(pose_not_worse(Some(0.55), Some(0.5)));
+        assert!(!pose_not_worse(Some(0.65), Some(0.5)));
+        assert!(pose_not_worse(Some(0.65), None));
+        assert!(!pose_not_worse(None, Some(0.5)));
+        assert!(!pose_not_worse(None, None));
+    }
 
     #[test]
     fn one_sided_sign_test_matches_the_binomial_tail() {

@@ -422,7 +422,7 @@ fn the_detection_error_counts_height_and_tilt() {
         cfg.stereo_rig = StereoRigMode::WristStereo;
         cfg.duration_s = 0.3;
         cfg.calibration_mismatch = mismatch;
-        run_pose_reach(&cfg).unwrap().report.detection.last.unwrap()
+        run_pose_reach(&cfg).unwrap().report.detection.unwrap().last
     };
     let nominal = last_detection(CalibrationMismatch::default());
     assert!(nominal.pos_err_mm < 1.0, "{nominal:?}");
