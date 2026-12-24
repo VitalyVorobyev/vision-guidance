@@ -6,7 +6,7 @@ year: 2026
 venue: "arXiv:2611.18856 (Google Cloud AI, Google DeepMind, Penn State)"
 url: "https://arxiv.org/abs/2611.18856"
 topics: [self-improvement, agent-memory, evaluation-discipline]
-status: integrated
+status: evaluated
 relevance: high
 maps_to: [SIM]
 ---
@@ -28,7 +28,7 @@ Agent-driven harness optimization (iteratively editing code, prompts, and tool c
 
 ## Relevance to vision-guidance
 
-Already adopted in `docs/dev/sim-memory.jsonl` and `docs/dev/sim-memory.md` (`SIM-0001`–`SIM-0009`), where it prevented repeating single-seed active-view claims (`F17`), confounded uncertainty ablations (`H13`/`F18`), and unit-squared estimator bugs (`H9`). Upgraded in SIM v2 to link `literature_refs` and `parent_sim_ids` and validate automatically in CI.
+Used until 24 December 2026 in `docs/dev/sim-memory.md` (`SIM-0001`–`SIM-0009`), which is closed now. It prevented repeating single-seed active-view claims (`F17`), confounded uncertainty ablations (`H13`/`F18`), and unit-squared estimator bugs (`H9`). Upgraded in SIM v2 to link `literature_refs` and `parent_sim_ids`.
 
 ## Actionable Hypotheses
 

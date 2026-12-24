@@ -319,8 +319,7 @@ quality-driven view planning and online Jacobian estimation (not run in this pro
   and the classical perception pipeline of chapter 6.
 - `docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md` — perturbations,
   benchmark groups and metric definitions used in chapters 8–10.
-- `docs/dev/adr/0007-replay-and-embedded-imx95-contract.md` — replay dataset and
-  log comparison (chapter 12).
+- `docs/dev/adr/0007-replay-and-embedded-imx95-contract.md` — replay dataset (chapter 12).
 - `docs/dev/adr/0008-fidelity-vocabulary.md` — evidence tiers.
 - `docs/dev/adr/0010-offline-learned-prior-protocol.md` — the offline protocol and
   provenance manifest of chapter 11.
@@ -336,5 +335,5 @@ quality-driven view planning and online Jacobian estimation (not run in this pro
 - `docs/dev/results/` — the measured results, with the commands that produce them.
 - `docs/literature/INDEX.md` and `docs/REFERENCES.md` — curated research knowledge
   base and structured paper summaries.
-- `docs/dev/sim-memory.md` (closed) — untruncated
+- `docs/dev/sim-memory.md` (closed) — digest of the
   Self-Improvement Memory ledger.

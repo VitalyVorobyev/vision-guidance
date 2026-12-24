@@ -1,6 +1,6 @@
 # Ledger of experiments (archive)
 
-This ledger was kept until 24 December 2026 and is closed. It lists earlier attempts and what came of them, also the failed ones, so that nobody repeats them by accident. New results, positive and negative, go to the results file of their family under [`results/`](results/). Commands and files that it names may no longer exist; the git history has them.
+This ledger was kept until 24 December 2026 and is closed. It lists earlier attempts and what came of them, also the failed ones, so that nobody repeats them by accident. New results, positive and negative, go to the results file of their family under [`results/`](results/). Commands and files that it names may no longer exist; the git history has them. This page is a digest. The full entries, with problem, hypothesis and outcome, are in `docs/dev/sim-memory.jsonl` at the tag `v0.1.0`.
 
 ## Ledger Digest
 

@@ -103,4 +103,4 @@ uv run --project ml vg-ml-server
 
 - The frozen priors under `assets/priors/e2_textured_prior.json` and `e6_variant_prior.json` are **not** model output. They are the truth-perturbed simulation written by `vg-cli e2-hybrid --write-assets` (`provider = "truth_perturbed_sim"`).
 - No training, fine-tuning or distillation code. No video / tracking use of SAM. No ONNX export.
-- All images processed so far are renders (tier B), which are far from the natural images these models were trained on.
+- All images processed so far are renders (tiers B and C), which are far from the natural images these models were trained on.
