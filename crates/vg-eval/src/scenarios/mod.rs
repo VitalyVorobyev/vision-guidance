@@ -42,8 +42,8 @@ pub use registry::{SCENARIOS, ScenarioSpec};
 #[cfg(feature = "schema")]
 pub use schema::scenario_schema;
 pub use stop_event::{StopEvent, TravelLimit};
-pub use validate::MAX_RUN_STEPS;
 pub(crate) use validate::gate_errors;
+pub use validate::{ConfigError, MAX_RUN_STEPS};
 
 /// Format a quantity with at most two decimals, keeping at least one (`1.0`, `0.55`).
 pub(crate) fn fmt_num(v: f64) -> String {

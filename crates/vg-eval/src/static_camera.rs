@@ -25,6 +25,7 @@ use vg_sim::{
 };
 
 use crate::metrics::exceeds;
+use crate::scenarios::ConfigError;
 use crate::sim_loop::check_start_pose;
 
 /// A pose given as a translation (mm) and roll, pitch, yaw (deg; `Rz(yaw)·Ry(pitch)·Rx(roll)`).
@@ -318,45 +319,57 @@ impl StaticCameraSpec {
 
     /// Bounds check (messages for `ScenarioConfig::validate`).
     #[must_use]
-    pub fn validation_errors(&self) -> Vec<String> {
+    pub fn validation_errors(&self) -> Vec<ConfigError> {
         let mut e = Vec::new();
-        let mut check = |ok: bool, msg: &str| {
+        let mut check = |ok: bool, at: &str, msg: &str| {
             if !ok {
-                e.push(format!("object_follow.static_camera: {msg}"));
+                let path = format!("object_follow.static_camera{at}");
+                e.push(ConfigError::new(
+                    path,
+                    format!("object_follow.static_camera: {msg}"),
+                ));
             }
         };
         check(
             self.aim_mm
                 .iter()
                 .all(|v| v.is_finite() && v.abs() <= 400.0),
+            ".aim_mm",
             "aim_mm within ±400 mm",
         );
         check(
             self.azimuth_deg.is_finite() && (-360.0..=360.0).contains(&self.azimuth_deg),
+            ".azimuth_deg",
             "azimuth_deg within [-360, 360]",
         );
         check(
             (30.0..=90.0).contains(&self.elevation_deg),
+            ".elevation_deg",
             "elevation_deg within [30, 90]",
         );
         check(
             (0.3..=1.5).contains(&self.range_m),
+            ".range_m",
             "range_m within [0.3, 1.5]",
         );
         check(
             self.resolution.iter().all(|r| (64..=4096).contains(r)),
+            ".resolution",
             "resolution within 64..4096 px per side",
         );
         check(
             (200.0..=10_000.0).contains(&self.focal_px),
+            ".focal_px",
             "focal_px within [200, 10000]",
         );
         check(
             (5.0..=200.0).contains(&self.search_half_extent_mm),
+            ".search_half_extent_mm",
             "search_half_extent_mm within [5, 200]",
         );
         check(
             self.tool0_se3_tool.is_finite() && self.object_se3_tool.is_finite(),
+            "",
             "tool poses must be finite",
         );
         check(
@@ -364,17 +377,20 @@ impl StaticCameraSpec {
                 h.half_extents_mm.iter().all(|v| (0.5..=300.0).contains(v))
                     && h.tool0_se3_plate.is_finite()
             }),
+            ".held_tool",
             "held_tool half extents within [0.5, 300] mm",
         );
         check(
             self.ext_mismatch_mm.iter().all(|v| v.abs() <= 50.0)
                 && self.ext_mismatch_deg.iter().all(|v| v.abs() <= 5.0),
+            "",
             "ext_mismatch within ±50 mm / ±5 deg",
         );
         check(
             self.start_q
                 .iter()
                 .all(|q| q.is_finite() && q.abs() <= 2.0 * std::f64::consts::TAU),
+            ".start_q",
             "start_q within ±4π",
         );
         check(
@@ -382,10 +398,12 @@ impl StaticCameraSpec {
                 && (0.0..=100.0).contains(&self.mask.margin_mm)
                 && (0.0..=200.0).contains(&self.mask.margin_px)
                 && (0.0..=1.0).contains(&self.mask.min_visible_fraction),
+            ".mask",
             "mask margins within [0, 100] mm, [0, 200] px; min_visible_fraction within [0, 1]",
         );
         check(
             (0.0..=10.0).contains(&self.ext_sigma_mm) && (0.0..=5.0).contains(&self.ext_sigma_deg),
+            "",
             "ext_sigma within [0, 10] mm and [0, 5] deg",
         );
         e

@@ -458,7 +458,7 @@ async fn a_scenario_that_does_not_fit_the_cell_is_refused_with_the_field() {
     let lacks = "the scenario needs it, but the cell does not have it";
     assert_eq!(
         error["validation_errors"],
-        json!([format!("laser_plane: {lacks}")])
+        json!([{ "path": "", "text": format!("laser_plane: {lacks}") }])
     );
     let body = json!({ "scenario": SCENARIO, "stereo_rig": "wrist_stereo", "cell": id });
     let error = refused(&app, "/api/run", body).await;

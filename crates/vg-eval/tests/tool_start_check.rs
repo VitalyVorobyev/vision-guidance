@@ -228,7 +228,10 @@ fn another_controller_does_not_lead_around_the_tool() {
         assert_eq!(misfit(&cell, &cfg), None);
         cfg.set_point_height_m = Some(0.4);
         let errors = cfg.validate().expect_err("no set point");
-        assert!(errors[0].starts_with("set_point_height_m"), "{errors:?}");
+        assert!(
+            errors[0].text.starts_with("set_point_height_m"),
+            "{errors:?}"
+        );
     }
     let no_file = std::path::Path::new("no-such-dataset.json");
     let error = run_replay_dataset(&cell, no_file).unwrap_err();
@@ -371,7 +374,7 @@ fn a_set_point_run_has_its_own_height() {
     contour.set_point_height_m = Some(0.30);
     let errors = contour.validate().expect_err("no set point");
     assert!(
-        errors[0].starts_with("set_point_height_m is only"),
+        errors[0].text.starts_with("set_point_height_m is only"),
         "{errors:?}"
     );
 }

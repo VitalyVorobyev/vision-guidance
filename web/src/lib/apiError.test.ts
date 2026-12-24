@@ -1,23 +1,29 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
-import { ApiRequestError, errorMessages, parseErrorBody } from "./apiError";
+import refused from "../types/__fixtures__/configRefused";
+import { ApiRequestError, errorMessages, generalProblem, parseErrorBody } from "./apiError";
 
 describe("parseErrorBody", () => {
-  it("lists every validation error", () => {
-    const body = JSON.stringify({ error: "a; b", validation_errors: ["dt_s must be > 0", "object_follow needs X"] });
-    expect(parseErrorBody(400, body)).toEqual(["dt_s must be > 0", "object_follow needs X"]);
+  it("lists every validation error with its setting", () => {
+    expect(parseErrorBody(400, JSON.stringify(refused))).toEqual(refused.validation_errors);
+    expect(refused.validation_errors.map((e) => e.path)).toEqual(["dt_s", ""]);
+  });
+
+  it("keeps the words of an entry without a path and drops an entry without words", () => {
+    const body = JSON.stringify({ error: "a", validation_errors: [{ text: "a" }, { path: "dt_s" }, null, 3] });
+    expect(parseErrorBody(400, body)).toEqual([{ path: "", text: "a" }]);
   });
 
   it("falls back to `error`", () => {
-    expect(parseErrorBody(404, '{"error":"unknown run_id `r1`"}')).toEqual(["unknown run_id `r1`"]);
-    expect(parseErrorBody(400, '{"error":"busy","validation_errors":[]}')).toEqual(["busy"]);
+    expect(parseErrorBody(404, '{"error":"unknown run_id `r1`"}')).toEqual([generalProblem("unknown run_id `r1`")]);
+    expect(parseErrorBody(400, '{"error":"busy","validation_errors":[]}')).toEqual([generalProblem("busy")]);
   });
 
   it("never shows raw JSON, a page or an empty message", () => {
     for (const body of ["", '{"detail":1}', "[1]", "null", '{"error":', "<!doctype html><html></html>", "x".repeat(400)]) {
-      expect(parseErrorBody(500, body)).toEqual(["The server answered with HTTP 500 and gave no reason."]);
+      expect(parseErrorBody(500, body)).toEqual([generalProblem("The server answered with HTTP 500 and gave no reason.")]);
     }
-    expect(parseErrorBody(400, "Invalid URL: bad step")).toEqual(["Invalid URL: bad step"]);
+    expect(parseErrorBody(400, "Invalid URL: bad step")).toEqual([generalProblem("Invalid URL: bad step")]);
   });
 });
 
@@ -25,7 +31,7 @@ describe("requests", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("throw the server's messages with the status", async () => {
-    const body = JSON.stringify({ error: "a; b", validation_errors: ["a", "b"] });
+    const body = JSON.stringify({ error: "a; b", validation_errors: [{ path: "dt_s", text: "a" }, { path: "", text: "b" }] });
     vi.stubGlobal("fetch", async () => new Response(body, { status: 400 }));
     const err = await api.robot(null).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiRequestError);

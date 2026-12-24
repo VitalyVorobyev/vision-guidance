@@ -783,8 +783,9 @@ async fn run_config_executes_valid_config_and_rejects_invalid_config() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let errs = err_resp["validation_errors"].as_array().unwrap();
-    assert!(errs.iter().any(|e| e.as_str().unwrap().contains("dt_s")));
+    let expected = "dt_s must be finite and within [0.001, 0.1] s";
+    let expected = serde_json::json!([{ "path": "dt_s", "text": expected }]);
+    assert_eq!(err_resp["validation_errors"], expected);
 }
 
 #[tokio::test]
@@ -1694,7 +1695,7 @@ async fn preview_scene_lists_every_validation_error() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|e| e.as_str().unwrap())
+        .map(|e| e["text"].as_str().unwrap())
         .collect();
     assert_eq!(errors.len(), 2, "{errors:?}");
     assert!(errors.iter().any(|e| e.contains("rigid6_dof")));

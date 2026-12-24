@@ -82,8 +82,8 @@ pub use runner::{
 #[cfg(feature = "schema")]
 pub use scenarios::scenario_schema;
 pub use scenarios::{
-    AcceptanceGate, ContentRef, ControllerMode, ExternalPriorMode, GuidanceLawInfo, KnownFailure,
-    LaserRunConfig, LaserSensorMode, MAX_RUN_STEPS, OverrideError, PipelineStage,
+    AcceptanceGate, ConfigError, ContentRef, ControllerMode, ExternalPriorMode, GuidanceLawInfo,
+    KnownFailure, LaserRunConfig, LaserSensorMode, MAX_RUN_STEPS, OverrideError, PipelineStage,
     PipelineStageKind, SCENARIOS, ScenarioCategory, ScenarioConfig, ScenarioDescriptor,
     ScenarioEvent, ScenarioEventKind, ScenarioFamily, ScenarioId, ScenarioOverrides, ScenarioSpec,
     ShapePreset, guidance_law_catalog, list_scenarios,

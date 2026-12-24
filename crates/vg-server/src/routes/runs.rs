@@ -274,12 +274,19 @@ mod request_compat_tests {
         let parsed: RunRequest = serde_json::from_value(req.clone()).unwrap();
         match build_config_from_request(&parsed) {
             Ok(cfg) => serde_json::json!({"req": req, "ok": cfg}),
-            Err(e) => serde_json::json!({
-                "req": req,
-                "status": e.status.as_u16(),
-                "err": e.error,
-                "validation_errors": e.validation_errors,
-            }),
+            Err(e) => {
+                // The words only: the records are older than the paths.
+                let texts = e.validation_errors.map(|errors| {
+                    let texts = errors.into_iter().map(|error| error.text);
+                    texts.collect::<Vec<_>>()
+                });
+                serde_json::json!({
+                    "req": req,
+                    "status": e.status.as_u16(),
+                    "err": e.error,
+                    "validation_errors": texts,
+                })
+            }
         }
     }
 

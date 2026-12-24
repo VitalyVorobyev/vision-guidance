@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vg_core::{CellId, ExperimentLog};
 use vg_eval::{
-    ContentRef, ExternalPriorMode, FileDoubt, MAX_RUN_STEPS, RunFiles, ScenarioConfig,
+    ConfigError, ContentRef, ExternalPriorMode, FileDoubt, MAX_RUN_STEPS, RunFiles, ScenarioConfig,
     UPSTREAM_PINS, doubtful_files, file_note, program_note, run_memory,
 };
 use vg_program::PROGRAM;
@@ -187,7 +187,8 @@ impl AppState {
             None => Arc::clone(self.cells.built_in()),
         };
         let unfit = |why: String| format!("The configuration in the log cannot be drawn: {why}.");
-        cfg.validate().map_err(|errors| unfit(errors.join("; ")))?;
+        cfg.validate()
+            .map_err(|errors| unfit(ConfigError::join(&errors)))?;
         check_files_and_workpiece(self, cfg).map_err(|e| unfit(e.error))?;
         check_joints(&cell.cell, log)?;
         let memory = run_memory(&cell.cell, cfg).map_err(|e| unfit(format!("{e:#}")))?;

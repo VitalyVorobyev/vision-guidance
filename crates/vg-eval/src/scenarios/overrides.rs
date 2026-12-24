@@ -13,6 +13,7 @@ use vg_sim::ObjectMotion;
 
 use super::config::{ControllerMode, ScenarioConfig, ShapePreset};
 use super::id::ScenarioId;
+use super::validate::ConfigError;
 use crate::pose_reach::StartPoseBox;
 
 /// Fraction of the run duration at which a requested step disturbance happens.
@@ -90,7 +91,7 @@ pub struct ScenarioOverrides {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OverrideError {
     /// The resulting configuration fails [`ScenarioConfig::validate`] (one message per check).
-    Invalid(Vec<String>),
+    Invalid(Vec<ConfigError>),
     /// A family-specific knob was requested for a scenario of another family.
     NotApplicable(String),
 }
@@ -98,7 +99,9 @@ pub enum OverrideError {
 impl std::fmt::Display for OverrideError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Invalid(errors) => write!(f, "invalid ScenarioConfig: {}", errors.join("; ")),
+            Self::Invalid(errors) => {
+                write!(f, "invalid ScenarioConfig: {}", ConfigError::join(errors))
+            }
             Self::NotApplicable(msg) => f.write_str(msg),
         }
     }

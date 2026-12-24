@@ -2271,3 +2271,22 @@ export interface LiveDoneEvent {
   encode_total_ms: number;
   encoded_frames: number;
 }
+
+/** Why a scenario configuration cannot be run (`ConfigError` in vg-eval). */
+export interface ConfigError {
+  /**
+   * Dot path of the setting or of the group of settings at fault, as in
+   * `timing.dropout_windows.0`; empty when it is about no single one.
+   */
+  path: string;
+  /** The whole sentence, complete without `path`. */
+  text: string;
+}
+
+/** The body of every answer that refuses a request. */
+export interface ApiErrorBody {
+  /** Everything that is wrong, in one line. */
+  error: string;
+  /** One entry per problem, when the content of the request is at fault. */
+  validation_errors?: ConfigError[];
+}
