@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H125, C41, F76.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H129, C42, F76.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -24,6 +24,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H83 | A stereo pitch error of 0.1° tilts the measured part pose by up to 5°, and its covariance does not say so. | perception | ✱ | [#248](https://github.com/VitalyVorobyev/vision-guidance/issues/248) |
 | H88 | The cold start refuses right poses: with three quarters or more of the snowflake in the image it loses 36 of 189 starts that were right before. Whether it refuses can depend on noise, so a camera at rest can be refused again and again. | perception | ✱ | [#258](https://github.com/VitalyVorobyev/vision-guidance/issues/258) |
 | H89 | The start of part following can still accept a wrong pose of the dome at the edge of the image: 2 of 634 starts, by 3.2 and 3.7 mm. | perception | ✱ | [#257](https://github.com/VitalyVorobyev/vision-guidance/issues/257) |
+| H128 | The first pose of a part depends slightly on where the search began. After #258. | perception | ✱ | [#333](https://github.com/VitalyVorobyev/vision-guidance/issues/333) |
 | H102 | In clutter, the first pose of a part is off by 1.3° in the median, against 0.2° without. | perception | ✱ | [#284](https://github.com/VitalyVorobyev/vision-guidance/issues/284) |
 | H104 | Two gaps of the cold start with a second part, found by reading and not measured. | perception | ✱ | [#286](https://github.com/VitalyVorobyev/vision-guidance/issues/286) |
 | H105 | The robot moves again after a hold when an image without the edge arrives (long prediction, slow camera). | control | ✱ | [#296](https://github.com/VitalyVorobyev/vision-guidance/issues/296) |
@@ -40,6 +41,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
 | H90 | Wrist stereo loses the height on a straight edge along its baseline, and ignores a height change of more than 50 mm. | perception | ✱ | [#260](https://github.com/VitalyVorobyev/vision-guidance/issues/260) |
 | H91 | On a curved panel the tool lags behind the surface normal by 2.4° to 2.8° even after the start, and the speed is commanded at the camera instead of where the tool touches the seam. After H75. | control | ✱ | [#261](https://github.com/VitalyVorobyev/vision-guidance/issues/261) |
+| H125 | With an overhead look at a leaning panel, the point where a torch works goes up to 37 mm below the surface before the laser sees it, and such a run can pass. After #310. | control | ✱ | [#329](https://github.com/VitalyVorobyev/vision-guidance/issues/329) |
 | H93 | Some presets pass only with their own seed; the share of passes over seeds is unknown. | eval | ✱ | [#263](https://github.com/VitalyVorobyev/vision-guidance/issues/263) |
 | H94 | A run passes with a joint at its limit. | eval | ✱ | [#264](https://github.com/VitalyVorobyev/vision-guidance/issues/264) |
 | H76 | Open-loop runs report full coverage although they use no observation, a sudden shift of the part counts as progress, and some render settings are ignored in silence. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
@@ -49,6 +51,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | C33 | Documents and comments state current facts. | docs |  | [#207](https://github.com/VitalyVorobyev/vision-guidance/issues/207) |
 | C34 | First tagged release with Studio binaries. | ci |  | [#209](https://github.com/VitalyVorobyev/vision-guidance/issues/209) |
 | C35 | Adopt etendue 0.5.0 and current lab-ui. | upstream | ✱ | [#210](https://github.com/VitalyVorobyev/vision-guidance/issues/210) |
+| C41 | One checked-in script runs the verification gates. | ci |  | [#330](https://github.com/VitalyVorobyev/vision-guidance/issues/330) |
 
 ## M7 Your own cell
 
@@ -56,6 +59,8 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 |---|---|---|---|---|
 | H98 | Laser seam runs guide the point of the built-in torch, not the tool of the cell file, and are refused in a cell with a tool. Contour runs guide the tip (ADR 0022, steps 3 and 4 are open). | control | ✱ | [#276](https://github.com/VitalyVorobyev/vision-guidance/issues/276) |
 | H124 | No run can show a wrong table pose: the true table is always where the cell file says. | sim |  | [#325](https://github.com/VitalyVorobyev/vision-guidance/issues/325) |
+| H126 | A hidden window in pose reach with overhead stereo covers only a part of the image. | eval |  | [#331](https://github.com/VitalyVorobyev/vision-guidance/issues/331) |
+| H127 | Distractors ignore the height and tilt of the part. | sim |  | [#332](https://github.com/VitalyVorobyev/vision-guidance/issues/332) |
 | H97 | The overhead localisation drops a panel that the image border cuts, and does not say so. | perception | ✱ | [#273](https://github.com/VitalyVorobyev/vision-guidance/issues/273) |
 | H100 | Frozen prior and proposal files belong to the overhead camera of the built-in cell and do not say so. | eval | ✱ | [#281](https://github.com/VitalyVorobyev/vision-guidance/issues/281) |
 | H123 | Contour following becomes inaccurate with a tool tip ahead of its axis: 1.2 mm with 40 mm. After H118. | control | ✱ | [#323](https://github.com/VitalyVorobyev/vision-guidance/issues/323) |
