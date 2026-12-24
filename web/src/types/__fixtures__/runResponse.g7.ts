@@ -1161,6 +1161,7 @@ export default {
           "standoff_mm": -25.000000000010235
         },
         "has_ground_truth_poses": true,
+        "joint_limits": {"acceleration":true},
         "manipulability": 0.08782053688154155,
         "min_joint_margin_rad": 2.04174683215774,
         "nees": 1.5418839940422995,
@@ -1313,6 +1314,7 @@ export default {
           "standoff_mm": -24.75276060270343
         },
         "has_ground_truth_poses": true,
+        "joint_limits": {"acceleration":true},
         "manipulability": 0.08785595872928989,
         "min_joint_margin_rad": 2.04114683215774,
         "nees": 0.5657101202177668,
@@ -1414,6 +1416,7 @@ export default {
           "standoff_mm": -23.47992144758465
         },
         "has_ground_truth_poses": true,
+        "joint_limits": {"acceleration":true},
         "manipulability": 0.08804825832190688,
         "min_joint_margin_rad": 2.0380358029825145,
         "nees": 1.4974895220903754,
@@ -1917,6 +1920,7 @@ export default {
           "standoff_mm": -8.210863319966622
         },
         "has_ground_truth_poses": true,
+        "joint_limits": {"acceleration":true},
         "manipulability": 0.08990326825126371,
         "min_joint_margin_rad": 1.9495198244780172,
         "nees": 0.9812648845662486,
@@ -2046,10 +2050,15 @@ export default {
       "cross_track_max_mm": 9.210516722310047,
       "cross_track_p95_mm": 8.415444108023639,
       "cross_track_rms_mm": 4.733527672364297,
-      "failure_reasons": ["no steady-state window after lock-on"],
+      "failure_reasons": [
+        "no steady-state window after lock-on",
+        "follow RMS not measured, gate 1 mm",
+        "follow RMS not measured, gate 0.6°"
+      ],
       "false_recovery_count": 0,
       "final_standoff_mm": -5.197173497711094,
       "hold_fraction": 0.0,
+      "joint_limits": {"at_position":[],"steps_at_acceleration_limit_frac":0.175,"steps_at_speed_limit_frac":0.0},
       "lock_time_s": 0.0,
       "lost_steps": 20,
       "mean_latency_ms": 11.99999999999999,
@@ -2113,11 +2122,12 @@ export default {
       0.04144549217523378,
       0.18711754642311623
     ],
-    "estimate": {"max_deg":0.0,"max_mm":0.0,"n":0,"p95_deg":0.0,"p95_mm":0.0,"rms_deg":0.0,"rms_mm":0.0},
-    "failure_reasons": ["no steady-state window after lock-on"],
+    "failure_reasons": [
+      "no steady-state window after lock-on",
+      "follow RMS not measured, gate 1 mm",
+      "follow RMS not measured, gate 0.6°"
+    ],
     "feedforward": true,
-    "follow": {"max_deg":0.0,"max_mm":0.0,"n":0,"p95_deg":0.0,"p95_mm":0.0,"rms_deg":0.0,"rms_mm":0.0},
-    "follow_camera": {"max_deg":0.0,"max_mm":0.0,"n":0,"p95_deg":0.0,"p95_mm":0.0,"rms_deg":0.0,"rms_mm":0.0},
     "follow_pos_mm": [
       28.86173937937836,
       28.522300928460243,

@@ -8,7 +8,7 @@ export default {
   "validation_errors": [
     {"path":"dt_s","text":"dt_s must be finite and within [0.001, 0.1] s"},
     {
-      "path": "",
+      "path": "part_elevation_mm",
       "text": "part_elevation_mm and part_tilt_deg have no effect in an analytical run, whose part lies flat on the table: contour runs with fidelity synthetic_image and pose reach use them"
     }
   ]
