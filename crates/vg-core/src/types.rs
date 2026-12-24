@@ -1023,6 +1023,10 @@ pub struct ObjectDetectEvidence {
     /// Why there is no winner. `None` with a winner, and in logs that do not say it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal: Option<ObjectDetectRefusal>,
+    /// The refusal comes from what lies outside the image: too much of the part for a clear fit, or
+    /// the edges that could tell the poses apart. `false` in logs that do not say it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_more_in_view: bool,
     /// Share (0 to 1) of the best hypothesis' visible edges that lie inside the image. `None`
     /// without a hypothesis, and in logs that do not say it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1032,15 +1036,20 @@ pub struct ObjectDetectEvidence {
 }
 
 impl ObjectDetectEvidence {
-    /// Why there is no winner, in words, and whether part of the piece is outside the image, where
-    /// the edges can be that would decide. `None` without a [`Self::refusal`].
+    /// Why there is no winner, in words, and whether that is because of what lies outside the image.
+    /// `None` without a [`Self::refusal`].
     #[must_use]
     pub fn describe_refusal(&self) -> Option<String> {
-        let mut text = self.refusal?.describe().to_owned();
-        if self.in_view_ratio.is_some_and(|share| share < 1.0) {
-            text += "; part of the piece is outside the image";
-        }
-        Some(text)
+        let refusal = self.refusal?;
+        let outside = match refusal {
+            ObjectDetectRefusal::FitUnclear => "; too much of the part is outside the image",
+            ObjectDetectRefusal::PosesTie => {
+                "; the edges that could tell the poses apart are outside the image"
+            }
+            ObjectDetectRefusal::SecondPart => "",
+        };
+        let outside = if self.needs_more_in_view { outside } else { "" };
+        Some(format!("{}{outside}", refusal.describe()))
     }
 }
 
