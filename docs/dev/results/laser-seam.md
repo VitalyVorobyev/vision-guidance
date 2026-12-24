@@ -389,6 +389,7 @@ Short losses of the stripe and moving scenes with a search or an overhead look a
 
 - The 28 points have a plate of at most 2 mm, whose step is hidden in the noise. Nine of them are worse than before, by 0.11 to 0.26 mm.
 - Two plates to be welded that are more than 0.8 mm out of line give no point either.
+- **Not solved: two raised plates of about the same height, one on each side of the groove**, as clamping strips are. The line then runs over the plates, and the point is as wrong in height as the plates are high and up to 3.8 mm to the side, without a sign (239 of 250 clean profiles of an independent test).
 
 **A notch between pieces of spatter** counted as the groove. Now a groove needs two straight flanks that meet at its deepest place. 460 runs on flat panels at rest with spatter, start from the wrist, a search and an overhead look; the old rule was applied to the same profiles afterwards:
 
