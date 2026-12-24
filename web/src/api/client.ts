@@ -26,6 +26,8 @@ import type {
   WorkpieceEntry,
 } from "../types/api";
 import { ApiRequestError, parseErrorBody } from "../lib/apiError";
+import { DEMO } from "../lib/demo";
+import { recorded } from "./recorded";
 
 /** Throws `ApiRequestError` when the server refuses the request or does not answer. */
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -49,7 +51,7 @@ const inCell = (id: CellId | null) => (id ? { cell: id } : {});
  * Every request that runs or draws something takes the cell it is for; `null` is the built-in one.
  * The server ends a run when its request is aborted (`signal`) or the page is closed.
  */
-export const api = {
+const server = {
   scenarios: () => requestJson<ScenarioDescriptor[]>("/api/scenarios"),
   /** With those that the Studio does not offer. */
   allScenarios: () => requestJson<ScenarioDescriptor[]>("/api/scenarios?include=regression"),
@@ -196,3 +198,6 @@ export const api = {
     }),
 
 };
+
+/** The server, or in the hosted demo the recordings. */
+export const api: typeof server = DEMO ? { ...server, ...(recorded as Partial<typeof server>) } : server;

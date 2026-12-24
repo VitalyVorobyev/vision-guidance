@@ -37,6 +37,7 @@ import {
   type OverlayVisibility,
 } from "../lib/frameOverlay";
 import { isStaticCamera, trackerCamera } from "../lib/objectFollow";
+import { frameSrc } from "../lib/demo";
 
 const CAMERA_OPTIONS: ChoiceOption<"eih" | "ext">[] = [
   { value: "eih", label: "Eye-in-hand" },
@@ -313,7 +314,7 @@ export function CameraStage2D() {
                   className="h-full w-full"
                 >
                   <ImageLayer
-                    src={`data:image/png;base64,${frame.png_base64}`}
+                    src={frameSrc(frame)}
                     alt={`${frame.camera} camera frame`}
                   />
                   {withFeatures ? (
@@ -441,7 +442,7 @@ export function CameraStage2D() {
             className="h-full w-full"
           >
             <ImageLayer
-              src={`data:image/png;base64,${frameData.png_base64}`}
+              src={frameSrc(frameData)}
               alt={`${frameData.camera} camera frame`}
             />
             {polylines.length > 0 && <PolylineSet items={polylines} />}

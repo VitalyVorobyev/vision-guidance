@@ -23,6 +23,7 @@ import {
 import { isStaticCamera } from "../lib/objectFollow";
 import { ImageText } from "./CandidateLabels";
 import type { FrameResponse, ObjectDetectEvidence, PoseReachInfo, SceneUnderstandingRecord } from "../types/api";
+import { frameSrc } from "../lib/demo";
 
 const CAMERA_LABEL = { eih: "Eye-in-hand", ext: "External" } as const;
 /** G8: the external camera is the static camera that guides the tool. */
@@ -70,7 +71,7 @@ export function FrameView({
   return (
     <>
       <img
-        src={`data:image/png;base64,${frame.png_base64}`}
+        src={frameSrc(frame)}
         alt=""
         className="absolute inset-0 h-full w-full"
         style={{ imageRendering: "pixelated" }}

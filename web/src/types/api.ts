@@ -1546,6 +1546,8 @@ export interface FrameResponse {
   width: number;
   height: number;
   png_base64: string;
+  /** The image in the hosted demo, which has no PNG. A server never sends it. */
+  image_url?: string;
   overlay: OverlaySnapshot2D;
 }
 
@@ -2144,6 +2146,8 @@ export interface LiveFrameEvent {
   width: number;
   height: number;
   png_base64: string;
+  /** The image in the hosted demo, which has no PNG. A server never sends it. */
+  image_url?: string;
   overlay: OverlaySnapshot2D;
   /** PNG encoding and base64 time of this frame (ms). */
   encode_ms: number;

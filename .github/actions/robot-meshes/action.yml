@@ -1,0 +1,25 @@
+name: Robot meshes
+description: >
+  Builds the link meshes of the UR5e, which are not committed. etendue at the pinned revision
+  converts them from Universal Robots' description. They fit only the kinematic model they were
+  made with, so that must be ours.
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+      with:
+        version: "0.13.10"
+        enable-cache: false
+    - shell: bash
+      env:
+        ETENDUE_DIR: ${{ runner.temp }}/etendue
+      run: |
+        rev="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["dependencies"]["etendue-core"]["rev"])')"
+        git init -q "$ETENDUE_DIR"
+        git -C "$ETENDUE_DIR" fetch -q --depth 1 https://github.com/VitalyVorobyev/etendue.git "$rev"
+        git -C "$ETENDUE_DIR" checkout -q FETCH_HEAD
+        scripts/fetch-robot-meshes.sh
+        for f in robot.json robot.urdf LICENSE; do
+          cmp "$ETENDUE_DIR/assets/robots/ur5e/$f" "assets/robots/ur5e/$f"
+        done

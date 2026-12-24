@@ -1,6 +1,6 @@
 name: Book (GitHub Pages)
 
-# Publishes the mdBook in book/ to GitHub Pages.
+# Publishes the mdBook in book/ to GitHub Pages, and the hosted demo of the Studio at demo/.
 # Runs only on pushes to main. Pages is enabled with "GitHub Actions" as the source
 # (Settings -> Pages); the site is https://vitalyvorobyev.github.io/vision-guidance/.
 
@@ -11,11 +11,14 @@ on:
       - "book/**"
       # The live demos compile the workspace's Rust code to WebAssembly.
       - "crates/**"
-      - "assets/robots/**"
+      - "assets/**"
+      # The hosted demo is the Studio with recorded runs.
+      - "web/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/book-pages.yml"
-      - ".github/actions/book-tools/**"
+      - ".github/workflows/demo.yml"
+      - ".github/actions/**"
   workflow_dispatch:
 
 # Least privilege: nothing is granted at the top level; each job asks for what it needs.
@@ -26,9 +29,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  demo:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/demo.yml
+
   build:
     name: Build book
     if: github.ref == 'refs/heads/main'
+    needs: demo
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -42,6 +52,11 @@ jobs:
         run: book/check-demo-parity.sh
       - name: Build book (fails on broken internal links)
         run: mdbook build book
+      - name: Put the demo beside the book
+        uses: actions/download-artifact@v4
+        with:
+          name: hosted-demo
+          path: book/book/html/demo
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
