@@ -123,9 +123,11 @@ pub(crate) fn limit_joint_change(
         .iter()
         .map(|rated| rated * JOINT_ACCELERATION_SHARE * dt_s.max(0.0))
         .collect();
+    // A command without a feed is limited too.
+    let feed = || feed.iter().copied().chain(std::iter::repeat(0.0));
     // The least part of the feed that has to go, and the largest that may.
     let (mut least, mut largest) = (0.0_f64, 1.0_f64);
-    for (((now, last), feed), most) in joint_vel.iter().zip(last).zip(feed).zip(&most) {
+    for (((now, last), feed), most) in joint_vel.iter().zip(last).zip(feed()).zip(&most) {
         let change = now - last;
         if feed.abs() > 1e-9 {
             let (a, b) = ((change - most) / feed, (change + most) / feed);
@@ -136,7 +138,7 @@ pub(crate) fn limit_joint_change(
         }
     }
     if least <= largest {
-        for (now, feed) in joint_vel.iter_mut().zip(feed) {
+        for (now, feed) in joint_vel.iter_mut().zip(feed()) {
             *now -= feed * least;
         }
         return;
