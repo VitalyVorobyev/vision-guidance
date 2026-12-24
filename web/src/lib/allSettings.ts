@@ -3,7 +3,7 @@
  * server (`GET /api/scenario-schema`), the groups and their order from here.
  */
 
-import { type FieldUi, type JsonSchema, fieldAt, fieldsAt, getAtPath, resolveSchema } from "@vitavision/forms";
+import { type FieldUi, type JsonSchema, fieldAt, fieldsAt, getAtPath, resolveSchema, setAtPath } from "@vitavision/forms";
 import type { ConfigError, ScenarioConfig } from "../types/api";
 import { configFamily } from "./runFamily";
 import { runnerReads } from "./runnerReads";
@@ -113,12 +113,40 @@ export function unreadSettings(schema: JsonSchema, cfg: ScenarioConfig): string[
     [reads.image && !laser && !object, "render.edge_sigma_mm", "render.occlusion_rect_px"],
     [reads.partAlbedo, "render.grad_x_dn_per_m", "render.glare_spots"],
     [object && cfg.render.shading === "lit", "render.lit_lens_psf"],
+    // With a static camera they move only the logged true pose of the wrist camera, which that run
+    // does not use.
     [reads.handEyeError, ...["dx_mm", "dy_mm", "dz_mm", "dyaw_deg", "dtilt_deg"].map((k) => `calibration_mismatch.eih_${k}`)],
     [reads.yawGate, "gate.max_yaw_rms_deg"],
     [reads.tiltGate, "gate.max_tilt_rms_deg"],
     [reads.normalGate, "gate.max_normal_rms_deg"],
   ];
   return [...new Set(table.flatMap(([read, ...paths]) => (read ? [] : paths)))];
+}
+
+/** The settings that `cfg` leaves out and the values in use, where the schema states them. */
+function leftOut(schema: JsonSchema, cfg: ScenarioConfig): [path: string, value: unknown][] {
+  const visit = (at: string): [string, unknown][] =>
+    fieldsAt(schema, at, schema, cfg).flatMap(({ key, schema: field }) => {
+      const path = at === "" ? key : `${at}.${key}`;
+      const value = getAtPath(cfg, path);
+      if (value === undefined) return field.default == null ? [] : [[path, field.default]];
+      return value !== null && typeof value === "object" && !Array.isArray(value) ? visit(path) : [];
+    });
+  return visit("");
+}
+
+/**
+ * `cfg` with the settings that it leaves out. Without them the form shows empty fields, and an edit
+ * of one entry of a list leaves the others without a value.
+ */
+export function withDefaults(schema: JsonSchema, cfg: ScenarioConfig): ScenarioConfig {
+  return leftOut(schema, cfg).reduce<unknown>((full, [path, value]) => setAtPath(full, path, value), cfg) as ScenarioConfig;
+}
+
+/** `edited`, made from `withDefaults` of `cfg`, without the settings that `cfg` leaves out and that were not changed. */
+export function withoutDefaults(schema: JsonSchema, cfg: ScenarioConfig, edited: unknown): ScenarioConfig {
+  const unchanged = leftOut(schema, cfg).filter(([path, value]) => JSON.stringify(getAtPath(edited, path)) === JSON.stringify(value));
+  return unchanged.reduce((next, [path]) => setAtPath(next, path, undefined), edited) as ScenarioConfig;
 }
 
 /** Whether `path` is `at`, or lies in the block `at`. */

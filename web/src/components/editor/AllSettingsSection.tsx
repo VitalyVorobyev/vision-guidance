@@ -12,6 +12,8 @@ import {
   schemaFor,
   settingsGroups,
   unreadSettings,
+  withDefaults,
+  withoutDefaults,
 } from "../../lib/allSettings";
 import { errorMessages } from "../../lib/apiError";
 import { useCellStore } from "../../store/useCellStore";
@@ -77,7 +79,7 @@ function comparable(preset: ScenarioConfig, draft: ScenarioConfig): unknown {
 
 /** Every setting that the run reads, in groups, against the values of the scenario it was made from. */
 export function AllSettingsSection({
-  draft,
+  draft: written,
   update,
   problems,
   onUnread,
@@ -92,7 +94,7 @@ export function AllSettingsSection({
     "schema",
     loadedSchema,
   );
-  const preset = useAnswer(() => api.scenarioConfig(draft.id, cell), `${draft.id} ${cell?.name} ${cell?.content_hash}`);
+  const preset = useAnswer(() => api.scenarioConfig(written.id, cell), `${written.id} ${cell?.name} ${cell?.content_hash}`);
   /** Groups that the user, or a problem in them, has opened or closed. */
   const [open, setOpen] = useState<Record<string, boolean>>({ run: true });
   /** Counts the resets: a field keeps a text that it could not read until the form is made anew. */
@@ -101,7 +103,11 @@ export function AllSettingsSection({
   const unread = useRef<Record<string, string[]>>({});
   const [refused, setRefused] = useState<{ path: string; text: string } | null>(null);
 
-  const baseline = useMemo(() => (preset.value ? comparable(preset.value, draft) : undefined), [preset.value, draft]);
+  const draft = useMemo(() => (schema.value ? withDefaults(schema.value, written) : written), [schema.value, written]);
+  const baseline = useMemo(() => {
+    if (!preset.value) return undefined;
+    return comparable(schema.value ? withDefaults(schema.value, preset.value) : preset.value, draft);
+  }, [schema.value, preset.value, draft]);
 
   if (schema.errors) {
     return (
@@ -133,7 +139,7 @@ export function AllSettingsSection({
       if (text) return setRefused({ path, text });
     }
     setRefused(null);
-    update(() => next as ScenarioConfig);
+    update(() => withoutDefaults(schema.value!, written, next));
   };
 
   return (
@@ -163,7 +169,7 @@ export function AllSettingsSection({
               if (!baseline) return;
               setRefused(null);
               setResets((n) => n + 1);
-              update(() => baseline as ScenarioConfig);
+              update(() => withoutDefaults(schema.value!, written, baseline));
             }}
           >
             Reset all

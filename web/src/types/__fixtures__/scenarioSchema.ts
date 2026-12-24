@@ -7,7 +7,7 @@ export default {
   "$defs": {
     "AcceptanceGate": {
       "properties": {
-        "expect_calibration_fault": {"type":"boolean"},
+        "expect_calibration_fault": {"default":false,"type":"boolean"},
         "expect_stopped": {"anyOf":[{"$ref":"#/$defs/StopCause"},{"type":"null"}]},
         "max_cross_track_before_event_mm": {
           "format": "double",
@@ -33,7 +33,7 @@ export default {
         "min_progress_frac": {"format":"double","type":["number","null"]},
         "min_tracking_coverage_pct": {"format":"double","title":"Min tracking coverage","type":["number","null"],"x-unit":"%"},
         "min_watchdog_evaluated_frac": {"format":"double","type":["number","null"]},
-        "view_lost_from_start": {"type":"boolean"}
+        "view_lost_from_start": {"default":false,"type":"boolean"}
       },
       "type": "object"
     },
@@ -112,13 +112,31 @@ export default {
     },
     "CalibrationMismatch": {
       "properties": {
-        "eih_dtilt_deg": {"items":{"format":"double","type":"number"},"maxItems":2,"minItems":2,"type":"array"},
+        "eih_dtilt_deg": {
+          "default": [0.0,0.0],
+          "items": {"format":"double","type":"number"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
         "eih_dx_mm": {"format":"double","title":"Eih dx","type":"number","x-unit":"mm"},
         "eih_dy_mm": {"format":"double","title":"Eih dy","type":"number","x-unit":"mm"},
         "eih_dyaw_deg": {"format":"double","title":"Eih dyaw","type":"number","x-unit":"°"},
         "eih_dz_mm": {"format":"double","title":"Eih dz","type":"number","x-unit":"mm"},
-        "ext_d_mm": {"items":{"format":"double","type":"number"},"maxItems":3,"minItems":3,"type":"array"},
-        "ext_drot_deg": {"items":{"format":"double","type":"number"},"maxItems":3,"minItems":3,"type":"array"}
+        "ext_d_mm": {
+          "default": [0.0,0.0,0.0],
+          "items": {"format":"double","type":"number"},
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "ext_drot_deg": {
+          "default": [0.0,0.0,0.0],
+          "items": {"format":"double","type":"number"},
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        }
       },
       "required": ["eih_dx_mm","eih_dy_mm","eih_dz_mm","eih_dyaw_deg"],
       "type": "object"
@@ -733,7 +751,7 @@ export default {
         "degraded_in_view_ratio": {"default":0.75,"format":"double","type":"number"},
         "degraded_inlier_ratio": {"default":0.6,"format":"double","type":"number"},
         "degraded_residual_px": {"default":0.5,"format":"double","title":"Degraded residual","type":"number","x-unit":"px"},
-        "detect_hidden_lines": {"type":"boolean"},
+        "detect_hidden_lines": {"default":false,"type":"boolean"},
         "detect_refine_top": {"default":5,"format":"uint","minimum":0,"type":"integer"},
         "detect_step_m": {"default":0.004,"format":"double","title":"Detect step","type":"number","x-unit":"m"},
         "detect_yaw_steps": {"default":24,"format":"uint","minimum":0,"type":"integer"},
@@ -1088,7 +1106,7 @@ export default {
         "fg_texture_amp_dn": {"default":0.0,"format":"double","title":"Fg texture amp","type":"number","x-unit":"DN"},
         "glare_spots": {"default":[],"items":{"$ref":"#/$defs/GlareSpot"},"type":"array"},
         "grad_x_dn_per_m": {"format":"double","title":"Grad x dn per","type":"number","x-unit":"m"},
-        "lit_lens_psf": {"type":"boolean"},
+        "lit_lens_psf": {"default":false,"type":"boolean"},
         "motion_blur_samples": {"default":1,"format":"uint","minimum":0,"type":"integer"},
         "noise_std_dn": {"format":"double","title":"Noise std","type":"number","x-unit":"DN"},
         "occlusion_rect_px": {
@@ -1189,7 +1207,7 @@ export default {
     },
     "SceneShapeSpec": {
       "properties": {
-        "distractor_styles": {"items":{"$ref":"#/$defs/PartRenderStyle"},"type":"array"},
+        "distractor_styles": {"default":[],"items":{"$ref":"#/$defs/PartRenderStyle"},"type":"array"},
         "distractors": {
           "items": {
             "maxItems": 2,
@@ -1458,7 +1476,7 @@ export default {
             "seam_half_length_m": {"format":"double","title":"Seam half length","type":"number","x-unit":"m"},
             "tilt_x_deg": {"format":"double","title":"Tilt x","type":"number","x-unit":"°"},
             "tilt_y_deg": {"format":"double","title":"Tilt y","type":"number","x-unit":"°"},
-            "yaw_deg": {"format":"double","title":"Yaw","type":"number","x-unit":"°"}
+            "yaw_deg": {"default":0.0,"format":"double","title":"Yaw","type":"number","x-unit":"°"}
           },
           "required": [
             "kind",
@@ -1480,7 +1498,7 @@ export default {
             "radius_m": {"format":"double","title":"Radius","type":"number","x-unit":"m"},
             "roll_deg": {"format":"double","title":"Roll","type":"number","x-unit":"°"},
             "seam_half_length_m": {"format":"double","title":"Seam half length","type":"number","x-unit":"m"},
-            "yaw_deg": {"format":"double","title":"Yaw","type":"number","x-unit":"°"}
+            "yaw_deg": {"default":0.0,"format":"double","title":"Yaw","type":"number","x-unit":"°"}
           },
           "required": [
             "kind",
@@ -1501,7 +1519,7 @@ export default {
             "step_height_m": {"format":"double","title":"Step height","type":"number","x-unit":"m"},
             "tilt_x_deg": {"format":"double","title":"Tilt x","type":"number","x-unit":"°"},
             "tilt_y_deg": {"format":"double","title":"Tilt y","type":"number","x-unit":"°"},
-            "yaw_deg": {"format":"double","title":"Yaw","type":"number","x-unit":"°"}
+            "yaw_deg": {"default":0.0,"format":"double","title":"Yaw","type":"number","x-unit":"°"}
           },
           "required": ["kind","origin_world_m","tilt_x_deg","tilt_y_deg","seam_half_length_m","step_height_m"],
           "type": "object"
@@ -1514,7 +1532,7 @@ export default {
             "seam_half_length_m": {"format":"double","title":"Seam half length","type":"number","x-unit":"m"},
             "tilt_x_deg": {"format":"double","title":"Tilt x","type":"number","x-unit":"°"},
             "tilt_y_deg": {"format":"double","title":"Tilt y","type":"number","x-unit":"°"},
-            "yaw_deg": {"format":"double","title":"Yaw","type":"number","x-unit":"°"}
+            "yaw_deg": {"default":0.0,"format":"double","title":"Yaw","type":"number","x-unit":"°"}
           },
           "required": ["kind","origin_world_m","tilt_x_deg","tilt_y_deg","seam_half_length_m","dihedral_deg"],
           "type": "object"
@@ -1532,7 +1550,7 @@ export default {
             "seam_half_length_m": {"format":"double","title":"Seam half length","type":"number","x-unit":"m"},
             "tilt_x_deg": {"format":"double","title":"Tilt x","type":"number","x-unit":"°"},
             "tilt_y_deg": {"format":"double","title":"Tilt y","type":"number","x-unit":"°"},
-            "yaw_deg": {"format":"double","title":"Yaw","type":"number","x-unit":"°"}
+            "yaw_deg": {"default":0.0,"format":"double","title":"Yaw","type":"number","x-unit":"°"}
           },
           "required": [
             "kind",

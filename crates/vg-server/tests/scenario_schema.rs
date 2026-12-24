@@ -125,6 +125,97 @@ async fn every_preset_fits_the_schema_and_has_no_key_outside_it() {
     }
 }
 
+/// Adds to `value` every setting that it leaves out, with the default of the schema. Returns the
+/// paths of those whose value nobody states.
+fn add_defaults(root: &Value, schema: &Value, value: &mut Value, at: &str) -> Vec<String> {
+    let mut unknown = Vec::new();
+    for choice in ["oneOf", "anyOf"] {
+        if let Some(variants) = schema[choice].as_array() {
+            let fits = |v: &&Value| misfits(root, v, value, at).is_empty();
+            let variant = variants.iter().find(fits).unwrap();
+            return add_defaults(root, variant, value, at);
+        }
+    }
+    let (properties, _) = object(root, schema);
+    if properties.is_empty()
+        && let Some(definition) = referred(root, schema)
+    {
+        return add_defaults(root, definition, value, at);
+    }
+    let Some(fields) = value.as_object_mut() else {
+        return unknown;
+    };
+    for (key, setting) in &properties {
+        let at = format!("{at}.{key}");
+        if let Some(field) = fields.get_mut(key) {
+            unknown.extend(add_defaults(root, setting, field, &at));
+        } else if let Some(default) = setting.get("default") {
+            fields.insert(key.clone(), default.clone());
+        } else if !misfits(root, setting, &Value::Null, &at).is_empty() {
+            unknown.push(at);
+        }
+    }
+    unknown
+}
+
+/// A form shows the default where a configuration leaves a setting out, so it has to be the value
+/// that the run uses.
+#[tokio::test]
+async fn a_setting_that_a_preset_leaves_out_has_the_default_of_the_schema() {
+    let root = schema().await;
+    let mut added = 0;
+    for spec in SCENARIOS {
+        let preset = serde_json::to_value(ScenarioConfig::preset(spec.id)).unwrap();
+        let mut full = preset.clone();
+        let unknown = add_defaults(&root, &root, &mut full, "");
+        assert!(unknown.is_empty(), "{}: {unknown:#?}", spec.slug);
+        added += usize::from(full != preset);
+        let read: ScenarioConfig = serde_json::from_value(full).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), preset, "{}", spec.slug);
+    }
+    assert_eq!(added, SCENARIOS.len());
+}
+
+/// Settings anywhere in `schema` that a configuration can leave out, although the schema neither
+/// states a default nor allows `null`.
+fn without_default(root: &Value, schema: &Value, at: &str) -> Vec<String> {
+    let inner: Vec<(String, &Value)> = match schema {
+        Value::Object(keys) => keys.iter().map(|(k, v)| (k.clone(), v)).collect(),
+        Value::Array(items) => (0..).map(|i: usize| i.to_string()).zip(items).collect(),
+        _ => vec![],
+    };
+    let mut found: Vec<String> = inner
+        .iter()
+        .flat_map(|(key, value)| without_default(root, value, &format!("{at}/{key}")))
+        .collect();
+    let required = schema["required"].as_array().cloned().unwrap_or_default();
+    for (key, setting) in schema["properties"].as_object().into_iter().flatten() {
+        let can_be_absent = !required.iter().any(|name| name == key);
+        let stated = setting.get("default").is_some();
+        if can_be_absent && !stated && !misfits(root, setting, &Value::Null, key).is_empty() {
+            found.push(format!("{at}/{key}"));
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn every_setting_that_can_be_left_out_has_a_default_in_the_schema() {
+    let mut root = schema().await;
+    let missing = without_default(&root, &root, "");
+    assert!(missing.is_empty(), "{missing:#?}");
+    // The check sees one that is missing.
+    let settings = &mut root["$defs"]["CalibrationMismatch"]["properties"];
+    settings["ext_d_mm"]
+        .as_object_mut()
+        .unwrap()
+        .remove("default");
+    assert_eq!(
+        without_default(&root, &root, ""),
+        ["/$defs/CalibrationMismatch/ext_d_mm"]
+    );
+}
+
 /// Whether `word` is a name for insiders, such as `ADR` or a letter with a number.
 fn is_internal(word: &str) -> bool {
     let word = word.trim_matches(|c: char| !c.is_alphanumeric());

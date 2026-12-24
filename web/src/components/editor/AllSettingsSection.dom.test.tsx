@@ -82,6 +82,19 @@ afterEach(async () => {
   page.remove();
 });
 
+it("a setting that the configuration leaves out shows the value in use, and one entry of it can be changed", async () => {
+  expect(contour.calibration_mismatch).not.toHaveProperty("ext_d_mm");
+  await open(contour);
+  await toggle("Stereo and calibration errors");
+  expect(page.textContent).toContain("As in the scenario");
+  const fields = [...page.querySelectorAll("fieldset")].find((f) => f.querySelector("legend")?.textContent?.startsWith("Ext d mm"))!;
+  const entries = [...fields.querySelectorAll("input")];
+  expect(entries.map((e) => e.value)).toEqual(["0", "0", "0"]);
+  await type(entries[1]!, "5");
+  expect(current.calibration_mismatch).toHaveProperty("ext_d_mm", [0, 5, 0]);
+  expect(page.textContent).toContain("1 value differs");
+});
+
 describe("the layout and the schema agree", () => {
   it("every setting is in a group, except those left out on purpose", () => {
     expect(settingsGroups(schema).map((g) => g.id)).toEqual(GROUPS.map((g) => g.id));
