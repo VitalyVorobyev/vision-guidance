@@ -1,7 +1,6 @@
  | contour_offset_mm and contour.desired_lateral_offset_mm must be finite and equal: the path is planned with the first one and the arm holds the second one, so set both
  | object_follow and pose_reach are exclusive
  | object_follow.static_camera and object_follow.scene are exclusive
- | part_elevation_mm and part_tilt_deg have no effect in an analytical run, whose part lies flat on the table: contour runs with fidelity synthetic_image and pose reach use them
 actuator.accel_scale | actuator.accel_scale must be within [0.01, 2.0]
 actuator.velocity_scale | actuator.velocity_scale must be within [0.01, 2.0]
 calibration_mismatch | calibration_mismatch.ext_d_mm / ext_drot_deg must be zero with object_follow.static_camera (set static_camera.ext_mismatch_mm / ext_mismatch_deg instead)
@@ -56,13 +55,20 @@ object_motion.start_s | object_motion.start_s must be >= 0 s
 object_motion.wobble_freq_hz | object_motion.wobble_freq_hz must be >= 0 Hz
 object_motion.wobble_pitch_deg | object_motion.wobble_pitch_deg must be within [-30, 30] deg
 object_motion.wobble_roll_deg | object_motion.wobble_roll_deg must be within [-30, 30] deg
+part_elevation_mm | part_elevation_mm and part_tilt_deg have no effect in a laser run, where surface_3d places the panel: contour runs with fidelity synthetic_image and pose reach use them
+part_elevation_mm | part_elevation_mm and part_tilt_deg have no effect in a run with a 3D part, where object_motion and object_follow place it: contour runs with fidelity synthetic_image and pose reach use them
+part_elevation_mm | part_elevation_mm and part_tilt_deg have no effect in an analytical run, whose part lies flat on the table: contour runs with fidelity synthetic_image and pose reach use them
 part_elevation_mm | part_elevation_mm must be finite and within [-150, 150] mm
+part_tilt_deg | part_elevation_mm and part_tilt_deg have no effect in a laser run, where surface_3d places the panel: contour runs with fidelity synthetic_image and pose reach use them
+part_tilt_deg | part_elevation_mm and part_tilt_deg have no effect in a run with a 3D part, where object_motion and object_follow place it: contour runs with fidelity synthetic_image and pose reach use them
+part_tilt_deg | part_elevation_mm and part_tilt_deg have no effect in an analytical run, whose part lies flat on the table: contour runs with fidelity synthetic_image and pose reach use them
 part_tilt_deg | part_tilt_deg angles must be finite and within [-35, 35] deg
 pose_reach.start_box.z_mm | pose_reach.start_box.z_mm must be [min, max]
 render.edge_sigma_mm | render.edge_sigma_mm must be finite and >= 0.02 mm
 render.glare_spots.0.radius_mm | render.glare_spots[0].radius_mm must be finite and >= 0.5 mm
 render.glare_spots.1.radius_mm | render.glare_spots[1].radius_mm must be finite and >= 0.5 mm
 render.glare_spots.2.radius_mm | render.glare_spots[2].radius_mm must be finite and >= 0.5 mm
+render.noise_std_dn | render.noise_std_dn has no effect with photometric shading (leave it at 2): render.photometric sets the noise of the sensor
 render.noise_std_dn | render.noise_std_dn must be finite and >= 0
 render.photometric.ambient_w_m2 | render.photometric.ambient_w_m2 must be finite and >= 0 W/m²
 render.photometric.exposure_ms | render.photometric.exposure_ms must be finite and >= 0.05 ms
@@ -71,6 +77,7 @@ render.photometric.focus_distance_m | render.photometric.focus_distance_m must b
 render.photometric.total_optical_power_w | render.photometric.total_optical_power_w must be finite and >= 0 W
 render.photometric.wavelength_nm | render.photometric.wavelength_nm must be within [380, 900] nm
 render.shading | object_follow renders with lit or photometric shading, not flat
+render.shading | render.shading has no effect in a laser run, which has its own renderer: leave it at lit
 render_occlusion_window | render_occlusion_window must satisfy 0 <= start_s < end_s
 set_point_height_m | set_point_height_m is only for an analytical run with controller pbvs or ibvs
 set_point_height_m | set_point_height_m must be within [0.10, 1.0] m
@@ -100,6 +107,7 @@ timing.pipeline_latency.inference_jitter_s | timing.pipeline_latency.inference_j
 timing.pipeline_latency.inference_mean_s | timing.pipeline_latency.inference_mean_s must be finite and >= 0 s
 timing.pipeline_latency.readout_transfer_s | timing.pipeline_latency.readout_transfer_s must be finite and >= 0 s
 timing.pipeline_latency.transport_s | timing.pipeline_latency.transport_s must be finite and >= 0 s
+timing.pixel_noise_std_px | timing.pixel_noise_std_px has no effect in a run that renders images (leave it at 0.15): render.noise_std_dn sets the noise of the image
 timing.pixel_noise_std_px | timing.pixel_noise_std_px must be finite and >= 0
 timing.random_dropout_prob | timing.random_dropout_prob must be within [0.0, 1.0]
 tool_error_mm_deg | tool_error_mm_deg must be within [-50, 50] mm and [-20, 20] deg

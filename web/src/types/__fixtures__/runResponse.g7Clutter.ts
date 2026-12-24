@@ -1235,6 +1235,7 @@ export default {
           "standoff_mm": -207.4300109714412
         },
         "has_ground_truth_poses": true,
+        "joint_limits": {"acceleration":true},
         "manipulability": 0.05082364796089382,
         "min_joint_margin_rad": 2.4727304088707185,
         "nees": 0.015380146379675278,
@@ -1338,6 +1339,7 @@ export default {
           "standoff_mm": -207.4342158335755
         },
         "has_ground_truth_poses": true,
+        "joint_limits": {"acceleration":true},
         "manipulability": 0.050830062715150705,
         "min_joint_margin_rad": 2.4721304088707186,
         "nees": 48.834363197370756,
@@ -1456,6 +1458,7 @@ export default {
           "standoff_mm": -207.46684296891405
         },
         "has_ground_truth_poses": true,
+        "joint_limits": {"acceleration":true},
         "manipulability": 0.050842830150255244,
         "min_joint_margin_rad": 2.4712304088707184,
         "nees": 40.632032017722935,
@@ -1526,10 +1529,19 @@ export default {
       "cross_track_max_mm": 45.754722342724676,
       "cross_track_p95_mm": 45.73818512838407,
       "cross_track_rms_mm": 44.542714739846694,
-      "failure_reasons": ["no steady-state window after lock-on"],
+      "failure_reasons": [
+        "no steady-state window after lock-on",
+        "follow RMS not measured, gate 1.5 mm",
+        "follow RMS not measured, gate 1°"
+      ],
       "false_recovery_count": 0,
       "final_standoff_mm": -204.281721517513,
       "hold_fraction": 0.38333333333333336,
+      "joint_limits": {
+        "at_position": [],
+        "steps_at_acceleration_limit_frac": 0.6166666666666667,
+        "steps_at_speed_limit_frac": 0.0
+      },
       "lock_time_s": 0.23,
       "lost_steps": 23,
       "mean_latency_ms": 17.567567567567554,
@@ -1615,11 +1627,12 @@ export default {
     "coverage_95_pct": null,
     "est_pos_mm": [null,null,0.35780516511550475,0.9851710938221045,0.997507554143203],
     "est_rot_deg": [null,null,0.8254342477209097,1.3726833322882404,1.4011779508607891],
-    "estimate": {"max_deg":0.0,"max_mm":0.0,"n":0,"p95_deg":0.0,"p95_mm":0.0,"rms_deg":0.0,"rms_mm":0.0},
-    "failure_reasons": ["no steady-state window after lock-on"],
+    "failure_reasons": [
+      "no steady-state window after lock-on",
+      "follow RMS not measured, gate 1.5 mm",
+      "follow RMS not measured, gate 1°"
+    ],
     "feedforward": true,
-    "follow": {"max_deg":0.0,"max_mm":0.0,"n":0,"p95_deg":0.0,"p95_mm":0.0,"rms_deg":0.0,"rms_mm":0.0},
-    "follow_camera": {"max_deg":0.0,"max_mm":0.0,"n":0,"p95_deg":0.0,"p95_mm":0.0,"rms_deg":0.0,"rms_mm":0.0},
     "follow_pos_mm": [218.71515567415773,218.69124535774458,218.16916035521433,218.1917766982773,218.26041013282347],
     "follow_rot_deg": [19.900370411805145,19.900013707015752,19.710455429250374,19.654990643178884,19.55958268071893],
     "fov_exit_steps": 0,
