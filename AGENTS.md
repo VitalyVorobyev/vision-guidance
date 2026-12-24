@@ -15,7 +15,7 @@ Read the rest when the task needs it:
 | When you | Read |
 |---|---|
 | change a crate boundary, a schema or a convention | [`system-design.md`](docs/dev/system-design.md) and the relevant [ADR](docs/dev/adr/) |
-| run or re-measure an experiment | the family's file in [`docs/dev/results/`](docs/dev/results/), and search [`sim-memory.md`](docs/dev/sim-memory.md) for earlier attempts at the same idea |
+| run or re-measure an experiment | the family's file in [`docs/dev/results/`](docs/dev/results/), and the archive [`sim-memory.md`](docs/dev/sim-memory.md) for attempts before 24 December 2026 |
 | touch an upstream library or a pin | [`upstream-gaps.md`](docs/dev/upstream-gaps.md), [`ECOSYSTEM.md`](docs/ECOSYSTEM.md) |
 | plan new work | [`OPEN-PROBLEMS.md`](docs/OPEN-PROBLEMS.md), and the reporting rules in [`CONTRIBUTING.md`](CONTRIBUTING.md#experiment-reporting-protocol) |
 | use a published method | [`literature/INDEX.md`](docs/literature/INDEX.md) |
@@ -73,7 +73,7 @@ The owner has authorised agents to open and merge pull requests on green CI, and
 3. **Single `nalgebra` and `vision-calibration-core` graph**: `nalgebra = "0.34"` and `etendue_core::calibration` are shared across all workspace crates. The lockfile holds one nalgebra (`tests/upstream_pins.rs` checks it). `vision-metrology` works in millimetres and `f32`, so its geometry types cross only at `vg_core::bridge`.
 4. **Exposure-time pose association**: Every observation carries `capture_time_s`, `arrival_time_s`, `frame_id`, `assumed_world_se3_camera_at_capture`, `quality`, and `ObservationStatus`.
 5. **Determinism**: Seeded `ChaCha8Rng` only (`rand` `default-features = false`, no OS entropy). JSON parsed/serialized with `serde_json`'s `float_roundtrip`.
-6. **Docs move with the code**: Every PR must update `CHANGELOG.md` (`[Unreleased]`); measured numbers go to `docs/dev/results/<family>.md`, and `docs/dev/status.md` changes only when the current state or a limitation does (one page, no history). Also update `docs/dev/system-design.md` / ADRs when contracts or architecture change, `docs/BACKLOG.md` when it fixes or finds a defect (delete the finished row and close its issue; a new row gets an issue), `docs/literature/` when evaluating or integrating research papers, and `docs/dev/sim-memory.jsonl` + `docs/dev/sim-memory.md` (re-rendered & validated via `python3 scripts/sim_ledger.py --render && python3 scripts/sim_ledger.py --check`) whenever an experiment or tuning pass produces a reusable win, negative result, revert, or confounded finding.
+6. **Docs move with the code**: Every PR must update `CHANGELOG.md` (`[Unreleased]`); measured numbers go to `docs/dev/results/<family>.md`, and `docs/dev/status.md` changes only when the current state or a limitation does (one page, no history). Also update `docs/dev/system-design.md` / ADRs when contracts or architecture change, `docs/BACKLOG.md` when it fixes or finds a defect (delete the finished row and close its issue; a new row gets an issue), and `docs/literature/` when evaluating or integrating research papers. A negative result is written down like a positive one, in the results file of its family.
 
 ## Verification Gates
 
@@ -95,7 +95,7 @@ cargo test --release --locked --workspace -- --ignored \
 Also, when the matching files change (exact commands in [`CONTRIBUTING.md`](CONTRIBUTING.md)):
 
 - `web/`: `cd web && bun run typecheck && bun run test && bun run build`.
-- `ml/`, `docs/dev/sim-memory.*`, `scripts/sim_ledger.py`: `uv run --project ml --locked --with pytest --with httpx pytest ml/tests` (this runs `python3 scripts/sim_ledger.py --check`).
+- `ml/`: `uv run --project ml --locked --with pytest --with httpx pytest ml/tests`.
 - Any Markdown or Rust comment: `python3 scripts/check_docs.py`.
 - `assets/workpieces`, `scripts/*.py`: `python3 scripts/build_workpiece_models.py --check` and `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 - `book/` or `crates/vg-wasm`: `book/build-demos.sh`, `book/check-demo-parity.sh`, `mdbook build book` (see [`book/README.md`](book/README.md)).

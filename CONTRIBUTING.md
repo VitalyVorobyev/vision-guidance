@@ -65,18 +65,17 @@ cd web && bun install --frozen-lockfile && bun run typecheck && bun run test && 
 
 `bun scripts/check-unread-settings.ts` in `web/`, with a release server running, changes every setting that the Editor hides and compares the steps of the runs. Run it after a change to what a runner reads.
 
-**ML sidecar, simulation ledger and Python scripts (job `ml`)**
+**ML sidecar and Python scripts (job `ml`)**
 
 ```bash
 uv run --project ml --locked --with pytest --with httpx pytest ml/tests
-python3 scripts/sim_ledger.py --check
 python3 scripts/check_docs.py                            # current facts, links, length
 python3 scripts/check_robot_names.py                     # no code names the built-in robot
 python3 scripts/build_workpiece_models.py --check        # tracking models are current
 python3 -m unittest discover -s scripts -p 'test_*.py'   # mesh importer core, CI path rules
 ```
 
-The pytest run includes the ledger check (`ml/tests/test_sim_and_literature.py`); run `python3 scripts/sim_ledger.py --render` first after editing `docs/dev/sim-memory.jsonl`. No model is downloaded and no credentials are needed.
+No model is downloaded and no credentials are needed.
 
 **Book (job `book`; the Pages workflow builds the same way)**, when `book/`, `crates/vg-wasm` or a quoted number changes:
 

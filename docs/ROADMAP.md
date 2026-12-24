@@ -24,10 +24,9 @@ The results come from one built-in cell: a UR5e, a table, a wrist camera on the 
 | **G4** Follow a moving planar part | Delay compensation, recovery after occlusion, tier B | At constant speed 11 of 30 new parts end in a stop (F52) | [contour](dev/results/contour.md) |
 | **G7** Follow a moving 3D part | Detect, track, follow and find again, tier B | Part position in the robot frame is off by 1.2 to 3.7 mm with the errors of two real arms (F46) | [object-following](dev/results/object-following.md) |
 | **G8** Guide a tool with a static camera | The arm may hide the part, tier B | Static part only (F36) | [static-camera](dev/results/static-camera.md) |
-| **G6** Teach a path and repeat it on a variant | Offline transfer, tier C | Error 5.8 mm against a 2 mm target | [learned](dev/results/learned.md) |
 | Edge tracking on real images | One open-loop evaluation on two robot arms, tier R | A real workpiece; an independent reference | [real-robot](dev/results/real-robot.md) |
 
-**G5**, tilting the camera to avoid glare, lost against a fixed view and was removed.
+**G5**, tilting the camera to avoid glare, lost against a fixed view and was removed. **G6**, repeating a taught path on a variant of the part, reached 5.8 mm against a target of 2 mm and was removed too ([learned](dev/results/learned.md)).
 
 ## Milestones
 

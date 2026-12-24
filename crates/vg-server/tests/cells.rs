@@ -418,10 +418,6 @@ async fn studies_of_the_built_in_cell_refuse_another_one() {
             "/api/learned/run-guidance",
             json!({ "study": "l1_clutter", "scene_id": "x", "method": "x", "cell": id }),
         ),
-        (
-            "/api/learned/l4/run-guidance",
-            json!({ "scene_id": "x", "method": "x", "cell": id }),
-        ),
     ] {
         let error = refused(&app, uri, body).await;
         let text = error["error"].as_str().unwrap();

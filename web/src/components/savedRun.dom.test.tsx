@@ -20,7 +20,6 @@ const { useCellStore } = await import("../store/useCellStore");
 const { useViewStore } = await import("../store/useViewStore");
 const { App } = await import("../App");
 const { ScenarioBrowser } = await import("./ScenarioBrowser");
-const { MapMakerTab } = await import("./MapMakerTab");
 const { SweepPanel } = await import("./SweepPanel");
 const { TaskTab } = await import("./TaskTab");
 const { TimelineDock } = await import("./TimelineDock");
@@ -72,11 +71,6 @@ it("shows no contour numbers for a saved run that follows no contour", async () 
     expect(text).not.toMatch(contour);
     expect(text).toMatch(/Pos err|Position error|Error to goal/);
   }
-});
-
-it("asks for no MapMaker digest of a run that only the log is left of", async () => {
-  expect(await textOf(logOnly, <MapMakerTab />)).toContain(logOnly.no_scene);
-  expect(asked).not.toContain("mapmaker");
 });
 
 it("names every reason why a saved run cannot be repeated, and does not show a rounded seed", async () => {

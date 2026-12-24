@@ -52,12 +52,6 @@ struct Args {
     /// Directory holding committed frozen learned-prior studies (default: `assets/priors/learned`).
     #[arg(long)]
     learned_priors_dir: Option<PathBuf>,
-    /// Directory holding L4 Tier C variant-transfer dataset (default: `assets/datasets/l4_variant_tier_c`).
-    #[arg(long)]
-    l4_dataset_dir: Option<PathBuf>,
-    /// Directory holding frozen L4 correspondence priors (default: `assets/priors/learned/l4_variant_tier_c`).
-    #[arg(long)]
-    l4_priors_dir: Option<PathBuf>,
     /// Optional local `vg-ml-server` HTTP URL for live learned proposals in Vision Lab
     /// (defaults to `VG_ML_URL` env var or `http://127.0.0.1:8765`).
     #[arg(long)]
@@ -98,12 +92,6 @@ async fn main() -> Result<()> {
     state = state.with_workpieces(workpieces);
     if let Some(dir) = args.learned_priors_dir {
         state = state.with_learned_priors_dir(dir);
-    }
-    if let Some(dir) = args.l4_dataset_dir {
-        state = state.with_l4_dataset_dir(dir);
-    }
-    if let Some(dir) = args.l4_priors_dir {
-        state = state.with_l4_priors_dir(dir);
     }
     if let Some(log_path) = args.log {
         let path = log_path.display();

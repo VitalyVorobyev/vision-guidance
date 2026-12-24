@@ -4,7 +4,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
-import type { L1SceneInspection, L4SceneInspection, RunResponse } from "../types/api";
+import type { L1SceneInspection, RunResponse } from "../types/api";
 
 /** Run requests, answered by hand. */
 interface Pending {
@@ -46,36 +46,13 @@ const l1Scene = {
     },
   ],
 } as unknown as L1SceneInspection;
-const l4Scene = {
-  ...image,
-  scene_id: "l4",
-  reference_keypoints_px: corners,
-  true_keypoints_px: corners,
-  true_outer_boundary_px: corners,
-  methods: [
-    {
-      method: "dinov3_vits16_interm",
-      model_version: "1",
-      wrong_feature_pct: 0,
-      rust_wall_ms: 1,
-      coarse_keypoints_px: corners,
-      snapped_keypoints_px: corners,
-      snapped_keypoints_table_mm: corners,
-      per_keypoint_err_mm: [0, 0, 0, 0],
-    },
-  ],
-} as unknown as L4SceneInspection;
 
 vi.mock("../api/client", () => ({
   api: {
     mlStatus: () => Promise.reject(new Error("not running")),
     learnedStudies: async () => [],
     learnedScene: async () => l1Scene,
-    l4Catalog: () => new Promise(() => {}),
-    l4Scene: async () => l4Scene,
-    l4ImageUrl: () => "image.png",
     runLearnedGuidance: ask(labRuns),
-    runL4Guidance: ask(labRuns),
     run: ask(studioRuns),
     frame: () => new Promise(() => {}),
     stereoFrame: () => new Promise(() => {}),
@@ -84,7 +61,6 @@ vi.mock("../api/client", () => ({
 
 const { useGuidanceStore } = await import("../store/useGuidanceStore");
 const { VisionLabPanel } = await import("./VisionLabPanel");
-const { L4VariantTransferView } = await import("./L4VariantTransferView");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -107,7 +83,6 @@ afterEach(async () => {
 
 describe.each([
   ["Follow in Studio", VisionLabPanel],
-  ["Run G6 in Studio", L4VariantTransferView],
 ])("%s", (name, Panel) => {
   const press = async () => {
     const button = [...page.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)!;

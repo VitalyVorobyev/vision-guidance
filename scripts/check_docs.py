@@ -40,14 +40,14 @@ WORD_BUDGET = {
 }
 
 RUST_ALLOWANCE: dict[str, int] = {
-    "vg-cli": 17,
+    "vg-cli": 13,
     "vg-control": 5,
     "vg-core": 3,
     "vg-eval": 29,
     "vg-perception": 7,
     "vg-server": 6,
     "vg-sim": 21,
-    "vg-studies": 44,
+    "vg-studies": 35,
 }
 
 # Process notes. Not reported: `Connectivity::C8`, the processor names "Apple M4" and "M4 Pro",

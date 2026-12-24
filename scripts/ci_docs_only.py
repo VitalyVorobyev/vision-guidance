@@ -3,8 +3,7 @@
 
 Reads the changed paths from standard input, one per line, and prints ``true`` or ``false``.
 Only paths known to be read by no Rust build, test or script are documents; every other path,
-and an empty list, counts as code. The jobs that do read documents (the book build, and the
-ledger check in the ML job) run on every change.
+and an empty list, counts as code. The jobs that do read documents (the book build) run on every change.
 """
 
 import re
@@ -15,7 +14,6 @@ DOCUMENTS = re.compile(
       [^/]+\.md                     # README, CHANGELOG, AGENTS, ...
     | docs/.+\.md
     | docs/media/[^/]+\.webp        # README images
-    | docs/dev/sim-memory\.jsonl    # ledger, checked in the ML job
     | book/README\.md
     | book/src/(?!cell-file\.md$).+\.md  # built in the book job; a Rust test reads cell-file.md
     | crates/[^/]+/README\.md

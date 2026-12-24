@@ -46,10 +46,7 @@ OWN_ASSETS = [
 MODEL_RESULTS = [
     "priors/learned/l1_clutter/**/*.json",
     "priors/learned/l1_clutter_lit/**/*.json",
-    "priors/learned/l4_variant_tier_c/**/*.json",
     "proposals/g7_clutter_learned.json",
-    "datasets/l4_variant_tier_c/*.json",
-    "datasets/l4_variant_tier_c/frames/*.png",
 ]
 # The cell that the executable holds; the server lists the others of `assets/cells`.
 BUILT_IN_CELL = "ur5e-bench.json"

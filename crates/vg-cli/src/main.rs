@@ -16,10 +16,9 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use cmd::{
-    bench, cell, compare, diff_embedded, e2_hybrid, e2_suite, export_blender, export_config,
-    g7_cold_start, g7_scene, g8_study, l3_eval, l3_export_seq, l4_eval, l4_export_spec,
-    learned_eval, learned_scenes, list, nees_gate, pose_reach_mc, real_eval, regress, replay,
-    replay_dataset, run, study, sweep,
+    bench, cell, compare, e2_hybrid, e2_suite, export_blender, export_config, g7_cold_start,
+    g7_scene, g8_study, learned_eval, learned_scenes, list, nees_gate, pose_reach_mc, real_eval,
+    regress, replay, replay_dataset, run, study, sweep,
 };
 
 #[derive(Parser)]
@@ -93,19 +92,8 @@ enum Command {
     /// Export exact workcell geometry, robot link poses, camera intrinsics/distortion, and
     /// matched Tier B reference datasets (`Lit` & `Photometric`) for offline Blender Cycles rendering (`R2` / `T6`).
     ExportBlender(export_blender::ExportBlenderArgs),
-    /// Export L4 Tier C variant-transfer specification (`scenes.json`, `blender_spec.json`, `ground_truth.json`).
-    L4ExportSpec(l4_export_spec::L4ExportSpecArgs),
-    /// Evaluate L4 part-variant correspondence (`PE-Core`, `DINOv3`, `classical_similarity`) on a dataset split.
-    L4Eval(l4_eval::L4EvalArgs),
-    /// Export L3/Q3a sequence tracking dataset (`sequence.json`, `ground_truth.json`, PNG frames).
-    L3ExportSeq(l3_export_seq::L3ExportSeqArgs),
-    /// Evaluate classical & frozen sequence proposals on an L3/Q3a sequence.
-    L3Eval(l3_eval::L3EvalArgs),
     /// Run a reproducible multi-seed statistical study (T9 / C9).
     Study(study::StudyArgs),
-    /// Compare two ExperimentLog files against the desktop-vs-embedded parity tolerances
-    /// (linear twist, lateral observation, sigma, statuses). No device log exists yet.
-    DiffEmbedded(diff_embedded::DiffEmbeddedArgs),
 }
 
 fn main() -> Result<ExitCode> {
@@ -136,12 +124,7 @@ fn main() -> Result<ExitCode> {
         Command::Bench(a) => bench::run(a),
         Command::ReplayDataset(a) => replay_dataset::run(a),
         Command::ExportBlender(a) => export_blender::run(a),
-        Command::L4ExportSpec(a) => l4_export_spec::run(a),
-        Command::L4Eval(a) => l4_eval::run(a),
-        Command::L3ExportSeq(a) => l3_export_seq::run(a),
-        Command::L3Eval(a) => l3_eval::run(a),
         Command::Study(a) => study::run(a),
-        Command::DiffEmbedded(a) => diff_embedded::run(a),
     }?;
     Ok(ExitCode::SUCCESS)
 }

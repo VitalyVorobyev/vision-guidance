@@ -9,7 +9,7 @@ Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers
 | `e4_active_glare_avoidance` (fixed view) — *scenario removed; the scene is now `e4_specular_glare`* | B | closed-loop simulation | 505 | 0.723 | quality `0.422` | Fixed perpendicular view under directional specular lobes (`360 DN` peak), with the `CovarianceAware` policy of that preset. Last measurement, kept as history |
 | `e4_active_glare_avoidance` (`GlareTiltController`) — *removed* | B | closed-loop simulation | 505 | 0.788 | quality `0.426` | Fixed-azimuth glare tilt (`relax_rate_rad_s = 0.12`, `H19`); **0.065 mm worse** on seed 505. Last measurement, kept as history |
 | Replay of `e4_eye_in_hand_contour_follow` frames (15 PNG) | B | **synthetic replay** (ingestion-path test) | 401 | 0.179 | `15/15` usable | Sets `assumed_world_se3_{cam,tcp}` separately with `has_ground_truth_poses` (`H18`). No tier C/R data |
-| Log comparison (`compare_desktop_vs_device`) | — | **contract self-test** | — | — | accepts small / rejects large differences | Desktop log vs perturbed copy of itself. Not device parity: no embedded run exists |
+| Log comparison (`compare_desktop_vs_device`) | — | **contract self-test** | — | — | accepts small / rejects large differences | Desktop log vs perturbed copy of itself. Not device parity: no embedded run exists. Removed on 2026-12-24 |
 
 Commands: replay and log comparison `cargo test --release -p vg-eval --test replay -- --nocapture` (renamed from `active_view_and_replay`). The two active-view rows came from that test and from `vg-cli study active-view`, both removed on 2026-12-08 with the controller.
 

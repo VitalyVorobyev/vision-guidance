@@ -55,6 +55,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from .learned import ModelCard
 from .masks import connected_components, simplify_closed_rdp, trace_outer_boundary
 from .study import FORBIDDEN_SCENE_KEYS, image_block_means
 
@@ -409,6 +410,17 @@ class DinoEmbedder:
         return v / max(np.linalg.norm(v), 1e-12)
 
 
+PE_CORE_S16 = ModelCard(
+    repo_id="timm/vit_pe_core_small_patch16_384.fb",
+    revision="255fa76e26fdf8daa47e0d607da46b7051879045",
+    license="Apache-2.0",
+    license_url="https://huggingface.co/timm/vit_pe_core_small_patch16_384.fb",
+    restrictions="Model card metadata: `license: apache-2.0`; Meta Perception Encoder PE-Core-S/16.",
+    gated=False,
+    weights_file="model.safetensors",
+)
+
+
 class PeCoreEmbedder:
     """PE-Core-S/16 (timm): the image embedding of the masked crop (384 px)."""
 
@@ -418,8 +430,6 @@ class PeCoreEmbedder:
     def __init__(self, device: str) -> None:
         import timm
         import torch
-
-        from .correspondence import PE_CORE_S16
 
         self.card = PE_CORE_S16
         self.model = timm.create_model(

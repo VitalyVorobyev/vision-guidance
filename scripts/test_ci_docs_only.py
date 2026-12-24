@@ -28,7 +28,6 @@ class DocsOnly(unittest.TestCase):
                 [
                     "README.md",
                     "docs/dev/adr/0015-simulation-loop-core.md",
-                    "docs/dev/sim-memory.jsonl",
                     "docs/media/hero.webp",
                     "book/src/ch01-introduction.md",
                     "crates/vg-cli/README.md",
@@ -63,8 +62,8 @@ class DocsOnly(unittest.TestCase):
             ('include_str!(\n        "../../../docs/dev/status.md"\n    )', "docs/dev/status.md"),
             ('fs::read_to_string("../../docs/dev/status.md")', "docs/dev/status.md"),
             (
-                'concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/dev/sim-memory.jsonl")',
-                "docs/dev/sim-memory.jsonl",
+                'concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/dev/status.md")',
+                "docs/dev/status.md",
             ),
         ]:
             self.assertEqual(documents_named(rust), [document], rust)

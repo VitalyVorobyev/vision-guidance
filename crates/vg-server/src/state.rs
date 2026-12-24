@@ -282,10 +282,6 @@ pub struct AppState {
     pub(crate) workpieces: Arc<WorkpieceLibrary>,
     /// Directory holding frozen learned-prior studies (`l1_clutter_lit`, `l1_clutter`).
     pub(crate) learned_priors_dir: Arc<PathBuf>,
-    /// Directory holding L4 Tier C variant-transfer dataset (`scenes.json`, `frames/*.png`).
-    pub(crate) l4_dataset_dir: Arc<PathBuf>,
-    /// Directory holding frozen L4 correspondence proposals.
-    pub(crate) l4_priors_dir: Arc<PathBuf>,
     /// Base HTTP URL of the optional local `vg-ml-server` sidecar.
     pub(crate) ml_url: Arc<String>,
     /// Host names the API answers to and accepts requests from.
@@ -320,8 +316,6 @@ impl AppState {
             workpiece_assets_dir: installed("assets/workpieces"),
             workpieces: Arc::new(WorkpieceLibrary::builtin_only()),
             learned_priors_dir: installed("assets/priors/learned"),
-            l4_dataset_dir: installed("assets/datasets/l4_variant_tier_c"),
-            l4_priors_dir: installed("assets/priors/learned/l4_variant_tier_c"),
             ml_url: Arc::new(ml_url),
             allowed_hosts: Arc::new(LOOPBACK_HOSTS.iter().map(|h| (*h).to_owned()).collect()),
             jobs: JobGate::new(),
@@ -365,20 +359,6 @@ impl AppState {
     #[must_use]
     pub fn with_learned_priors_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.learned_priors_dir = Arc::new(dir.into());
-        self
-    }
-
-    /// Override the directory holding the L4 Tier C dataset.
-    #[must_use]
-    pub fn with_l4_dataset_dir(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.l4_dataset_dir = Arc::new(dir.into());
-        self
-    }
-
-    /// Override the directory holding frozen L4 correspondence proposals.
-    #[must_use]
-    pub fn with_l4_priors_dir(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.l4_priors_dir = Arc::new(dir.into());
         self
     }
 

@@ -3,11 +3,10 @@ import { Tabs } from "@vitavision/ui";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { CellNotice } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
-import { MapMakerTab } from "./MapMakerTab";
 import { SetupTab } from "./SettingsTabs";
 import { TaskTab } from "./TaskTab";
 
-type InspectorTab = "live" | "setup" | "mapmaker";
+type InspectorTab = "live" | "setup";
 
 export function Inspector() {
   const [tab, setTab] = useState<InspectorTab>("live");
@@ -24,7 +23,6 @@ export function Inspector() {
           items={[
             { id: "live", label: "Live" },
             { id: "setup", label: "Setup" },
-            { id: "mapmaker", label: "MapMaker" },
           ]}
         />
       </div>
@@ -36,7 +34,7 @@ export function Inspector() {
       >
         {error && <ErrorCallout title="The run failed" messages={error.messages} className="mb-3" />}
         <CellNotice className="mb-3" />
-        {tab === "live" ? <TaskTab /> : tab === "setup" ? <SetupTab /> : <MapMakerTab />}
+        {tab === "live" ? <TaskTab /> : <SetupTab />}
       </div>
     </div>
   );

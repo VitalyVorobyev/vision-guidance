@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "reac
 import { Badge, Button, Table, type Column } from "@vitavision/ui";
 import { Cpu, Play, RefreshCw, RotateCcw, ScanSearch, Sparkles } from "lucide-react";
 import { api } from "../api/client";
-import { L4VariantTransferView } from "./L4VariantTransferView";
 import {
   collectSceneFamilies,
   filterL1Scenes,
@@ -27,7 +26,6 @@ const LIVE_CMD = "VG_ML_DEVICE=mps uv run --project ml --extra learned vg-ml-ser
 
 export function VisionLabPanel() {
   const runExternal = useGuidanceStore((s) => s.runExternal);
-  const [labMode, setLabMode] = useState<"l1" | "l4">("l1");
 
   const [studies, setStudies] = useState<L1StudyCatalog[]>([]);
   const [selectedStudyId, setSelectedStudyId] = useState<string>("l1_clutter_lit");
@@ -266,38 +264,6 @@ export function VisionLabPanel() {
     [],
   );
 
-  if (labMode === "l4") {
-    return (
-      <div className="flex h-full min-h-0 flex-col bg-ground">
-        <div className="flex items-center justify-between border-b border-line bg-surface px-3 py-1.5">
-          <div className="flex items-center gap-2">
-            <ScanSearch className="size-4 text-accent" />
-            <span className="text-xs font-semibold uppercase tracking-wide text-ink">
-              Vision Lab
-            </span>
-          </div>
-          <div className="flex gap-1">
-            <button
-              type="button"
-              onClick={() => setLabMode("l1")}
-              className="rounded bg-panel px-2.5 py-1 text-[11px] font-medium text-muted hover:text-ink"
-            >
-              L1 Acquisition (Tier B)
-            </button>
-            <button
-              type="button"
-              onClick={() => setLabMode("l4")}
-              className="rounded bg-accent px-2.5 py-1 text-[11px] font-medium text-white"
-            >
-              L4 Variant Transfer (Tier C)
-            </button>
-          </div>
-        </div>
-        <L4VariantTransferView />
-      </div>
-    );
-  }
-
   return (
     <div className="flex h-full min-h-0 flex-col bg-ground">
       <div className="flex items-center justify-between border-b border-line bg-surface px-3 py-1.5">
@@ -306,22 +272,6 @@ export function VisionLabPanel() {
           <span className="text-xs font-semibold uppercase tracking-wide text-ink">
             Vision Lab
           </span>
-        </div>
-        <div className="flex gap-1">
-          <button
-            type="button"
-            onClick={() => setLabMode("l1")}
-            className="rounded bg-accent px-2.5 py-1 text-[11px] font-medium text-white"
-          >
-            L1 Acquisition (Tier B)
-          </button>
-          <button
-            type="button"
-            onClick={() => setLabMode("l4")}
-            className="rounded bg-panel px-2.5 py-1 text-[11px] font-medium text-muted hover:text-ink"
-          >
-            L4 Variant Transfer (Tier C)
-          </button>
         </div>
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-1 bg-ground lg:grid-cols-[270px_minmax(0,1fr)_430px]">

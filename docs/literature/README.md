@@ -39,5 +39,5 @@ And uses these five sections:
 
 1. **Canonical links only:** Use clean DOI, arXiv, or publisher URLs — never commit tracking query strings such as `utm_source=`.
 2. **Honesty over completeness:** Record only verified authors, venues, identifiers, and empirical numbers. Mark unverified or preprint-only claims explicitly.
-3. **Close the loop with SIM:** When a paper inspires a code or experiment intervention, cite its `LIT-NNN` ID in `docs/dev/sim-memory.jsonl` (`literature_refs`) and update the card's `status` to `evaluated`, `integrated`, or `rejected` based on measured evidence.
-4. **Validation:** Keep `python3 scripts/sim_ledger.py --check` passing (`INDEX.md` under 150 lines, valid card frontmatter, valid cross-references).
+3. **Close the loop:** When a paper inspires a change or an experiment, cite its `LIT-NNN` ID in the results file and update the card's `status` to `evaluated`, `integrated`, or `rejected` based on measured evidence.
+4. **Validation:** Keep `INDEX.md` under 150 lines, with valid card frontmatter and cross-references.

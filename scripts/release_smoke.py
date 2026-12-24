@@ -115,11 +115,6 @@ def check_model_results(server: Server) -> None:
         scene = study["scenes"][0]["id"]
         found = server.json(f"/api/learned/studies/{study['study_id']}/scenes/{scene}")
         check(found["png_base64"], f"{study['study_id']}: scene {scene}")
-    transfer = server.json("/api/learned/l4/catalog")
-    scene = transfer["scenes"][0]["id"]
-    check(server.json(f"/api/learned/l4/scenes/{scene}"), f"variant transfer: scene {scene}")
-    image = Path(transfer["scenes"][0]["image_path"]).name
-    check(server.get(f"/api/learned/l4/images/{image}")[1:4] == b"PNG", f"image {image}")
 
 
 def check_server(server: Server, version: str, files: set[str]) -> None:

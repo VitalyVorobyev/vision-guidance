@@ -7,12 +7,9 @@ import type {
   JsonSchema,
   L1SceneInspection,
   L1StudyCatalog,
-  L4SceneInspection,
-  L4StudyCatalog,
   LiveStarted,
   LiveProposeRequest,
   LiveProposeResponse,
-  MapMakerReport,
   McResponse,
   MlSidecarStatus,
   PoseCompareResponse,
@@ -196,23 +193,4 @@ export const api = {
       body: JSON.stringify(req),
     }),
 
-  l4Catalog: () => requestJson<L4StudyCatalog>("/api/learned/l4/catalog"),
-
-  l4Scene: (sceneId: string) =>
-    requestJson<L4SceneInspection>(`/api/learned/l4/scenes/${encodeURIComponent(sceneId)}`),
-
-  l4ImageUrl: (imagePath: string) => {
-    const file = imagePath.split("/").pop() ?? imagePath;
-    return `/api/learned/l4/images/${encodeURIComponent(file)}`;
-  },
-
-  runL4Guidance: (scene_id: string, method: string, signal: AbortSignal) =>
-    requestJson<RunResponse>("/api/learned/l4/run-guidance", {
-      method: "POST",
-      signal,
-      body: JSON.stringify({ scene_id, method }),
-    }),
-
-  mapmaker: (runId: string) =>
-    requestJson<MapMakerReport>(`/api/runs/${encodeURIComponent(runId)}/mapmaker`),
 };

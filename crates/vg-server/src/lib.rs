@@ -10,7 +10,7 @@
 //! | `saved_log` | the saved run that the server was started with |
 //! | `scene` | cell, rig, link-frame and workpiece geometry for the Studio; run responses |
 //! | `render` | per-step frame images (captured or re-rendered), PNG encoding |
-//! | `routes::*` | handlers: `runs`, `live` (SSE live runs), `pose_reach`, `compare_sweep`, `learned`, `l4`, `mapmaker`, `workpieces`, `cells` (list, robot, meshes, textures) |
+//! | `routes::*` | handlers: `runs`, `live` (SSE live runs), `pose_reach`, `compare_sweep`, `learned`, `workpieces`, `cells` (list, robot, meshes, textures) |
 
 pub mod ml_bridge;
 
@@ -56,13 +56,11 @@ use routes::{
         robot_info_handler,
     },
     compare_sweep::{compare_handler, sweep_handler},
-    l4::{l4_catalog_handler, l4_image_handler, l4_run_guidance_handler, l4_scene_handler},
     learned::{
         learned_propose_handler, learned_run_guidance_handler, learned_scene_handler,
         learned_studies_handler, ml_status_handler,
     },
     live::{cancel_live_handler, live_events_handler, start_live_handler},
-    mapmaker::mapmaker_handler,
     pose_reach::{pose_reach_compare_handler, pose_reach_monte_carlo_handler},
     runs::{
         frame_handler, health, preview_scene_handler, read_config_handler, run_config_handler,
@@ -126,13 +124,6 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             "/api/learned/run-guidance",
             post(learned_run_guidance_handler),
         )
-        .route("/api/learned/l4/catalog", get(l4_catalog_handler))
-        .route("/api/learned/l4/scenes/{scene_id}", get(l4_scene_handler))
-        .route("/api/learned/l4/images/{filename}", get(l4_image_handler))
-        .route(
-            "/api/learned/l4/run-guidance",
-            post(l4_run_guidance_handler),
-        )
         .route("/api/scenarios", get(scenarios))
         .route("/api/scenario-schema", get(scenario_schema_handler))
         .route("/api/scenarios/{slug}/config", get(scenario_config_handler))
@@ -157,7 +148,6 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             "/api/runs/{run_id}/stereo-frame/{step_index}",
             get(stereo_frame_handler),
         )
-        .route("/api/runs/{run_id}/mapmaker", get(mapmaker_handler))
         .route("/api/cells", get(cells_handler))
         .route("/api/robot", get(built_in_robot_handler))
         .route(

@@ -690,19 +690,22 @@ Cycles), where material and highlights exist.
 three glare frames, the classical template tracker was right in 16 of the 19 visible frames, with
 a mean error of 1.4 mm. Matching DINOv3 features was right in 15 of 19, with 4.2 mm. Both rejected
 all occluded frames and recovered within one frame. The learned method shows no advantage here
-(`vg-cli l3-eval`, one sequence).
+(one sequence).
 
 **Transferring a taught path to a part with other proportions.** No similarity transform maps one
 part onto the other, so this is where dense features could add something. On 16 held-out variants
 the features of DINOv3 reduced the mean error of the transferred points to 5.8 mm, against 10.5 mm
 for a similarity fit. The difference is not significant (11 against 5 parts, $p = 0.21$). The
 target was a mean error of at most 2 mm with at most 2 of 16 points on a wrong feature. The
-similarity fit met it on 2 of the 16 parts, the learned variants on none (`vg-cli l4-eval`).
+similarity fit met it on 2 of the 16 parts, the learned variants on none.
+
+Neither use beat its classical comparison by a clear margin, so the code of both studies was
+removed. The measured results are in `docs/dev/results/learned.md`.
 
 ## In the Studio
 
 The **Vision Lab** workspace shows the stored studies: the scenes, each method's proposal before
-and after refinement, and the transfer to part variants. *Follow in Studio* hands a proposal to
+and after refinement. *Follow in Studio* hands a proposal to
 the wrist controller and starts a simulated run. With the optional Python service running, a
 model can also be called live; nothing else in the project needs it.
 
