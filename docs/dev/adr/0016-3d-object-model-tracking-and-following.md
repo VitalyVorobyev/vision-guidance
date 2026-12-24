@@ -310,8 +310,9 @@ not fit clearly (`fit_unclear`, its state is `Degraded` or `Lost`), another pose
 hold for the pose that finds the most of its edges, because a wrong pose can lie mostly outside and
 still fit the little it has in the image. This does not catch every such case: in 2,704 development
 scenes 7 had the advice although the first pose was more than 5 mm off and 0.75 or more of the part
-was in the image, and 4 of them keep it. One right advice of 1,299 is lost. The second case holds if the odds from the edges in the
-image, and the most that those outside could add if all of them were found, reach the limit. An end
+was in the image, and 4 of them keep it. Three right ones are lost: there the
+pose was right and only its share in the image, 0.73 to 0.75, was too small. The move must not rely on
+the advice as it is. The second case holds if the odds from the edges in the image, and the most that those outside could add if all of them were found, reach the limit. An end
 that is covered in the image is not blamed on the image border. While following, `Degraded` only lowers
 the trust in a frame; at the cold start it refuses the pose, because nothing else confirms it.
 
@@ -445,7 +446,8 @@ the new ones, and from 2,116,000 (housing and snowflake) the program before agai
 these rates each limit is met with a chance of 0.95 or more. With a second part (from 2,120,000) none
 of 888 right starts was lost.
 
-*What the dome row can show.* With the lamp of the built-in cell the program before accepted a wrong
+*What the dome row can show.* These numbers hold if all starts have the lamp of the built-in cell; they
+are to be calculated again before the final test, in which half of the scenes have other lamps. With the lamp of the built-in cell the program before accepted a wrong
 pose in about 0.1 % of such starts. About 3,150 accepted starts would show about three of them, and
 none at all with a chance of 4 %. No wrong pose there means a rate of at most 0.12 % (95 % interval).
 

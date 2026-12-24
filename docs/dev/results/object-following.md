@@ -193,7 +193,7 @@ The other two hold with this lamp: the reference has no wrong pose, and no right
 
 **Poses close to each other are still not compared.** The rule treats poses within 5 mm and 10° as one. With the new starts 835 accepted domes at the edge have such a neighbour more than 1.5 mm or 1° away. In 3 of them the odds between the two are below 100 to 1, and all 3 are right. With the lamp of the built-in cell a finer comparison would only refuse these 3; with other lamps it is needed.
 
-**Other lamps: wrong poses remain.** An independent review ran the new detector (commit `22e58a79`) on scenes that were not used before. With the lamp of the built-in cell it accepted 2,173 poses in 2,200 scenes, none of them wrong. The table shows domes with 0.75 to 0.9 in the image, a plane of the right height and other lamps. Their places and sizes were chosen by the reviewer, so the totals are no rate for a real cell. Centres are in the frame of the table; the panel faces down.
+**Other lamps: wrong poses remain.** An independent review ran the new detector (commit `22e58a79`, which is not in the history: the branch was moved to a newer `main` before it was merged) on scenes that were not used before. With the lamp of the built-in cell it accepted 2,173 poses in 2,200 scenes, none of them wrong. The table shows domes with 0.75 to 0.9 in the image, a plane of the right height and other lamps. Their places and sizes were chosen by the reviewer, so the totals are no rate for a real cell. Centres are in the frame of the table; the panel faces down.
 
 | Lamp: centre; size (m) | Scenes | Accepted | Wrong |
 |---|---:|---:|---|
@@ -228,7 +228,7 @@ The height of the support plane that the search assumes is 5 mm off. 400 scenes 
 
 The farthest accepted pose of the full program is 0.76 mm off. It has one small error in each snowflake and each housing row, the largest 2.1° (snowflake, plane too high).
 
-**Limit of use: a plane assumed 8 mm or more too high gives wrong poses.** The starts reach 6 mm above and below the assumed plane. In the review above, with the new starts, the lamp of the built-in cell and 150 domes with 0.75 to 0.9 in the image per height, 3 were wrong at 8 mm too high and 14 at 9 mm. None was at 5 or 7 mm too high, nor at 5, 7 or 9 mm too low.
+**Limit of use: a plane assumed 8 mm or more too high gives wrong poses.** The starts reach 6 mm above and below the assumed plane. In the review above, with the new starts, the lamp of the built-in cell and 150 domes with 0.75 to 0.9 in the image per height, 3 were wrong at 8 mm too high and 14 at 9 mm. None was at 5 or 7 mm too high, nor at 5, 7 or 9 mm too low; 0 of 150 still allows about 2.5 %, so 7 mm is not shown to be safe.
 
 ### Cold start in the closed loop
 
