@@ -11,6 +11,11 @@ describe("parsePresent", () => {
     });
   });
 
+  it("reads the short caption", () => {
+    expect(parsePresent("?present=1&caption=short")).toEqual({ present: true, shortCaption: true });
+    expect(parsePresent("?present=1&caption=long")).toEqual({ present: true });
+  });
+
   it("ignores malformed values", () => {
     expect(parsePresent("?present=yes&scenario=../x&shape=cube&seed=-3")).toEqual({ present: false });
     expect(parsePresent("")).toEqual({ present: false });

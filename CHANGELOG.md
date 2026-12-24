@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - **Five runs to try in the browser,** without installing anything: <https://vitalyvorobyev.github.io/vision-guidance/demo/> shows the Studio with recorded simulations.
+- The README shows what the camera corrects: a chart of the same contour with and without camera feedback, and new clips from close by.
 
 ### Removed
 

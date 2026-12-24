@@ -186,13 +186,17 @@ function RunScene({ bare, runData }: { bare: boolean; runData: RunResponse | nul
     [runData, cameraPath],
   );
   // G7: the part and the wrist camera are the subject: frame the object's travel and the
-  // camera above it, close, rather than the whole cell.
+  // camera above it, close, rather than the whole cell. Presentation shows every run that close.
   const objectFocus = useMemo(() => {
-    if (!runData?.object_asset) return null;
+    if (!runData) return null;
+    if (!runData.object_asset) {
+      const tool = runData.log.steps[0]?.true_world_se3_tcp.translation;
+      return bare && tool ? ([tool[0], tool[1], runData.table_centre_world_m[2] + 0.13] as [number, number, number]) : null;
+    }
     const c = objectTravelCentre(runData.log.steps);
     // Halfway up to the camera, which follows about 0.3 m above the part.
     return c ? ([c[0], c[1], c[2] + 0.13] as [number, number, number]) : null;
-  }, [runData]);
+  }, [runData, bare]);
   const startPose = runData?.log.steps[0]?.true_world_se3_cam;
 
   const { hasLaser, hasNormal } = useMemo(

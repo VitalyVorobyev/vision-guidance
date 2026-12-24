@@ -13,7 +13,7 @@ DOCUMENTS = re.compile(
     r"""
       [^/]+\.md                     # README, CHANGELOG, AGENTS, ...
     | docs/.+\.md
-    | docs/media/[^/]+\.webp        # README images
+    | docs/media/[^/]+\.(?:webp|svg)  # README images
     | book/README\.md
     | book/src/(?!cell-file\.md$).+\.md  # built in the book job; a Rust test reads cell-file.md
     | crates/[^/]+/README\.md

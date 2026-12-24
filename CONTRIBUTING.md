@@ -102,14 +102,14 @@ A run may take at most 10 MiB to load.
 
 ## README Media
 
-The hero image and clips in `docs/media/` are captured from the Studio's presentation mode (`/?present=1&scenario=…&shape=…&seed=…`). Regenerate them after a visible change to the cell, the renderer or the Studio:
+The chart and the clips in `docs/media/` are captured from the Studio's presentation mode (`/?present=1&scenario=…&shape=…&seed=…`). Regenerate them after a visible change to the cell, the renderer or the Studio:
 
 ```bash
 cargo build --release -p vg-server
-cd web && bun run build && bun run media          # add `-- --only e4,g1` or `-- --mp4`
+cd web && bun run build && bun run media          # add `-- --only g7,e4` or `-- --mp4`
 ```
 
-The script starts its own server on port 8799, steps the playhead frame by frame (the output does not depend on timing), and encodes animated WebP with `img2webp`. It needs Playwright's Chromium (`bunx playwright install chromium`), ffmpeg, libwebp's `img2webp` and `cwebp`, and the robot meshes (`scripts/fetch-robot-meshes.sh`). Each clip must stay under 3 MiB; MP4 copies for a release go to `target/media/` and are not committed. Captions in the README state scenario, tier and seed.
+The script starts its own server on port 8799, steps the playhead frame by frame (the output does not depend on timing), and encodes animated WebP with `img2webp`. It needs Playwright's Chromium (`bunx playwright install chromium`), ffmpeg, libwebp's `img2webp`, and the robot meshes (`scripts/fetch-robot-meshes.sh`). Each clip must stay under 3 MiB; MP4 copies for a release go to `target/media/` and are not committed. The README says that they are simulated. Look at every clip before you commit it.
 
 ## Releases
 

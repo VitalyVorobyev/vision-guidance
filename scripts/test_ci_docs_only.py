@@ -28,7 +28,8 @@ class DocsOnly(unittest.TestCase):
                 [
                     "README.md",
                     "docs/dev/adr/0015-simulation-loop-core.md",
-                    "docs/media/hero.webp",
+                    "docs/media/g7.webp",
+                    "docs/media/feedback.svg",
                     "book/src/ch01-introduction.md",
                     "crates/vg-cli/README.md",
                     ".claude/agents/docs-editor.md",
