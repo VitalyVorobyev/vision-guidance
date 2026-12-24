@@ -458,6 +458,9 @@ fn a_wrist_camera_that_does_not_look_along_the_tool_is_named() {
         let text = mount_note(cell, &line, about).or_else(|| mount_refusal(cell, &line, about));
         let text = text.expect("a text");
         assert!(text.contains(number), "{text}");
+        // A refusal says what to do.
+        let what_to_do = "State the tool in `tools` of the cell file";
+        assert_eq!(text.contains(what_to_do), about != TILTED, "{text}");
     };
     has(&beside, BESIDE, "at 10.0 mm");
     has(&tilted, TILTED, "by 5.0 deg");
@@ -525,6 +528,37 @@ fn a_small_error_of_the_mount_is_not_named() {
         };
         assert!(!note(below), "{below:?}");
         assert!(note(above), "{above:?}");
+    }
+}
+
+/// A scenario with wide limits does not make a mount fit: the widest limits of the presets count.
+#[test]
+fn a_wide_limit_does_not_hide_the_mount() {
+    let widest = |limit: fn(&ScenarioConfig) -> Option<f64>| {
+        let presets = list_scenarios().into_iter();
+        let limits = presets.filter_map(|p| limit(&ScenarioConfig::preset(p.id)));
+        limits.fold(0.0, f64::max)
+    };
+    let (mm, deg) = (
+        widest(|cfg| cfg.gate.max_cross_track_rms_mm),
+        widest(|cfg| cfg.gate.max_yaw_rms_deg),
+    );
+    let mut wide = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
+    wide.gate.max_cross_track_rms_mm = Some(900.0);
+    wide.gate.max_yaw_rms_deg = Some(900.0);
+    wide.gate.max_tilt_rms_deg = Some(900.0);
+    for (share, named) in [(0.099, false), (0.101, true)] {
+        let refused = |cell: &Cell, about: &str| mount_refusal(cell, &wide, about).is_some();
+        let beside = camera_mounted(share * mm, 0.0, 0.0);
+        assert_eq!(refused(&beside, BESIDE), named, "{share}");
+        let turned = camera_mounted(0.0, 0.0, share * deg);
+        assert_eq!(refused(&turned, TURNED), named, "{share}");
+        let tilted = camera_mounted(0.0, share * deg, 0.0);
+        assert_eq!(
+            mount_note(&tilted, &wide, TILTED).is_some(),
+            named,
+            "{share}"
+        );
     }
 }
 

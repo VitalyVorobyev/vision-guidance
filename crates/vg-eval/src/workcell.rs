@@ -234,6 +234,11 @@ pub struct CellNotes {
 const USUAL_LIMIT_MM: f64 = 1.0;
 /// The same for the rotation (deg).
 const USUAL_LIMIT_DEG: f64 = 3.0;
+/// Largest position limit (mm) that [`CameraMount::findings`] goes by: that of the presets. A
+/// scenario with a wider one does not make a mount fit.
+const LARGEST_LIMIT_MM: f64 = 7.5;
+/// The same for the rotation (deg).
+const LARGEST_LIMIT_DEG: f64 = 10.0;
 
 /// How the wrist camera is mounted relative to the tool link.
 struct CameraMount {
@@ -277,12 +282,20 @@ impl CameraMount {
     ///
     /// An effect counts from a tenth of the run's limit on, because it comes on top of the error
     /// that the run has anyway, and a tenth is small against that. A lean is compared with the limit
-    /// of the tilt, and in a seam run with that of the normal.
+    /// of the tilt, and in a seam run with that of the normal. A limit that is wider than any of the
+    /// presets counts as the widest of them.
     fn findings(&self, cfg: &ScenarioConfig) -> Vec<MountEffect> {
         let steers = follows_edge(cfg);
         let contour = follows_contour(cfg);
-        let from_mm = 0.1 * cfg.gate.max_cross_track_rms_mm.unwrap_or(USUAL_LIMIT_MM);
-        let from_deg = |limit: Option<f64>| 0.1 * limit.unwrap_or(USUAL_LIMIT_DEG);
+        let limit =
+            |stated: Option<f64>, usual: f64, largest: f64| stated.unwrap_or(usual).min(largest);
+        let from_mm = 0.1
+            * limit(
+                cfg.gate.max_cross_track_rms_mm,
+                USUAL_LIMIT_MM,
+                LARGEST_LIMIT_MM,
+            );
+        let from_deg = |stated| 0.1 * limit(stated, USUAL_LIMIT_DEG, LARGEST_LIMIT_DEG);
         let lean_limit = if contour {
             cfg.gate.max_tilt_rms_deg
         } else {
@@ -362,7 +375,14 @@ fn check_camera_mount(cell: &Cell, cfg: &ScenarioConfig) -> std::result::Result<
     let mut problems = Vec::new();
     for effect in camera.findings(cfg) {
         if let Err(why) = CameraMount::consequence(effect, cfg) {
-            problems.push(("tools", format!("missing; {}. {why}", camera.text(effect))));
+            problems.push((
+                "tools",
+                format!(
+                    "missing; {}. {why}. State the tool in `tools` of the cell file; the run then \
+                     brings its tip to the edge",
+                    camera.text(effect)
+                ),
+            ));
         }
     }
     if problems.is_empty() {
