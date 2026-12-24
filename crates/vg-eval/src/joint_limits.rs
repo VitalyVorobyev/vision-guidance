@@ -33,6 +33,13 @@ pub(crate) fn joint_limits(steps: &[StepRecord], dt_s: f64) -> Option<JointLimit
     })
 }
 
+/// Whether the simulator held a joint of the run at its position limit, so that the motion was not
+/// the commanded one. A study that judges runs by their errors has to ask this too.
+#[must_use]
+pub fn joint_was_held(summary: &RunSummary) -> bool {
+    joint_limit_failure(summary.joint_limits.as_ref()).is_some()
+}
+
 /// Why a run with a joint at its position limit fails.
 pub(crate) fn joint_limit_failure(limits: Option<&JointLimitsSummary>) -> Option<String> {
     let joints = &limits?.at_position;

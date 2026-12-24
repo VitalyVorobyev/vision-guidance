@@ -43,6 +43,7 @@ pub use image_runner::{
     scene_shape_for_config,
 };
 pub use install::{InstallRoot, install_root, resolve_prior_path};
+pub use joint_limits::joint_was_held;
 pub use laser_runner::{
     E5RunDiagnostics, run_laser_scenario, run_laser_scenario_with, surface_for_scenario,
 };
