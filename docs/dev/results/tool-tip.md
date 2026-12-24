@@ -167,6 +167,7 @@ A run counts as a pass only if it keeps the limits of its preset *and* the bound
 | M | 15 / 15 | 0 / 0 | 1 / 1 | 0 | 4 / 4 | 18 / 18 |
 | N | 15 / 15 | 1 / 1 | 1 / 1 | 1 | 2 / 2 | 16 / 16 |
 
+- With the corrected start, `e0_calibration_mismatch` changes sides at both seeds: a miss in T0, inside all bounds in M and N. That makes T0 18, M 16 and N 16 (this preset was run again in all six cells, and at seed 1 all presets in T0 and T59).
 - The steady error of `e0_calibration_mismatch` is a criterion of its own. It is missed in every cell and in the reference, and is not in this table.
 - "Reference fails" is `e6_prior_guided_acquisition_moved` in T0, T10 and T90 and `e3_dynamic_constant_velocity` in N. Each misses the same limit as its reference, or stops for the same reason. The number of these runs is 4 of 119 at each seed.
 - The opposite, a pass where the reference fails: `e6_prior_guided_acquisition_moved` in T59 and M, 2 of 119 at each seed. The reference misses its yaw limit by 0.4 to 0.5 deg, and another view of the edge is enough to change that. The reviewer found the same in T59 at the seeds 101 and 103.
@@ -183,9 +184,10 @@ A run counts as a pass only if it keeps the limits of its preset *and* the bound
 | `e3_multirate_occlusion_recovery` in M | yaw +0.58 and +0.56 deg | 0.30 deg | The same |
 | `e3_false_proposal_rejection` in M | cross-track +0.11 mm at both seeds | 0.07 mm | The place of the measured edge, below |
 | `e0_calibration_mismatch` in M and N | lean RMS 0.061 deg, reference 0.014 deg | +0.02 deg | The start of the run, corrected, below |
+| `e0_calibration_mismatch` in T0, since the start was corrected | cross-track RMS 0.19 mm *smaller* than in the reference | 0.07 mm, better or worse | The runs start in different places, below |
 | `e0_calibration_mismatch`, steady cross-track in all cells and in the reference | 0.3 mm more than calculated | 0.03 mm | A term was missing in the calculation, below |
 
-**Expected at the final seeds**, written before they run: `e6_prior_guided_acquisition_scaled` misses its yaw limit in T10, as at the seeds 11 to 20, and is reported as a miss. The tracker stays as it is for these runs. The suspected causes are the direction of the measured edge (`H118`) and the sampling of the image (`H121`). Neither is proven here: the static view does not show 0.5 deg for this preset. `e4_photometric_cross_polarized` fails in T59, M and N, as at every seed so far. After the tracker is corrected, the cells are measured again with other seeds.
+**Expected at the final seeds**, written before they run: `e6_prior_guided_acquisition_scaled` misses its yaw limit in T10, as at the seeds 11 to 20, and is reported as a miss. The tracker stays as it is for these runs. The suspected causes are the direction of the measured edge (`H118`) and the sampling of the image (`H121`). Neither is proven here: the static view does not show 0.5 deg for this preset. `e4_photometric_cross_polarized` fails in T59, M and N, as at every seed so far. `e0_calibration_mismatch` breaks its bound in T0 at all four seeds, because of the corrected start. After the tracker is corrected, the cells are measured again with other seeds.
 
 **One final run was seen before.** The test of the ABB cell with other cameras and its own tool runs `e4_eye_in_hand_contour_follow` at the seed of the preset, and it passed before the code was final. That run stays in the table and is marked "seen before". Seed 9004 is added for this preset in this cell as the unseen one. This was written before any of the final seeds ran.
 
@@ -238,6 +240,8 @@ The start was changed after this was seen. The reason is not the bound but a rul
 | M, N | 0.014 / 0.061 / 0.015 | 3.309 / 3.127 |
 
 The cross-track error gets smaller, because the tool now starts at the edge and the wrong calibration moves it away only then. The steady error is the same as before. Runs without a tool still start with the true camera.
+
+**This breaks a bound in T0**, found on 2026-12-24 in the rehearsal with seed 1. In T0 the result may be neither worse nor better than the reference, and it is 0.19 mm better (3.287 to 3.099 mm at seed 1, 3.283 to 3.095 at seed 2; bound 0.074). The reference starts at the true camera, which is 3.0 mm beside the edge; the run with a tool starts on the edge and drifts to the same 3.307 mm. The difference is the way there and not the tool. The bound stays, so this is a miss.
 
 ### The steady error with a wrong hand-eye calibration
 
