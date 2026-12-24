@@ -54,7 +54,15 @@ export const recorded = {
   cells: () => json("cells.json"),
   robot: () => json("robot.json"),
   savedRun: async () => null,
-  run: ({ scenario }: RunRequest) => json<RunResponse>(`${scenario}/run.json`),
+  // With its images, because the run plays as soon as it is here.
+  run: async ({ scenario }: RunRequest) => {
+    const [run] = await Promise.all([
+      json<RunResponse>(`${scenario}/run.json`),
+      camera(scenario, "eih"),
+      camera(scenario, "ext"),
+    ]);
+    return run;
+  },
   frame: async (runId: string, step: number, id: FrameCameraId): Promise<FrameResponse> => {
     const { frames, pictures, urls } = await camera(runId, id);
     const found = frameAt(frames, step);

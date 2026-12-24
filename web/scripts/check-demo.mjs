@@ -5,7 +5,8 @@
  *
  * Usage (from web/):  node scripts/check-demo.mjs [URL]
  * Without a URL it serves `dist-demo/` itself from a plain file server, in a folder as on Pages.
- * Environment: `VG_CHROMIUM` (a Chromium binary), `VG_DEMO_SHOTS` (a folder for screenshots).
+ * Environment: `VG_CHROMIUM` (a Chromium binary), `VG_DEMO_SHOTS` (a folder for screenshots),
+ * `VG_DEMO_MBIT` (a connection as slow as this).
  */
 
 import { createReadStream, statSync } from "node:fs";
@@ -48,9 +49,17 @@ try {
   const problems = [];
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
-  page.on("requestfailed", (r) => problems.push(`request failed: ${r.url()}`));
+  // The browser gives up on a picture of the camera when the next one replaces it.
+  const replaced = (r) => r.url().startsWith("blob:") && r.failure()?.errorText === "net::ERR_ABORTED";
+  page.on("requestfailed", (r) => replaced(r) || problems.push(`request failed: ${r.failure()?.errorText} ${r.url()}`));
   page.on("response", (r) => r.status() >= 400 && problems.push(`${r.status()} ${r.url()}`));
   page.on("request", (r) => new URL(r.url()).pathname.includes("/api/") && problems.push(`asks a server: ${r.url()}`));
+  if (process.env.VG_DEMO_MBIT) {
+    const network = await page.context().newCDPSession(page);
+    const bytes = (Number(process.env.VG_DEMO_MBIT) * 1e6) / 8;
+    await network.send("Network.enable");
+    await network.send("Network.emulateNetworkConditions", { offline: false, latency: 40, downloadThroughput: bytes, uploadThroughput: bytes });
+  }
   await page.goto(url);
   const runs = page.getByRole("navigation", { name: "Recorded runs" }).getByRole("button");
   await runs.first().waitFor({ timeout: 30_000 });
@@ -69,7 +78,7 @@ try {
       return s.runData?.run_id === s.activeScenario && s.frameData?.run_id === s.activeScenario && s.stepIndex > 0;
     });
     const start = await state();
-    check(start.playing, `${start.run} starts to play by itself`);
+    check(start.playing && start.step < 100, `${start.run} starts to play by itself, with its images (step ${start.step})`);
     await until(() => window.__vgStore.getState().stepIndex > 100);
     const later = await state();
     check(later.image && later.image !== start.image, `${start.run}: the camera image changes`);
