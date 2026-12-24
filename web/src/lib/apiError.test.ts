@@ -6,7 +6,7 @@ import { ApiRequestError, errorMessages, generalProblem, parseErrorBody } from "
 describe("parseErrorBody", () => {
   it("lists every validation error with its setting", () => {
     expect(parseErrorBody(400, JSON.stringify(refused))).toEqual(refused.validation_errors);
-    expect(refused.validation_errors.map((e) => e.path)).toEqual(["dt_s", ""]);
+    expect(refused.validation_errors.map((e) => e.path)).toEqual(["dt_s", "part_elevation_mm"]);
   });
 
   it("keeps the words of an entry without a path and drops an entry without words", () => {
