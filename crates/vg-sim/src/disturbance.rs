@@ -7,12 +7,13 @@ use vg_core::{CalibrationSet, ObservationTimings, Pose2D, StereoRigCalibration};
 
 /// Independent motion / disturbance of the workpiece in the table plane (`z = 0`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ObjectMotion {
-    /// Stationary target at `initial_pose`.
+    /// The object rests at `initial_object_pose`.
     #[default]
     Static,
-    /// Instantaneous step disturbance at `at_s` (mm and deg in table XY plane).
+    /// The object jumps once, at `at_s`, in the plane of the table.
     StepShift {
         /// Simulation time when the shift occurs (s).
         at_s: f64,
@@ -41,8 +42,8 @@ pub enum ObjectMotion {
         /// Start time (s).
         start_s: f64,
     },
-    /// Full 6-DoF rigid motion of an object carried on a platform (G7): conveyor drift,
-    /// turntable yaw, a wobble about a pivot above the underside and a vertical heave.
+    /// The object moves on a platform in all six degrees of freedom: a conveyor, a turntable, a
+    /// wobble about a pivot and a vertical heave.
     Rigid6Dof(Motion6Dof),
 }
 
@@ -56,6 +57,7 @@ pub enum ObjectMotion {
 /// `ramp_s` so the object starts level. Equal roll and pitch amplitudes with `φ = 90°` give a
 /// conical wobble.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct Motion6Dof {
     /// Time when the motion starts (s); the object rests at its initial pose before.
@@ -109,6 +111,7 @@ impl Default for Motion6Dof {
 /// The carrier slab under a 6-DoF object: it moves with the object and its top face is the
 /// object underside (object frame `z = 0`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PlatformSpec {
     /// Half extent along object X (mm).
     pub half_x_mm: f64,
@@ -345,6 +348,7 @@ impl ObjectMotion {
 
 /// Staged perception and transport latency distribution (seconds).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PipelineLatencyModel {
     /// Camera sensor exposure time (s).
     #[serde(default)]
@@ -378,6 +382,7 @@ impl PipelineLatencyModel {
 
 /// 2-state Markov burst frame-loss model.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BurstDropModel {
     /// Probability of entering a burst-drop state on any captured frame in `[0, 1]`.
     pub enter_drop_prob: f64,
@@ -396,6 +401,7 @@ impl Default for BurstDropModel {
 
 /// Camera frame rate, transport delay, jitter, dropout windows, and pixel noise.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TimingPerturbations {
     /// Camera capture rate (Hz).
     pub camera_fps: f64,
@@ -403,22 +409,25 @@ pub struct TimingPerturbations {
     pub delay_s: f64,
     /// Uniform half-range timing jitter around `delay_s` (s).
     pub jitter_s: f64,
-    /// Explicit `[start_s, end_s]` intervals during which camera frames are dropped.
+    /// Intervals `[start, end]` in which the frames of the camera are lost (s).
     pub dropout_windows: Vec<(f64, f64)>,
     /// Independent per-frame random dropout probability in `[0, 1]`.
     pub random_dropout_prob: f64,
     /// Gaussian pixel coordinate / sensor noise standard deviation (px).
     pub pixel_noise_std_px: f64,
-    /// Optional staged pipeline latency breakdown (overrides scalar `delay_s`/`jitter_s` when `Some`).
+    /// Delay in stages, from the exposure to the arrival of the result. It replaces `delay_s` and
+    /// `jitter_s`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipeline_latency: Option<PipelineLatencyModel>,
-    /// Optional Markov burst frame-loss model.
+    /// Model that loses several frames in a row. Absent: no bursts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burst_drop: Option<BurstDropModel>,
-    /// Unmodeled camera-to-robot clock offset (seconds, `F10`). Default `0.0`.
+    /// How far the time stamps of the camera are ahead of the clock of the robot at the start (s).
+    /// The controller does not know it.
     #[serde(default)]
     pub clock_offset_s: f64,
-    /// Unmodeled camera clock drift relative to robot clock (ppm, `F10`). Default `0.0`.
+    /// How fast the clock of the camera gains on that of the robot (ppm). The controller does not
+    /// know it.
     #[serde(default)]
     pub clock_drift_ppm: f64,
 }
@@ -451,6 +460,7 @@ impl Default for TimingPerturbations {
 /// Deliberate mismatch injected into the ground-truth eye-in-hand calibration
 /// relative to `AssumedCalibration`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CalibrationMismatch {
     /// True hand-eye offset along the assumed camera's X (mm).
     pub eih_dx_mm: f64,
@@ -464,8 +474,10 @@ pub struct CalibrationMismatch {
     /// (deg), applied after the yaw.
     #[serde(default, skip_serializing_if = "is_zero2")]
     pub eih_dtilt_deg: [f64; 2],
-    /// True eye-to-hand (external camera) offset relative to the assumed `world_se3_camera`,
-    /// along the assumed camera's X, Y, Z (mm): `true = assumed · Δ` (ADR 0018).
+    /// True position of the external camera relative to the assumed one, along the X, Y, Z of the
+    /// assumed camera (mm).
+    ///
+    /// `true = assumed · Δ` for `world_se3_camera`.
     #[serde(default, skip_serializing_if = "is_zero3")]
     pub ext_d_mm: [f64; 3],
     /// True eye-to-hand rotation offset about the assumed camera's X, Y, Z (deg, applied as
@@ -565,6 +577,7 @@ fn perturb_stereo_rig(
 /// Deliberate mismatch injected into the ground-truth stereo rig extrinsics (`left_se3_right`)
 /// relative to `AssumedCalibration`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StereoCalibrationMismatch {
     /// Wrist stereo baseline error along baseline axis (mm).
     pub eih_baseline_mm: f64,
@@ -614,12 +627,17 @@ impl StereoCalibrationMismatch {
 
 /// Deliberate mismatch between true physical laser light sheet and `AssumedCalibration::laser_plane`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LaserCalibrationMismatch {
-    /// Pitch/tilt mismatch of true laser plane normal around camera Y axis (deg).
+    /// Angle by which the true laser plane is turned about the camera's Y axis against the assumed
+    /// one (deg).
     pub normal_tilt_deg: f64,
-    /// True laser plane distance offset mismatch relative to assumed (mm).
+    /// Distance by which the true laser plane is shifted along its normal against the assumed one
+    /// (mm).
     pub offset_mm: f64,
-    /// When `true`, rotate the laser plane into near-grazing incidence (`~1.2 deg`) for safety testing.
+    /// Replace the laser plane by one that is almost parallel to the viewing rays (within 2 deg at
+    /// the stand-off of 0.35 m), so that the stripe cannot be measured safely. `normal_tilt_deg`
+    /// and `offset_mm` are then ignored.
     #[serde(default)]
     pub force_grazing_incidence: bool,
 }

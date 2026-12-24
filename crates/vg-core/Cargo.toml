@@ -8,12 +8,17 @@ authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# JSON Schema of the scenario configuration.
+schema = ["dep:schemars"]
+
 [dependencies]
 etendue-core = { workspace = true }
 nalgebra = { workspace = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }
 rand_distr = { workspace = true }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_path_to_error = { workspace = true }

@@ -41,12 +41,12 @@ WORD_BUDGET = {
 
 RUST_ALLOWANCE: dict[str, int] = {
     "vg-cli": 17,
-    "vg-control": 7,
+    "vg-control": 5,
     "vg-core": 3,
-    "vg-eval": 31,
+    "vg-eval": 29,
     "vg-perception": 7,
     "vg-server": 6,
-    "vg-sim": 25,
+    "vg-sim": 21,
     "vg-studies": 44,
 }
 

@@ -86,6 +86,7 @@ impl ScenarioFamily {
 /// Adding a scenario: a variant here, one [`ScenarioSpec`] entry in [`SCENARIOS`] and its
 /// preset constructor under `scenarios/presets/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ScenarioId {
     /// E0: 6-DOF PBVS convergence from initial offset against a fixed 4-point target.

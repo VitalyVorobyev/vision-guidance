@@ -29,6 +29,7 @@ use crate::sim_loop::check_start_pose;
 
 /// A pose given as a translation (mm) and roll, pitch, yaw (deg; `Rz(yaw)·Ry(pitch)·Rx(roll)`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct PoseMmDeg {
     /// Translation (mm).
@@ -59,6 +60,7 @@ impl PoseMmDeg {
 
 /// A flat plate (a calibration target, say) held at a fixed pose on the flange.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct HeldToolSpec {
     /// Half extents along the plate's X, Y, Z (mm).
@@ -81,6 +83,7 @@ impl Default for HeldToolSpec {
 
 /// How perception predicts and masks the robot in the static view.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct OcclusionMaskSpec {
     /// Predict the robot occluders and mask the tracker's samples behind them (`false`: the
@@ -110,31 +113,37 @@ impl Default for OcclusionMaskSpec {
 
 /// Pre-registered gates of a static-camera run (all optional).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct StaticGates {
-    /// Measured object position error at the last visible frame (mm).
+    /// Largest position error of the measured object in the last frame that shows it (mm).
     pub max_object_pos_mm: Option<f64>,
-    /// Measured object rotation error at the last visible frame (deg).
+    /// Largest rotation error of the measured object in the last frame that shows it (deg).
     pub max_object_rot_deg: Option<f64>,
-    /// Final position error of the controlled tool frame to the true goal (mm).
+    /// Largest distance of the tool from its true goal at the end (mm).
     pub max_final_tool_mm: Option<f64>,
-    /// Final rotation error of the controlled tool frame (deg).
+    /// Largest rotation error of the tool at the end (deg).
     pub max_final_tool_deg: Option<f64>,
-    /// Final position error of the tool without the effect of the declared joint error (mm); see
-    /// [`ToolWithoutJointError`].
+    /// Largest distance of the tool from its true goal at the end (mm), without the effect of the
+    /// joint error that the scenario declares: a camera that does not see the tool cannot correct
+    /// that error.
+    ///
+    /// See [`ToolWithoutJointError`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tool_without_joint_error_mm: Option<f64>,
-    /// The same for the rotation (deg).
+    /// The same for the rotation of the tool (deg).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tool_without_joint_error_deg: Option<f64>,
-    /// The object must be hidden by the robot at the end: at the last capture the true robot
-    /// hides more than `1 − mask.min_visible_fraction` of the true object's samples (scored
-    /// on truth, not on the tracker's own verdict).
+    /// The robot has to hide the object at the end: in the last frame less than
+    /// `min_visible_fraction` of the object may be visible.
+    ///
+    /// Scored on the true robot and the true object, not on the tracker's own verdict.
     pub require_hidden_at_end: bool,
 }
 
 /// A static (eye-to-hand) camera and the tool goal of a G8 run (ADR 0018).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct StaticCameraSpec {
     /// Aim point of the camera in the table frame (mm; `z` above the table's work plane).
@@ -152,8 +161,9 @@ pub struct StaticCameraSpec {
     /// Half extent of the cold-start search on the support plane around the aim point (mm):
     /// the camera's working area, task knowledge.
     pub search_half_extent_mm: f64,
-    /// Scale the tracker's metric-meaning thresholds to this camera's image scale
-    /// (`ObjectTrackerConfig::for_image_scale` at the aim point).
+    /// Adapt the search distances of the tracker to the image scale of this camera.
+    ///
+    /// `ObjectTrackerConfig::for_image_scale` at the aim point.
     pub scale_thresholds: bool,
     /// Drive the tool to the goal (`false`: the robot stays parked; measurement only).
     pub guide: bool,
@@ -164,24 +174,29 @@ pub struct StaticCameraSpec {
     /// A plate held on the flange, drawn and predicted as an occluder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_tool: Option<HeldToolSpec>,
-    /// Eye-to-hand calibration error: true camera = assumed camera moved by this translation
-    /// along its own axes (mm) ...
+    /// True position of the camera relative to the assumed one, along the X, Y, Z of the assumed
+    /// camera (mm). Perception does not know it.
     pub ext_mismatch_mm: [f64; 3],
-    /// ... and this rotation vector in its own frame (deg).
+    /// True rotation of the camera relative to the assumed one, as a rotation vector about its X,
+    /// Y, Z (deg). Perception does not know it.
     pub ext_mismatch_deg: [f64; 3],
-    /// Start joints (rad); empty: the cell's home pose with the first joint turned by
-    /// [`PARKED_TURN_RAD`].
+    /// Joint angles at the start (rad). Empty: the home pose with the first joint turned aside by
+    /// 1.1 rad.
+    ///
+    /// The angle is [`PARKED_TURN_RAD`].
     pub start_q: Vec<f64>,
-    /// Occluder prediction and masking.
+    /// How the parts of the image that the robot hides are predicted and left out.
     pub mask: OcclusionMaskSpec,
-    /// Declared 1σ of the eye-to-hand calibration, translation per camera axis (mm). It is
-    /// what repeated frames of a static scene cannot average out, so it is added to the
-    /// reported covariance of the measured object pose (propagated through the lever arm from
-    /// the camera to the part), never fused (ADR 0018).
+    /// Declared uncertainty (1σ) of the position of the camera, per axis (mm). It is added to the
+    /// reported covariance of the measured object.
+    ///
+    /// Repeated frames of a static scene cannot average it out, so it is never fused: it is
+    /// propagated through the lever arm from the camera to the part and added at the end.
     pub ext_sigma_mm: f64,
-    /// Declared 1σ of the eye-to-hand calibration, rotation per camera axis (deg).
+    /// Declared uncertainty (1σ) of the rotation of the camera, per axis (deg). It is added to the
+    /// reported covariance of the measured object.
     pub ext_sigma_deg: f64,
-    /// Gates.
+    /// Limits that the run has to meet.
     pub gates: StaticGates,
 }
 

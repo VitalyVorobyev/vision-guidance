@@ -140,6 +140,7 @@ const fn default_min_hold_s() -> f64 {
 
 /// Thresholds governing conservative `Hold` and latched `Stopped` transitions.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SafetyConfig {
     /// Maximum allowable age `t_sim - capture_time_s` before entering `Hold` (s).
     pub max_stale_s: f64,

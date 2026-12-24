@@ -17,6 +17,7 @@ use crate::cell_id::{CellId, FileContent};
 /// learned model was involved. A replay manifest (`vg_eval::ReplayDatasetManifest`) is an
 /// ingestion format that can carry tier B, C or R data; it is not a tier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FidelityTier {
     /// Tier A — analytical: exact projected features with controlled synthetic perturbations;
@@ -29,6 +30,7 @@ pub enum FidelityTier {
     /// Offline Blender Cycles datasets, replayed open loop; never closed loop so far.
     PhysicallyRendered,
     /// Tier R — replayed real: recorded real camera/robot streams replayed offline.
+    ///
     /// The ingestion path exists; see `docs/dev/status.md` for what has been processed.
     ReplayedReal,
     /// Tier L — live hardware: a physical cell in the loop. Not implemented; kept out of CI.
@@ -71,16 +73,17 @@ pub enum CameraId {
 
 /// Active calibrated stereo rig configuration across guidance tasks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StereoRigMode {
-    /// Legacy monocular cameras (`cam_eih`, `cam_ext`).
+    /// One camera on the wrist and one overhead.
     #[default]
     Mono,
-    /// Calibrated stereo pair on the robot wrist (`rig_eih_cam0/1`), mono overhead.
+    /// A calibrated stereo pair on the wrist and one camera overhead.
     WristStereo,
-    /// Calibrated stereo pair overhead on the workcell ceiling (`rig_ext_cam0/1`), mono wrist.
+    /// One camera on the wrist and a calibrated stereo pair overhead.
     CeilingStereo,
-    /// Both wrist stereo (`rig_eih`) and ceiling stereo (`rig_ext`) active.
+    /// Calibrated stereo pairs on the wrist and overhead.
     DualStereo,
 }
 
@@ -669,6 +672,7 @@ impl ControllerStatus {
 
 /// Why a controller latched [`ControllerStatus::Stopped`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StopCause {
     /// No usable observation for too long: lost, too old, too uncertain or of another camera.

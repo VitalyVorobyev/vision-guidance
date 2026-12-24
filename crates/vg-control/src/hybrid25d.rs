@@ -34,6 +34,7 @@ use crate::safety::{SafetyConfig, SafetyMonitor, not_the_wrist_camera};
 
 /// Tuning parameters for [`Hybrid25dController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Hybrid25dConfig {
     /// Gain on the extended image coordinates of the reference point (1/s).
     pub gain_pos: f64,

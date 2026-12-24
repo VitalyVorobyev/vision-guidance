@@ -34,6 +34,7 @@ fn default_motion_blur_samples() -> usize {
 
 /// Localized specular glare spot in object coordinates (mm), saturating toward 255 DN.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GlareSpot {
     /// Center in object plane XY (mm).
     pub center_obj_mm: [f64; 2],
@@ -41,45 +42,51 @@ pub struct GlareSpot {
     pub radius_mm: f64,
     /// Additive peak intensity (DN).
     pub peak_dn: f64,
-    /// Optional specular reflection half-angle lobe sigma (rad). When `Some`, glare intensity
-    /// attenuates physically as viewing incidence tilts away from the vertical coaxial lobe.
+    /// Width `sigma` of the reflection as an angle (rad): the spot gets weaker as the view tilts
+    /// away from the vertical. Absent: equally bright from every direction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub specular_lobe_rad: Option<f64>,
 }
 
 /// How [`render_planar_image`] turns the scene into grey levels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Shading {
-    /// Physically motivated shading of the cell (ADR 0012): the overhead panel light and
-    /// room ambient on a textured tabletop and a brushed part of real thickness, with side
-    /// walls, a soft contact shadow and the panel's specular reflection. `bg_dn`/`fg_dn` are
-    /// the table's and the part's grey levels at the irradiance of the table centre.
+    /// The panel light and the ambient light of the cell on a textured table and a brushed part
+    /// with side walls, a soft contact shadow and the reflection of the panel. `bg_dn` and `fg_dn`
+    /// are the grey levels of the table and of the part at the centre of the table.
+    ///
+    /// The model is described in ADR 0012.
     #[default]
     Lit,
-    /// The original two-level model: the part and the background are flat grey levels on
-    /// one infinite plane. Kept for the L1 learned-prior study, whose recorded results
-    /// depend on it.
+    /// Flat grey levels for the part and for the background, on one plane.
+    ///
+    /// The learned-prior study uses it: its recorded results depend on this model.
     Flat,
-    /// Shared SI radiometric + Fresnel/polarization BRDF + DoF + EMVA 1288 renderer
-    /// backed by `calib-light-physics` (`F24`) with optional robot arm occlusion/shadows (`F16`).
+    /// Physical light, materials, lens and sensor, as set in `photometric`. The arm of the robot
+    /// can hide parts of the image and cast shadows.
+    ///
+    /// Backed by `calib-light-physics`.
     Photometric,
 }
 
 /// Rendering appearance and noise parameters for tier B grayscale synthesis.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct RenderConfig {
     /// Background intensity (DN, 0..255).
     pub bg_dn: f64,
     /// Foreground workpiece intensity (DN, 0..255).
     pub fg_dn: f64,
-    /// Edge blur width `sigma` in millimetres on the plane.
+    /// Width `sigma` of the blur of the edges, on the plane of the part (mm).
     pub edge_sigma_mm: f64,
     /// Smooth linear illumination tilt across the field (DN/m).
     pub grad_x_dn_per_m: f64,
     /// Seeded additive Gaussian readout noise standard deviation (DN).
     pub noise_std_dn: f64,
-    /// Optional pixel-space occluder `[u_min, v_min, u_max, v_max]` painted at `bg_dn`.
+    /// Rectangle of the image that is hidden during the whole run, `[u_min, v_min, u_max, v_max]`
+    /// (px).
     pub occlusion_rect_px: Option<[u32; 4]>,
     /// Amplitude of deterministic procedural foreground surface texture (DN).
     #[serde(default)]
@@ -90,22 +97,24 @@ pub struct RenderConfig {
     /// Spatial frequency for procedural surface texture (cycles / mm).
     #[serde(default = "default_texture_freq")]
     pub texture_freq_per_mm: f64,
-    /// Optional specular glare hotspots in object XY (mm).
+    /// Glare spots on the part.
     #[serde(default)]
     pub glare_spots: Vec<GlareSpot>,
-    /// Number of temporal sub-samples integrated across `exposure_s` for motion blur (`1` = none).
+    /// Number of images that are averaged over the exposure to show motion blur (1 = none).
     #[serde(default = "default_motion_blur_samples")]
     pub motion_blur_samples: usize,
-    /// Shading model (default [`Shading::Lit`]).
+    /// How the scene becomes grey levels.
     #[serde(default)]
     pub shading: Shading,
-    /// Physical radiometric, polarization, optics, and sensor settings for [`Shading::Photometric`].
+    /// Light, materials, lens and sensor for `photometric` shading.
     #[serde(default)]
     pub photometric: PhotometricConfig,
-    /// Mesh renderer, [`Shading::Lit`] only: blur the frame by the thin-lens PSF of
-    /// `photometric` (aperture, focus, wavelength; at the first workpiece's depth) before the
-    /// noise, as the photometric readout does. An isolation knob of the `g7-photometric`
-    /// study; the planar renderers ignore it. Not serialised when off.
+    /// With `lit` shading in an object-follow run: blur the image by the lens of `photometric`
+    /// (aperture, focus, wavelength).
+    ///
+    /// The point spread is that at the depth of the first workpiece and comes before the noise, as
+    /// in the photometric readout. The `g7-photometric` study isolates the lens with it. The planar
+    /// renderers ignore it. Not serialised when off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lit_lens_psf: bool,
 }

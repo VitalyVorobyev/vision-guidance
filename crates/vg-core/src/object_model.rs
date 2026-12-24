@@ -41,6 +41,7 @@ pub const OBJECT_MODEL_SCHEMA: &str = "vg-object-model/1";
 /// A built-in workpiece asset with a committed simplified model. A model loaded at runtime
 /// from a local directory is named by [`WorkpieceRef::Local`] instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum WorkpieceAssetId {
     /// Stepped satin plate with four through-holes and a spherical grey-green cap.

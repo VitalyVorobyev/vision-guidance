@@ -33,6 +33,7 @@ use crate::object_pose::Cam;
 
 /// What the appearance check compares.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AppearanceMode {
     /// Per material: mean intensity, interquartile spread and mean gradient magnitude.
@@ -55,6 +56,7 @@ impl AppearanceMode {
 
 /// Settings of the appearance check.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct AppearanceCheckConfig {
     /// What is compared.

@@ -14,23 +14,26 @@ use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_t
 
 /// Configuration for the planar contour corridor governor [`BoundMpcGovernor`] (`LIT-009`, `F7`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct BoundMpcConfig {
-    /// Enable the BoundMPC speed-and-integral corridor governor (opt-in; default `false`).
+    /// Slow down near the edge of a corridor around the path, and correct a lasting lateral error
+    /// with an integral. Off by default.
     pub enabled: bool,
-    /// Lateral cross-track corridor half-width (mm).
+    /// Half width of the corridor for the lateral error (mm).
     pub corridor_lat_mm: f64,
-    /// Yaw corridor half-width (deg).
+    /// Half width of the corridor for the yaw error (deg).
     pub corridor_yaw_deg: f64,
-    /// Predictive lookahead horizon for centripetal/yaw excursion checks (s).
+    /// How far ahead the lateral error and the yaw error are predicted (s).
     pub horizon_s: f64,
-    /// Floor fraction of tangential speed inside saturated corridors.
+    /// Lowest speed that the governor chooses, as a fraction of the speed without it.
     pub min_speed_scale: f64,
-    /// Bounded integral gain on lateral cross-track error (`1/s` inside controller gain).
+    /// Gain on the integral of the lateral error (1/s). The result is added to the lateral error
+    /// before `gain_lateral`.
     pub integral_gain: f64,
-    /// Anti-windup clamp on the integrated lateral state (mm * s).
+    /// Largest integral of the lateral error (mm·s).
     pub integral_clamp_mm: f64,
-    /// Proportional stiffening weight on lateral error when BoundMPC is active.
+    /// Factor on the lateral error while the governor is on (no unit, 1 = unchanged).
     pub lat_damping_weight: f64,
 }
 
@@ -144,21 +147,24 @@ impl BoundMpcGovernor {
 
 /// Configuration for the outer FOV-safe reference governor [`FovReferenceGovernor`] (`LIT-010`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct FovGovernorConfig {
-    /// Enable the FOV-safe predictive reference governor (opt-in; default `false`).
+    /// Change a motion that would take the features out of the image. Off by default.
     pub enabled: bool,
-    /// Minimum interior border margin kept around observed feature pixels (px).
+    /// Smallest distance from the features to the border of the image (px).
     pub margin_px: f64,
-    /// Forward prediction horizon for pixel exit checks (s).
+    /// How far ahead the positions of the features in the image are predicted (s).
     pub horizon_s: f64,
-    /// Gentle feature-centering linear/angular recovery gain.
+    /// How fast the camera turns the features back to the centre of the image when they come too
+    /// near to the border (1/s).
     pub centering_gain: f64,
-    /// Optical-axis `-Z` retreat speed blended when features sit near the border (m/s).
+    /// Speed of the retreat along the optical axis when the features reach the border of the image
+    /// (m/s).
     pub retreat_z_gain: f64,
-    /// Assumed depth fallback when `feature_depths_m` is absent (m).
+    /// Distance to the features that is assumed when none is measured (m).
     pub fallback_depth_m: f64,
-    /// DLS resolver config used when emitting a governed twist.
+    /// How the motion of the camera becomes joint velocities.
     pub dls: DlsConfig,
 }
 

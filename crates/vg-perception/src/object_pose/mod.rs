@@ -54,6 +54,7 @@ pub use verify::{
 
 /// Tuning of the edge tracker and detector.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct ObjectTrackerConfig {
     /// Image spacing of edge samples (px).
@@ -72,13 +73,16 @@ pub struct ObjectTrackerConfig {
     pub min_gradient: f64,
     /// Gauss–Newton iterations per search pass.
     pub iterations: usize,
-    /// Huber threshold in units of the robust scale (first iteration).
+    /// Residual from which the first iteration gives an edge less weight, in units of the robust
+    /// scale of the residuals (no unit).
     pub huber_k: f64,
-    /// Tukey threshold in units of the robust scale.
+    /// Residual from which the later iterations ignore an edge, in units of the robust scale of the
+    /// residuals (no unit).
     pub tukey_c: f64,
-    /// Floor of the robust residual scale (px).
+    /// Smallest robust scale of the residuals (px).
     pub min_scale_px: f64,
-    /// Covariance calibration factor `κ` (accounts for correlated edge samples).
+    /// Factor on the covariance of the pose, because neighbouring edge samples are not independent
+    /// (no unit).
     pub covariance_scale: f64,
     /// Model-and-scene accuracy floor on the object position (m, per axis), added to the
     /// covariance: CAD dimensions, cast shadows and blur bias edge positions by amounts
@@ -86,21 +90,24 @@ pub struct ObjectTrackerConfig {
     pub floor_pos_m: f64,
     /// Accuracy floor on the object orientation about its own origin (rad, per axis).
     pub floor_rot_rad: f64,
-    /// Below this inlier ratio the track is `Degraded`.
+    /// Fraction of edge samples that fit, below which the track is `Degraded`.
     pub degraded_inlier_ratio: f64,
-    /// Above this residual RMS the track is `Degraded` (px).
+    /// RMS of the residuals above which the track is `Degraded` (px).
     pub degraded_residual_px: f64,
-    /// Below this inlier ratio the track is `Lost`.
+    /// Fraction of edge samples that fit, below which the track is `Lost`.
     pub lost_inlier_ratio: f64,
-    /// Below this [`ObjectTrackOutcome::in_view_ratio`] the track is `Degraded`: the edges left in
-    /// the image can all fit while the pose is wrong. Of renders of the dome that passed the other
-    /// limits, none of 108 with at least 0.75 in the image was more than 1.5 mm or 1° off, but 16
-    /// of 59 with 0.6 to 0.7 were.
+    /// Fraction of the visible model edges inside the image, below which the track is `Degraded`:
+    /// the edges that are left can all fit while the pose is wrong.
+    ///
+    /// Measured on renders of the dome that passed the other limits: none of 108 with at least 0.75
+    /// in the image was more than 1.5 mm or 1° off, but 16 of 59 with 0.6 to 0.7 were. See
+    /// [`ObjectTrackOutcome::in_view_ratio`].
     pub degraded_in_view_ratio: f64,
-    /// Below this [`ObjectTrackOutcome::in_view_ratio`] the track is `Lost`: such poses were up to
-    /// 27 mm off with 0.4 to 0.5 in the image.
+    /// Fraction of the visible model edges inside the image, below which the track is `Lost`.
+    ///
+    /// Measured: poses with 0.4 to 0.5 in the image were up to 27 mm off.
     pub lost_in_view_ratio: f64,
-    /// Fewer visible samples inside the image than this: `Lost`.
+    /// Number of visible edge samples below which the track is `Lost`.
     pub min_samples: usize,
     /// Detection: translation grid step on the support plane (m).
     pub detect_step_m: f64,
@@ -116,10 +123,11 @@ pub struct ObjectTrackerConfig {
     /// Detection: log10 of the odds with which the best pose must beat every other one, or the
     /// result is ambiguous.
     pub min_choice_log10_odds: f64,
-    /// Detection: drop the chamfer samples that the model hides from the camera at each yaw
-    /// hypothesis (hidden-line removal at the search centre). Off by default (the wrist presets
-    /// look down at the object, where the top-surface samples are all visible); the static
-    /// camera of G8 turns it on (ADR 0018).
+    /// Detection: leave out the edges that the object itself hides from the camera. Off by default.
+    ///
+    /// Hidden-line removal of the chamfer samples at the search centre, for each yaw hypothesis.
+    /// The wrist camera looks down at the object, where the top-surface samples are all visible; a
+    /// static camera at an angle needs it (ADR 0018).
     #[serde(default, skip_serializing_if = "is_false")]
     pub detect_hidden_lines: bool,
 }

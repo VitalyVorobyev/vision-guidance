@@ -8,7 +8,7 @@ use serde::Deserialize;
 use vg_core::CellId;
 use vg_eval::{
     ScenarioCategory, ScenarioConfig, ScenarioId, editable_preset, fit_to_tool, list_scenarios,
-    with_editable_fields,
+    scenario_schema, with_editable_fields,
 };
 
 use crate::cells::StudioCell;
@@ -58,6 +58,11 @@ pub(crate) async fn scenarios(Query(q): Query<ScenarioListQuery>) -> Json<Vec<Sc
             })
             .collect(),
     )
+}
+
+/// `GET /api/scenario-schema`: JSON Schema of a [`ScenarioConfig`], see [`scenario_schema`].
+pub(crate) async fn scenario_schema_handler() -> Json<serde_json::Value> {
+    Json(scenario_schema())
 }
 
 /// `GET /api/scenarios/{slug}/config`: the preset, with the geometry it gets in the cell of the

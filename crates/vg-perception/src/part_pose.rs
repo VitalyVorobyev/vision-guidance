@@ -51,6 +51,7 @@ pub struct PartModel {
 
 /// Configuration for [`measure_part_pose`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PartPoseConfig {
     /// Minimum outer-loop area (px²) for a blob to be considered the part.
     pub min_area_px: f64,
@@ -70,7 +71,8 @@ pub struct PartPoseConfig {
     pub sample_spacing_mm: f32,
     /// Registration residual RMS (mm) above which the measurement is rejected.
     pub max_residual_rms_mm: f64,
-    /// Largest accepted relative deviation of the apparent part size from nominal.
+    /// Largest accepted difference of the apparent part size from nominal, as a fraction (0.06 = 6
+    /// %).
     pub max_scale_deviation: f64,
 }
 

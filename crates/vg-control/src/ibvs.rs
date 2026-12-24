@@ -15,18 +15,20 @@ use crate::safety::{SafetyConfig, SafetyMonitor, not_the_wrist_camera};
 
 /// Tuning parameters for [`IbvsController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct IbvsConfig {
     /// Visual servoing gain `lambda` (1/s).
     pub gain: f64,
-    /// Assumed constant target depth `Z_hat` in camera frame (metres).
+    /// Distance along the optical axis to the target that is assumed when none is measured (m).
     pub assumed_depth_m: f64,
-    /// Damping factor for the interaction matrix pseudoinverse.
+    /// Damping `d` of the interaction matrix when it is inverted (`LᵀL + d²·I`). The matrix mixes
+    /// metres and radians, so it has no single unit.
     pub interaction_damping: f64,
-    /// Convergence norm threshold in pixels.
+    /// RMS of the image error below which the target counts as reached (px).
     pub converge_pixel_rms: f64,
     /// Safety hold/stop thresholds.
     pub safety: SafetyConfig,
-    /// DLS velocity resolution config.
+    /// How the motion of the camera becomes joint velocities.
     pub dls: DlsConfig,
 }
 

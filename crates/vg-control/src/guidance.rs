@@ -32,6 +32,7 @@ use crate::safety::{SafetyConfig, SafetyMonitor, not_the_wrist_camera};
 
 /// Guidance law selected for a pose-reach run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum GuidanceLawKind {
     /// One measurement at the start, then open-loop motion to the computed goal.
@@ -143,6 +144,7 @@ impl PoseReachTask {
 
 /// Tuning parameters for [`LookThenMoveController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LookThenMoveConfig {
     /// Linear proportional gain of the open-loop move (1/s).
     pub gain_pos: f64,

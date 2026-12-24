@@ -7,18 +7,22 @@ use vg_core::{ControllerStatus, RobotCommand};
 
 /// Tuning parameters for [`DlsVelocityResolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DlsConfig {
-    /// Baseline Levenberg-Marquardt damping factor `lambda_min`.
+    /// Damping `λ` of the joint velocities away from singular poses (`J·Jᵀ + λ²·I`). The Jacobian
+    /// mixes metres and radians, so it has no single unit.
     pub lambda_min: f64,
-    /// Extra damping added near singularities (`manipulability -> 0`).
+    /// Damping that is added to `lambda_min` at a singular pose (same unit). It falls with the
+    /// manipulability `w` as `exp(-(w / manipulability_threshold)²)`.
     pub lambda_max: f64,
-    /// Manipulability threshold below which `SingularityGuard` activates.
+    /// Manipulability `√det(J·Jᵀ)` below which the arm counts as near a singular pose and reports
+    /// `SingularityGuard`. The Jacobian mixes metres and radians, so it has no single unit.
     pub manipulability_threshold: f64,
-    /// Fraction of robot manifest `max_velocity` enforced by the velocity resolver.
+    /// Fraction of the joint speed limits of the robot that a command may use.
     pub velocity_scale: f64,
-    /// Maximum Cartesian linear speed magnitude (m/s).
+    /// Largest speed of the tool (m/s).
     pub max_linear_speed_m_s: f64,
-    /// Maximum Cartesian angular speed magnitude (rad/s).
+    /// Largest turning speed of the tool (rad/s).
     pub max_angular_speed_rad_s: f64,
 }
 

@@ -79,6 +79,8 @@ pub use runner::{
     editable_preset, resolve_initial_scene, run_scenario, run_scenario_with, run_sweep,
     run_sweep_with, runner_kind, with_editable_fields,
 };
+#[cfg(feature = "schema")]
+pub use scenarios::scenario_schema;
 pub use scenarios::{
     AcceptanceGate, ContentRef, ControllerMode, ExternalPriorMode, GuidanceLawInfo, KnownFailure,
     LaserRunConfig, LaserSensorMode, MAX_RUN_STEPS, OverrideError, PipelineStage,

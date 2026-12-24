@@ -37,6 +37,7 @@ use crate::se3_filter::{
 
 /// Tuning of [`ObjectFollowController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct ObjectFollowConfig {
     /// Linear proportional gain on the camera pose error (1/s).
@@ -52,13 +53,13 @@ pub struct ObjectFollowConfig {
     /// Time without a fused measurement after which the controller latches `Stopped` (s). The
     /// first measurement must arrive within the same time, counted from the first step.
     pub max_dropout_s: f64,
-    /// Covariance multiplier for measurements from a `Degraded` track.
+    /// Factor on the covariance of a measurement from a `Degraded` track (no unit).
     pub degraded_cov_inflation: f64,
-    /// SE(3) filter tuning.
+    /// Filter of the measured poses of the object.
     pub filter: Se3FilterConfig,
-    /// FOV reference governor (on by default: a moving object must stay in view).
+    /// Keeps the object in the image. On by default, because a moving object must stay in view.
     pub fov: FovGovernorConfig,
-    /// Damped-least-squares resolver.
+    /// How the motion of the camera becomes joint velocities.
     pub dls: DlsConfig,
 }
 

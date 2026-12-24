@@ -26,6 +26,7 @@ use crate::safety::{TimeGuard, not_the_wrist_camera};
 
 /// Tuning parameters for [`TargetPoseFilter`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TargetFilterConfig {
     /// Blend weight of a new measurement in `(0, 1]` (1 = no smoothing).
     pub alpha: f64,
