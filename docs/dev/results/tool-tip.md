@@ -170,7 +170,7 @@ The program that was merged is a later one, on a newer `main`, so it has another
 
 What it means for a user:
 
-- **The tip follows the edge, wherever the camera is.** Except for the runs that stop because they do not find the edge, the cross-track RMS is at most 0.12 mm above that with the camera on the tool axis. Without the tool in the cell file the error was the whole distance between the two, 19 to 59 mm.
+- **The tip follows the edge in every camera position tested**, up to 59 mm beside the tool, tilted by 9 deg, or turned by 90 deg. Except for the runs that stop because they do not find the edge, the cross-track RMS is at most 0.12 mm above that with the camera on the tool axis. Without the tool in the cell file the error was the whole distance between the two, 19 to 59 mm.
 - **The tool stands perpendicular**, within 0.002 deg of the reference (RMS), also with a camera tilted by 9 deg.
 - **It does not find the edge** in `e4_photometric_cross_polarized` in T59, M and N: brushed steel, a ring light around the camera, crossed filters and a camera that looks from the side. The image is too dark. The robot stops before it moves.
 - **Two E6 presets lie close to their yaw limit of 4.0 deg**, and a small change of the image decides between pass and fail: `e6_prior_guided_acquisition_moved` in T0, T10, T90 and their reference without a tool, and `e6_prior_guided_acquisition_scaled` in T10.
