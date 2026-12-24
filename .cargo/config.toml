@@ -1,0 +1,4 @@
+# Cargo settings for this repository: none.
+#
+# The file is here so that a change of it is seen: `crates/vg-program/build.rs` waits for it, and
+# a program built with other settings, for example `paths` or `rustflags`, is marked as dirty.

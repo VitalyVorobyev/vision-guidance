@@ -4,8 +4,9 @@
 //! depends on it, which for a library would be the whole workspace.
 
 /// Version and commit, `0.1.0 (0123456789ab)`. The commit ends in `-dirty` if the sources had
-/// changes or new files that no commit holds; files that git ignores do not count. Only the version, `0.1.0`, if the program was built without git,
-/// for example from a source archive.
+/// changes or new files that no commit holds, also in `.cargo/config.toml`. Files that git ignores
+/// and Cargo settings outside the repository do not count. Only the version, `0.1.0`, if the
+/// program was built without git, for example from a source archive.
 pub const PROGRAM: &str = env!("VG_PROGRAM");
 
 #[cfg(test)]
