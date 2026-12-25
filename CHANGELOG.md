@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - **Dependencies updated** in `Cargo.lock`, `ml/uv.lock` and `web/bun.lock`, within the versions that the manifests allow, with TypeScript 7.1.2, Playwright 1.66.1 and wasm-bindgen 0.2.131.
+- **etendue 0.5.0, calib-light 0.4.0 and vision-calibration-core 1.6.1.** Every preset runs as before. `etendue` now knows a polarising film on a camera; a cell file with one is refused, because the simulator does not use it.
 
 ## [0.2.0] - 2026-12-24
 

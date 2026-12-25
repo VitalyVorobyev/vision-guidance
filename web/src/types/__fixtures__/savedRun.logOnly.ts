@@ -442,7 +442,7 @@ export default {
       "yaw_p95_deg": 3.6339106498374654,
       "yaw_rms_deg": 3.043368694838054
     },
-    "upstream_pins": "etendue@d95ad19,vision-metrology@0.4.2,calib-light@cd2021c"
+    "upstream_pins": "etendue@6105807,vision-metrology@0.4.2,calib-light@ad97eff"
   },
   "no_repeat": [
     "The server refuses to repeat this run, which has the seed 9007199254740993: seed is above 9007199254740991, the largest seed that the page keeps exactly. Take a smaller one, or run the configuration with `vg-cli run --config`, which takes any seed."

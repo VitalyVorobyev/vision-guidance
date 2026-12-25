@@ -37,14 +37,14 @@ use vg_sim::Surface3D;
 /// Upstream versions recorded inside every [`ExperimentLog`] (`upstream_pins`): the short
 /// revision of each entry of [`UPSTREAM_GIT_PINS`] and the version of each of
 /// [`UPSTREAM_CRATE_PINS`].
-pub const UPSTREAM_PINS: &str = "etendue@d95ad19,vision-metrology@0.4.2,calib-light@cd2021c";
+pub const UPSTREAM_PINS: &str = "etendue@6105807,vision-metrology@0.4.2,calib-light@ad97eff";
 
 /// Every Git dependency pinned in the root `Cargo.toml`, as `(repository, full revision)`.
 ///
 /// `tests/upstream_pins.rs` checks these lists, and [`UPSTREAM_PINS`], against `Cargo.lock`.
 pub const UPSTREAM_GIT_PINS: [(&str, &str); 2] = [
-    ("etendue", "d95ad1969dca7343c630cc89bbf65b7cc28abab4"),
-    ("calib-light", "cd2021c17f36f0de75ac37cc30b711ae79738819"),
+    ("etendue", "6105807a0fc18e206cc1e018c1b960cbc558c80c"),
+    ("calib-light", "ad97effce4576f1f0342a9e2154e8155a4c162ad"),
 ];
 
 /// Upstream measurement crates taken from crates.io at an exact version.

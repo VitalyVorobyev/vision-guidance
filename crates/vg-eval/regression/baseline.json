@@ -1,6 +1,6 @@
 {
   "schema": "vg-regression/1",
-  "upstream_pins": "etendue@d95ad19,vision-metrology@0.4.2,calib-light@cd2021c",
+  "upstream_pins": "etendue@6105807,vision-metrology@0.4.2,calib-light@ad97eff",
   "cases": [
     {
       "id": "e0_pbvs_converge",

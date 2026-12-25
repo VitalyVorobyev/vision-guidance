@@ -1718,6 +1718,7 @@ fn a_misspelt_field_is_found_even_when_it_is_null() {
         d["scene"]["enclosures"] = json!([]);
         d["scene"]["ambient"] = Value::Null;
         d["scene"]["cameras"][0]["optics"] = Value::Null;
+        d["scene"]["cameras"][0]["film"] = Value::Null;
         d["scene"]["rigs"][0]["layout"] = Value::Null;
     });
     assert!(empty.is_empty(), "{empty:?}");
@@ -1735,6 +1736,9 @@ fn items_that_nothing_uses_are_rejected() {
     });
     rejects("scene.ambient", unused, |d| {
         d["scene"]["ambient"] = json!({"radiance": 0.1});
+    });
+    rejects("scene.cameras[1].film", unused, |d| {
+        d["scene"]["cameras"][1]["film"] = json!({"axis_rad": 0.0});
     });
     rejects("scene.cameras[6]", unused, |d| {
         let mut extra = d["scene"]["cameras"][0].clone();
@@ -2349,7 +2353,7 @@ fn the_book_lists_every_field_of_the_format() {
         .collect();
     assert_eq!(
         absent.into_iter().collect::<Vec<_>>(),
-        ["ambient", "layout", "optics", "reflectance"],
+        ["ambient", "film", "layout", "optics", "reflectance"],
         "add a new optional field to this test"
     );
     let mut expected = BTreeSet::new();

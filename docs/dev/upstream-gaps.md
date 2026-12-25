@@ -6,10 +6,10 @@ What the pinned upstream revisions lack for this workspace, and how each gap is 
 
 | Upstream | Pin | Latest release |
 |---|---|---|
-| `etendue-core`, `-kinematics`, `-scene` | Git `d95ad19`: 51 commits after the tag `v0.4.0`, not a tag | 0.4.0 |
-| `calib-light-physics` | Git `cd2021c`, version 0.3.1, not a tag | no tag has the corrected physics |
-| `vision-metrology` | crates.io `=0.4.2` | 0.4.2 |
-| `vision-calibration-core` | 1.5.0, through `etendue_core::calibration` | 1.5.0 |
+| `etendue-core`, `-kinematics`, `-scene` | Git `6105807`, the tag `v0.5.0` | 0.5.0 |
+| `calib-light-physics` | Git `ad97eff`, version 0.4.0 | 0.4.0 |
+| `vision-metrology` | crates.io `=0.4.2` | 0.5.0, held until its laser extractor no longer takes something else for the stripe ([#261](https://github.com/VitalyVorobyev/vision-metrology/issues/261)) |
+| `vision-calibration-core` | 1.6.1, the version that `etendue` needs, through `etendue_core::calibration` | 1.6.1 |
 | `@vitavision/*` (`lab-ui`) | npm, versions in [`web/package.json`](../../web/package.json) | not checked |
 
 The two Git pins belong together: `calib-light` depends on the same `etendue` revision, and another one would build two copies of `etendue`.

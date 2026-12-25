@@ -956,6 +956,7 @@ const NOT_CHANGED: [(&str, &[&str]); 7] = [
             "scene.robots.reflectance",
             "scene.rigs.layout",
             "scene.cameras.optics",
+            "scene.cameras.film",
             "roles.laser",
         ],
     ),

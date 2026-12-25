@@ -47,7 +47,7 @@ The button *Cell* in the header lists the cells of one folder. A run, a live run
 
 ## Scene
 
-The world frame is the base of the robot. Items may hang on frames and rigs, but not on a camera or a laser. Other kinds of `etendue` items (`lights`, `ambient`, `targets`, `parts`, `enclosures`), a rig's `layout`, a camera's `optics` and a robot's `reflectance` are not used and therefore refused, and so are cameras and lasers without a role, and frames and rigs that carry no camera, laser or table.
+The world frame is the base of the robot. Items may hang on frames and rigs, but not on a camera or a laser. Other kinds of `etendue` items (`lights`, `ambient`, `targets`, `parts`, `enclosures`), a rig's `layout`, a camera's `optics` and `film` and a robot's `reflectance` are not used and therefore refused, and so are cameras and lasers without a role, and frames and rigs that carry no camera, laser or table.
 
 The robot is described by two files: a `robot.json` (the manifest) and the URDF that it names, found relative to it. The [robots of `etendue`](https://github.com/VitalyVorobyev/etendue/tree/main/assets/robots) are examples: UR5e, ABB IRB 1200 and igus ReBeL. For another robot, take the URDF from its manufacturer and write a `robot.json` like these.
 
