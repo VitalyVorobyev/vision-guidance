@@ -282,9 +282,9 @@ fn check_unused_items(scene: &SceneSpec, issues: &mut Issues) {
         enclosures,
         robots,
         rigs,
+        cameras,
         version: _,
         frames: _,
-        cameras: _,
         lasers: _,
         description: _,
     } = scene;
@@ -300,6 +300,10 @@ fn check_unused_items(scene: &SceneSpec, issues: &mut Issues) {
     for (i, robot) in robots.iter().enumerate() {
         let path = format!("scene.robots[{i}].reflectance");
         issues.require(robot.reflectance.is_none(), path, UNUSED);
+    }
+    for (i, camera) in cameras.iter().enumerate() {
+        let path = format!("scene.cameras[{i}].film");
+        issues.require(camera.film.is_none(), path, UNUSED);
     }
     for (i, rig) in rigs.iter().enumerate() {
         let path = format!("scene.rigs[{i}].layout");

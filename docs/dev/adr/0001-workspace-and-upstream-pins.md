@@ -52,3 +52,8 @@
 
 - `vision-metrology` is pinned at exactly `0.4.2`. It repairs `LsdDetector`, which skipped most line candidates and could merge two parallel edges into one line between them.
 - One of the 52 golden log hashes changed: `e1_external_line_open_loop`, the only user of the detector. Numbers are in [`results/contour.md`](../results/contour.md#e1-with-the-repaired-line-detector-2026-12-23-tier-b).
+
+## Amendment (2026-12-25, releases of etendue and calib-light)
+
+- `etendue` is pinned at the commit of its tag `v0.5.0` (`6105807a0fc18e206cc1e018c1b960cbc558c80c`), and `calib-light-physics` at the commit of its release 0.4.0 (`ad97effce4576f1f0342a9e2154e8155a4c162ad`), which uses the same `etendue`. `vision-calibration-core` follows to 1.6.1.
+- `etendue` 0.5.0 lets a camera have a polarising film. A cell file with one is refused, because the simulator does not use it.

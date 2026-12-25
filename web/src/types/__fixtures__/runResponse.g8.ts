@@ -2099,7 +2099,7 @@ export default {
       "uncertainty_coverage_95_pct": null,
       "uncertainty_frame_count": 31
     },
-    "upstream_pins": "etendue@d95ad19,vision-metrology@0.4.2,calib-light@cd2021c"
+    "upstream_pins": "etendue@6105807,vision-metrology@0.4.2,calib-light@ad97eff"
   },
   "object_asset": {
     "asset_id": "turned_housing",

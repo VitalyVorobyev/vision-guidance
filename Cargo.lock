@@ -226,8 +226,8 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "calib-light-physics"
-version = "0.3.1"
-source = "git+https://github.com/VitalyVorobyev/calib-light.git?rev=cd2021c17f36f0de75ac37cc30b711ae79738819#cd2021c17f36f0de75ac37cc30b711ae79738819"
+version = "0.4.0"
+source = "git+https://github.com/VitalyVorobyev/calib-light.git?rev=ad97effce4576f1f0342a9e2154e8155a4c162ad#ad97effce4576f1f0342a9e2154e8155a4c162ad"
 dependencies = [
  "etendue-optics",
  "etendue-radiometry",
@@ -487,8 +487,8 @@ dependencies = [
 
 [[package]]
 name = "etendue-core"
-version = "0.4.0"
-source = "git+https://github.com/VitalyVorobyev/etendue.git?rev=d95ad1969dca7343c630cc89bbf65b7cc28abab4#d95ad1969dca7343c630cc89bbf65b7cc28abab4"
+version = "0.5.0"
+source = "git+https://github.com/VitalyVorobyev/etendue.git?rev=6105807a0fc18e206cc1e018c1b960cbc558c80c#6105807a0fc18e206cc1e018c1b960cbc558c80c"
 dependencies = [
  "etendue-optics",
  "etendue-radiometry",
@@ -504,8 +504,8 @@ dependencies = [
 
 [[package]]
 name = "etendue-kinematics"
-version = "0.4.0"
-source = "git+https://github.com/VitalyVorobyev/etendue.git?rev=d95ad1969dca7343c630cc89bbf65b7cc28abab4#d95ad1969dca7343c630cc89bbf65b7cc28abab4"
+version = "0.5.0"
+source = "git+https://github.com/VitalyVorobyev/etendue.git?rev=6105807a0fc18e206cc1e018c1b960cbc558c80c#6105807a0fc18e206cc1e018c1b960cbc558c80c"
 dependencies = [
  "etendue-scene",
  "libm",
@@ -517,8 +517,8 @@ dependencies = [
 
 [[package]]
 name = "etendue-optics"
-version = "0.4.0"
-source = "git+https://github.com/VitalyVorobyev/etendue.git?rev=d95ad1969dca7343c630cc89bbf65b7cc28abab4#d95ad1969dca7343c630cc89bbf65b7cc28abab4"
+version = "0.5.0"
+source = "git+https://github.com/VitalyVorobyev/etendue.git?rev=6105807a0fc18e206cc1e018c1b960cbc558c80c#6105807a0fc18e206cc1e018c1b960cbc558c80c"
 dependencies = [
  "libm",
  "nalgebra",
@@ -527,8 +527,8 @@ dependencies = [
 
 [[package]]
 name = "etendue-radiometry"
-version = "0.4.0"
-source = "git+https://github.com/VitalyVorobyev/etendue.git?rev=d95ad1969dca7343c630cc89bbf65b7cc28abab4#d95ad1969dca7343c630cc89bbf65b7cc28abab4"
+version = "0.5.0"
+source = "git+https://github.com/VitalyVorobyev/etendue.git?rev=6105807a0fc18e206cc1e018c1b960cbc558c80c#6105807a0fc18e206cc1e018c1b960cbc558c80c"
 dependencies = [
  "libm",
  "nalgebra",
@@ -537,8 +537,8 @@ dependencies = [
 
 [[package]]
 name = "etendue-scene"
-version = "0.4.0"
-source = "git+https://github.com/VitalyVorobyev/etendue.git?rev=d95ad1969dca7343c630cc89bbf65b7cc28abab4#d95ad1969dca7343c630cc89bbf65b7cc28abab4"
+version = "0.5.0"
+source = "git+https://github.com/VitalyVorobyev/etendue.git?rev=6105807a0fc18e206cc1e018c1b960cbc558c80c#6105807a0fc18e206cc1e018c1b960cbc558c80c"
 dependencies = [
  "nalgebra",
  "serde",
@@ -2083,9 +2083,9 @@ dependencies = [
 
 [[package]]
 name = "vision-calibration-core"
-version = "1.5.0"
+version = "1.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e971b5ef8388213b34a7bb38b533a67d158ab6a2b70cc27b3d18d809490f88"
+checksum = "3c2e0ae2ef98e51de74390ebd4b48b411d744405de0581d4576a7fb145c1c192"
 dependencies = [
  "nalgebra",
  "rand",
@@ -2095,9 +2095,9 @@ dependencies = [
 
 [[package]]
 name = "vision-calibration-dataset"
-version = "1.5.0"
+version = "1.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b87648bc2ec57cc2d4eeb3116428c63505997b9e2ffe938a1a2c1a98740964fe"
+checksum = "914b3c31f32a96beced16f365e83b773d1299379c6731b8440cba36173648994"
 dependencies = [
  "serde",
  "serde_json",
