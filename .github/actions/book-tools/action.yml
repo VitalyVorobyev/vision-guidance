@@ -29,12 +29,12 @@ runs:
     - uses: dtolnay/rust-toolchain@stable
       with:
         targets: wasm32-unknown-unknown
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v7
       with:
         node-version: ${{ inputs.node-version }}
     - name: Cache book tools
       id: book-tools
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.book-tools
         key: book-tools-${{ runner.os }}-mdbook-${{ inputs.mdbook-version }}-katex-${{ inputs.mdbook-katex-version }}-linkcheck-${{ inputs.mdbook-linkcheck-version }}-wasmpack-${{ inputs.wasm-pack-version }}
