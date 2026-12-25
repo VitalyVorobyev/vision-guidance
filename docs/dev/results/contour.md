@@ -489,3 +489,16 @@ This rule was written after the values above were known. It comes from the task 
 - **In the glare study** (`vg-cli study stereo-glare --seeds 30`) the passes of wrist stereo fall from 30 to 0 of 30 on the fixed scene (`--base-seed 505 --fixed-scene`). On new scenes (`--base-seed 45000`) they fall from 26 to 25 of 30 with the RMS limit, and to 24 with the limit at the end as well. The cross-track errors and the pairs won are the same as before.
 - **The end of the run (added after the values were seen):** `e6_prior_guided_acquisition_moved` with wrist stereo had passed with 0.43 mm RMS (limit 0.55 mm) and ended at −3.77 mm, because the height starts to drift in the last 0.2 s. An RMS hides a late error, so the same limit now also holds for the last step. The number is the one written down before; the place where it applies was chosen because of this run. Of the 51 combinations of preset and rig, this is the only one that the second limit changes. The largest other value at the end is 0.52 mm (`e4_specular_glare`, dual stereo, which already fails).
 - **Cause of the late drift, a known defect:** in a run of 6 s the height falls to −8.3 mm and then recovers, while the tool passes a straight edge. There is no glare, and both eyes agree. The edge runs parallel to the baseline of the pair within 3°, and such an edge gives no disparity. That this is the reason is likely and not yet shown. The test `g2_a_late_height_error_fails_the_run` records the defect.
+
+## Outline matching of vision-metrology 0.5 (2026-12-25, tier B)
+
+The global proposal and the outline prior use the shape matcher of `vision-metrology`. Runs with the same seed, 0.4.2 → 0.5.0:
+
+| Runs | Pass | Median cross-track RMS (mm) | Mean change of the RMS (mm) |
+|---|---:|---:|---:|
+| `e6_prior_guided_acquisition_moved`, one camera, 200 seeds | 67 → 67 | 0.2071 → 0.2062 | −0.002 ± 0.021 |
+| The same with wrist stereo, 1,000 seeds (110000 to 110999) | 652 → 657 | 0.1176 → 0.1168 | −0.001 ± 0.005 |
+
+- **Both versions are equally good here.** With stereo 47 runs fail only after and 52 only before (sign test p = 0.69). An earlier set of 200 seeds had 136 → 126 passes (p = 0.09); the 1,000 new seeds were run to decide it.
+- **Single runs change.** The preset with wrist stereo (seed 601) no longer ends 3.77 mm too low, but at −0.04 mm. It now fails because of its rotation: 4.11° RMS, the limit is 4°. The late loss of height itself is not repaired: it ends more than 3 mm off in 37 → 35 of the 1,000 runs.
+- **The outline prior** (`classical_outline_match:refined`, `vg-cli learned-eval --q1a`) has no failure in either version. The mean RMS is 0.195 → 0.193 mm on the 65 lit scenes and 0.131 → 0.132 mm on the 49 flat ones. One flat scene, `l1_glare_06`, gets worse from 0.377 to 0.438 mm.

@@ -247,3 +247,19 @@ The follower invents the direction of the seam for the first 14 mm. An attempt m
 - A *lost* run passed before and fails after. All 13 start with an overhead look: nine stop because the direction is not known after 18 mm, four follow too short a way.
 - In no class do fewer runs pass than before: 1,129 before and 1,746 after, of 2,362. The change was still not merged, because two limits were missed.
 - The code and the full tables are in the tag `archive/seam-start-310`. What is left to solve is the start after an overhead look. A new attempt needs new seeds.
+
+## The stripe extractor of vision-metrology 0.5 (2026-12-25, tier B)
+
+Version 0.5 finds the stripe in another way. Both versions got the same 1,042 images of the seam runs, with 205,863 image rows that hold a stripe and 44,217 that do not. *Wrong* is a stripe reported at another place than the true one, *false* is one in a row that has none.
+
+| Runs with spatter, share of the rows (%) | 0.4.2 | 0.5.0, its defaults | 0.5.0 as set here |
+|---|---:|---:|---:|
+| Right | 94.15 | 81.93 | 97.62 |
+| Wrong | 3.78 | 17.67 | 2.36 |
+| Missed | 2.07 | 0.40 | 0.02 |
+| False | 3.648 | 3.620 | 3.620 |
+
+- Without spatter every row is right in both versions, with the same error.
+- **The defaults of 0.5 do not fit here.** They look for the stripe within 8 px of where it is expected. After a jump they follow a reflection beside it and do not come back. The seam scenes then pass in 155 of 371 runs instead of 194. The tracker therefore searches the whole window of 32 px.
+- **The seam scenes pass in 194 of 371 runs, before and after,** and they are the same runs. With spatter and a part that stands still, the median cross-track RMS falls from 0.092 to 0.080 mm and the largest from 0.246 to 0.167 mm.
+- **A very weak stripe is found less often.** With the contrast of the images scaled down to 8 % (about 17 grey levels), 95.6 % of the rows are right instead of 98.3 %; 4.1 % are missed instead of 0.9 %. Fewer are wrong (0.29 % instead of 0.79 %) and fewer are false (0.17 % instead of 0.19 %). At 5 % both miss most rows: 10.3 % are right instead of 19.3 %. At 15 % of the contrast 0.5.0 is better in all of these. No scenario has such a weak stripe; the true one has about 208 grey levels. `min_score` 5 instead of 6 would find 99.2 % at 8 % of the contrast, and report more false stripes with spatter (3.675 %).

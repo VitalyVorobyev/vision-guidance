@@ -29,7 +29,7 @@ use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
     AssumedCalibration, CalibrationBridge, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
 };
-use vision_metrology::contour::Connectivity;
+use vision_metrology::Connectivity;
 use vision_metrology::curve::Curve;
 use vision_metrology::fit::{FitConfig, fit_rigid, fit_similarity};
 use vision_metrology::measure::{EdgeTrackConfig, EdgeTrackTuning, EdgeTracker, PolaritySelect};

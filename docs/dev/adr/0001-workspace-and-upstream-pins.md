@@ -57,3 +57,8 @@
 
 - `etendue` is pinned at the commit of its tag `v0.5.0` (`6105807a0fc18e206cc1e018c1b960cbc558c80c`), and `calib-light-physics` at the commit of its release 0.4.0 (`ad97effce4576f1f0342a9e2154e8155a4c162ad`), which uses the same `etendue`. `vision-calibration-core` follows to 1.6.1.
 - `etendue` 0.5.0 lets a camera have a polarising film. A cell file with one is refused, because the simulator does not use it.
+
+## Amendment (2026-12-25, laser and matching of vision-metrology 0.5)
+
+- `vision-metrology` is pinned at exactly `0.5.0`, and with it `corrmatch` 0.3.1.
+- The laser extractor gets two settings of its own, because the defaults of 0.5 follow a reflection beside the stripe: `max_jump_px` is the search window (32 px), and `min_lead` is 3. The comparison is in [`laser-seam.md`](../results/laser-seam.md).

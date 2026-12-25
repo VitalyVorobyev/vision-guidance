@@ -8,7 +8,7 @@ What the pinned upstream revisions lack for this workspace, and how each gap is 
 |---|---|---|
 | `etendue-core`, `-kinematics`, `-scene` | Git `6105807`, the tag `v0.5.0` | 0.5.0 |
 | `calib-light-physics` | Git `ad97eff`, version 0.4.0 | 0.4.0 |
-| `vision-metrology` | crates.io `=0.4.2` | 0.5.0, held until its laser extractor no longer takes something else for the stripe ([#261](https://github.com/VitalyVorobyev/vision-metrology/issues/261)) |
+| `vision-metrology` | crates.io `=0.5.0` | 0.5.0 |
 | `vision-calibration-core` | 1.6.1, the version that `etendue` needs, through `etendue_core::calibration` | 1.6.1 |
 | `@vitavision/*` (`lab-ui`) | npm, versions in [`web/package.json`](../../web/package.json) | not checked |
 

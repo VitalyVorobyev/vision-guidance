@@ -10,7 +10,7 @@ use nalgebra::{Isometry3, Point3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{AssumedCalibration, CalibrationBridge, ObservationStatus};
-use vision_metrology::corr::{DisplacementConfig, displacement};
+use vision_metrology::corr::{DisplacementConfig, DisplacementStatus, displacement};
 use vision_metrology::curve::Curve;
 use vision_metrology::matching::{
     Contrast, Refinement, ShapeMatcher, ShapeModel, ShapeModelBuilder, ShapeModelConfig,
@@ -174,14 +174,14 @@ pub fn find_global_proposal(
     );
 
     let search_cfg = ShapeSearchConfig {
-        min_score: cfg.min_shape_score,
+        min_score: Some(cfg.min_shape_score),
         max_matches: NonZeroUsize::new(1),
         min_contrast: Contrast::FractionOfRange(0.08),
-        refinement: Refinement::Interpolate,
+        refinement: Refinement::SingleFit,
         ..ShapeSearchConfig::default()
     };
     let mut matcher = ShapeMatcher::new();
-    let matches = matcher.find(ext_image.as_view(), &model.shape_model, &search_cfg);
+    let matches = matcher.find(ext_image.as_view(), &model.shape_model, &search_cfg)?;
     let Some(best) = matches.first() else {
         return Ok(None);
     };
@@ -281,10 +281,13 @@ pub fn track_hierarchical_edge(
                 height: h * 0.5,
             },
             search: (24, 24),
-            min_score: 0.45,
+            min_score: Some(0.45),
             ..DisplacementConfig::default()
         };
-        if let Ok(disp) = displacement(prev.as_view(), curr_image.as_view(), &disp_cfg) {
+        if let Ok(disp) = displacement(prev.as_view(), curr_image.as_view(), &disp_cfg)
+            && disp.status == DisplacementStatus::Accepted
+            && let Some(shift) = disp.shift
+        {
             let eih_spec = &assumed.inner().eye_in_hand;
             if let (Ok(vm_cam), cx, cy) = (
                 CalibrationBridge::to_vm_camera(&eih_spec.params),
@@ -301,7 +304,7 @@ pub fn track_hierarchical_edge(
                         &vm_cam,
                         &vm_pose,
                         &Plane3::xy(),
-                        Point2f::new(cx + disp.shift.x, cy + disp.shift.y),
+                        Point2f::new(cx + shift.x, cy + shift.y),
                     ),
                 ) {
                     // If image feature shifted by `+disp`, contour on table moved by `-table_shift` (or +table_shift).
