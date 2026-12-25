@@ -80,28 +80,21 @@ The owner has authorised agents to open and merge pull requests on green CI, and
 
 ## Verification Gates
 
-CI (`.github/workflows/ci.yml`) is the authority; a PR that passes these locally passes CI. Run all applicable gates before committing or opening a PR:
+CI (`.github/workflows/ci.yml`) is the authority; a PR that passes these locally passes CI. Before opening a PR, run all of them, or name those that apply:
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo run --release --locked -p vg-cli -- regress --check --wall-factor 8
-cargo test --release --locked --workspace -- --ignored \
-  --skip every_preset_reproduces_its_golden_log_hash --skip stereo_glare_win_rates \
-  --skip mesh_render::tests::timing --skip mesh_render::tests::photometric_timing \
-  --skip mesh_render::tests::write_example_pngs
+python3 scripts/run_gates.py                    # --list shows the commands
+python3 scripts/run_gates.py fmt clippy test
 ```
 
-`regress --check` (preset gates, tracked metrics and golden log hashes) and the release `--ignored` run are the slow gates (minutes); run them whenever Rust code that changes a result is touched. CI splits them over the jobs `regress` and `whole-study`. If a result moves on purpose, re-bless (`regress --bless`) and say why in the family's results file.
+The last line names the gates that failed, and the exit code is then 1. Quote the printed commit with the result.
 
-Also, when the matching files change (exact commands in [`CONTRIBUTING.md`](CONTRIBUTING.md)):
-
-- `web/`: `cd web && bun run typecheck && bun run test && bun run build`.
-- `ml/`: `uv run --project ml --locked --with pytest --with httpx pytest ml/tests`.
-- Any Markdown or Rust comment: `python3 scripts/check_docs.py`.
-- `assets/workpieces`, `scripts/*.py`: `python3 scripts/build_workpiece_models.py --check` and `python3 -m unittest discover -s scripts -p 'test_*.py'`.
-- `book/` or `crates/vg-wasm`: `book/build-demos.sh`, `book/check-demo-parity.sh`, `mdbook build book` (see [`book/README.md`](book/README.md)).
+- Always: `fmt`, `clippy`, `test`, `deny`, `private-files`, `robot-names`.
+- Rust code that changes a result: `regress` (preset gates, tracked metrics and golden log hashes) and `whole-study` (the ignored tests). They take minutes. If a result moves on purpose, re-bless (`regress --bless`) and say why in the family's results file.
+- `web/`: `web`. `ml/`: `ml`.
+- Any Markdown or Rust comment: `docs`.
+- `assets/workpieces`, `scripts/*.py`: `workpieces` and `scripts`.
+- `book/` or `crates/vg-wasm`: `book` (tools: [`book/README.md`](book/README.md)).
 
 ## Tools
 

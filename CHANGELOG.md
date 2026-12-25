@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **One script runs the verification gates (#330):** `python3 scripts/run_gates.py`. It prints the commit and the output of every gate, counts the tests, and ends with the names of the gates that failed and exit code 1.
+
 ## [0.2.0] - 2026-12-24
 
 A release for people who see the project for the first time. The robot moves as in 0.1.0; what changed is what you see. Everything is still simulated, and no real robot is moved.

@@ -18,7 +18,7 @@ All work lands on `main` via focused, reviewable pull requests merged one by one
 
 ## Quality Gates
 
-Every PR must pass the jobs of [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Run the same commands locally before opening it. A pull request that changes documents only skips the Rust jobs (`rust-tests`, `regress`, `whole-study`); `scripts/ci_docs_only.py` lists what counts as a document, and any other path runs everything. The final job `rust` ("Rust check, clippy, test") passes only if each of the three succeeded or was skipped for that reason; branch protection requires it.
+Every PR must pass the jobs of [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Run the same commands locally before opening it: `python3 scripts/run_gates.py` runs all of them, some at the same time, keeps the logs in `target/gates/` and names the failed ones in its last line. `--list` shows its commands, and a name such as `clippy` runs only that gate. A pull request that changes documents only skips the Rust jobs (`rust-tests`, `regress`, `whole-study`); `scripts/ci_docs_only.py` lists what counts as a document, and any other path runs everything. The final job `rust` ("Rust check, clippy, test") passes only if each of the three succeeded or was skipped for that reason; branch protection requires it.
 
 **Rust (job `rust-tests`)**
 
