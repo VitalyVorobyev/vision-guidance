@@ -22,7 +22,7 @@ vg-core = { workspace = true }
 vg-eval = { workspace = true }
 vg-sim = { workspace = true }
 # Exact pin: wasm-pack downloads the wasm-bindgen CLI of the same version.
-wasm-bindgen = "=0.2.130"
+wasm-bindgen = "=0.2.131"
 serde-wasm-bindgen = "=0.6.5"
 
 [dev-dependencies]
