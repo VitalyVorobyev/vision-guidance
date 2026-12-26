@@ -106,3 +106,12 @@ it("shows no distance to a joint limit for a replay, which moves no joint", asyn
   expect(text).not.toContain("margin 3.14");
   expect(text).not.toContain("Steps at any limit of the motion");
 });
+
+it("names every reason of a failed run once, those of the report and those of the general limits", async () => {
+  const run = structuredClone(g8) as unknown as RunResponse;
+  run.object_follow!.failure_reasons = ["the tool is off"];
+  Object.assign(run.log.summary, { success: false, failure_reasons: ["the tool is off", "the run is too slow"] });
+  const text = await textOf(run);
+  expect(text.split("the tool is off")).toHaveLength(2);
+  expect(text.split("the run is too slow")).toHaveLength(2);
+});

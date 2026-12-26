@@ -4,10 +4,11 @@ import { Button, Section } from "@vitavision/ui";
 import { api } from "../../api/client";
 import { errorMessages } from "../../lib/apiError";
 import { PLATFORM_FIELDS, motionChoices, sceneKind } from "../../lib/editorScene";
-import type { Motion6Dof, ObjectMotion } from "../../types/api";
+import type { Motion6Dof, ObjectMotion, ScenarioConfig } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
 import { scenarioForTask } from "../../lib/runFamily";
 import { useCellStore } from "../../store/useCellStore";
+import { useEditorStore } from "../../store/useEditorStore";
 import { useGuidanceStore } from "../../store/useGuidanceStore";
 import { ErrorCallout } from "../ErrorCallout";
 
@@ -53,7 +54,8 @@ function PlatformMotionFields({ motion, update }: { motion: Motion6Dof; update: 
 }
 
 /** A 3D part whose motion is not a platform motion cannot run: offer the motion of a scenario. */
-function RestoreMotion({ draft, update }: SectionProps) {
+function RestoreMotion({ draft }: { draft: ScenarioConfig }) {
+  const takeSettings = useEditorStore((s) => s.takeSettings);
   const from = scenarioForTask(useGuidanceStore((s) => s.scenarios), draft)?.slug ?? draft.id;
   const [problem, setProblem] = useState<string[] | null>(null);
   const restore = async () => {
@@ -63,7 +65,7 @@ function RestoreMotion({ draft, update }: SectionProps) {
       if (object_motion.type !== "rigid6_dof") {
         throw new Error(`The preset ${from} has no platform motion. Set object_motion in the JSON section.`);
       }
-      update((c) => (c.id === draft.id ? { ...c, object_motion } : c));
+      takeSettings((c) => (c.id === draft.id ? { object_motion } : {}));
     } catch (err) {
       setProblem(errorMessages(err));
     }
@@ -105,7 +107,7 @@ export function WorkpieceMotionSection({ draft, update }: SectionProps) {
           />
         )}
         {isObject && draft.object_motion.type !== "rigid6_dof" && (
-          <RestoreMotion draft={draft} update={update} />
+          <RestoreMotion draft={draft} />
         )}
         {draft.object_motion.type === "rigid6_dof" && (
           <PlatformMotionFields motion={draft.object_motion} update={update} />

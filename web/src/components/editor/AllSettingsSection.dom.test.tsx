@@ -52,7 +52,7 @@ async function open(draft: ScenarioConfig, problems: ConfigError[] = [], preset 
       });
     };
     return (
-      <AllSettingsSection draft={config} update={setConfig} source={source} problems={problems} onUnread={(paths) => (unread = paths)} />
+      <AllSettingsSection draft={config} update={setConfig} reset={setConfig} source={source} problems={problems} onUnread={(paths) => (unread = paths)} />
     );
   }
   await act(async () =>

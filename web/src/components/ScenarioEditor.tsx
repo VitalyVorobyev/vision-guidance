@@ -80,7 +80,8 @@ export function ScenarioEditor() {
   const loads = useEditorStore((s) => s.loads);
   const entry = useEditorStore((s) => s.entry);
   const notes = useEditorStore((s) => s.notes);
-  const withheldNotes = withheldTexts(useEditorStore((s) => s.withheld));
+  const withheld = useEditorStore((s) => s.withheld);
+  const withheldNotes = withheldTexts(withheld);
   const loadingConfig = useEditorStore((s) => s.loadingConfig);
   const activeSection = useEditorStore((s) => s.activeSection);
   const savedScenarios = useEditorStore((s) => s.savedScenarios);
@@ -97,6 +98,7 @@ export function ScenarioEditor() {
   const updateDraft = useEditorStore((s) => s.updateDraft);
   const setRawJson = useEditorStore((s) => s.setRawJson);
   const formatRawJson = useEditorStore((s) => s.formatRawJson);
+  const resetDraft = useEditorStore((s) => s.resetDraft);
   const saveCurrent = useEditorStore((s) => s.saveCurrent);
   const deleteSaved = useEditorStore((s) => s.deleteSaved);
   const requestPreview = useEditorStore((s) => s.requestPreview);
@@ -216,10 +218,15 @@ export function ScenarioEditor() {
               const done = saveCurrent();
               if (!done) return;
               setSelectedSavedId(done.saved.id);
+              const remarks = [
+                done.taken && `Another tab has saved a scenario "${done.taken}". Both are kept.`,
+                withheldNotes.length > 0 &&
+                  `What is held back while the task is ${done.saved.config.task} is not in it: ${Object.keys(withheld).join(", ")}.`,
+              ].filter(Boolean);
               toast({
                 title: `Saved "${done.saved.name}" locally`,
                 tone: "success",
-                ...(done.taken && { description: `Another tab has saved a scenario "${done.taken}". Both are kept.` }),
+                ...(remarks.length > 0 && { description: remarks.join(" ") }),
               });
             }}
             title="Save custom scenario in browser localStorage"
@@ -359,7 +366,7 @@ export function ScenarioEditor() {
                       Open without them
                     </Button>
                   ) : (
-                    current && <MissingBlock draft={current} update={updateDraft} />
+                    current && <MissingBlock draft={current} />
                   )
                 }
               />
@@ -400,7 +407,7 @@ export function ScenarioEditor() {
             {!entry && withheldNotes.length > 0 && (
               <ErrorCallout
                 tone="warning"
-                title={`Settings that task ${draft?.task} cannot have`}
+                title={`Held back while the task is ${draft?.task}`}
                 messages={withheldNotes}
                 className="mb-3"
               />
@@ -455,6 +462,7 @@ export function ScenarioEditor() {
                 source={`${loads} ${cell?.name} ${cell?.content_hash}`}
                 draft={draft}
                 update={updateDraft}
+                reset={resetDraft}
                 problems={check.state === "invalid" ? check.problems : NO_PROBLEMS}
                 onUnread={setUnread}
               />

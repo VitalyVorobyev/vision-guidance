@@ -61,15 +61,22 @@ export const TASK_OF_SETTING = {
   set_point_height_m: "set_point",
 } as const satisfies Partial<Record<keyof ScenarioConfig, Task>>;
 
-/** Settings that a form holds back, because the task cannot have them. */
-export type Withheld = Partial<Pick<ScenarioConfig, keyof typeof TASK_OF_SETTING | "external_prior_mode">>;
+/**
+ * Settings that a form holds back, because the task cannot have them. `object_motion` is the motion
+ * of the user while a 3D part has the one of a scenario, and after that the one of the part.
+ */
+export type Withheld = Partial<Pick<ScenarioConfig, keyof typeof TASK_OF_SETTING | "external_prior_mode" | "object_motion">>;
+
+/** A 3D part moves only with its platform. */
+export const isPlatformMotion = (motion: ScenarioConfig["object_motion"]) => motion.type === "rigid6_dof";
 
 const SETTINGS = Object.keys(TASK_OF_SETTING) as (keyof typeof TASK_OF_SETTING)[];
 
 /**
  * `cfg`, whose task a form has changed, without the settings that the new task cannot have: that form
  * no longer shows them, and the server would refuse what the user did not touch and cannot see.
- * What was `withheld` before comes back if the new task can have it.
+ * What was `withheld` before comes back if the new task can have it. In a cell with a tool,
+ * `tool_gap_mm` and `contour.desired_standoff_m` stay, and the server refuses them if they do not fit.
  */
 export function withholdForeign(cfg: ScenarioConfig, before: Withheld): { config: ScenarioConfig; withheld: Withheld } {
   const config = { ...cfg };
@@ -86,6 +93,14 @@ export function withholdForeign(cfg: ScenarioConfig, before: Withheld): { config
     withheld.external_prior_mode = config.external_prior_mode;
     config.external_prior_mode = { mode: "otsu" };
   }
+  if (before.object_motion) {
+    const platform = cfg.task === "part_following";
+    if (isPlatformMotion(before.object_motion) !== platform) withheld.object_motion = before.object_motion;
+    else if (isPlatformMotion(cfg.object_motion) !== platform) {
+      config.object_motion = before.object_motion;
+      withheld.object_motion = cfg.object_motion;
+    }
+  }
   return { config, withheld };
 }
 
@@ -96,6 +111,14 @@ export function withheldTexts(withheld: Withheld): string[] {
   );
   if (withheld.external_prior_mode) {
     texts.push("external_prior_mode is otsu, the default, instead of straight_line, which belongs to task planar_contour.");
+  }
+  const motion = withheld.object_motion;
+  if (motion) {
+    texts.push(
+      isPlatformMotion(motion)
+        ? `object_motion ${motion.type} was taken out: it is the motion of the 3D part of task part_following.`
+        : `object_motion ${motion.type} was taken out: task part_following needs rigid6_dof, the motion of a platform.`,
+    );
   }
   return texts;
 }
