@@ -5,7 +5,8 @@ import { Toaster, TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
 import scenarioList from "../types/__fixtures__/scenarioList";
-import type { ControllerMode, PreviewSceneResponse, ReadConfigResponse, RunResponse, ScenarioConfig, ScenarioDescriptor, Task, TaskKind } from "../types/api";
+import type { ControllerMode, PreviewSceneResponse, ReadConfigResponse, RunResponse, ScenarioConfig, ScenarioDescriptor, SeamSpec, Surface3D, Task, TaskKind } from "../types/api";
+import { laserOf } from "./editor/shared";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
 import schema from "../types/__fixtures__/scenarioSchema";
@@ -13,20 +14,24 @@ import schema from "../types/__fixtures__/scenarioSchema";
 const configOf = (run: unknown) => structuredClone((run as RunResponse).log.config) as unknown as ScenarioConfig;
 const planar = configOf(e4);
 const platform = configOf(g7);
+const seamTask = (seam: Partial<SeamSpec>): Task => ({
+  kind: "seam",
+  laser: laserOf(planar),
+  laser_mismatch: { normal_tilt_deg: 0, offset_mm: 0, force_grazing_incidence: false },
+  ...seam,
+});
 /** As the server logs it when the scenario's own surface was used. */
-const laserRun: ScenarioConfig = { ...planar, id: "e5_tilted_plane_laser", task: { kind: "seam" }, seam_kind: "tilted_plane_seam" };
-const laser: ScenarioConfig = {
-  ...laserRun,
-  surface_3d: {
-    kind: "tilted_plane_seam",
-    origin_world_m: [0.5, 0, 0.015],
-    tilt_x_deg: 9,
-    tilt_y_deg: -10,
-    seam_half_length_m: 0.14,
-    groove_depth_m: 0.0035,
-    groove_half_width_m: 0.0055,
-  },
+const laserRun: ScenarioConfig = { ...planar, id: "e5_tilted_plane_laser", task: seamTask({ seam_kind: "tilted_plane_seam" }) };
+const surface_3d: Surface3D = {
+  kind: "tilted_plane_seam",
+  origin_world_m: [0.5, 0, 0.015],
+  tilt_x_deg: 9,
+  tilt_y_deg: -10,
+  seam_half_length_m: 0.14,
+  groove_depth_m: 0.0035,
+  groove_half_width_m: 0.0055,
 };
+const laser: ScenarioConfig = { ...laserRun, task: seamTask({ surface_3d }) };
 
 /** What the Editor reads of a preview, in the built-in cell. */
 const accepted = {
@@ -332,7 +337,7 @@ describe("a laser panel from another cell", () => {
     await act(async () => useEditorStore.setState({ check: { state: "valid" } }));
 
     await act(async () => button("Put the panel on this table").click());
-    expect(useEditorStore.getState().draft).toEqual({ ...laser, surface_3d: { ...laser.surface_3d, ...place } });
+    expect(useEditorStore.getState().draft).toEqual({ ...laser, task: { ...laser.task, surface_3d: { ...surface_3d, ...place } } });
     expect(page.querySelector('p[role="status"]')!.textContent).toContain(
       "moved from X 500.0, Y 0.0, Z 15.0 mm, yaw 0.0° to its place",
     );

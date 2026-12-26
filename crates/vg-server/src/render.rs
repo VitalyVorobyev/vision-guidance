@@ -187,6 +187,10 @@ pub(crate) fn re_render_frame(
         let world_se3_delta = step.true_world_se3_object * world_se3_origin.inverse();
         let delta_inv = world_se3_delta.inverse();
         let noise_dn = cached.cfg.render.noise_std_dn;
+        let hazards = cached
+            .cfg
+            .seam()
+            .map_or_else(Default::default, |s| s.laser.hazards);
         if camera == FrameCamera::Ext {
             render_surface_overhead_image(
                 surf,
@@ -234,7 +238,7 @@ pub(crate) fn re_render_frame(
                     .as_ref()
                     .ok_or_else(|| ApiError::bad_request("the cell has no laser plane"))?,
                 noise_dn,
-                &cached.cfg.laser.hazards,
+                &hazards,
                 &mut frame_rng,
             )
         }

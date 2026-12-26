@@ -16,12 +16,12 @@ pub(super) mod g8;
 use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig};
 use vg_core::{FidelityTier, Pose2D, StereoRigMode};
 use vg_sim::{
-    ActuatorLimits, CalibrationMismatch, LaserCalibrationMismatch, ObjectMotion, RenderConfig,
-    StereoCalibrationMismatch, TimingPerturbations,
+    ActuatorLimits, CalibrationMismatch, ObjectMotion, RenderConfig, StereoCalibrationMismatch,
+    TimingPerturbations,
 };
 
 use super::config::{
-    AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, ScenarioConfig, ShapePreset,
+    AcceptanceGate, ControllerMode, ExternalPriorMode, ScenarioConfig, ShapePreset,
     default_false_proposal_times_s,
 };
 use super::id::ScenarioId;
@@ -71,10 +71,6 @@ fn base(
         inject_false_proposals: false,
         false_proposal_times_s: default_false_proposal_times_s(),
         external_prior_mode: ExternalPriorMode::default(),
-        laser_mismatch: LaserCalibrationMismatch::default(),
-        seam_kind: None,
-        surface_3d: None,
-        laser: LaserRunConfig::default(),
         stereo_rig: StereoRigMode::default(),
         stereo_mismatch: StereoCalibrationMismatch::default(),
         part_elevation_mm: 0.0,

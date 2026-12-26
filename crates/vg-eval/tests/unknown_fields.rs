@@ -47,32 +47,32 @@ fn a_seam_scene_has_only_known_fields() {
     let moving = ScenarioId::E5SpatterAndMovingSeam;
     let curved = ScenarioId::E5CurvedSurfaceSeam;
     for (id, block, change) in [
-        (gap, "/surface_3d", &tilt),
-        (gap, "/surface_3d", &wavy),
+        (gap, "/task/surface_3d", &tilt),
+        (gap, "/task/surface_3d", &wavy),
         (
             curved,
-            "/surface_3d",
+            "/task/surface_3d",
             &json!({ "roll_deg": 4.0, "radius_m": 0.18 }),
         ),
-        (moving, "/surface_3d", &tilt),
+        (moving, "/task/surface_3d", &tilt),
         (moving, "/object_motion", &motion),
-        (moving, "/laser/hazards", &clean),
-        (ScenarioId::E5TiltedPlaneLaser, "/surface_3d", &tilt),
-        (ScenarioId::E5LapJointLaser, "/surface_3d", &tilt),
-        (ScenarioId::E5FilletCornerLaser, "/surface_3d", &tilt),
-        (ScenarioId::E5BlindSearchAndLock, "/surface_3d", &tilt),
+        (moving, "/task/laser/hazards", &clean),
+        (ScenarioId::E5TiltedPlaneLaser, "/task/surface_3d", &tilt),
+        (ScenarioId::E5LapJointLaser, "/task/surface_3d", &tilt),
+        (ScenarioId::E5FilletCornerLaser, "/task/surface_3d", &tilt),
+        (ScenarioId::E5BlindSearchAndLock, "/task/surface_3d", &tilt),
     ] {
         let mut config = exported(id);
         let fields = config.pointer_mut(block).and_then(Value::as_object_mut);
         let change = change.as_object().expect("fields").clone();
         fields.expect(block).extend(change);
-        config["laser"]["panel_pose_offset_mm_deg"] = json!([1.0, -4.0, 6.0]);
-        config["laser"]["initial_search_offset_mm_deg"] = json!([0.0, 80.0, -8.0, 8.0]);
+        config["task"]["laser"]["panel_pose_offset_mm_deg"] = json!([1.0, -4.0, 6.0]);
+        config["task"]["laser"]["initial_search_offset_mm_deg"] = json!([0.0, 80.0, -8.0, 8.0]);
         known(&config, id.slug());
         // A flat panel has no radius.
         if id == ScenarioId::E5TiltedPlaneLaser {
-            config["surface_3d"]["radius_m"] = 0.2.into();
-            only(&config, "surface_3d.radius_m");
+            config["task"]["surface_3d"]["radius_m"] = 0.2.into();
+            only(&config, "task.surface_3d.radius_m");
         }
     }
 }

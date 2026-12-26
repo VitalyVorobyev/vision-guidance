@@ -38,8 +38,10 @@ pub fn preset_in(cell: &Cell, id: ScenarioId) -> ScenarioConfig {
 pub fn fit_to_tool(cell: &Cell, mut cfg: ScenarioConfig) -> ScenarioConfig {
     if cell.tool().is_some() && follows_edge(&cfg) {
         cfg.contour.desired_standoff_m = None;
-        cfg.laser.control.desired_standoff_m = None;
-        cfg.laser.control.tool_lookahead_m = None;
+        if let Some(seam) = cfg.seam_mut() {
+            seam.laser.control.desired_standoff_m = None;
+            seam.laser.control.tool_lookahead_m = None;
+        }
         cfg.tool_gap_mm = Some(PRESET_TOOL_GAP_MM);
     }
     cfg
@@ -406,24 +408,23 @@ pub(crate) fn no_controller(tool: &ToolSpec) -> String {
 /// - the tool points away from the part;
 /// - a camera does not see the point it has to measure, or the laser line is not ahead of the tip.
 fn check_fit(tool: &ToolSpec, set: &CalibrationSet, cfg: &ScenarioConfig) -> Result<(), SimError> {
-    let stated: &[(&str, bool)] = match runner_kind(cfg) {
-        RunnerKind::Laser => &[
-            (
-                "laser.control.desired_standoff_m",
-                cfg.laser.control.desired_standoff_m.is_some(),
-            ),
-            (
-                "laser.control.tool_lookahead_m",
-                cfg.laser.control.tool_lookahead_m.is_some(),
-            ),
-        ],
-        _ => &[(
+    let control = cfg.seam().map(|seam| &seam.laser.control);
+    let stated = [
+        (
+            "task.laser.control.desired_standoff_m",
+            control.is_some_and(|c| c.desired_standoff_m.is_some()),
+        ),
+        (
+            "task.laser.control.tool_lookahead_m",
+            control.is_some_and(|c| c.tool_lookahead_m.is_some()),
+        ),
+        (
             "contour.desired_standoff_m",
-            cfg.contour.desired_standoff_m.is_some(),
-        )],
-    };
+            control.is_none() && cfg.contour.desired_standoff_m.is_some(),
+        ),
+    ];
     for (field, stated) in stated {
-        if *stated {
+        if stated {
             return Err(refusal(format!(
                 "{field}: the cell gives this distance with its tool `{}`; remove the field",
                 tool.id

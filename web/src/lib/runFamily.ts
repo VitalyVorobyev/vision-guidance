@@ -74,8 +74,6 @@ export function withTaskOfController(cfg: ScenarioConfig): ScenarioConfig {
  * with what it refuses.
  */
 export const TASK_OF_SETTING = {
-  seam_kind: "seam",
-  surface_3d: "seam",
   custom_scene: "planar_contour",
   set_point_height_m: "set_point",
 } as const satisfies Partial<Record<keyof ScenarioConfig, TaskKind>>;

@@ -1746,6 +1746,19 @@ export interface Motion6Dof {
 /** What a run does (`vg_eval::TaskKind`). Together with `fidelity` it selects the runner. */
 export type TaskKind = "planar_contour" | "seam" | "pose_reach" | "part_following" | "set_point";
 
+/** Settings of the task `seam` (`vg_eval::SeamSpec`). */
+export interface SeamSpec {
+  /** The server leaves it out of a configuration that it answers with, and writes `surface_3d` out. */
+  seam_kind?: SeamKind | null;
+  surface_3d?: Surface3D | null;
+  laser: LaserRunConfig;
+  laser_mismatch: {
+    normal_tilt_deg: number;
+    offset_mm: number;
+    force_grazing_incidence: boolean;
+  };
+}
+
 /** Settings of the task `pose_reach` (`vg_eval::PoseReachSpec`). */
 export interface PoseReachSpec {
   law: string;
@@ -1765,7 +1778,7 @@ export interface PoseReachSpec {
 /** What a run does, with the settings that only this task has (`vg_eval::Task`). */
 export type Task =
   | { kind: "planar_contour" }
-  | { kind: "seam" }
+  | ({ kind: "seam" } & SeamSpec)
   | ({ kind: "pose_reach" } & PoseReachSpec)
   | ({ kind: "part_following" } & ObjectFollowSpec)
   | { kind: "set_point" };
@@ -1954,15 +1967,6 @@ export interface ScenarioConfig {
   false_proposal_times_s?: number[];
   external_prior_mode: ExternalPriorMode;
   reject_glare_stations?: boolean;
-  laser_mismatch: {
-    normal_tilt_deg: number;
-    offset_mm: number;
-    force_grazing_incidence: boolean;
-  };
-  /** The server leaves it out of a configuration that it answers with, and writes `surface_3d` out. */
-  seam_kind?: SeamKind | null;
-  surface_3d?: Surface3D | null;
-  laser?: LaserRunConfig;
   stereo_rig?: StereoRigMode;
   stereo_mismatch?: StereoCalibrationMismatch;
   part_elevation_mm?: number;

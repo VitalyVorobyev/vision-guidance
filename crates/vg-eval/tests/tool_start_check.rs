@@ -93,9 +93,9 @@ fn a_distance_that_the_tool_gives_is_refused_by_name() {
     let mut contour = preset_in(&cell, CONTOUR);
     contour.contour.desired_standoff_m = Some(0.35);
     let mut height = preset_in(&cell, SEAM);
-    height.laser.control.desired_standoff_m = Some(0.35);
+    height.seam_mut().unwrap().laser.control.desired_standoff_m = Some(0.35);
     let mut ahead = preset_in(&cell, SEAM);
-    ahead.laser.control.tool_lookahead_m = Some(0.0);
+    ahead.seam_mut().unwrap().laser.control.tool_lookahead_m = Some(0.0);
     let mut no_gap = preset_in(&cell, CONTOUR);
     no_gap.tool_gap_mm = None;
     for (cfg, field) in [

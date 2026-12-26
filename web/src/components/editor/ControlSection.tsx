@@ -3,7 +3,7 @@ import { Field, Section, Switch } from "@vitavision/ui";
 import type { ControllerMode, ExternalPriorMode, Surface3dControlConfig } from "../../types/api";
 import { runnerReads } from "../../lib/runnerReads";
 import { ChoiceGroup } from "../ChoiceGroup";
-import { NumberField, RangeField, defaultLaserConfig, type SectionProps } from "./shared";
+import { NumberField, RangeField, laserOf, type SectionProps } from "./shared";
 
 const CONTROLLER_CHOICES: { value: ControllerMode; label: string }[] = [
   { value: "contour_closed_loop", label: "Contour feedback" },
@@ -235,13 +235,13 @@ function ContourControl({ draft, update }: SectionProps) {
   );
 }
 
-/** The seam follower's own settings: from `contour` a laser run takes only the safety and solver ones. */
+/** The settings of the seam follower. */
 function LaserControl({ draft, update }: SectionProps) {
-  const control = defaultLaserConfig(draft).control;
+  const control = laserOf(draft).control;
   const set = (patch: Partial<Surface3dControlConfig>) =>
     update((c) => {
-      const laser = defaultLaserConfig(c);
-      return { ...c, laser: { ...laser, control: { ...laser.control, ...patch } } };
+      const laser = laserOf(c);
+      return withTask(c, { laser: { ...laser, control: { ...laser.control, ...patch } } });
     });
   const mm_s = (v: number) => Number((v * 1000).toPrecision(6));
   return (

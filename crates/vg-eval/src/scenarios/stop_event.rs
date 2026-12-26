@@ -415,11 +415,14 @@ impl ScenarioConfig {
                     })
                 }
             },
-            RunnerKind::Laser => {
-                let searches = self.laser.control.search_enabled
-                    || self.laser.sensor_mode == LaserSensorMode::OverheadGuided;
-                (!searches).then(|| plain(self.contour.safety))
-            }
+            RunnerKind::Laser => self
+                .seam()
+                .map(|seam| &seam.laser)
+                .filter(|laser| {
+                    !laser.control.search_enabled
+                        && laser.sensor_mode != LaserSensorMode::OverheadGuided
+                })
+                .map(|laser| plain(laser.control.safety)),
             RunnerKind::PoseReach => self
                 .pose_reach()
                 .filter(|spec| !spec.estimator_applied())
@@ -436,10 +439,14 @@ impl ScenarioConfig {
             {
                 self.contour.nominal_speed_m_s
             }
-            RunnerKind::Laser if self.laser.control.adaptive_speed_enabled => {
-                self.laser.control.max_speed_m_s
+            RunnerKind::Laser => {
+                let control = &self.seam()?.laser.control;
+                if control.adaptive_speed_enabled {
+                    control.max_speed_m_s
+                } else {
+                    control.nominal_speed_m_s
+                }
             }
-            RunnerKind::Laser => self.laser.control.nominal_speed_m_s,
             _ => return None,
         };
         (self.object_motion == ObjectMotion::Static).then_some(speed_m_s)

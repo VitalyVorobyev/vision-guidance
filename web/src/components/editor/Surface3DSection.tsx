@@ -1,27 +1,29 @@
 import { Section } from "@vitavision/ui";
 import type { LaserRunConfig, Surface3D } from "../../types/api";
+import { taskOf, withTask } from "../../lib/runFamily";
 import { ChoiceGroup } from "../ChoiceGroup";
 import { PanelPlacement } from "./PanelPlacement";
-import { NumberField, RangeField, defaultLaserConfig, type SectionProps } from "./shared";
+import { NumberField, RangeField, laserOf, type SectionProps } from "./shared";
 
 export function Surface3DSection({ draft, update }: SectionProps) {
-  const surf = draft.surface_3d;
+  const seam = taskOf(draft, "seam");
+  const surf = seam?.surface_3d;
   if (!surf) {
     return (
       <Section title="3D Seam Surface (Laser Triangulation)">
         <p className="text-[11px] leading-snug text-fg-muted">
-          {draft.seam_kind
-            ? `This configuration states only the kind of its seam, ${draft.seam_kind.replaceAll("_", " ")}. The run puts a panel of it on the table.`
-            : "This configuration states no seam. Choose a kind of seam in All settings, under Part and its motion."}
+          {seam?.seam_kind
+            ? `This configuration states only the kind of its seam, ${seam.seam_kind.replaceAll("_", " ")}. The run puts a panel of it on the table.`
+            : "This configuration states no seam. Choose a kind of seam in All settings."}
         </p>
       </Section>
     );
   }
   const turn = surf.yaw_deg === undefined ? {} : { yaw_deg: surf.yaw_deg };
-  const setSurface = (next: Surface3D) => update((c) => ({ ...c, surface_3d: next }));
-  const laserCfg = defaultLaserConfig(draft);
+  const setSurface = (next: Surface3D) => update((c) => withTask(c, { surface_3d: next }));
+  const laserCfg = laserOf(draft);
   const updateLaser = (fn: (prev: LaserRunConfig) => LaserRunConfig) =>
-    update((c) => ({ ...c, laser: fn(defaultLaserConfig(c)) }));
+    update((c) => withTask(c, { laser: fn(laserOf(c)) }));
 
   return (
     <Section title="3D Seam Surface (Laser Triangulation)">

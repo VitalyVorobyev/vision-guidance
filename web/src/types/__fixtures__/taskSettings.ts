@@ -6,7 +6,5 @@ import type { TaskSettings } from "../api";
 export default {
   "custom_scene": ["planar_contour"],
   "external_prior_mode": ["planar_contour"],
-  "seam_kind": ["seam"],
-  "set_point_height_m": ["set_point"],
-  "surface_3d": ["seam"]
+  "set_point_height_m": ["set_point"]
 } satisfies TaskSettings;

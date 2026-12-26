@@ -10,7 +10,7 @@ use std::mem::{replace, take};
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig};
 use vg_core::{FidelityTier, Pose2D, StereoRigMode};
 use vg_sim::{
@@ -22,7 +22,7 @@ use super::config::{default_false_proposal_times_s, default_true};
 use super::task::{Task, TaskKind, WrittenTask};
 use super::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, ScenarioConfig, ScenarioId,
-    SeamKind, ShapePreset,
+    SeamKind, SeamSpec, ShapePreset,
 };
 use crate::object_follow::ObjectFollowSpec;
 use crate::pose_reach::PoseReachSpec;
@@ -140,14 +140,6 @@ pub(super) struct Written {
     #[serde(default)]
     external_prior_mode: ExternalPriorMode,
     #[serde(default)]
-    laser_mismatch: LaserCalibrationMismatch,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    seam_kind: Option<SeamKind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    surface_3d: Option<Surface3D>,
-    #[serde(default)]
-    laser: LaserRunConfig,
-    #[serde(default)]
     stereo_rig: StereoRigMode,
     #[serde(default)]
     stereo_mismatch: StereoCalibrationMismatch,
@@ -170,6 +162,14 @@ pub(super) struct Written {
     gate: AcceptanceGate,
     // Only in the older forms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    seam_kind: Option<SeamKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    surface_3d: Option<Surface3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    laser: Option<LaserRunConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    laser_mismatch: Option<LaserCalibrationMismatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pose_reach: Option<PoseReachSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     object_follow: Option<ObjectFollowSpec>,
@@ -178,6 +178,10 @@ pub(super) struct Written {
 /// The settings that stood beside the task in the older forms: the tasks that have them now, and
 /// where.
 const MOVED: &[(&str, &[TaskKind], &str)] = &[
+    ("seam_kind", &[TaskKind::Seam], "task.seam_kind"),
+    ("surface_3d", &[TaskKind::Seam], "task.surface_3d"),
+    ("laser", &[TaskKind::Seam], "task.laser"),
+    ("laser_mismatch", &[TaskKind::Seam], "task.laser_mismatch"),
     ("pose_reach", &[TaskKind::PoseReach], "task"),
     ("object_follow", &[TaskKind::PartFollowing], "task"),
 ];
@@ -201,6 +205,10 @@ impl Written {
     /// The settings of the older forms that are still here.
     fn beside(&self) -> [Option<(String, Value)>; MOVED.len()] {
         [
+            unread("seam_kind", self.seam_kind.as_ref()),
+            unread("surface_3d", self.surface_3d.as_ref()),
+            unread("laser", self.laser.as_ref()),
+            unread("laser_mismatch", self.laser_mismatch.as_ref()),
             unread("pose_reach", self.pose_reach.as_ref()),
             unread("object_follow", self.object_follow.as_ref()),
         ]
@@ -230,16 +238,30 @@ impl Written {
         }
         let mut dropped = Vec::new();
         let is = |other| kind == other;
-        if !is(TaskKind::Seam) {
-            dropped.push(unread("seam_kind", self.seam_kind.take()));
-            dropped.push(unread("surface_3d", self.surface_3d.take()));
-        }
         if !is(TaskKind::PlanarContour) {
             dropped.push(unread("custom_scene", self.custom_scene.take()));
         }
         let task = match kind {
             TaskKind::PlanarContour => Task::PlanarContour,
-            TaskKind::Seam => Task::Seam,
+            TaskKind::Seam => {
+                let mut laser = self.laser.take().unwrap_or_default();
+                // The run took these two from the contour follower and never read its own.
+                let (control, contour) = (&mut laser.control, &self.contour);
+                if control.safety != contour.safety {
+                    let own = replace(&mut control.safety, contour.safety);
+                    dropped.push(unread("laser.control.safety", Some(own)));
+                }
+                if control.dls != contour.dls {
+                    let own = replace(&mut control.dls, contour.dls);
+                    dropped.push(unread("laser.control.dls", Some(own)));
+                }
+                Task::Seam(Box::new(SeamSpec {
+                    seam_kind: self.seam_kind.take(),
+                    surface_3d: self.surface_3d.take(),
+                    laser,
+                    laser_mismatch: self.laser_mismatch.take().unwrap_or_default(),
+                }))
+            }
             TaskKind::PoseReach => {
                 let spec = self.pose_reach.take();
                 Task::PoseReach(Box::new(PoseReachSpec {
@@ -353,10 +375,6 @@ impl Written {
             inject_false_proposals,
             false_proposal_times_s,
             external_prior_mode,
-            laser_mismatch,
-            seam_kind,
-            surface_3d,
-            laser,
             stereo_rig,
             stereo_mismatch,
             part_elevation_mm,
@@ -368,6 +386,10 @@ impl Written {
             tool_gap_mm,
             tool_error_mm_deg,
             gate,
+            seam_kind: _,
+            surface_3d: _,
+            laser: _,
+            laser_mismatch: _,
             pose_reach: _,
             object_follow: _,
         } = self;
@@ -397,10 +419,6 @@ impl Written {
             inject_false_proposals,
             false_proposal_times_s,
             external_prior_mode,
-            laser_mismatch,
-            seam_kind,
-            surface_3d,
-            laser,
             stereo_rig,
             stereo_mismatch,
             part_elevation_mm,
@@ -440,10 +458,10 @@ fn needed<T>(name: &str, setting: Option<T>, task: TaskKind) -> Result<T, String
 }
 
 /// Values that an older version wrote for a setting without a choice of the user: the default, and
-/// in the presets of other tasks what they were derived from. The first one that is a block is
-/// compared field by field.
+/// what the presets of other tasks were derived from. They are written out in a file, because a
+/// default of today can change and an old file cannot.
 fn usual_values() -> Value {
-    json!({})
+    serde_json::from_str(include_str!("usual_values.json")).expect("a test reads this file")
 }
 
 /// The settings in `value` that have none of their [`usual_values`], as dot paths.

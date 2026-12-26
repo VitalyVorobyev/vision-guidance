@@ -7,7 +7,7 @@
 import { useMemo } from "react";
 import * as THREE from "three";
 import { Line } from "@react-three/drei";
-import { runConfig } from "../lib/runFamily";
+import { runConfig, taskOf } from "../lib/runFamily";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import type { Isometry3Json, RunResponse } from "../types/api";
 import { ProgressiveLine } from "./SceneParts";
@@ -94,8 +94,7 @@ export function StepMarkers({ run, tcpPath }: { run: RunResponse; tcpPath: [numb
   }, [step, laserProfile]);
 
   const lookaheadM = useMemo(() => {
-    const cfg = runConfig(run) as { laser?: { control?: { tool_lookahead_m?: number } } };
-    const v = cfg.laser?.control?.tool_lookahead_m;
+    const v = taskOf(runConfig(run), "seam")?.laser?.control?.tool_lookahead_m;
     return typeof v === "number" && Number.isFinite(v) && v > 0.001 ? v : 0;
   }, [run]);
 

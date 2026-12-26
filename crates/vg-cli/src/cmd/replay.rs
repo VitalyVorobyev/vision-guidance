@@ -49,6 +49,10 @@ fn repeat_notes(log: &ExperimentLog, workpieces: &WorkpieceLibrary) -> Vec<Strin
 }
 
 #[cfg(test)]
+#[path = "../../../vg-eval/tests/older_form/mod.rs"]
+mod older_form;
+
+#[cfg(test)]
 mod tests {
     use vg_eval::{ScenarioConfig, ScenarioId, run_scenario};
 
@@ -71,8 +75,8 @@ mod tests {
         assert!(notes[0].contains(&log.files[0].name) && notes[0].contains("another content"));
 
         // From a version without tasks, and with a block that the run never read.
+        log.config = older_form::without_task(&cfg);
         let config = log.config.as_object_mut().unwrap();
-        assert!(config.remove("task").is_some());
         let block = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
         config.insert(
             "pose_reach".to_owned(),

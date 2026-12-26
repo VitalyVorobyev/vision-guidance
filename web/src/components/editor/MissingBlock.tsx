@@ -9,13 +9,13 @@ import { useGuidanceStore } from "../../store/useGuidanceStore";
 import type { ScenarioConfig } from "../../types/api";
 
 /** The blocks that the task of `cfg` cannot do without and that are missing. */
-function missingBlocks(cfg: ScenarioConfig): ("task" | "object_motion" | "surface_3d")[] {
+function missingBlocks(cfg: ScenarioConfig): ("task" | "object_motion")[] {
   if (cfg.task.kind === "pose_reach" && cfg.task.law == null) return ["task"];
   if (cfg.task.kind === "part_following") {
     const missing = cfg.task.asset == null ? (["task"] as const) : [];
     return isPlatformMotion(cfg.object_motion) ? [...missing] : [...missing, "object_motion"];
   }
-  if (cfg.task.kind === "seam" && cfg.surface_3d == null && cfg.seam_kind == null) return ["surface_3d"];
+  if (cfg.task.kind === "seam" && cfg.task.surface_3d == null && cfg.task.seam_kind == null) return ["task"];
   return [];
 }
 

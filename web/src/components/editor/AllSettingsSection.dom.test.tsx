@@ -11,11 +11,12 @@ import schema from "../../types/__fixtures__/scenarioSchema";
 import { AS_LIST, GROUPS, LEFT_OUT, fieldMessages, hiddenFields, schemaFor, settingsGroups, unreadSettings } from "../../lib/allSettings";
 import { ApiRequestError } from "../../lib/apiError";
 import type { ConfigError, RunResponse, ScenarioConfig } from "../../types/api";
+import { laserOf } from "./shared";
 
 const configOf = (run: unknown) => structuredClone((run as RunResponse).log.config) as unknown as ScenarioConfig;
 const contour = configOf(e4);
 const platform = configOf(g7);
-const laser: ScenarioConfig = { ...contour, task: { kind: "seam" }, seam_kind: "tilted_plane_seam" };
+const laser: ScenarioConfig = { ...contour, task: { kind: "seam", seam_kind: "tilted_plane_seam", laser: laserOf(contour) } as never };
 const target: ScenarioConfig = { ...contour, task: { kind: "set_point" }, fidelity: "analytical", controller: "ibvs" };
 const poseReach: ScenarioConfig = { ...contour, task: { kind: "pose_reach", law: "pbvs", use_estimator: true } as never };
 const SCENARIOS = { contour, "contour, no images": { ...contour, fidelity: "analytical" as const }, target, laser, poseReach, platform };
@@ -113,7 +114,7 @@ describe("the layout and the schema agree", () => {
     const placed = GROUPS.flatMap((g) => g.fields);
     expect(new Set(placed).size).toBe(placed.length);
     // The scenario itself, and three settings that no run reads.
-    expect(LEFT_OUT).toEqual(["id", "ibvs.assumed_depth_m", "task.ibvs.assumed_depth_m", "laser.control.dls", "laser.control.safety"]);
+    expect(LEFT_OUT).toEqual(["id", "ibvs.assumed_depth_m", "task.ibvs.assumed_depth_m"]);
   });
 
   it("a setting that the layout does not know comes last", () => {
@@ -140,11 +141,9 @@ describe("what a run does not read is not offered", () => {
 
   it("the settings of the other kinds of run", () => {
     const hides = (cfg: ScenarioConfig, path: string) => path in hiddenFields(schema, cfg, []);
-    expect(["laser", "pbvs", "ibvs"].filter((p) => !hides(contour, p))).toEqual([]);
+    expect(["pbvs", "ibvs"].filter((p) => !hides(contour, p))).toEqual([]);
     expect(["contour", "render"].filter((p) => hides(contour, p))).toEqual([]);
-    // A laser run stops and moves by two blocks of the contour follower.
-    expect(["contour", "contour.safety", "contour.dls", "laser"].filter((p) => hides(laser, p))).toEqual([]);
-    expect(hides(laser, "contour.gain_lateral")).toBe(true);
+    expect(["contour", "task.laser", "task.laser.control.search_enabled"].filter((p) => hides(laser, p))).toEqual(["contour"]);
     expect(["contour", "controller", "stereo_rig"].filter((p) => !hides(platform, p))).toEqual([]);
   });
 
@@ -155,7 +154,6 @@ describe("what a run does not read is not offered", () => {
     expect(page.querySelectorAll("input").length).toBeGreaterThan(20);
     expect(control("Assumed depth")).toBeNull();
     expect(control("Id")).toBeNull();
-    if (cfg === laser) expect([...groupOf("Laser seam following").querySelectorAll("legend")].map((l) => l.textContent)).not.toContain("Dls");
   });
 });
 

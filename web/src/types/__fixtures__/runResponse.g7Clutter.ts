@@ -703,48 +703,6 @@ export default {
       "initial_object_pose": {"x_m":0.0,"y_m":0.0,"yaw_rad":0.0},
       "initial_offset_mm_deg": [0.0,0.0,0.0,0.0],
       "inject_false_proposals": false,
-      "laser": {
-        "control": {
-          "adaptive_speed_enabled": false,
-          "desired_standoff_m": 0.35,
-          "dls": {
-            "lambda_max": 0.08,
-            "lambda_min": 0.001,
-            "manipulability_threshold": 0.015,
-            "max_angular_speed_rad_s": 1.6,
-            "max_linear_speed_m_s": 0.25,
-            "velocity_scale": 0.5
-          },
-          "gain_ori": 4.0,
-          "gain_pos": 5.0,
-          "lock_frames_required": 3,
-          "max_angular_rad_s": 0.75,
-          "max_linear_m_s": 0.14,
-          "max_pos_sigma_mm": 5.0,
-          "max_speed_m_s": 0.055,
-          "min_speed_m_s": 0.012,
-          "nominal_groove_area_mm2": 19.25,
-          "nominal_speed_m_s": 0.032,
-          "safety": {"max_dropout_s":0.5,"max_stale_s":0.25,"min_hold_s":0.03,"stale_clear_margin_s":0.02},
-          "search_enabled": false,
-          "search_sweep_amp_m": 0.042,
-          "search_sweep_speed_m_s": 0.055,
-          "search_timeout_s": 4.0,
-          "tool_lookahead_m": 0.0,
-          "watchdog_fault_frames": 3,
-          "watchdog_max_residual_px": 3.0
-        },
-        "hazards": {
-          "ghost_offset_px": 18.0,
-          "ghost_reflection_strength": 0.0,
-          "spatter_blob_count": 0,
-          "spatter_peak_dn": 230.0
-        },
-        "initial_search_offset_mm_deg": [0.0,0.0,0.0,0.0],
-        "panel_pose_offset_mm_deg": [0.0,0.0,0.0],
-        "sensor_mode": "wrist_only"
-      },
-      "laser_mismatch": {"force_grazing_incidence":false,"normal_tilt_deg":0.0,"offset_mm":0.0},
       "object_motion": {
         "base_height_mm": 40.0,
         "conveyor_vx_mm_s": 0.0,

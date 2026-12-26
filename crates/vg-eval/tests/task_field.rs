@@ -140,7 +140,7 @@ fn an_older_file_with_blocks_of_several_tasks_keeps_its_run() {
     let reach = old_form(&preset(ScenarioId::G1PoseReachNominal));
     let follow = old_form(&preset(ScenarioId::G7DomeConveyorWobble));
     let panel = editable_preset(Cell::built_in(), laser).unwrap();
-    let panel = serde_json::to_value(panel).unwrap()["surface_3d"].clone();
+    let panel = serde_json::to_value(panel).unwrap()["task"]["surface_3d"].clone();
     let scene = json!({ "primary": { "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 }, "distractors": [] });
     let with = |id, blocks: &[(&str, &Value)]| {
         let mut config = old_form(&preset(id));
@@ -151,6 +151,8 @@ fn an_older_file_with_blocks_of_several_tasks_keeps_its_run() {
     };
     let reach_block = ("pose_reach", &reach["pose_reach"]);
     let follow_block = ("object_follow", &follow["object_follow"]);
+    // The preset has a value of its own.
+    let lookahead = "laser.control.tool_lookahead_m";
     for (id, blocks, task, runner, left_out) in [
         // The block came before the name.
         (
@@ -158,14 +160,14 @@ fn an_older_file_with_blocks_of_several_tasks_keeps_its_run() {
             vec![reach_block],
             TaskKind::PoseReach,
             RunnerKind::PoseReach,
-            vec![],
+            vec![lookahead],
         ),
         (
             laser,
             vec![follow_block],
             TaskKind::PartFollowing,
             RunnerKind::ObjectFollow,
-            vec![],
+            vec![lookahead],
         ),
         (
             contour,
@@ -190,7 +192,7 @@ fn an_older_file_with_blocks_of_several_tasks_keeps_its_run() {
             ],
             TaskKind::PoseReach,
             RunnerKind::PoseReach,
-            vec!["surface_3d", "custom_scene"],
+            vec!["custom_scene", "surface_3d", lookahead],
         ),
     ] {
         let got = with(id, &blocks);
@@ -202,8 +204,10 @@ fn an_older_file_with_blocks_of_several_tasks_keeps_its_run() {
         let named = match left_out.as_slice() {
             [] => vec![],
             [one] => vec![format!("{one} is left out: ")],
-            [first, second] => vec![format!("{first} and {second} are left out: ")],
-            _ => unreachable!(),
+            [names @ .., last] => {
+                let names = names.join(", ");
+                vec![format!("{names} and {last} are left out: ")]
+            }
         };
         let notes = got.notes();
         assert_eq!(notes.len(), named.len());
@@ -294,11 +298,15 @@ fn an_older_file_keeps_what_its_name_and_its_controller_meant() {
         ),
         (ScenarioId::E5GrazingRayGuard, SeamKind::TiltedPlaneSeam),
     ] {
-        assert_eq!(read(old_form(&preset(id))).config.seam_kind, Some(kind));
+        let read =
+            |cfg: &ScenarioConfig| read(old_form(cfg)).config.seam().expect("a seam").clone();
+        let kind_only = preset(id);
+        assert_eq!(read(&kind_only).seam_kind, Some(kind));
         // With the panel written out, the name decided nothing.
         let full = editable_preset(Cell::built_in(), id).unwrap();
-        let read = read(old_form(&full)).config;
-        assert_eq!((read.seam_kind, &read.surface_3d), (None, &full.surface_3d));
+        let read = read(&full);
+        assert!(read.seam_kind.is_none() && read.surface_3d.is_some());
+        assert_eq!(Some(&read), full.seam());
     }
 }
 
@@ -461,12 +469,10 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
     let seam = ScenarioId::E5LapJointLaser;
     let reach = ScenarioId::G1PoseReachNominal;
     let panel = editable_preset(Cell::built_in(), ScenarioId::E5TiltedPlaneLaser).unwrap();
-    let panel = serde_json::to_value(panel.surface_3d).unwrap();
+    let panel = serde_json::to_value(&panel.seam().unwrap().surface_3d).unwrap();
     let scene = json!({ "primary": { "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 }, "distractors": [] });
     let line = json!({ "mode": "straight_line" });
     for (id, field, value, path) in [
-        (contour, "surface_3d", panel.clone(), "surface_3d"),
-        (contour, "seam_kind", "lap_joint_seam".into(), "seam_kind"),
         (seam, "custom_scene", scene, "custom_scene"),
         (
             seam,
@@ -476,9 +482,9 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
         ),
         (reach, "external_prior_mode", line, "external_prior_mode"),
         // The panel of the preset of another kind.
-        (seam, "surface_3d", panel, "seam_kind"),
+        (seam, "task.surface_3d", panel, "task.seam_kind"),
         // What the task needs.
-        (seam, "seam_kind", Value::Null, "task"),
+        (seam, "task.seam_kind", Value::Null, "task"),
         (seam, "fidelity", "analytical".into(), "fidelity"),
         (set_point, "fidelity", "synthetic_image".into(), "fidelity"),
         (
@@ -496,7 +502,10 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
         ),
     ] {
         let mut config = serde_json::to_value(preset(id)).unwrap();
-        config[field] = value;
+        match field.strip_prefix("task.") {
+            Some(field) => config["task"][field] = value,
+            None => config[field] = value,
+        }
         let read: ReadConfig = serde_json::from_value(config).unwrap();
         // A file with a task is not repaired.
         assert_eq!(read.left_out, [""; 0]);
@@ -507,47 +516,121 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
     }
 }
 
-/// Settings that stood beside the task in an older form, with the only task that has them.
-const MOVED: [(&str, &str); 2] = [
-    ("pose_reach", "pose_reach"),
-    ("object_follow", "part_following"),
+/// Settings that stood beside the task in an older form, with a task that has them now, their place
+/// in it, and a scenario with a value that is not the default.
+const MOVED: [(&str, TaskKind, &str, ScenarioId); 6] = [
+    (
+        "seam_kind",
+        TaskKind::Seam,
+        "task.seam_kind",
+        ScenarioId::E5LapJointLaser,
+    ),
+    (
+        "surface_3d",
+        TaskKind::Seam,
+        "task.surface_3d",
+        ScenarioId::E5LapJointLaser,
+    ),
+    (
+        "laser",
+        TaskKind::Seam,
+        "task.laser",
+        ScenarioId::E5BlindSearchAndLock,
+    ),
+    (
+        "laser_mismatch",
+        TaskKind::Seam,
+        "task.laser_mismatch",
+        ScenarioId::E5LaserCalibMismatch,
+    ),
+    (
+        "pose_reach",
+        TaskKind::PoseReach,
+        "task",
+        ScenarioId::G1PoseReachNominal,
+    ),
+    (
+        "object_follow",
+        TaskKind::PartFollowing,
+        "task",
+        ScenarioId::G7DomeConveyorWobble,
+    ),
 ];
 
 /// A setting of another task has no place in a configuration of today. An older file could have it
 /// beside its task, where it changed nothing.
 #[test]
 fn a_setting_of_a_task_does_not_stand_beside_it() {
-    let values = [
-        ScenarioId::G7DomeConveyorWobble,
-        ScenarioId::G1PoseReachNominal,
-    ]
-    .map(|id| with_word(&preset(id)));
     let refusal = |config| {
         let error = serde_json::from_value::<ReadConfig>(config).unwrap_err();
         error.to_string()
     };
-    for (block, task) in MOVED {
-        let value = values.iter().find_map(|config| config.get(block));
-        let value = value.expect("a preset has it");
-        let mut config = serde_json::to_value(preset(ScenarioId::E5LapJointLaser)).unwrap();
-        config[block] = value.clone();
+    for (setting, task, at, id) in MOVED {
+        let mut value = with_word(&preset(id))[setting].take();
+        if value.is_null() {
+            let written_out = editable_preset(Cell::built_in(), id).unwrap();
+            value = with_word(&written_out)[setting].take();
+        }
+        assert!(!value.is_null(), "{setting}");
+        let other = match task {
+            TaskKind::Seam => ScenarioId::G1PoseReachNominal,
+            _ => ScenarioId::E5TiltedPlaneLaser,
+        };
+        let mut config = serde_json::to_value(preset(other)).unwrap();
+        config[setting] = value.clone();
         let error = refusal(config);
-        assert!(error.starts_with(block) && error.contains(task), "{error}");
+        assert!(
+            error.starts_with(setting) && error.contains(task.slug()),
+            "{error}"
+        );
         assert!(error.contains("leave it out"), "{error}");
 
-        let mut old = with_word(&preset(ScenarioId::E5LapJointLaser));
-        old[block] = value.clone();
-        assert_eq!(read(old).left_out, [block]);
+        let mut old = with_word(&preset(other));
+        old[setting] = value.clone();
+        let left_out = read(old).left_out;
+        assert!(!left_out.is_empty(), "{setting}");
+        assert!(
+            left_out.iter().all(|name| name.starts_with(setting)),
+            "{left_out:?}"
+        );
+
+        // At a run that can have it, the refusal names the place.
+        let mut config = serde_json::to_value(preset(id)).unwrap();
+        config[setting] = value;
+        let place = format!("write it into the block, as {at}");
+        assert!(refusal(config).ends_with(&place), "{setting}");
     }
-    // At a run that can have it, the refusal names the place.
-    let mut config = serde_json::to_value(preset(ScenarioId::G1PoseReachNominal)).unwrap();
-    config["pose_reach"] = values[1]["pose_reach"].clone();
-    assert!(refusal(config).ends_with("write it into the block, as task"));
     // The word alone does not say what to follow.
-    for (mut old, block) in values.into_iter().zip(["object_follow", "pose_reach"]) {
-        old.as_object_mut().unwrap().remove(block);
+    for (setting, .., id) in &MOVED[4..] {
+        let mut old = with_word(&preset(*id));
+        old.as_object_mut().unwrap().remove(*setting);
         let error = refusal(old);
-        assert!(error.contains(&format!("needs {block}")), "{error}");
+        assert!(error.contains(&format!("needs {setting}")), "{error}");
+    }
+}
+
+/// A seam run took its safety monitor and its solver from the contour follower, and never read its
+/// own. Both older forms give that run.
+#[test]
+fn an_older_seam_file_keeps_the_settings_that_its_run_took_from_the_contour() {
+    for write in [with_word, old_form] {
+        let mut old = write(&preset(ScenarioId::E5TiltedPlaneLaser));
+        old["contour"]["safety"]["max_dropout_s"] = 0.2.into();
+        old["contour"]["dls"]["lambda_max"] = 0.3.into();
+        old["laser"]["control"]["safety"]["max_dropout_s"] = 0.9.into();
+        old["laser"]["control"]["dls"]["lambda_min"] = 0.002.into();
+        let read = read(old);
+        let control = &read.config.seam().unwrap().laser.control;
+        assert_eq!(control.safety.max_dropout_s, 0.2);
+        assert_eq!(
+            (control.dls.lambda_min, control.dls.lambda_max),
+            (1e-3, 0.3)
+        );
+        let own = [
+            "laser.control.safety.max_dropout_s",
+            "laser.control.dls.lambda_min",
+        ];
+        assert_eq!(read.left_out, own);
     }
 }
 
@@ -557,7 +640,7 @@ fn a_setting_of_a_task_does_not_stand_beside_it() {
 fn a_wrong_name_is_found_in_an_older_file_too() {
     let mut config = old_form(&preset(ScenarioId::E4EyeInHandContourFollow));
     let laser = editable_preset(Cell::built_in(), ScenarioId::E5TiltedPlaneLaser).unwrap();
-    config["surface_3d"] = serde_json::to_value(laser.surface_3d).unwrap();
+    config["surface_3d"] = serde_json::to_value(&laser.seam().unwrap().surface_3d).unwrap();
     assert_eq!(unknown_fields(&config), vg_eval::UnknownFields::default());
     config["surface_3d"]["radius_m"] = 0.2.into();
     let names = |config: &Value| -> Vec<String> {

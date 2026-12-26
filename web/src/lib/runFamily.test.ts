@@ -56,7 +56,7 @@ describe("configFamily and runFamily", () => {
       config: { task: { kind: "planar_contour" }, external_prior_mode: { mode: "straight_line" } },
     });
     expect(runConfig(older).external_prior_mode).toEqual({ mode: "straight_line" });
-    expect(runFamily(run({ id: "e5_tilted_plane_laser" }, "e5_tilted_plane_laser", { config: { task: { kind: "seam" } } }))).toBe("laser");
+    expect(runFamily(run({ id: "e5_tilted_plane_laser" }, "e5_tilted_plane_laser", { config: { task: { kind: "seam" } as Task } }))).toBe("laser");
   });
 
   it("take a run without a task that the page knows for contour following", () => {
@@ -72,7 +72,7 @@ describe("scenarioForTask", () => {
   it("prefers the scenario that the configuration names, if it has that task", () => {
     const g8Config = (g8 as unknown as RunResponse).log.config;
     expect(scenarioForTask(scenarios, g8Config)?.slug).toBe("g8_static_guide_occluded");
-    expect(scenarioForTask(scenarios, { ...g8Config, task: { kind: "seam" } })?.slug).toBe("e5_tilted_plane_laser");
+    expect(scenarioForTask(scenarios, { ...g8Config, task: { kind: "seam" } as Task })?.slug).toBe("e5_tilted_plane_laser");
     expect(scenarioForTask([], g8Config)).toBeUndefined();
   });
 });
@@ -95,10 +95,10 @@ describe("withholdForeign", () => {
     expect(texts[0]).toMatch(/custom_scene was taken out/);
     expect(texts[1]).toMatch(/external_prior_mode is otsu, the default, instead of straight_line/);
     // By way of a third task.
-    const seam = change({ ...config, surface_3d: null }, { kind: "seam" }, withheld);
+    const seam = change({ ...config, custom_title: "Mine" }, { kind: "seam" } as Task, withheld);
     expect(withheldTexts(seam.withheld)).toEqual(texts);
     expect(change(seam.config, { kind: "planar_contour" }, seam.withheld)).toEqual({
-      config: { ...line, surface_3d: null },
+      config: { ...line, custom_title: "Mine" },
       withheld: {},
     });
   });
@@ -126,7 +126,7 @@ describe("withholdForeign", () => {
     const own = line.object_motion;
     const platform = { type: "rigid6_dof", wobble_deg: 3 } as unknown as ScenarioConfig["object_motion"];
     const part: ScenarioConfig = { ...line, task: following, object_motion: platform };
-    const back = change(part, { kind: "seam" }, { object_motion: own });
+    const back = change(part, { kind: "seam" } as Task, { object_motion: own });
     expect(back.config.object_motion).toEqual(own);
     expect(back.withheld.object_motion).toEqual(platform);
     expect(withheldTexts(back.withheld).join()).toContain("object_motion rigid6_dof was taken out");
@@ -135,11 +135,11 @@ describe("withholdForeign", () => {
     const again = change(third.config, { kind: "part_following" } as Task, third.withheld);
     expect([again.config.object_motion, again.withheld.object_motion]).toEqual([platform, own]);
     // Nothing is held back of a configuration that had a platform motion all along.
-    expect(change(part, { kind: "seam" }, {}).config.object_motion).toEqual(platform);
+    expect(change(part, { kind: "seam" } as Task, {}).config.object_motion).toEqual(platform);
   });
 
   it("keeps the settings of a task while the run has another one", () => {
-    const { config, withheld } = change({ ...line, task: following }, { kind: "seam" }, {});
+    const { config, withheld } = change({ ...line, task: following }, { kind: "seam" } as Task, {});
     expect([config.task, withheld.tasks]).toEqual([{ kind: "seam" }, { part_following: following }]);
     expect(withheldTexts(withheld).join()).toContain("The settings of task part_following were taken out");
     expect(withheldNames(withheld)).toContain("the settings of task part_following");
@@ -150,11 +150,11 @@ describe("withholdForeign", () => {
   });
 
   it("keeps every block with its own task only", () => {
-    const blocks = { seam_kind: "lap_joint_seam", surface_3d: {}, custom_scene: {} };
+    const blocks = { custom_scene: {}, set_point_height_m: 0.4 };
     const kept = (kind: TaskKind) => Object.keys(blocks).filter((b) => b in change({ ...line, ...blocks } as never, { kind } as Task, {}).config);
     expect(kept("planar_contour")).toEqual(["custom_scene"]);
-    expect(kept("set_point")).toEqual([]);
-    expect(kept("seam")).toEqual(["seam_kind", "surface_3d"]);
+    expect(kept("set_point")).toEqual(["set_point_height_m"]);
+    expect(kept("seam")).toEqual([]);
     expect(kept("pose_reach")).toEqual([]);
     expect(kept("part_following")).toEqual([]);
   });

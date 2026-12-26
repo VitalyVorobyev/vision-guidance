@@ -7,7 +7,7 @@ use serde::de::{Error as _, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
-use super::ScenarioConfig;
+use super::config::{LaserSensorMode, ScenarioConfig, SeamSpec};
 use crate::object_follow::ObjectFollowSpec;
 use crate::pose_reach::PoseReachSpec;
 
@@ -20,7 +20,7 @@ pub enum Task {
     /// Follow the contour of a flat part.
     PlanarContour,
     /// Follow a seam on a panel with the laser line. Needs `seam_kind` or `surface_3d`.
-    Seam,
+    Seam(Box<SeamSpec>),
     /// Reach a pose relative to a part that lies still.
     PoseReach(Box<PoseReachSpec>),
     /// Detect, track and follow a part that moves in 3D.
@@ -66,7 +66,7 @@ impl Task {
     pub const fn kind(&self) -> TaskKind {
         match self {
             Self::PlanarContour => TaskKind::PlanarContour,
-            Self::Seam => TaskKind::Seam,
+            Self::Seam(_) => TaskKind::Seam,
             Self::PoseReach(_) => TaskKind::PoseReach,
             Self::PartFollowing(_) => TaskKind::PartFollowing,
             Self::SetPoint => TaskKind::SetPoint,
@@ -77,7 +77,7 @@ impl Task {
     fn read<'de, D: Deserializer<'de>>(kind: TaskKind, block: D) -> Result<Self, D::Error> {
         let without_settings = match kind {
             TaskKind::PlanarContour => Self::PlanarContour,
-            TaskKind::Seam => Self::Seam,
+            TaskKind::Seam => return Box::deserialize(block).map(Self::Seam),
             TaskKind::PoseReach => return Box::deserialize(block).map(Self::PoseReach),
             TaskKind::PartFollowing => return Box::deserialize(block).map(Self::PartFollowing),
             TaskKind::SetPoint => Self::SetPoint,
@@ -88,6 +88,28 @@ impl Task {
 
 /// The settings that only one task has: `None` in a run of another task.
 impl ScenarioConfig {
+    /// Settings of task `seam`.
+    #[must_use]
+    pub fn seam(&self) -> Option<&SeamSpec> {
+        match &self.task {
+            Task::Seam(spec) => Some(spec),
+            _ => None,
+        }
+    }
+
+    /// [`Self::seam`], to change them.
+    pub fn seam_mut(&mut self) -> Option<&mut SeamSpec> {
+        match &mut self.task {
+            Task::Seam(spec) => Some(spec),
+            _ => None,
+        }
+    }
+
+    /// Which sensors of a seam run find the seam.
+    pub(crate) fn laser_sensor_mode(&self) -> Option<LaserSensorMode> {
+        self.seam().map(|seam| seam.laser.sensor_mode)
+    }
+
     /// Settings of task `part_following`.
     #[must_use]
     pub fn object_follow(&self) -> Option<&ObjectFollowSpec> {

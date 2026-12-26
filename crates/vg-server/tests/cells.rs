@@ -1,5 +1,8 @@
 //! Runs in the cells of the cell folder, and what a request can reach through them.
 
+#[path = "../../vg-eval/tests/older_form/mod.rs"]
+mod older_form;
+
 use std::path::{Path, PathBuf};
 
 use axum::Router;
@@ -510,7 +513,7 @@ async fn a_panel_from_another_cell_is_named_and_can_be_put_in_its_place() {
         "{place}"
     );
     for field in ["origin_world_m", "yaw_deg"] {
-        config["surface_3d"][field] = place[field].clone();
+        config["task"]["surface_3d"][field] = place[field].clone();
     }
     let preview = ask("/api/preview-scene", &config).await;
     assert_eq!(preview["cell_notes"]["mismatch"], json!([]));
@@ -668,7 +671,8 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
     // Reading a seam scenario without a panel puts one on the table of the cell, as its run does.
     let mut panel = ok(&app, &format!("/api/scenarios/{seam}/config"), None).await;
     let of_config = json!({ "config": panel, "cell": id });
-    panel.as_object_mut().unwrap().remove("surface_3d").unwrap();
+    let without_panel = panel["task"].as_object_mut().unwrap();
+    without_panel.remove("surface_3d").unwrap();
     let steers = |text: &str| {
         assert!(
             text.contains("does not steer the tip of a tool yet"),
@@ -689,9 +693,8 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
     let (status, body) = call(&app, &format!("/api/scenarios/{seam}/{of_cell}"), None).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     steers(&String::from_utf8_lossy(&body));
-    let mut older = panel.clone();
-    older.as_object_mut().unwrap().remove("task").unwrap();
-    panel["seam_kind"] = "tilted_plane_seam".into();
+    panel["task"]["seam_kind"] = "tilted_plane_seam".into();
+    let older = older_form::without_task(&serde_json::from_value(panel.clone()).unwrap());
     for config in [panel, older] {
         let read = json!({ "config": config, "cell": id });
         let why = refused(&app, "/api/read-config", read).await;
