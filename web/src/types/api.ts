@@ -125,6 +125,9 @@ export interface ScenarioDescriptor {
 /** Answer of `GET /api/scenarios`. */
 export type ScenarioList = ScenarioDescriptor[];
 
+/** The settings that not every task can have, with the tasks that can. Only in a fixture. */
+export type TaskSettings = Record<string, Task[]>;
+
 /**
  * What a scenario has for the fields of a `RunRequest`, under the same names. `null`: the scenario
  * refuses the setting, has no use for it or, for a step of the part, moves the part in another way.
@@ -894,7 +897,10 @@ export interface RunResponse {
   config?: ScenarioConfig;
   /** How the run differs from the scenario that it names, one text for each value; empty if it does not. */
   changes: string[];
-  /** The blocks of an older configuration that its run never read, one sentence each. Absent if none. */
+  /**
+   * What an older configuration has and its run never used, one sentence each, which begins with the
+   * setting: the blocks that were left out, and an `external_prior_mode` that was replaced. Absent if none.
+   */
   left_out?: string[];
   /** Active stereo rig extrinsics and baseline geometry (`F22`). Absent on older servers. */
   stereo_rig?: StereoRigWire;
@@ -1953,7 +1959,7 @@ export interface ScenarioConfig {
   /** G7 object-follow scenarios only. */
   object_follow?: ObjectFollowSpec | null;
   /** Height of the camera at the goal of an E0 set-point run. Absent: `contour.desired_standoff_m`. */
-  set_point_height_m?: number;
+  set_point_height_m?: number | null;
   /** Distance from the tip of the cell's tool to the part. */
   tool_gap_mm?: number;
   /** Error of the tip in the frame of the stated tip: x, y, z (mm), roll, pitch, yaw (deg). */

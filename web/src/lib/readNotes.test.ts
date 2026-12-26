@@ -32,6 +32,14 @@ describe("what the server did not take as written", () => {
     ]);
   });
 
+  it("does not repeat what the server has said about a setting", () => {
+    const told = ["external_prior_mode coarse_mask_only is replaced by straight_line: this configuration is older."];
+    const text = '{"id":"old_name","external_prior_mode":{"mode":"coarse_mask_only"}}';
+    const config = { id: "e1", external_prior_mode: { mode: "straight_line", use_render: true } };
+    expect(readNotes(text, config, told)).toEqual(['id was read as "e1" instead of "old_name".']);
+    expect(readNotes(text, config)).toHaveLength(2);
+  });
+
   it("compares the items of a list", () => {
     expect(readNotes('{"tilt":[0,7]}', read)).toEqual(["tilt[1] was read as 0 instead of 7."]);
   });
@@ -73,6 +81,15 @@ describe("what the server did not take as written", () => {
 });
 
 describe("a valid configuration", () => {
+  it("has a note for each setting of an image that a contour run without images does not use", () => {
+    const line = { ...(e4.log.config as unknown as ScenarioConfig), external_prior_mode: { mode: "straight_line" as const }, custom_scene: {} };
+    const starts = (cfg: ScenarioConfig) => configNotes(cfg).map((n) => n.split(" has no effect")[0]);
+    expect(starts({ ...line, fidelity: "analytical" })).toEqual(["custom_scene", "external_prior_mode straight_line"]);
+    expect(starts({ ...line, controller: "open_loop_baseline" })).toEqual([]);
+    expect(starts({ ...line, fidelity: "analytical", custom_scene: null, external_prior_mode: { mode: "otsu" } })).toEqual([]);
+    expect(starts({ ...line, fidelity: "analytical", task: "set_point", controller: "pbvs" })).toEqual([]);
+  });
+
   it("has a note when a laser run limits the rotation and not the normal error", () => {
     const notes = (task: Task, gate: object) => configNotes({ ...e4.log.config, task, gate } as unknown as ScenarioConfig);
     for (const gate of [{ max_yaw_rms_deg: 4.5 }, { max_yaw_rms_deg: 4.5, max_normal_rms_deg: null }]) {

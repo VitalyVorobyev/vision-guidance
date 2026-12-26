@@ -214,8 +214,8 @@ pub struct RunResponse {
     /// How the configuration of the run differs from the scenario that it names, one text for each
     /// value. Empty for a run of the scenario as it is.
     pub changes: Vec<String>,
-    /// The blocks of an older configuration that were left out because its run never read them, one
-    /// sentence each.
+    /// What an older configuration has and its run never used, one sentence each: the blocks that were
+    /// left out, and an `external_prior_mode` that was replaced.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
     /// Active stereo camera rig extrinsics and baseline geometry (`F22`).

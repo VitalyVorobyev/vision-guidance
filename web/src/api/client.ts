@@ -109,8 +109,8 @@ const server = {
   /**
    * The configuration in `text` as the server reads it: complete, but not validated. `text` is
    * JSON and goes out as written: parsing it here could already change a number. A setting that the
-   * server does not know is refused, or left out with `ignoreUnknown`. `left_out` names the blocks
-   * of an older configuration that its run never read.
+   * server does not know is refused, or left out with `ignoreUnknown`. `left_out` says what
+   * an older configuration has and its run never used.
    */
   readConfig: (text: string, cell: CellId | null, ignoreUnknown = false) =>
     requestJson<ReadConfigResponse>("/api/read-config", {

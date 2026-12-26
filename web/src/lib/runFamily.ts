@@ -48,19 +48,23 @@ export function withTaskOfController(cfg: ScenarioConfig): ScenarioConfig {
   return { ...cfg, task: toSetPoint ? "set_point" : "planar_contour" };
 }
 
-/** The task that a block belongs to; `foreign_blocks` of `vg-eval` refuses it with another one. */
-const TASK_OF_BLOCK = {
+/**
+ * The task that a setting belongs to: `vg-eval` refuses it with another one. A test compares this
+ * with what it refuses.
+ */
+export const TASK_OF_SETTING = {
   pose_reach: "pose_reach",
   object_follow: "part_following",
   seam_kind: "seam",
   surface_3d: "seam",
   custom_scene: "planar_contour",
+  set_point_height_m: "set_point",
 } as const satisfies Partial<Record<keyof ScenarioConfig, Task>>;
 
 /** Settings that a form holds back, because the task cannot have them. */
-export type Withheld = Partial<Pick<ScenarioConfig, keyof typeof TASK_OF_BLOCK | "external_prior_mode">>;
+export type Withheld = Partial<Pick<ScenarioConfig, keyof typeof TASK_OF_SETTING | "external_prior_mode">>;
 
-const BLOCKS = Object.keys(TASK_OF_BLOCK) as (keyof typeof TASK_OF_BLOCK)[];
+const SETTINGS = Object.keys(TASK_OF_SETTING) as (keyof typeof TASK_OF_SETTING)[];
 
 /**
  * `cfg`, whose task a form has changed, without the settings that the new task cannot have: that form
@@ -69,14 +73,14 @@ const BLOCKS = Object.keys(TASK_OF_BLOCK) as (keyof typeof TASK_OF_BLOCK)[];
  */
 export function withholdForeign(cfg: ScenarioConfig, before: Withheld): { config: ScenarioConfig; withheld: Withheld } {
   const config = { ...cfg };
-  for (const block of BLOCKS) if (config[block] == null && before[block] != null) Object.assign(config, { [block]: before[block] });
+  for (const name of SETTINGS) if (config[name] == null && before[name] != null) Object.assign(config, { [name]: before[name] });
   if (config.external_prior_mode.mode === "otsu" && before.external_prior_mode) config.external_prior_mode = before.external_prior_mode;
 
   const withheld: Withheld = {};
-  for (const block of BLOCKS) {
-    if (config[block] == null || TASK_OF_BLOCK[block] === cfg.task) continue;
-    Object.assign(withheld, { [block]: config[block] });
-    delete config[block];
+  for (const name of SETTINGS) {
+    if (config[name] == null || TASK_OF_SETTING[name] === cfg.task) continue;
+    Object.assign(withheld, { [name]: config[name] });
+    delete config[name];
   }
   if (cfg.task !== "planar_contour" && config.external_prior_mode.mode === "straight_line") {
     withheld.external_prior_mode = config.external_prior_mode;
@@ -87,8 +91,8 @@ export function withholdForeign(cfg: ScenarioConfig, before: Withheld): { config
 
 /** One sentence for each setting that is `withheld`. */
 export function withheldTexts(withheld: Withheld): string[] {
-  const texts = BLOCKS.filter((block) => withheld[block] != null).map(
-    (block) => `${block} was taken out: it belongs to task ${TASK_OF_BLOCK[block]}.`,
+  const texts = SETTINGS.filter((name) => withheld[name] != null).map(
+    (name) => `${name} was taken out: it belongs to task ${TASK_OF_SETTING[name]}.`,
   );
   if (withheld.external_prior_mode) {
     texts.push("external_prior_mode is otsu, the default, instead of straight_line, which belongs to task planar_contour.");
