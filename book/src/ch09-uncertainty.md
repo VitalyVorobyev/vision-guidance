@@ -242,7 +242,7 @@ says that the robot now follows a shifted line.
 **Under strong glare: honest only with an extra term.** In `e4_specular_glare` highlights
 lie on the edge and shift it as a whole. Neither the residual RMS nor a larger noise
 variance describes that, so the covariance has the separate bias term of the table above.
-With it the NEES is 0.804 and the coverage 94.7 % (tier B, seed 505, one run). The term is an
+With it the NEES is 0.809 and the coverage 96.1 % (tier B, seed 505, one run). The term is an
 allowance adjusted to one kind of glare, not a model of the shift.
 
 **With an error larger than the calibration states: grossly overconfident.** The tier A
@@ -345,7 +345,7 @@ variant is in the code any more. Three lessons remain.
 - **The covariance is a model with fixed allowances, not a full propagation.** The table
   above lists the simplifications.
 - **Calibrated for one stress only.** NEES 0.031 on clean images (conservative); under
-  strong saturating glare NEES 0.804 and coverage 94.7 %. Single runs, tier B.
+  strong saturating glare NEES 0.809 and coverage 96.1 %. Single runs, tier B.
 - **A calibration error larger than stated makes it grossly overconfident** (NEES 197 above).
 - **Bias is treated as variance.** Hand-eye uncertainty is added to the variance of
   every frame. It is constant over a run and cannot be averaged out or gated.

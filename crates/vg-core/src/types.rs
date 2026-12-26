@@ -1702,7 +1702,7 @@ mod tests {
             scenario_id: "unit-roundtrip".to_owned(),
             fidelity: FidelityTier::Analytical,
             seed: 7,
-            upstream_pins: "etendue@6105807,vision-metrology@0.4.2,calib-light@ad97eff".to_owned(),
+            upstream_pins: "etendue@6105807,vision-metrology@0.5.0,calib-light@ad97eff".to_owned(),
             cell: Some(CellId {
                 name: "test-cell".to_owned(),
                 content_hash: "0123456789abcdef".to_owned(),

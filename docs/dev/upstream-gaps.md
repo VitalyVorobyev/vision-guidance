@@ -8,7 +8,7 @@ What the pinned upstream revisions lack for this workspace, and how each gap is 
 |---|---|---|
 | `etendue-core`, `-kinematics`, `-scene` | Git `6105807`, the tag `v0.5.0` | 0.5.0 |
 | `calib-light-physics` | Git `ad97eff`, version 0.4.0 | 0.4.0 |
-| `vision-metrology` | crates.io `=0.4.2` | 0.5.0, held until its laser extractor no longer takes something else for the stripe ([#261](https://github.com/VitalyVorobyev/vision-metrology/issues/261)) |
+| `vision-metrology` | crates.io `=0.5.0` | 0.5.0 |
 | `vision-calibration-core` | 1.6.1, the version that `etendue` needs, through `etendue_core::calibration` | 1.6.1 |
 | `@vitavision/*` (`lab-ui`) | npm, versions in [`web/package.json`](../../web/package.json) | not checked |
 
@@ -53,6 +53,8 @@ Used here: `boundaries_of_mask`, `EdgeTracker` (open and closed priors), `curve`
 | No local 3D tangent, normal or surface geometry. | `vg-perception::laser3d` builds the normal from the stripe and travel directions | [#159](https://github.com/VitalyVorobyev/vision-metrology/issues/159) |
 
 The three issues are conditional: each waits for a consumer that shows the need.
+
+**Open defect upstream:** on image rows without a stripe, the laser extractor of 0.5 can take a visible target for one ([#261](https://github.com/VitalyVorobyev/vision-metrology/issues/261)). The images here show the stripe on a dark background, and `vg-perception::laser3d` scans rows with edge thresholds 0, `max_jump_px` 32 and `min_lead` 3. No scene here has a visible target behind the stripe, so its effect is not measured.
 
 `vision-metrology` works in millimetres and `f32`; all conversions pass through `vg_core::bridge`.
 

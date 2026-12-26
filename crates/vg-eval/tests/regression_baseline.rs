@@ -62,8 +62,8 @@ const KNOWN_DEFECTS: [KnownDefect; 3] = [
     KnownDefect {
         id: ScenarioId::E5SpatterAndMovingSeam,
         exceeded: &[
-            exceeded("cross_track_rms_mm", 2.966, 1.65),
-            exceeded("yaw_rms_deg", 8.636, 3.5),
+            exceeded("cross_track_rms_mm", 2.944, 1.65),
+            exceeded("yaw_rms_deg", 8.467, 3.5),
         ],
         cause: "the seam heading is fitted to history points that are fixed in the world while \
                 the seam moves sideways, which turns the fitted line away from the seam",

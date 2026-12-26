@@ -505,7 +505,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Setup** | Static part; three view-dependent specular spots (peak 220–360 grey levels, lobe 0.055 rad) on the path |
 | **Command** | `vg-cli run e4_specular_glare`; with stereo: `vg-cli study stereo-glare --seeds 30` |
 | **Gate** | cross-track RMS ≤ 0.90 mm, yaw RMS ≤ 10° and tilt RMS ≤ 3.5°; with stereo also the height of the tool, ≤ 0.90 mm RMS and at the end, counted from the end of the approach |
-| **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**). Two wrist cameras instead of one, with a new part, pose and glare per seed (N = 30): better on 30/30; mean 0.064 mm (30 runs) and 0.298 mm (27 runs; three runs with a single camera have no score and count as lost). These errors are across the path only. The glare also moves the measured height: with the height limit 24 of 30 stereo runs pass, and none of 30 on the fixed scene |
+| **Result** | 0.735 mm RMS, yaw RMS 2.21°, NEES 0.809, lateral 95 % coverage 96.1 % (**tier B, seed 505, one run**). Two wrist cameras instead of one, with a new part, pose and glare per seed (N = 30): better on 30/30; mean 0.064 mm (30 runs) and 0.298 mm (27 runs; three runs with a single camera have no score and count as lost). These errors are across the path only. The glare also moves the measured height: with the height limit 24 of 30 stereo runs pass, and none of 30 on the fixed scene |
 | **Used in** | chapters 9 and 10 |
 
 ### `e4_photometric_metallic_glare` and `e4_photometric_cross_polarized`
@@ -538,7 +538,7 @@ stand-off and both angles, and requires 40 % of the seam.
 | `e5_variable_gap_adaptive_speed` | 508 | 1.281 | 0.047 | 0.02 | 7.04 | 1.60, 0.95, 4.5: **fails** |
 | `e5_blind_search_and_lock` | 509 | 0.695 | 0.089 | 0.07 | 2.48 | 0.80, 0.80, 3.0 |
 | `e5_overhead_guided_laser_lock` | 510 | 0.113 | 0.032 | 0.11 | 0.24 | 0.90, 0.90, 3.5 |
-| `e5_spatter_and_moving_seam` | 512 | 2.966 | 0.535 | 1.24 | 8.64 | 1.65, 1.0, 3.5: **fails** |
+| `e5_spatter_and_moving_seam` | 512 | 2.944 | 0.533 | 1.24 | 8.47 | 1.65, 1.0, 3.5: **fails** |
 
 **Tier B, one run each** of 3 to 5 s. Command: `vg-cli run <scenario>`. Chapter 7 describes
 the scenarios.
@@ -592,7 +592,7 @@ the scenarios.
 | **Setup** | Plate moved by (18, −12) mm and 14°; simulated prior (perturbed ground truth) with two-pass refinement; path 2.5 mm inside the outline; closed-loop following with the wrist camera |
 | **Command** | `vg-cli run e6_prior_guided_acquisition_moved` |
 | **Gate** | cross-track RMS ≤ 0.55 mm, yaw RMS ≤ 4.0° and tilt RMS ≤ 3.5° |
-| **Result** | 0.180 mm RMS (p95 0.296 mm), yaw 3.68°. **Tier B, seed 601, one run** of 3.5 s |
+| **Result** | 0.205 mm RMS (p95 0.372 mm), yaw 3.60°. **Tier B, seed 601, one run** of 3.5 s |
 | **Used in** | chapters 6 and 11 |
 
 ### `e6_prior_guided_acquisition_scaled`

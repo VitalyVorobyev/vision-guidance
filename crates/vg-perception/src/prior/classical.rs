@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use vision_metrology::contour::Connectivity;
+use vision_metrology::Connectivity;
 use vision_metrology::matching::{
     Contrast, Refinement, ShapeMatcher, ShapeModel, ShapeModelBuilder, ShapeModelConfig,
     ShapeSearchConfig,
@@ -99,7 +99,7 @@ impl RegionPriorProvider for ClassicalOtsuProvider {
         };
 
         let staircase = ccw_closed_curve(selected.points.clone())?;
-        let boundary_px: Vec<[f32; 2]> = rdp_vertices(&staircase, self.rdp_eps_px)
+        let boundary_px: Vec<[f32; 2]> = rdp_vertices(&staircase, self.rdp_eps_px)?
             .iter()
             .map(|p| [p.x, p.y])
             .collect();
@@ -209,7 +209,7 @@ pub struct ShapeSelectOtsuProvider {
 }
 
 fn simplified_loop(points: &[Point2f], eps: f32) -> Result<Vec<Point2f>> {
-    Ok(rdp_vertices(&ccw_closed_curve(points.to_vec())?, eps))
+    rdp_vertices(&ccw_closed_curve(points.to_vec())?, eps)
 }
 
 impl ShapeSelectOtsuProvider {
@@ -374,7 +374,7 @@ impl OutlineMatchPriorProvider {
             angle_range: (-std::f32::consts::PI, std::f32::consts::PI),
             ..ShapeModelConfig::default()
         };
-        cfg.tuning.num_levels = NonZeroUsize::new(3);
+        cfg.tuning.max_levels = NonZeroUsize::new(3);
         let mut builder = ShapeModelBuilder::new();
         let inclusion_view = inclusion.as_view();
         let shape_model =
@@ -405,7 +405,7 @@ impl RegionPriorProvider for OutlineMatchPriorProvider {
         let search_img = clamped.as_ref().unwrap_or(img);
 
         let mut search_cfg = ShapeSearchConfig {
-            min_score: self.min_score,
+            min_score: Some(self.min_score),
             max_matches: NonZeroUsize::new(6),
             max_overlap: 0.5,
             min_contrast: Contrast::FractionOfRange(self.search_min_contrast_frac),
@@ -414,7 +414,7 @@ impl RegionPriorProvider for OutlineMatchPriorProvider {
         };
         search_cfg.tuning.greediness = 0.45;
         let mut matcher = ShapeMatcher::new();
-        let matches = matcher.find(search_img.as_view(), &self.shape_model, &search_cfg);
+        let matches = matcher.find(search_img.as_view(), &self.shape_model, &search_cfg)?;
         if matches.is_empty() {
             return Err(PerceptionError::NoValidFeature(
                 "OutlineMatchPriorProvider found no shape match above min_score".to_owned(),

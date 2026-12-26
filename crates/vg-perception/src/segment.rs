@@ -6,7 +6,8 @@
 //! (a hint-selected loop, a clipped-part error, a descriptor-ranked loop); [`largest_outer_loop`]
 //! is the whole chain for callers that need nothing in between.
 
-use vision_metrology::contour::{Connectivity, simplify_polyline_rdp};
+use vision_metrology::Connectivity;
+use vision_metrology::contour::simplify_polyline_rdp;
 use vision_metrology::curve::Curve;
 use vision_metrology::segment::{
     BoundaryLoop, LoopKind, boundaries_of_mask, otsu_threshold, threshold_binary,
@@ -59,12 +60,12 @@ pub fn ccw_closed_curve(points: Vec<Point2f>) -> Result<Curve> {
 }
 
 /// The vertices RDP keeps of `curve` at tolerance `eps_px`, in curve order.
-#[must_use]
-pub fn rdp_vertices(curve: &Curve, eps_px: f32) -> Vec<Point2f> {
-    simplify_polyline_rdp(curve.points(), eps_px)
-        .iter()
-        .map(|&i| curve.points()[i])
-        .collect()
+///
+/// # Errors
+/// Fails when `eps_px` is not finite and positive.
+pub fn rdp_vertices(curve: &Curve, eps_px: f32) -> Result<Vec<Point2f>> {
+    let kept = simplify_polyline_rdp(curve.points(), eps_px)?;
+    Ok(kept.iter().map(|&i| curve.points()[i]).collect())
 }
 
 /// Counter-clockwise staircase → RDP at `eps_px` → counter-clockwise closed curve.
@@ -73,7 +74,7 @@ pub fn rdp_vertices(curve: &Curve, eps_px: f32) -> Vec<Point2f> {
 /// Fails when the loop or its simplification cannot form a closed curve.
 pub fn simplified_ccw_curve(points: Vec<Point2f>, eps_px: f32) -> Result<Curve> {
     let staircase = ccw_closed_curve(points)?;
-    ccw_closed_curve(rdp_vertices(&staircase, eps_px))
+    ccw_closed_curve(rdp_vertices(&staircase, eps_px)?)
 }
 
 /// The whole chain: Otsu (floored at `min_threshold_dn`) → largest unclipped outer loop of

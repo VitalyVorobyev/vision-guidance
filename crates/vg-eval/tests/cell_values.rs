@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::num::NonZero;
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use nalgebra::{Quaternion, Unit, UnitQuaternion, Vector3};
 use serde_json::{Number, Value, json};
@@ -749,7 +749,8 @@ fn is_named(unused: &[String], names: &[String]) -> bool {
 fn one_run_of_each_kind() -> Vec<(ScenarioConfig, &'static str)> {
     use FidelityTier::{Analytical, SyntheticImage};
     use StereoRigMode::{CeilingStereo, Mono, WristStereo};
-    // Rendering is slow, so these runs end soon after every value has had its effect.
+    // Rendering is slow, so these runs end soon after nearly every value has had its effect. What
+    // changes nothing by then is tried again in the full length (`check_every_number`).
     let seconds = |id, fidelity| match (id, fidelity) {
         (ScenarioId::E4EyeInHandContourFollow, _) => 0.3,
         (ScenarioId::E5TiltedPlaneLaser | ScenarioId::E5OverheadGuidedLaserLock, _) => 0.3,
@@ -1078,6 +1079,10 @@ fn on_all_cores<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
 /// Every number of the cell file changes the run, or makes it fail with an error, or is named by
 /// [`cell_notes`], and what is named changes nothing. A new field that nobody reads fails this
 /// test; [`NOT_CHANGED`] lists the places that it does not try.
+///
+/// The runs are short. When a small effect shows depends on rounding, and so on the platform. A
+/// number that changes nothing in the short run is therefore tried again in the full length of the
+/// scenario, and only a number that changes nothing there either fails the test.
 fn check_every_number(folder: &str, runs: Vec<(ScenarioConfig, &str)>) {
     let (cells, _) = changed_one_by_one(folder);
     let found = Mutex::new(Vec::new());
@@ -1088,10 +1093,24 @@ fn check_every_number(folder: &str, runs: Vec<(ScenarioConfig, &str)>) {
         let wrong = hash(&all_unused, &cfg) != before;
         // One run for each value that is not named, and for the others only to find a wrong one.
         let runs = cells.iter().filter(|c| wrong || !c.is_named(unused));
+        let mut full = cfg.clone();
+        full.duration_s = ScenarioConfig::preset(cfg.id).duration_s;
+        let full_before = OnceLock::new();
+        let changes_the_full_run = |cell: &Cell| {
+            let before = full_before.get_or_init(|| hash(Cell::built_in(), &full));
+            // As in the short run, an error counts as an effect.
+            ScenarioRun::run(cell, &full)
+                .map_or(true, |r| r.golden_hashes().expect("hash") != *before)
+        };
         on_all_cores(&runs.collect::<Vec<_>>(), |c| {
             let run = ScenarioRun::run(&c.cell, &cfg).map(|r| r.golden_hashes().expect("hash"));
             let problem = match (c.is_named(unused), run) {
-                (false, Ok(after)) if after == before => "changes nothing and is not named",
+                (false, Ok(after)) if after == before => {
+                    if changes_the_full_run(&c.cell) {
+                        return;
+                    }
+                    "changes nothing, in the full length either, and is not named"
+                }
                 (true, Ok(after)) if after != before => "is named and changes the run",
                 _ => return,
             };

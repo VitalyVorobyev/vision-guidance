@@ -10,7 +10,7 @@ use vg_core::{
     AssumedCalibration, CalibrationBridge, LaserJointKind, LocalSurfaceSeamObservation,
     ObservationStatus, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
 };
-use vision_metrology::laser::{LaserExtractConfig, LaserExtractor, ScanAxis};
+use vision_metrology::laser::{LaserExtractConfig, LaserExtractTuning, LaserExtractor, ScanAxis};
 use vision_metrology::metric::{
     LaserProfileConfig, LaserProfilePoint, LaserProfileReject, Plane3, laser_line_to_profile,
     pixel_to_plane,
@@ -602,11 +602,9 @@ impl LaserSeamTracker {
     /// Create a new tracker maintaining camera-facing surface normal continuity.
     #[must_use]
     pub fn new(cfg: LaserSeamTrackerConfig) -> Self {
-        let mut extractor = LaserExtractor::new();
-        extractor.set_sigma(1.2);
         Self {
             cfg,
-            extractor,
+            extractor: LaserExtractor::new(),
             prev_normal_world: None,
             prev_tangent_world: None,
             seam_history: VecDeque::with_capacity(40),
@@ -646,7 +644,15 @@ impl LaserSeamTracker {
             min_score: self.cfg.min_score,
             min_width: self.cfg.min_width,
             max_width: self.cfg.max_width,
-            ..LaserExtractConfig::default()
+            tuning: LaserExtractTuning {
+                // The search window. With the default of 8 px the extractor follows a reflection
+                // beside the stripe and does not come back.
+                max_jump_px: LaserExtractTuning::default().roi_half_width as f32,
+                // Keeps rows without a stripe empty in a dark image, where noise makes many pairs of
+                // edges of similar strength. Against spatter it does nothing.
+                min_lead: 3.0,
+                ..LaserExtractTuning::default()
+            },
         };
         let line = self
             .extractor
@@ -682,7 +688,7 @@ impl LaserSeamTracker {
         let total_detected = valid_samples.len() + grazing_rejected;
         let grazing_frac = if total_detected > 0 {
             grazing_rejected as f64 / total_detected as f64
-        } else if !line.points.is_empty() {
+        } else if !line.points().is_empty() {
             1.0
         } else {
             0.0
@@ -1182,7 +1188,6 @@ mod tests {
     };
 
     use super::*;
-    use vision_metrology::Point3f;
 
     fn test_calibration() -> AssumedCalibration {
         let eih_res = [320, 240];
@@ -1386,13 +1391,23 @@ mod tests {
                 p - Vector3::x() * (gap_m / normal.x)
             })
             .collect();
-        let point = LaserProfilePoint {
-            point: Point3f::new(0.0, 0.0, 0.0),
-            pixel: Point2f::new(0.0, 0.0),
-            score: 1.0,
-            width: 3.0,
-            mm_per_px: 0.7,
-        };
+        // The fits here do not use the samples; only the library builds one.
+        use vision_metrology::laser::{LaserLine, LaserSample, LaserStripe};
+        let assumed = test_calibration();
+        let cam_vm =
+            CalibrationBridge::to_vm_camera(&assumed.inner().eye_in_hand.params).expect("a camera");
+        let sheet_vm = CalibrationBridge::to_vm_laser_plane(&sheet).expect("a plane");
+        let stripe = LaserStripe::new(160.0, 158.5, 161.5, 1.0);
+        let line = LaserLine::new(ScanAxis::Rows, vec![LaserSample::new(120, Some(stripe))]);
+        let profile = laser_line_to_profile(
+            &cam_vm,
+            &sheet_vm,
+            &line,
+            None,
+            &LaserProfileConfig::default(),
+        )
+        .expect("a profile");
+        let point = profile.samples()[0].outcome.expect("a point");
         let samples = vec![&point; pts_w.len()];
         let flank = pts_w.len() / 5;
         let mean = |p: &[Vector3<f64>]| p.iter().sum::<Vector3<f64>>() / p.len() as f64;

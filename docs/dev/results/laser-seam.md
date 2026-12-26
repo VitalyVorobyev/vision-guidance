@@ -247,3 +247,40 @@ The follower invents the direction of the seam for the first 14 mm. An attempt m
 - A *lost* run passed before and fails after. All 13 start with an overhead look: nine stop because the direction is not known after 18 mm, four follow too short a way.
 - In no class do fewer runs pass than before: 1,129 before and 1,746 after, of 2,362. The change was still not merged, because two limits were missed.
 - The code and the full tables are in the tag `archive/seam-start-310`. What is left to solve is the start after an overhead look. A new attempt needs new seeds.
+
+## The stripe extractor of vision-metrology 0.5 (2026-12-25, tier B)
+
+Version 0.5 finds the stripe in another way. Both versions got the same images of the seam runs. *Right* is a stripe within 1 px of the true one, *wrong* is a stripe reported at another place than the true one, *false* is one in a row that has none. The table is from the runs with spatter: 13 runs, 156 images, 30,175 rows that hold a stripe and 7,265 that do not.
+
+| Spatter, share of the rows (%) | 0.4.2 | 0.5.0, its defaults | 0.5.0 as set here |
+|---|---:|---:|---:|
+| Right | 94.15 | 81.93 | 97.62 |
+| Wrong | 3.78 | 17.67 | 2.36 |
+| Missed | 2.07 | 0.40 | 0.02 |
+| False | 3.648 | 3.620 | 3.620 |
+
+- **How it was measured:** the scripts and their limits are in [this comment](https://github.com/VitalyVorobyev/vision-guidance/pull/349#issuecomment-8091707654). The extractor works on the whole image without an expected position, so this is not the tracker in the loop. The rows of an image and the images of a run are not independent, and the numbers with spatter rest on 13 runs only.
+- Without spatter every row is right in both versions, with the same error.
+- **The defaults of 0.5 do not fit here.** They look for the stripe within 8 px of where it is expected. After a jump they follow a reflection beside it and do not come back. The seam scenes then pass in 155 of 371 runs instead of 194. The tracker therefore searches the whole window of 32 px.
+- **The seam scenes pass in 194 of 371 runs, before and after,** and they are the same runs. With spatter and a part that stands still, the median cross-track RMS falls from 0.092 to 0.080 mm and the largest from 0.246 to 0.167 mm.
+- **A very weak stripe is found less often.** With the contrast of the images scaled down to 8 % (about 17 grey levels), 95.6 % of the rows are right instead of 98.3 %, and 4.107 % are missed instead of 0.909 %. These are all 83 runs: 1,042 images, 205,863 rows that hold a stripe and 44,217 that do not. Fewer are wrong (0.29 % instead of 0.79 %) and fewer are false (0.17 % instead of 0.19 %). At 5 % both miss most rows: 10.3 % are right instead of 19.3 %. At 15 % of the contrast 0.5.0 is better in all of these. No scenario has such a weak stripe; the true one has about 208 grey levels. `min_score` 5 instead of 6 would find 99.2 % at 8 % of the contrast, and report more false stripes with spatter (3.675 %).
+- **The preset `e5_spatter_and_moving_seam` still fails, a little less:** cross-track RMS 2.966 → 2.944 mm, rotation RMS 8.64 → 8.47° (limits 1.65 mm and 3.5°), mean NEES 0.548 → 0.490. The other E5 presets move by 0.001 mm and 0.001° at most.
+
+### The settings on new scenes
+
+`max_jump_px` 32 and `min_lead` 3 were chosen on the 371 runs above and confirmed on the same runs. This is the check on scenes that nobody had used. The rule was written down before the runs:
+
+- **Scenes:** `scripts/seam_scenes.py` with base seed 50000, 20 of each of the 12 kinds, so N = 240. Both versions get the same scenes. The 11 presets run too and do not count. The test runs once.
+- **Rule:** the settings hold if 0.5.0 does not pass significantly fewer scenes than 0.4.2: exact McNemar test on the scenes that pass with one version only, two-sided, 5 %.
+- **What N can show:** significance needs at least 6 scenes that fail only after, which is 2.5 % of them.
+
+```bash
+python3 scripts/seam_scenes.py run before.json --base-seed 50000 --seeds 20 --bin <vg-cli of the last commit with 0.4.2>
+python3 scripts/seam_scenes.py run after.json --base-seed 50000 --seeds 20
+python3 scripts/seam_scenes.py compare before.json after.json
+```
+
+**The settings hold.** Both versions pass the same 128 of 240 scenes. No scene passes with one version only (exact McNemar p = 1; 95 % Wilson interval 0 to 1.6 %).
+
+- Only the 40 scenes with spatter can show much. In 199 of the 200 others no error differs by more than 0.002 mm or 0.002°. For the 40 alone the interval is 0 to 8.8 %.
+- With spatter and a part that stands still, the median cross-track RMS falls from 0.106 to 0.084 mm and the largest from 0.757 to 0.752 mm. With a moving part the median falls from 1.752 to 1.737 mm, and the largest rises from 4.143 to 4.156 mm.

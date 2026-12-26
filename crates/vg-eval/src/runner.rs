@@ -37,7 +37,7 @@ use vg_sim::Surface3D;
 /// Upstream versions recorded inside every [`ExperimentLog`] (`upstream_pins`): the short
 /// revision of each entry of [`UPSTREAM_GIT_PINS`] and the version of each of
 /// [`UPSTREAM_CRATE_PINS`].
-pub const UPSTREAM_PINS: &str = "etendue@6105807,vision-metrology@0.4.2,calib-light@ad97eff";
+pub const UPSTREAM_PINS: &str = "etendue@6105807,vision-metrology@0.5.0,calib-light@ad97eff";
 
 /// Every Git dependency pinned in the root `Cargo.toml`, as `(repository, full revision)`.
 ///
@@ -48,7 +48,7 @@ pub const UPSTREAM_GIT_PINS: [(&str, &str); 2] = [
 ];
 
 /// Upstream measurement crates taken from crates.io at an exact version.
-pub const UPSTREAM_CRATE_PINS: [(&str, &str); 1] = [("vision-metrology", "0.4.2")];
+pub const UPSTREAM_CRATE_PINS: [(&str, &str); 1] = [("vision-metrology", "0.5.0")];
 
 fn setpoint_target_points_m() -> Vec<[f64; 3]> {
     vec![

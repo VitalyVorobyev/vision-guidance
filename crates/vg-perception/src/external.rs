@@ -7,8 +7,8 @@ use vg_core::frames::mm_to_m;
 use vg_core::{
     AssumedCalibration, CalibrationBridge, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
 };
+use vision_metrology::Connectivity;
 use vision_metrology::Image;
-use vision_metrology::contour::Connectivity;
 use vision_metrology::curve::{Curve, OffsetConfig, OffsetCurve, OffsetDefectKind};
 use vision_metrology::lsd::{LsdConfig, LsdDetector};
 use vision_metrology::measure::{EdgeTrackConfig, EdgeTrackTuning, EdgeTracker, PolaritySelect};
@@ -50,7 +50,7 @@ pub fn extract_line_lsd(
         min_length: 30.0,
         ..LsdConfig::default()
     };
-    let segments = detector.detect(image.as_view(), &cfg);
+    let segments = detector.detect(image.as_view(), &cfg)?;
     let best = segments
         .into_iter()
         .max_by(|a, b| a.length.total_cmp(&b.length))
@@ -255,7 +255,7 @@ pub fn extract_unknown_contour(
 
     let distractors_ignored = candidates.len().saturating_sub(1);
     let staircase_px = ccw_closed_curve(selected.points.clone())?;
-    let prior = ccw_closed_curve(rdp_vertices(&staircase_px, cfg.rdp_eps_px))?;
+    let prior = ccw_closed_curve(rdp_vertices(&staircase_px, cfg.rdp_eps_px)?)?;
 
     // Two-pass closed EdgeTracker: free pass removes staircase polygon corners, second pass smooths.
     let base_cfg = EdgeTrackConfig::new(PolaritySelect::Rising);
