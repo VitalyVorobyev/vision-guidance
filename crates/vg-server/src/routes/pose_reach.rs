@@ -71,7 +71,7 @@ pub(crate) async fn pose_reach_compare_handler(
 /// The configuration of a pose-reach request and its task.
 fn pose_reach_config(run: &RunRequest) -> Result<(ScenarioConfig, PoseReachSpec), ApiError> {
     let cfg = build_config_from_request(run)?;
-    match cfg.pose_reach.clone() {
+    match cfg.pose_reach().cloned() {
         Some(spec) => Ok((cfg, spec)),
         None => Err(ApiError::bad_request(format!(
             "`{}` is not a pose-reach (g1_*) scenario",
@@ -82,7 +82,7 @@ fn pose_reach_config(run: &RunRequest) -> Result<(ScenarioConfig, PoseReachSpec)
 
 fn with_law(cfg: &ScenarioConfig, law: GuidanceLawKind) -> ScenarioConfig {
     let mut cfg = cfg.clone();
-    if let Some(pr) = cfg.pose_reach.as_mut() {
+    if let Some(pr) = cfg.pose_reach_mut() {
         pr.law = law;
     }
     cfg
@@ -175,7 +175,7 @@ mod tests {
             let compare: PoseReachCompareRequest = serde_json::from_value(compare).unwrap();
             let study = serde_json::json!({ "scenario": d.slug, "trials": 1, "laws": ["pbvs"] });
             let study: PoseReachMonteCarloRequest = serde_json::from_value(study).unwrap();
-            let Some(own) = preset.pose_reach.as_ref() else {
+            let Some(own) = preset.pose_reach() else {
                 assert!(pose_reach_config(&compare.run).is_err(), "{}", d.slug);
                 continue;
             };

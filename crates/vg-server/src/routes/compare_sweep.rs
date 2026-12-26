@@ -98,9 +98,9 @@ fn compared_configs(req: &CompareRequest) -> Result<(ScenarioConfig, ScenarioCon
         }
         Some("stereo_vs_mono_pose_reach") => {
             let mut base = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
-            base.part_elevation_mm = 60.0;
-            base.part_tilt_deg = [6.0, -4.0];
-            if let Some(pr) = base.pose_reach.as_mut() {
+            *base.part_plane_mut().0 = 60.0;
+            *base.part_plane_mut().1 = [6.0, -4.0];
+            if let Some(pr) = base.pose_reach_mut() {
                 pr.law = GuidanceLawKind::Pbvs;
             }
             let mut cand = base.clone();

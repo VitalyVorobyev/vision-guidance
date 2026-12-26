@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { type Withheld, isPlatformMotion, withholdForeign } from "../lib/runFamily";
+import { type Withheld, isPlatformMotion, partPlane, withholdForeign } from "../lib/runFamily";
 import { api } from "../api/client";
 import { ApiRequestError, errorMessages } from "../lib/apiError";
 import { readNotes } from "../lib/readNotes";
@@ -111,14 +111,15 @@ export function buildCliCommand(cfg: ScenarioConfig, cell: string | null = null)
   if (cell != null) parts.push(`--cell ${shellWord(`${cell}.json`)}`);
   const stereo = cliStereoSlug(cfg.stereo_rig);
   if (stereo) parts.push(`--stereo ${stereo}`);
-  if (cfg.part_elevation_mm != null && Math.abs(cfg.part_elevation_mm) > 1e-6) {
-    parts.push(`--elevation-mm ${cfg.part_elevation_mm}`);
+  const plane = partPlane(cfg);
+  if (plane.part_elevation_mm != null && Math.abs(plane.part_elevation_mm) > 1e-6) {
+    parts.push(`--elevation-mm ${plane.part_elevation_mm}`);
   }
   if (
-    cfg.part_tilt_deg != null &&
-    (Math.abs(cfg.part_tilt_deg[0]) > 1e-6 || Math.abs(cfg.part_tilt_deg[1]) > 1e-6)
+    plane.part_tilt_deg != null &&
+    (Math.abs(plane.part_tilt_deg[0]) > 1e-6 || Math.abs(plane.part_tilt_deg[1]) > 1e-6)
   ) {
-    parts.push(`--tilt-deg ${cfg.part_tilt_deg[0]},${cfg.part_tilt_deg[1]}`);
+    parts.push(`--tilt-deg ${plane.part_tilt_deg[0]},${plane.part_tilt_deg[1]}`);
   }
   return parts.join(" ");
 }

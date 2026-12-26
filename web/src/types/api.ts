@@ -1746,11 +1746,27 @@ export interface Motion6Dof {
 /** What a run does (`vg_eval::TaskKind`). Together with `fidelity` it selects the runner. */
 export type TaskKind = "planar_contour" | "seam" | "pose_reach" | "part_following" | "set_point";
 
+/** Settings of the task `pose_reach` (`vg_eval::PoseReachSpec`). */
+export interface PoseReachSpec {
+  law: string;
+  use_estimator: boolean;
+  part: Record<string, number>;
+  goal_offset_mm: [number, number];
+  goal_standoff_m: number;
+  goal_yaw_deg: number;
+  part_box: { x_mm: number; y_mm: number; yaw_deg: number };
+  start_box: { xy_mm: number; z_mm: [number, number]; yaw_deg: number; tilt_deg: number };
+  tolerance: PoseTolerance;
+  part_elevation_mm: number;
+  part_tilt_deg: [number, number];
+  [key: string]: unknown;
+}
+
 /** What a run does, with the settings that only this task has (`vg_eval::Task`). */
 export type Task =
   | { kind: "planar_contour" }
   | { kind: "seam" }
-  | { kind: "pose_reach" }
+  | ({ kind: "pose_reach" } & PoseReachSpec)
   | ({ kind: "part_following" } & ObjectFollowSpec)
   | { kind: "set_point" };
 
@@ -1943,18 +1959,6 @@ export interface ScenarioConfig {
     offset_mm: number;
     force_grazing_incidence: boolean;
   };
-  pose_reach?: {
-    law: string;
-    use_estimator: boolean;
-    part: Record<string, number>;
-    goal_offset_mm: [number, number];
-    goal_standoff_m: number;
-    goal_yaw_deg: number;
-    part_box: { x_mm: number; y_mm: number; yaw_deg: number };
-    start_box: { xy_mm: number; z_mm: [number, number]; yaw_deg: number; tilt_deg: number };
-    tolerance: PoseTolerance;
-    [key: string]: unknown;
-  } | null;
   /** The server leaves it out of a configuration that it answers with, and writes `surface_3d` out. */
   seam_kind?: SeamKind | null;
   surface_3d?: Surface3D | null;

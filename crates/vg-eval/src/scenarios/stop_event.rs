@@ -3,7 +3,7 @@
 //! Everything here follows from the configuration: which camera frames the scenario takes away,
 //! when the controller can know it, and the limits of its own safety settings.
 
-use vg_control::{GuidanceLawKind, SafetyConfig};
+use vg_control::{GuidanceLawKind, IbvsConfig, PbvsConfig, SafetyConfig};
 use vg_core::StopCause;
 use vg_core::frames::m_to_mm;
 use vg_sim::ObjectMotion;
@@ -397,14 +397,14 @@ impl ScenarioConfig {
             safety,
             bridges_s: None,
         };
-        let law = |kind| match kind {
-            GuidanceLawKind::Pbvs => Some(plain(self.pbvs.safety)),
-            GuidanceLawKind::Ibvs => Some(plain(self.ibvs.safety)),
+        let law = |kind, pbvs: &PbvsConfig, ibvs: &IbvsConfig| match kind {
+            GuidanceLawKind::Pbvs => Some(plain(pbvs.safety)),
+            GuidanceLawKind::Ibvs => Some(plain(ibvs.safety)),
             GuidanceLawKind::LookThenMove | GuidanceLawKind::Hybrid25d => None,
         };
         match runner_kind(self) {
             RunnerKind::Analytical | RunnerKind::Image => match self.controller.guidance_law() {
-                Some(kind) => law(kind),
+                Some(kind) => law(kind, &self.pbvs, &self.ibvs),
                 None => {
                     let c = &self.contour;
                     Some(Watch {
@@ -421,10 +421,9 @@ impl ScenarioConfig {
                 (!searches).then(|| plain(self.contour.safety))
             }
             RunnerKind::PoseReach => self
-                .pose_reach
-                .as_ref()
+                .pose_reach()
                 .filter(|spec| !spec.estimator_applied())
-                .and_then(|spec| law(spec.law)),
+                .and_then(|spec| law(spec.law, &spec.pbvs, &spec.ibvs)),
             RunnerKind::ObjectFollow => None,
         }
     }

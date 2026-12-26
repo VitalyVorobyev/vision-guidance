@@ -226,7 +226,7 @@ pub(crate) fn scene_geometry_wires(
     }
     let true_contour_obj_mm = if surface_3d.is_some() {
         Vec::new()
-    } else if let Some(pr) = cfg.pose_reach.as_ref() {
+    } else if let Some(pr) = cfg.pose_reach() {
         pr.part
             .outline_mm()
             .into_iter()

@@ -811,7 +811,7 @@ fn one_run_of_each_kind() -> Vec<(ScenarioConfig, &'static str)> {
             let id = ScenarioId::G1PoseReachNominal;
             let mut cfg = short(id, seconds(id, fidelity));
             cfg.fidelity = fidelity;
-            cfg.pose_reach.as_mut().expect("G1").law = law;
+            cfg.pose_reach_mut().expect("G1").law = law;
             runs.insert(0, (cfg, law.slug()));
         }
     }

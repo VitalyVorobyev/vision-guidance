@@ -248,12 +248,12 @@ impl ScenarioOverrides {
             cfg.stereo_rig = stereo;
         }
         if let Some(elevation) = self.part_elevation_mm {
-            cfg.part_elevation_mm = elevation;
+            *cfg.part_plane_mut().0 = elevation;
         }
         if let Some(tilt) = self.part_tilt_deg {
-            cfg.part_tilt_deg = tilt;
+            *cfg.part_plane_mut().1 = tilt;
         }
-        if let Some(pr) = cfg.pose_reach.as_mut() {
+        if let Some(pr) = cfg.pose_reach_mut() {
             if let Some(law) = self.guidance_law {
                 pr.law = law;
             }

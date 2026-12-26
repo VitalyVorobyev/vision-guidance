@@ -7,7 +7,7 @@ use vg_eval::{ScenarioConfig, ScenarioId, run_pose_reach};
 #[test]
 fn fov_governor_runs_cleanly_on_wide_start() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachWideStart);
-    if let Some(pr) = cfg.pose_reach.as_mut() {
+    if let Some(pr) = cfg.pose_reach_mut() {
         pr.law = GuidanceLawKind::Pbvs;
         pr.fov_governor = FovGovernorConfig {
             enabled: true,
@@ -35,7 +35,7 @@ fn a_hold_of_the_governor_ends_in_a_stop() {
     for law in GuidanceLawKind::ALL {
         let mut cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
         cfg.duration_s = 1.5;
-        let pr = cfg.pose_reach.as_mut().unwrap();
+        let pr = cfg.pose_reach_mut().unwrap();
         pr.law = law;
         pr.fov_governor = FovGovernorConfig {
             enabled: true,
@@ -70,7 +70,7 @@ fn the_pose_filter_does_not_hide_an_intermittent_view() {
         cfg.duration_s = 4.5;
         let gap = |k: u32| (f64::from(k) * 0.52 + 0.02, f64::from(k) * 0.52 + 0.51);
         cfg.timing.dropout_windows = (0..9).map(gap).collect();
-        let pr = cfg.pose_reach.as_mut().unwrap();
+        let pr = cfg.pose_reach_mut().unwrap();
         (pr.law, pr.use_estimator) = (law, true);
         let steps = run_pose_reach(&cfg).unwrap().log.steps;
         let stop = steps

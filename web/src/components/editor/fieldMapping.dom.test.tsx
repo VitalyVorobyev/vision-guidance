@@ -47,6 +47,12 @@ const ROWS: readonly Row[] = [
   ["task", "Max cross-track before the loss (mm)", 1.7, "gate.max_cross_track_before_event_mm", 1.7],
   ["task", "Max yaw before the loss (°)", 1.7, "gate.max_yaw_before_event_deg", 1.7],
 
+  ["scene/object_follow", "Part X (mm)", 12.5, "task.initial_object_pose.x_m", 0.0125],
+  ["scene/object_follow", "Part Y (mm)", -12.5, "task.initial_object_pose.y_m", -0.0125],
+  ["scene/object_follow", "Part yaw (°)", 90, "task.initial_object_pose.yaw_rad", Math.PI / 2],
+  ["scene/pose_reach", "Elevation (mm)", 60, "task.part_elevation_mm", 60],
+  ["scene/pose_reach", "Plane roll (°)", 6, "task.part_tilt_deg.0", 6],
+  ["scene/pose_reach", "Plane pitch (°)", -4, "task.part_tilt_deg.1", -4],
   ["scene", "Part X (mm)", 12.5, "initial_object_pose.x_m", 0.0125],
   ["scene", "Part Y (mm)", -12.5, "initial_object_pose.y_m", -0.0125],
   ["scene", "Part yaw (°)", 90, "initial_object_pose.yaw_rad", Math.PI / 2],
@@ -172,7 +178,7 @@ const SCENARIOS: Record<string, ScenarioConfig> = {
   },
   "contour, no images": { ...contour, fidelity: "analytical" },
   "contour, with a tool": { ...contour, tool_gap_mm: 5 },
-  "pose reach": { ...contour, task: { kind: "pose_reach" }, pose_reach: { law: "pbvs", use_estimator: true } as never },
+  "pose reach": { ...contour, task: { kind: "pose_reach", law: "pbvs", use_estimator: true, part_elevation_mm: 0, part_tilt_deg: [0, 0] } as never },
   "3D part on a platform": platform,
   "laser, V-groove": seam(
     { kind: "tilted_plane_seam", ...tilt, groove_depth_m: 0.0035, groove_half_width_m: 0.0055 },

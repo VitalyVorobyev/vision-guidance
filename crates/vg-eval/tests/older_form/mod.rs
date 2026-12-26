@@ -28,6 +28,11 @@ pub fn with_word(config: &ScenarioConfig) -> Value {
         let start = settings.remove("initial_object_pose").unwrap();
         old.insert("initial_object_pose".to_owned(), start);
         old.insert("object_follow".to_owned(), settings.into());
+    } else if kind == "pose_reach" {
+        for beside in ["pbvs", "ibvs", "part_elevation_mm", "part_tilt_deg"] {
+            old.insert(beside.to_owned(), settings.remove(beside).unwrap());
+        }
+        old.insert("pose_reach".to_owned(), settings.into());
     }
     old.insert("task".to_owned(), kind);
     old.into()

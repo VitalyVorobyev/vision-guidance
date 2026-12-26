@@ -13,7 +13,16 @@ use crate::scenarios::{
 
 /// The pose-reach base: an L-bracket, the default task and a final-position gate.
 fn base_g1(id: ScenarioId, seed: u64, fidelity: FidelityTier) -> ScenarioConfig {
-    let spec = PoseReachSpec::default();
+    let spec = PoseReachSpec {
+        // Same gain as PBVS and the hybrid law; light damping so that the weakly
+        // observable tilt/translation direction is not slowed down.
+        ibvs: IbvsConfig {
+            gain: 2.5,
+            interaction_damping: 0.005,
+            ..IbvsConfig::default()
+        },
+        ..PoseReachSpec::default()
+    };
     ScenarioConfig {
         fidelity,
         initial_offset_mm_deg: [0.0; 4],
@@ -22,15 +31,7 @@ fn base_g1(id: ScenarioId, seed: u64, fidelity: FidelityTier) -> ScenarioConfig 
             max_final_pos_mm: Some(spec.tolerance.pos_mm),
             ..AcceptanceGate::NONE
         },
-        task: Task::PoseReach,
-        pose_reach: Some(spec),
-        // Same gain as PBVS and the hybrid law; light damping so that the weakly
-        // observable tilt/translation direction is not slowed down.
-        ibvs: IbvsConfig {
-            gain: 2.5,
-            interaction_damping: 0.005,
-            ..IbvsConfig::default()
-        },
+        task: Task::PoseReach(Box::new(spec)),
         ..base(
             id,
             seed,
@@ -101,7 +102,7 @@ pub(crate) fn pose_reach_wide_start() -> ScenarioConfig {
         FidelityTier::Analytical,
     );
     cfg.duration_s = 8.0;
-    if let Some(pr) = cfg.pose_reach.as_mut() {
+    if let Some(pr) = cfg.pose_reach_mut() {
         pr.start_box = StartPoseBox {
             xy_mm: 60.0,
             z_mm: [-40.0, 120.0],

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { TooltipProvider } from "@vitavision/ui";
 import { describe, expect, it } from "vitest";
 import { SceneSection } from "../components/editor/SceneSection";
-import type { ObjectMotion, RunResponse, ScenarioConfig } from "../types/api";
+import type { ObjectMotion, RunResponse, ScenarioConfig, Task } from "../types/api";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
 import g8 from "../types/__fixtures__/runResponse.g8";
@@ -15,9 +15,8 @@ const moving = configOf(g7);
 const staticCamera = configOf(g8);
 const poseReach: ScenarioConfig = {
   ...planar,
-  task: { kind: "pose_reach" },
+  task: { kind: "pose_reach" } as Task,
   object_motion: { type: "static" },
-  pose_reach: {} as NonNullable<ScenarioConfig["pose_reach"]>,
 };
 
 const scene = (draft: ScenarioConfig) =>

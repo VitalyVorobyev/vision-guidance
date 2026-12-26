@@ -412,7 +412,7 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             }),
         });
     }
-    if cfg.pose_reach.is_some() {
+    if cfg.pose_reach().is_some() {
         let out = run_pose_reach(cfg)?;
         let s = &out.log.summary;
         let m = &out.report.metrics;
@@ -674,9 +674,9 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     };
                     c.render.shading = cfg.shading;
                     c.stereo_rig = rig;
-                    c.part_elevation_mm = 60.0;
-                    c.part_tilt_deg = [6.0, -4.0];
-                    if let Some(pr) = c.pose_reach.as_mut() {
+                    *c.part_plane_mut().0 = 60.0;
+                    *c.part_plane_mut().1 = [6.0, -4.0];
+                    if let Some(pr) = c.pose_reach_mut() {
                         pr.law = GuidanceLawKind::Pbvs;
                     }
                     c
@@ -820,7 +820,7 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                         ..ScenarioConfig::preset(ScenarioId::G1PoseReachWideStart)
                     };
                     c.render.shading = cfg.shading;
-                    if let Some(pr) = c.pose_reach.as_mut() {
+                    if let Some(pr) = c.pose_reach_mut() {
                         pr.law = GuidanceLawKind::Pbvs;
                         if gov_on {
                             pr.fov_governor = FovGovernorConfig {

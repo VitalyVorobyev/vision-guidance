@@ -72,7 +72,6 @@ fn base(
         false_proposal_times_s: default_false_proposal_times_s(),
         external_prior_mode: ExternalPriorMode::default(),
         laser_mismatch: LaserCalibrationMismatch::default(),
-        pose_reach: None,
         seam_kind: None,
         surface_3d: None,
         laser: LaserRunConfig::default(),

@@ -115,7 +115,7 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
     let any_pair = pair(StereoRigMode::WristStereo) || ceiling;
     // The wrist camera takes no image in these runs; its pose still counts.
     let blind = image && (open_loop || pair(StereoRigMode::WristStereo)) || static_camera;
-    let law = match (&cfg.pose_reach, kind) {
+    let law = match (cfg.pose_reach(), kind) {
         (Some(reach), RunnerKind::PoseReach) => Some(reach.law),
         (_, RunnerKind::Analytical) => cfg.controller.guidance_law(),
         _ => None,
