@@ -45,6 +45,7 @@ NOT_IN_WHOLE_STUDY = (
     "a_preset_under_another_name_has_its_golden_log_hash",
     "every_preset_is_free_of_the_values_that_it_is_said_not_to_use",
     "no_whole_run_differs_in_a_turned_or_moved_cell",
+    "a_setting_changes_the_run_or_somebody_says_why_not",
     "stereo_glare_win_rates",
     "mesh_render::tests::timing",
     "mesh_render::tests::photometric_timing",
