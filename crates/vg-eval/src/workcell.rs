@@ -570,7 +570,7 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
         notes.ignored.push(format!(
             "roles.wrist_camera.resolution: the wrist images of this run have {w} x {h} pixels, \
              {scale} times the resolution of the cell's camera in each direction, with the same \
-             field of view (object_follow.eih_scale). The result is not that of the camera as \
+             field of view (task.eih_scale). The result is not that of the camera as \
              the cell states it"
         ));
     }

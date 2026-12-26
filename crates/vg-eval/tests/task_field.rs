@@ -846,8 +846,15 @@ fn errors_keep_their_line_and_a_field_given_twice_is_refused() {
     // With `kind` in another place the setting is still named.
     let mut value: Value = serde_json::from_str(&wrong).unwrap();
     let e = serde_json::from_value::<ScenarioConfig>(value.clone()).unwrap_err();
-    assert!(e.to_string().contains("eih_scale: invalid type"), "{e}");
+    assert!(
+        e.to_string().contains("task.eih_scale: invalid type"),
+        "{e}"
+    );
     value["task"].as_object_mut().unwrap().remove("kind");
     let e = serde_json::from_value::<ScenarioConfig>(value).unwrap_err();
     assert!(e.to_string().contains("missing field `kind`"), "{e}");
+    let mut value = serde_json::to_value(preset(ScenarioId::E0PbvsConverge)).unwrap();
+    value["task"].as_object_mut().unwrap().remove("pbvs");
+    let e = serde_json::from_value::<ScenarioConfig>(value).unwrap_err();
+    assert!(e.to_string().contains("task: missing field `pbvs`"), "{e}");
 }
