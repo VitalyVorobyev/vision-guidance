@@ -12,6 +12,8 @@ it("sends a configuration's text to the server as written", async () => {
   expect(fetch.mock.calls[1]![1].body).toBe(
     '{"config":{ "seed": 9007199254740993 },"cell":{"name":"a \\"b\\"","content_hash":"00ff"}}',
   );
+  await api.readConfig("{}", null, true);
+  expect(fetch.mock.calls[2]![1].body).toBe('{"config":{},"ignore_unknown_fields":true}');
 });
 
 it("names the cell in the URL of what belongs to it", async () => {

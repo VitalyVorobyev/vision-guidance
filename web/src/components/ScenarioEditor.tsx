@@ -122,6 +122,7 @@ export function ScenarioEditor() {
       : entry.state === "refused"
         ? { state: "invalid", messages: entry.messages, problems: entry.messages.map(generalProblem) }
         : { state: "unavailable", messages: entry.messages };
+  const unknownFields = entry?.state === "refused" && entry.unknownFields === true;
   /** The draft, when it is what the user sees; saving or running an older one would mislead. */
   const current = entry ? null : draft;
 
@@ -340,9 +341,22 @@ export function ScenarioEditor() {
             )}
             {(draft || entry) && check.state === "invalid" && (
               <ErrorCallout
-                title={entry ? "This JSON cannot be read as a scenario" : "This configuration cannot run"}
+                title={
+                  unknownFields
+                    ? "This scenario has settings that do not exist"
+                    : entry
+                      ? "This JSON cannot be read as a scenario"
+                      : "This configuration cannot run"
+                }
                 messages={check.messages}
                 className="mb-3"
+                actions={
+                  unknownFields && (
+                    <Button size="sm" variant="secondary" onClick={() => void readText(true)}>
+                      Open without them
+                    </Button>
+                  )
+                }
               />
             )}
             {unread.length > 0 && (
