@@ -68,10 +68,7 @@ impl PoseReachOptions {
     }
 
     fn of(cfg: &ScenarioConfig) -> Self {
-        let spec = cfg
-            .pose_reach
-            .as_ref()
-            .expect("G1 preset has a pose-reach spec");
+        let spec = cfg.pose_reach().expect("G1 preset has a pose-reach spec");
         let m = cfg.calibration_mismatch;
         Self {
             seed: cfg.seed,

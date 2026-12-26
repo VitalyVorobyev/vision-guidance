@@ -110,7 +110,6 @@ impl ScenarioConfig {
         let task = self.task.kind();
         let mut errors = Vec::new();
         let blocks = [
-            ("pose_reach", self.pose_reach.is_some(), TaskKind::PoseReach),
             ("seam_kind", self.seam_kind.is_some(), TaskKind::Seam),
             ("surface_3d", self.surface_3d.is_some(), TaskKind::Seam),
             (
@@ -135,9 +134,6 @@ impl ScenarioConfig {
             ));
         }
         let missing = match task {
-            TaskKind::PoseReach if self.pose_reach.is_none() => {
-                Some("the block pose_reach, which is missing")
-            }
             TaskKind::Seam if self.seam_kind.is_none() && self.surface_3d.is_none() => {
                 Some("seam_kind or surface_3d, and both are missing")
             }
@@ -307,7 +303,8 @@ impl ScenarioConfig {
                 "must be finite and >= 0",
             ));
         }
-        let pose_reach = self.pose_reach.as_ref();
+        let pose_reach = self.pose_reach();
+        let set_point = pose_reach.is_none().then_some(self);
         for (path, max_dropout_s) in [
             (
                 "contour.safety.max_dropout_s",
@@ -315,18 +312,26 @@ impl ScenarioConfig {
             ),
             (
                 "pbvs.safety.max_dropout_s",
-                Some(self.pbvs.safety.max_dropout_s),
+                set_point.map(|c| c.pbvs.safety.max_dropout_s),
             ),
             (
                 "ibvs.safety.max_dropout_s",
-                Some(self.ibvs.safety.max_dropout_s),
+                set_point.map(|c| c.ibvs.safety.max_dropout_s),
             ),
             (
-                "pose_reach.hybrid.safety.max_dropout_s",
+                "task.pbvs.safety.max_dropout_s",
+                pose_reach.map(|p| p.pbvs.safety.max_dropout_s),
+            ),
+            (
+                "task.ibvs.safety.max_dropout_s",
+                pose_reach.map(|p| p.ibvs.safety.max_dropout_s),
+            ),
+            (
+                "task.hybrid.safety.max_dropout_s",
                 pose_reach.map(|p| p.hybrid.safety.max_dropout_s),
             ),
             (
-                "pose_reach.look_then_move.safety.max_dropout_s",
+                "task.look_then_move.safety.max_dropout_s",
                 pose_reach.map(|p| p.look_then_move.safety.max_dropout_s),
             ),
             (
@@ -540,21 +545,17 @@ impl ScenarioConfig {
                 ));
             }
         }
-        if !self.part_elevation_mm.is_finite()
-            || !(-150.0..=150.0).contains(&self.part_elevation_mm)
-        {
+        let (elevation_mm, tilt_deg) = self.part_plane();
+        let block = if pose_reach.is_some() { "task." } else { "" };
+        if !(-150.0..=150.0).contains(&elevation_mm) {
             errors.push(ConfigError::at(
-                "part_elevation_mm",
+                format!("{block}part_elevation_mm"),
                 "must be finite and within [-150, 150] mm",
             ));
         }
-        if !self
-            .part_tilt_deg
-            .iter()
-            .all(|v| v.is_finite() && v.abs() <= 35.0)
-        {
+        if !tilt_deg.iter().all(|v| v.abs() <= 35.0) {
             errors.push(ConfigError::at(
-                "part_tilt_deg",
+                format!("{block}part_tilt_deg"),
                 "angles must be finite and within [-35, 35] deg",
             ));
         }
@@ -570,21 +571,15 @@ impl ScenarioConfig {
                 "entries must be finite",
             ));
         }
-        if let Some(pr) = &self.pose_reach {
+        if let Some(pr) = self.pose_reach() {
             let b = &pr.start_box;
             if ![b.xy_mm, b.z_mm[0], b.z_mm[1], b.yaw_deg, b.tilt_deg]
                 .iter()
                 .all(|v| v.is_finite())
             {
-                errors.push(ConfigError::at(
-                    "pose_reach.start_box",
-                    "entries must be finite",
-                ));
+                errors.push(ConfigError::at("task.start_box", "entries must be finite"));
             } else if b.z_mm[0] > b.z_mm[1] {
-                errors.push(ConfigError::at(
-                    "pose_reach.start_box.z_mm",
-                    "must be [min, max]",
-                ));
+                errors.push(ConfigError::at("task.start_box.z_mm", "must be [min, max]"));
             }
         }
         if let Some(of) = self.object_follow() {
@@ -1059,27 +1054,26 @@ mod tests {
                 |c| &mut c.contour.safety.max_dropout_s,
             ),
             (
-                "pbvs.safety.max_dropout_s",
+                "task.pbvs.safety.max_dropout_s",
                 ScenarioId::G1PoseReachNominal,
-                |c| &mut c.pbvs.safety.max_dropout_s,
+                |c| &mut c.pose_reach_mut().unwrap().pbvs.safety.max_dropout_s,
             ),
             (
-                "ibvs.safety.max_dropout_s",
+                "task.ibvs.safety.max_dropout_s",
                 ScenarioId::G1PoseReachNominal,
-                |c| &mut c.ibvs.safety.max_dropout_s,
+                |c| &mut c.pose_reach_mut().unwrap().ibvs.safety.max_dropout_s,
             ),
             (
-                "pose_reach.hybrid.safety.max_dropout_s",
+                "task.hybrid.safety.max_dropout_s",
                 ScenarioId::G1PoseReachNominal,
-                |c| &mut c.pose_reach.as_mut().unwrap().hybrid.safety.max_dropout_s,
+                |c| &mut c.pose_reach_mut().unwrap().hybrid.safety.max_dropout_s,
             ),
             (
-                "pose_reach.look_then_move.safety.max_dropout_s",
+                "task.look_then_move.safety.max_dropout_s",
                 ScenarioId::G1PoseReachNominal,
                 |c| {
                     &mut c
-                        .pose_reach
-                        .as_mut()
+                        .pose_reach_mut()
                         .unwrap()
                         .look_then_move
                         .safety

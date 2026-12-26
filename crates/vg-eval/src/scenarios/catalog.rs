@@ -211,8 +211,8 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
                 } else {
                     Vec::new()
                 },
-                default_guidance_law: cfg.pose_reach.as_ref().map(|p| p.law),
-                pose_tolerance: cfg.pose_reach.as_ref().map(|p| p.tolerance),
+                default_guidance_law: cfg.pose_reach().map(|p| p.law),
+                pose_tolerance: cfg.pose_reach().map(|p| p.tolerance),
             }
         })
         .collect()
@@ -494,7 +494,7 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     if cfg.inject_false_proposals {
         out.push("No injected false relocalization proposal is accepted".to_owned());
     }
-    if let Some(pr) = &cfg.pose_reach {
+    if let Some(pr) = cfg.pose_reach() {
         out.push(format!(
             "Final orientation error ≤ {}°",
             fmt_num(pr.tolerance.rot_deg)

@@ -73,10 +73,10 @@ mod tests {
         // From a version without tasks, and with a block that the run never read.
         let config = log.config.as_object_mut().unwrap();
         assert!(config.remove("task").is_some());
-        let block = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal).pose_reach;
+        let block = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
         config.insert(
             "pose_reach".to_owned(),
-            serde_json::to_value(block).unwrap(),
+            serde_json::to_value(block.pose_reach()).unwrap(),
         );
         config.insert("seam_kind".to_owned(), "lap_joint_seam".into());
         let notes = repeat_notes(&log, &workpieces);

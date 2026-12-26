@@ -1036,10 +1036,54 @@ export default {
         "goal_standoff_m": {"format":"double","title":"Goal standoff","type":"number","x-unit":"m"},
         "goal_yaw_deg": {"format":"double","title":"Goal yaw","type":"number","x-unit":"°"},
         "hybrid": {"$ref":"#/$defs/Hybrid25dConfig"},
+        "ibvs": {
+          "$ref": "#/$defs/IbvsConfig",
+          "default": {
+            "assumed_depth_m": 0.35,
+            "converge_pixel_rms": 0.5,
+            "dls": {
+              "lambda_max": 0.08,
+              "lambda_min": 0.001,
+              "manipulability_threshold": 0.015,
+              "max_angular_speed_rad_s": 1.6,
+              "max_linear_speed_m_s": 0.25,
+              "velocity_scale": 0.5
+            },
+            "gain": 2.2,
+            "interaction_damping": 0.06,
+            "safety": {"max_dropout_s":0.5,"max_stale_s":0.25,"min_hold_s":0.03,"stale_clear_margin_s":0.02}
+          }
+        },
         "law": {"$ref":"#/$defs/GuidanceLawKind"},
         "look_then_move": {"$ref":"#/$defs/LookThenMoveConfig"},
         "part": {"$ref":"#/$defs/PartSpec"},
         "part_box": {"$ref":"#/$defs/PartPoseBox"},
+        "part_elevation_mm": {"default":0.0,"format":"double","title":"Part elevation","type":"number","x-unit":"mm"},
+        "part_tilt_deg": {
+          "default": [0.0,0.0],
+          "items": {"format":"double","type":"number"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "pbvs": {
+          "$ref": "#/$defs/PbvsConfig",
+          "default": {
+            "converge_pos_mm": 0.2,
+            "converge_rot_deg": 0.2,
+            "dls": {
+              "lambda_max": 0.08,
+              "lambda_min": 0.001,
+              "manipulability_threshold": 0.015,
+              "max_angular_speed_rad_s": 1.6,
+              "max_linear_speed_m_s": 0.25,
+              "velocity_scale": 0.5
+            },
+            "gain_pos": 2.5,
+            "gain_rot": 2.5,
+            "safety": {"max_dropout_s":0.5,"max_stale_s":0.25,"min_hold_s":0.03,"stale_clear_margin_s":0.02}
+          }
+        },
         "perception": {"$ref":"#/$defs/PartPoseConfig"},
         "start_box": {"$ref":"#/$defs/StartPoseBox"},
         "tolerance": {"$ref":"#/$defs/PoseTolerance"},
@@ -1638,6 +1682,7 @@ export default {
         },
         {"properties":{"kind":{"const":"seam","type":"string"}},"required":["kind"],"type":"object"},
         {
+          "$ref": "#/$defs/PoseReachSpec",
           "properties": {"kind":{"const":"pose_reach","type":"string"}},
           "required": ["kind"],
           "type": "object"
@@ -1765,7 +1810,6 @@ export default {
       "type": "array"
     },
     "pbvs": {"$ref":"#/$defs/PbvsConfig"},
-    "pose_reach": {"anyOf":[{"$ref":"#/$defs/PoseReachSpec"},{"type":"null"}]},
     "reject_glare_stations": {"default":true,"type":"boolean"},
     "render": {
       "$ref": "#/$defs/RenderConfig",

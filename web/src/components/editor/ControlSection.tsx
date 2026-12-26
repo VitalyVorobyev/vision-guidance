@@ -1,4 +1,4 @@
-import { configFamily, familyFlags, withTaskOfController } from "../../lib/runFamily";
+import { configFamily, familyFlags, taskOf, withTask, withTaskOfController } from "../../lib/runFamily";
 import { Field, Section, Switch } from "@vitavision/ui";
 import type { ControllerMode, ExternalPriorMode, Surface3dControlConfig } from "../../types/api";
 import { runnerReads } from "../../lib/runnerReads";
@@ -87,12 +87,13 @@ export function ControlSection({ draft, update }: SectionProps) {
 }
 
 function PoseReachControl({ draft, update }: SectionProps) {
-  if (!draft.pose_reach) return null;
+  const reach = taskOf(draft, "pose_reach");
+  if (!reach) return null;
   return (
     <>
       <ChoiceGroup<string>
         ariaLabel="Guidance law"
-        value={draft.pose_reach.law}
+        value={reach.law}
         options={[
           { value: "look_then_move", label: "Look-then-move" },
           { value: "pbvs", label: "PBVS" },
@@ -100,20 +101,14 @@ function PoseReachControl({ draft, update }: SectionProps) {
           { value: "hybrid_2_5d", label: "2.5D Hybrid" },
         ]}
         onValueChange={(law) =>
-          update((c) =>
-            c.pose_reach ? { ...c, pose_reach: { ...c.pose_reach, law } } : c,
-          )
+          update((c) => withTask(c, { law }))
         }
         columns={2}
       />
       <Switch
-        checked={draft.pose_reach.use_estimator}
+        checked={reach.use_estimator}
         onCheckedChange={(v) =>
-          update((c) =>
-            c.pose_reach
-              ? { ...c, pose_reach: { ...c.pose_reach, use_estimator: v } }
-              : c,
-          )
+          update((c) => withTask(c, { use_estimator: v }))
         }
         label="Target pose filter / delay comp"
       />

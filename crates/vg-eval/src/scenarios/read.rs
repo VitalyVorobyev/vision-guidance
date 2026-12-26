@@ -6,6 +6,8 @@
 //! for it. Such a file is read as the configuration of today that gives the same run, so writing it
 //! states everything. A block `task` is taken as it is.
 
+use std::mem::{replace, take};
+
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -140,8 +142,6 @@ pub(super) struct Written {
     #[serde(default)]
     laser_mismatch: LaserCalibrationMismatch,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pose_reach: Option<PoseReachSpec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     seam_kind: Option<SeamKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     surface_3d: Option<Surface3D>,
@@ -170,8 +170,17 @@ pub(super) struct Written {
     gate: AcceptanceGate,
     // Only in the older forms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pose_reach: Option<PoseReachSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     object_follow: Option<ObjectFollowSpec>,
 }
+
+/// The settings that stood beside the task in the older forms: the tasks that have them now, and
+/// where.
+const MOVED: &[(&str, &[TaskKind], &str)] = &[
+    ("pose_reach", &[TaskKind::PoseReach], "task"),
+    ("object_follow", &[TaskKind::PartFollowing], "task"),
+];
 
 /// A setting of an older file that a run does not read. `None` if the file does not have it.
 fn unread<T: Serialize>(name: &str, setting: Option<T>) -> Option<(String, Value)> {
@@ -189,14 +198,18 @@ impl Written {
         self.of_an_older_version(word)
     }
 
+    /// The settings of the older forms that are still here.
+    fn beside(&self) -> [Option<(String, Value)>; MOVED.len()] {
+        [
+            unread("pose_reach", self.pose_reach.as_ref()),
+            unread("object_follow", self.object_follow.as_ref()),
+        ]
+    }
+
     /// With a block `task`, a setting that belongs into it must not stand beside it.
     fn of_today(self, task: Task) -> Result<ReadConfig, String> {
-        if self.object_follow.is_some() {
-            return Err(beside_the_task(
-                "object_follow",
-                TaskKind::PartFollowing,
-                "",
-            ));
+        if let Some((name, _)) = self.beside().into_iter().flatten().next() {
+            return Err(beside_the_task(&name, task.kind()));
         }
         Ok(self.with_task(task).into())
     }
@@ -217,12 +230,6 @@ impl Written {
         }
         let mut dropped = Vec::new();
         let is = |other| kind == other;
-        if !is(TaskKind::PoseReach) {
-            dropped.push(unread("pose_reach", self.pose_reach.take()));
-        }
-        if !is(TaskKind::PartFollowing) {
-            dropped.push(unread("object_follow", self.object_follow.take()));
-        }
         if !is(TaskKind::Seam) {
             dropped.push(unread("seam_kind", self.seam_kind.take()));
             dropped.push(unread("surface_3d", self.surface_3d.take()));
@@ -233,10 +240,19 @@ impl Written {
         let task = match kind {
             TaskKind::PlanarContour => Task::PlanarContour,
             TaskKind::Seam => Task::Seam,
-            TaskKind::PoseReach => Task::PoseReach,
+            TaskKind::PoseReach => {
+                let spec = self.pose_reach.take();
+                Task::PoseReach(Box::new(PoseReachSpec {
+                    pbvs: take(&mut self.pbvs),
+                    ibvs: take(&mut self.ibvs),
+                    part_elevation_mm: take(&mut self.part_elevation_mm),
+                    part_tilt_deg: take(&mut self.part_tilt_deg),
+                    ..needed("pose_reach", spec, kind)?
+                }))
+            }
             TaskKind::PartFollowing => {
                 let spec = self.object_follow.take();
-                let start = std::mem::replace(&mut self.initial_object_pose, Pose2D::identity());
+                let start = replace(&mut self.initial_object_pose, Pose2D::identity());
                 Task::PartFollowing(Box::new(ObjectFollowSpec {
                     initial_object_pose: start,
                     ..needed("object_follow", spec, kind)?
@@ -244,6 +260,8 @@ impl Written {
             }
             TaskKind::SetPoint => Task::SetPoint,
         };
+        // What no task has taken.
+        dropped.extend(self.beside());
         let mut left_out = Vec::new();
         for (name, value) in dropped.into_iter().flatten() {
             name_chosen(&name, &value, &usual_values(), &mut left_out);
@@ -336,7 +354,6 @@ impl Written {
             false_proposal_times_s,
             external_prior_mode,
             laser_mismatch,
-            pose_reach,
             seam_kind,
             surface_3d,
             laser,
@@ -351,6 +368,7 @@ impl Written {
             tool_gap_mm,
             tool_error_mm_deg,
             gate,
+            pose_reach: _,
             object_follow: _,
         } = self;
         ScenarioConfig {
@@ -380,7 +398,6 @@ impl Written {
             false_proposal_times_s,
             external_prior_mode,
             laser_mismatch,
-            pose_reach,
             seam_kind,
             surface_3d,
             laser,
@@ -399,12 +416,21 @@ impl Written {
     }
 }
 
-/// The refusal of the setting `name` beside a block `task`; `at` is its place in the block.
-fn beside_the_task(name: &str, task: TaskKind, at: &str) -> String {
-    let task = task.slug();
+/// The refusal of the setting `name` beside a block `task` of this kind.
+fn beside_the_task(name: &str, task: TaskKind) -> String {
+    let (_, tasks, at) = MOVED
+        .iter()
+        .find(|(moved, ..)| *moved == name)
+        .expect("every setting of the older forms is in the list");
+    if tasks.contains(&task) {
+        return format!("{name} stands beside the block task: write it into the block, as {at}");
+    }
+    let tasks: Vec<_> = tasks.iter().map(|task| task.slug()).collect();
     format!(
-        "{name} stands beside the block task, but only a run of the task {task} has it: write its \
-         settings into that block, as task{at}"
+        "{name} stands beside the block task, which is of the kind {}: leave it out. Only a run of \
+         the task {} has it, as {at}",
+        task.slug(),
+        tasks.join(" or ")
     )
 }
 

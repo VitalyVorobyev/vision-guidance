@@ -247,7 +247,7 @@ fn a_tool_that_leans_on_a_tilted_part_fails() {
     cfg.gate.min_progress_frac = None;
     let level = run_scenario(&cfg).unwrap().summary;
     assert!(level.success, "{:?}", level.failure_reasons);
-    cfg.part_tilt_deg = [5.0, 0.0];
+    *cfg.part_plane_mut().1 = [5.0, 0.0];
     let s = run_scenario(&cfg).unwrap().summary;
     let tilt = s.tilt_rms_deg.unwrap();
     assert!((tilt - 5.0).abs() < 0.5, "{tilt}");

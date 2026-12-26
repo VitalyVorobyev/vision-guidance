@@ -102,10 +102,10 @@ fn a_field_that_is_written_in_another_way_is_known() {
 #[test]
 fn a_field_in_an_added_block_or_in_a_list_is_found() {
     let mut config = exported(ScenarioId::E4EyeInHandContourFollow);
-    config["pose_reach"] = exported(ScenarioId::G1PoseReachNominal)["pose_reach"].clone();
+    config["task"] = exported(ScenarioId::G1PoseReachNominal)["task"].clone();
     known(&config, "a block of another scenario");
-    config["pose_reach"]["start_box"]["xy_m"] = 0.1.into();
-    only(&config, "pose_reach.start_box.xy_m");
+    config["task"]["start_box"]["xy_m"] = 0.1.into();
+    only(&config, "task.start_box.xy_m");
 
     let mut config = exported(ScenarioId::E4EyeInHandContourFollow);
     let part = json!({ "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 });

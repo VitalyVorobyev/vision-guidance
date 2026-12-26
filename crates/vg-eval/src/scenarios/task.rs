@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 
 use super::ScenarioConfig;
 use crate::object_follow::ObjectFollowSpec;
+use crate::pose_reach::PoseReachSpec;
 
 /// What a run does, with the settings of this task. It decides, with
 /// [`ScenarioConfig::fidelity`], which runner makes the run.
@@ -20,8 +21,8 @@ pub enum Task {
     PlanarContour,
     /// Follow a seam on a panel with the laser line. Needs `seam_kind` or `surface_3d`.
     Seam,
-    /// Reach a pose relative to a part that lies still. Needs `pose_reach`.
-    PoseReach,
+    /// Reach a pose relative to a part that lies still.
+    PoseReach(Box<PoseReachSpec>),
     /// Detect, track and follow a part that moves in 3D.
     PartFollowing(Box<ObjectFollowSpec>),
     /// Move the camera to a pose above four computed points. Needs `controller` `pbvs` or `ibvs`,
@@ -66,7 +67,7 @@ impl Task {
         match self {
             Self::PlanarContour => TaskKind::PlanarContour,
             Self::Seam => TaskKind::Seam,
-            Self::PoseReach => TaskKind::PoseReach,
+            Self::PoseReach(_) => TaskKind::PoseReach,
             Self::PartFollowing(_) => TaskKind::PartFollowing,
             Self::SetPoint => TaskKind::SetPoint,
         }
@@ -77,7 +78,7 @@ impl Task {
         let without_settings = match kind {
             TaskKind::PlanarContour => Self::PlanarContour,
             TaskKind::Seam => Self::Seam,
-            TaskKind::PoseReach => Self::PoseReach,
+            TaskKind::PoseReach => return Box::deserialize(block).map(Self::PoseReach),
             TaskKind::PartFollowing => return Box::deserialize(block).map(Self::PartFollowing),
             TaskKind::SetPoint => Self::SetPoint,
         };
@@ -101,6 +102,43 @@ impl ScenarioConfig {
         match &mut self.task {
             Task::PartFollowing(spec) => Some(spec),
             _ => None,
+        }
+    }
+
+    /// Settings of task `pose_reach`.
+    #[must_use]
+    pub fn pose_reach(&self) -> Option<&PoseReachSpec> {
+        match &self.task {
+            Task::PoseReach(spec) => Some(spec),
+            _ => None,
+        }
+    }
+
+    /// [`Self::pose_reach`], to change them.
+    pub fn pose_reach_mut(&mut self) -> Option<&mut PoseReachSpec> {
+        match &mut self.task {
+            Task::PoseReach(spec) => Some(spec),
+            _ => None,
+        }
+    }
+}
+
+/// The settings that two tasks have.
+impl ScenarioConfig {
+    /// Height (mm) and tilt (deg) of the plane under the part.
+    #[must_use]
+    pub fn part_plane(&self) -> (f64, [f64; 2]) {
+        match &self.task {
+            Task::PoseReach(spec) => (spec.part_elevation_mm, spec.part_tilt_deg),
+            _ => (self.part_elevation_mm, self.part_tilt_deg),
+        }
+    }
+
+    /// [`Self::part_plane`], to change it.
+    pub fn part_plane_mut(&mut self) -> (&mut f64, &mut [f64; 2]) {
+        match &mut self.task {
+            Task::PoseReach(spec) => (&mut spec.part_elevation_mm, &mut spec.part_tilt_deg),
+            _ => (&mut self.part_elevation_mm, &mut self.part_tilt_deg),
         }
     }
 }

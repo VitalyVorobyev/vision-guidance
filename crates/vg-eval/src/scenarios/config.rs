@@ -20,7 +20,6 @@ use vg_sim::{
 use super::fmt_num;
 use super::id::ScenarioId;
 use super::task::Task;
-use crate::pose_reach::PoseReachSpec;
 use crate::runner::{RunnerKind, runner_kind};
 
 /// Laser triangulation sensor architecture used in E5 scenarios.
@@ -512,10 +511,6 @@ pub struct ScenarioConfig {
     /// Error of the calibration of the laser plane that the controller does not know.
     #[serde(default)]
     pub laser_mismatch: LaserCalibrationMismatch,
-    /// Task to reach a pose relative to the part, with its guidance law. Absent in the other kinds
-    /// of run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pose_reach: Option<PoseReachSpec>,
     /// Kind of seam of a laser run, with the default sizes of that kind. The panel lies in the
     /// middle of the table. `surface_3d` states the sizes and the place instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -679,17 +674,15 @@ impl ScenarioConfig {
     /// Physical transform from nominal `table` frame into the workpiece's elevated/tilted supporting plane.
     #[must_use]
     pub fn table_se3_part_plane(&self) -> nalgebra::Isometry3<f64> {
-        if self.part_elevation_mm == 0.0
-            && self.part_tilt_deg[0] == 0.0
-            && self.part_tilt_deg[1] == 0.0
-        {
+        let (elevation_mm, tilt_deg) = self.part_plane();
+        if elevation_mm == 0.0 && tilt_deg == [0.0; 2] {
             nalgebra::Isometry3::identity()
         } else {
             nalgebra::Isometry3::from_parts(
-                nalgebra::Translation3::new(0.0, 0.0, mm_to_m(self.part_elevation_mm)),
+                nalgebra::Translation3::new(0.0, 0.0, mm_to_m(elevation_mm)),
                 nalgebra::UnitQuaternion::from_euler_angles(
-                    self.part_tilt_deg[0].to_radians(),
-                    self.part_tilt_deg[1].to_radians(),
+                    tilt_deg[0].to_radians(),
+                    tilt_deg[1].to_radians(),
                     0.0,
                 ),
             )

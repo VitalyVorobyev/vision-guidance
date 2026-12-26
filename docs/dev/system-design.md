@@ -107,9 +107,9 @@ One task, one law interface, one runner ([ADR 0009](adr/0009-pose-reach-and-guid
 | `LookThenMoveController`, `PbvsController`, `IbvsController`, `Hybrid25dController` | `vg-control/src/{guidance,pbvs,ibvs,hybrid25d}.rs` | The four laws. All consume `ObservationEnvelope<PointSetObservation>` and reuse the DLS resolver and `SafetyMonitor`. |
 | `TargetPoseFilter` | `vg-control/src/target_estimator.rs` | Optional static-target filter with delay compensation between the observation queue and the law. |
 | `measure_part_pose`, `PartModel` | `vg-perception/src/part_pose.rs` | Tier B measurement: silhouette → metric contour on the assumed plane → registration to the nominal outline → pose and image features. |
-| `PoseReachSpec`, `run_pose_reach`, `run_pose_reach_analytical`, `PoseReachReport`, `run_pose_reach_monte_carlo` | `vg-eval/src/pose_reach.rs` | Seeded draw of part and start pose, the closed-loop run, truth-side scoring, and the Monte Carlo batch. |
+| `PoseReachSpec`, `run_pose_reach`, `run_pose_reach_analytical`, `PoseReachReport`, `run_pose_reach_monte_carlo` | `vg-eval/src/pose_reach.rs` | The settings of the task `pose_reach`; seeded draw of part and start pose, the closed-loop run, truth-side scoring, and the Monte Carlo batch. |
 
-The law is a field of the spec, not a scenario: the same scenario and seed give the same part pose and start configuration for every law. `run_scenario` dispatches to `run_pose_reach` when `ScenarioConfig::pose_reach` is set.
+The law is a field of the spec, not a scenario: the same scenario and seed give the same part pose and start configuration for every law. `run_scenario` dispatches to `run_pose_reach` for the task `pose_reach`.
 
 ## Cell file (`vg-cell/1`)
 

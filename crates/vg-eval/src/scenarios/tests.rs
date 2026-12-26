@@ -329,7 +329,7 @@ fn runner_family_predicates_follow_the_registry_family() {
         let cfg = (spec.preset)();
         assert_eq!(
             spec.id.is_pose_reach(),
-            cfg.pose_reach.is_some(),
+            cfg.pose_reach().is_some(),
             "{}",
             spec.slug
         );
@@ -409,7 +409,7 @@ fn overrides_validate_first_then_reject_knobs_of_another_family() {
     }
     .build(ScenarioId::G1PoseReachNominal)
     .unwrap_err();
-    assert!(matches!(err, OverrideError::Invalid(ref e) if e[0].path == "part_tilt_deg"));
+    assert!(matches!(err, OverrideError::Invalid(ref e) if e[0].path == "task.part_tilt_deg"));
 
     let law = ScenarioOverrides {
         guidance_law: Some(vg_control::GuidanceLawKind::Ibvs),
@@ -422,7 +422,7 @@ fn overrides_validate_first_then_reject_knobs_of_another_family() {
     assert_eq!(
         law.build(ScenarioId::G1PoseReachNominal)
             .unwrap()
-            .pose_reach
+            .pose_reach()
             .unwrap()
             .law,
         vg_control::GuidanceLawKind::Ibvs
@@ -654,8 +654,8 @@ fn a_run_that_places_its_part_itself_refuses_a_raised_or_tilted_one() {
         for (elevation_mm, tilt_deg) in [(10.0, [0.0; 2]), (0.0, [5.0, 0.0]), (0.0, [0.0, 5.0])] {
             let mut cfg = ScenarioConfig::preset(id);
             assert_eq!(cfg.validate(), Ok(()));
-            cfg.part_elevation_mm = elevation_mm;
-            cfg.part_tilt_deg = tilt_deg;
+            *cfg.part_plane_mut().0 = elevation_mm;
+            *cfg.part_plane_mut().1 = tilt_deg;
             let errors = cfg.validate().err().unwrap_or_default();
             assert_eq!(errors.len(), usize::from(refused), "{id:?}: {errors:?}");
             assert!(

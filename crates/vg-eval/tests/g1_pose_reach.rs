@@ -18,7 +18,7 @@ use vg_sim::{
 
 fn run(id: ScenarioId, law: GuidanceLawKind, use_estimator: bool) -> PoseReachOutcome {
     let mut cfg = ScenarioConfig::preset(id);
-    let spec = cfg.pose_reach.as_mut().expect("G1 preset");
+    let spec = cfg.pose_reach_mut().expect("G1 preset");
     spec.law = law;
     spec.use_estimator = use_estimator;
     run_pose_reach(&cfg).expect("pose-reach run")
@@ -372,7 +372,7 @@ fn g1_losing_the_part_is_reported_and_stops_closed_loop_laws() {
     // is a failure with an explicit reason, never a silent continuation.
     let mut cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachReference);
     cfg.timing.dropout_windows = vec![(0.3, 5.0)];
-    cfg.pose_reach.as_mut().unwrap().law = GuidanceLawKind::Pbvs;
+    cfg.pose_reach_mut().unwrap().law = GuidanceLawKind::Pbvs;
     let o = run_pose_reach(&cfg).unwrap();
     let m = &o.report.metrics;
     assert!(m.stopped && !m.success);
@@ -380,7 +380,7 @@ fn g1_losing_the_part_is_reported_and_stops_closed_loop_laws() {
     assert!(m.failure_reasons.iter().any(|r| r.contains("safe stop")));
 
     // Look-then-move already has its single measurement and completes the move.
-    cfg.pose_reach.as_mut().unwrap().law = GuidanceLawKind::LookThenMove;
+    cfg.pose_reach_mut().unwrap().law = GuidanceLawKind::LookThenMove;
     let o = run_pose_reach(&cfg).unwrap();
     assert!(o.report.metrics.success && !o.report.metrics.stopped);
     assert!(o.report.metrics.lost_frames > 100);
@@ -432,7 +432,7 @@ fn g1_wide_start_box_exposes_the_basin_of_each_law() {
 fn g1_the_tool_misses_a_goal_in_part_coordinates_by_the_hand_eye_error() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachCalibMismatch);
     for law in GuidanceLawKind::ALL {
-        cfg.pose_reach.as_mut().unwrap().law = law;
+        cfg.pose_reach_mut().unwrap().law = law;
         let out = run_pose_reach(&cfg).expect("pose reach");
         let (m, s) = (&out.report.metrics, &out.log.summary);
         let miss_mm = s.tool_miss_if_goal_from_part_mm.unwrap();

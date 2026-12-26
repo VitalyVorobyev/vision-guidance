@@ -42,13 +42,12 @@ export const GROUPS: readonly SettingsGroup[] = [
   },
   { id: "laser", title: "Laser seam following", fields: ["laser"] },
   { id: "target", title: "Point target", fields: ["set_point_height_m", "pbvs", "ibvs"] },
-  { id: "pose_reach", title: "Pose reach", fields: ["pose_reach"] },
   { id: "arm", title: "Arm", fields: ["actuator"] },
   { id: "gate", title: "Limits for a passed run", fields: ["gate"] },
 ];
 
 /** `id` is the scenario itself, chosen above the form; a change of the others changes no run. */
-export const LEFT_OUT: readonly string[] = ["id", "ibvs.assumed_depth_m", "laser.control.dls", "laser.control.safety"];
+export const LEFT_OUT: readonly string[] = ["id", "ibvs.assumed_depth_m", "task.ibvs.assumed_depth_m", "laser.control.dls", "laser.control.safety"];
 
 /** Choices whose few names are too long to stand side by side in the column of the form. */
 const LONG_NAMES = [
@@ -75,7 +74,6 @@ export function unreadSettings(schema: JsonSchema, cfg: ScenarioConfig): string[
   const reads = runnerReads(cfg);
   const family = configFamily(cfg);
   const [contour, setPoint, laser] = [family === "contour", family === "set_point", family === "laser"];
-  const poseReach = family === "pose_reach";
   const object = family === "object_follow";
   /** Everything in `contour` but the settings named. */
   const contourBut = (...kept: string[]) =>
@@ -88,13 +86,11 @@ export function unreadSettings(schema: JsonSchema, cfg: ScenarioConfig): string[
     [contour || setPoint, "initial_object_pose"],
     [contour && reads.image, "shape_preset", "custom_scene", "reject_glare_stations", "external_prior_mode"],
     [contour && reads.image, "global_reloc_fps", "global_reloc_delay_s", "inject_false_proposals", "false_proposal_times_s"],
-    [(contour && reads.image) || poseReach, "part_elevation_mm", "part_tilt_deg"],
+    [contour && reads.image, "part_elevation_mm", "part_tilt_deg"],
     [laser, "laser", "laser_mismatch", "seam_kind", "surface_3d"],
     [reads.laserSearch, "laser.control.search_enabled"],
     [reads.laserWatchdog, "laser.control.watchdog_max_residual_px", "laser.control.watchdog_fault_frames"],
-    // A block that is missing cannot be typed in: the message above the form offers that of a scenario.
-    [poseReach && cfg.pose_reach != null, "pose_reach"],
-    [setPoint || poseReach, "pbvs", "ibvs"],
+    [setPoint, "pbvs", "ibvs"],
     [setPoint, "set_point_height_m"],
     [contour, "contour_offset_mm", "tool_gap_mm", "tool_error_mm_deg"],
     [contour || setPoint || laser, "contour"],
@@ -187,8 +183,6 @@ export function isHidden(hidden: Record<string, FieldUi>, path: string): boolean
 
 /**
  * The schema with the values that this run can use: a choice keeps the one in use, whatever it is.
- * The block that the task needs cannot be switched off, because it would take all its settings with
- * it. One that belongs to another task can: the server refuses it.
  */
 export function schemaFor(schema: JsonSchema, cfg: ScenarioConfig): JsonSchema {
   const reads = runnerReads(cfg);
@@ -204,8 +198,6 @@ export function schemaFor(schema: JsonSchema, cfg: ScenarioConfig): JsonSchema {
   only("controller", reads.controllers);
   only("fidelity", ["analytical", "synthetic_image"]);
   only("stereo_rig", reads.stereoRigs);
-  const reach = properties.pose_reach;
-  if (reach && cfg.task.kind === "pose_reach") properties.pose_reach = resolveSchema(reach, schema).schema;
   return { ...schema, properties };
 }
 

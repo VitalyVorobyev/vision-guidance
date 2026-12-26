@@ -60,7 +60,6 @@ impl ScenarioConfig {
             inject_false_proposals: _,
             false_proposal_times_s: _,
             laser_mismatch: _,
-            pose_reach: _,
             seam_kind: _,
             surface_3d: _,
             laser: _,
@@ -87,7 +86,7 @@ impl ScenarioConfig {
         }
         match task {
             Task::PartFollowing(spec) => of_object(spec, &mut refs),
-            Task::PlanarContour | Task::Seam | Task::PoseReach | Task::SetPoint => {}
+            Task::PlanarContour | Task::Seam | Task::PoseReach(_) | Task::SetPoint => {}
         }
         let mut once = Vec::new();
         for r in refs {

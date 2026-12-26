@@ -438,7 +438,7 @@ pub(crate) struct RunReports {
 pub(crate) fn scene_shape_for_cfg(cfg: &ScenarioConfig) -> SceneShapeSpec {
     if let Some(custom) = cfg.custom_scene.clone() {
         custom
-    } else if let Some(pr) = cfg.pose_reach.as_ref() {
+    } else if let Some(pr) = cfg.pose_reach() {
         SceneShapeSpec::single(pr.part.shape())
     } else if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
         scene_shape_for_config(cfg)

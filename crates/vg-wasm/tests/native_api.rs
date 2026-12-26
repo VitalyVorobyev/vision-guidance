@@ -22,7 +22,7 @@ fn default_options_are_the_reference_preset() {
 fn run_matches_run_pose_reach_exactly() {
     for law in GuidanceLawKind::ALL {
         let mut cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachReference);
-        cfg.pose_reach.as_mut().unwrap().law = law;
+        cfg.pose_reach_mut().unwrap().law = law;
         let native = run_pose_reach(&cfg).unwrap();
         let demo = pose_reach_run(&PoseReachOptions {
             law,
@@ -69,7 +69,7 @@ fn the_analytical_runner_gives_the_same_run_or_refuses_the_tier() {
     let (mut same, mut refused) = (0, 0);
     for id in ScenarioId::all() {
         let mut cfg = ScenarioConfig::preset(id);
-        if cfg.pose_reach.is_none() {
+        if cfg.pose_reach().is_none() {
             continue;
         }
         let run = run_pose_reach_analytical(&cfg);

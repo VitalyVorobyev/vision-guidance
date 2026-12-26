@@ -69,7 +69,6 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
             "controller",
             "external_prior_mode",
             "object_motion",
-            "pose_reach",
             "surface_3d",
             "task",
         ] {

@@ -44,7 +44,7 @@ describe("configFamily and runFamily", () => {
     ];
     for (const [task, expected] of family) {
       for (const id of ["e5_tilted_plane_laser", "g1_pose_reach_nominal", "g7_dome_fast_motion"]) {
-        const config = { id, task: { kind: task }, pose_reach: {}, controller: "pbvs", fidelity: "analytical" };
+        const config = { id, task: { kind: task }, controller: "pbvs", fidelity: "analytical" };
         expect(configFamily(config as never), `${id} ${task}`).toBe(expected);
         expect(runFamily(run(config, id)), `${id} ${task}`).toBe(expected);
       }
@@ -150,12 +150,12 @@ describe("withholdForeign", () => {
   });
 
   it("keeps every block with its own task only", () => {
-    const blocks = { pose_reach: {}, seam_kind: "lap_joint_seam", surface_3d: {}, custom_scene: {} };
+    const blocks = { seam_kind: "lap_joint_seam", surface_3d: {}, custom_scene: {} };
     const kept = (kind: TaskKind) => Object.keys(blocks).filter((b) => b in change({ ...line, ...blocks } as never, { kind } as Task, {}).config);
     expect(kept("planar_contour")).toEqual(["custom_scene"]);
     expect(kept("set_point")).toEqual([]);
     expect(kept("seam")).toEqual(["seam_kind", "surface_3d"]);
-    expect(kept("pose_reach")).toEqual(["pose_reach"]);
+    expect(kept("pose_reach")).toEqual([]);
     expect(kept("part_following")).toEqual([]);
   });
 });
@@ -175,6 +175,6 @@ describe("withTaskOfController", () => {
     expect(task({ task: { kind: "planar_contour" }, fidelity: "analytical", controller: "pbvs" })).toBe("set_point");
     expect(task({ task: { kind: "set_point" }, fidelity: "analytical", controller: "open_loop_baseline" })).toBe("planar_contour");
     expect(task({ task: { kind: "set_point" }, fidelity: "synthetic_image", controller: "pbvs" })).toBe("planar_contour");
-    expect(task({ task: { kind: "pose_reach" }, fidelity: "analytical", controller: "pbvs" })).toBe("pose_reach");
+    expect(task({ task: { kind: "pose_reach" } as Task, fidelity: "analytical", controller: "pbvs" })).toBe("pose_reach");
   });
 });

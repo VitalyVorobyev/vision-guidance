@@ -232,7 +232,7 @@ pub fn resolve_initial_scene(
     }
 
     let part_plane = cfg.table_se3_part_plane();
-    if let (RunnerKind::PoseReach, Some(pr)) = (kind, cfg.pose_reach.as_ref()) {
+    if let (RunnerKind::PoseReach, Some(pr)) = (kind, cfg.pose_reach()) {
         return match sample_draw(pr, cfg.seed, cell) {
             Ok(draw) => {
                 let part_pose = Pose2D::from_mm_deg(
@@ -305,7 +305,7 @@ pub fn runner_kind(cfg: &ScenarioConfig) -> RunnerKind {
     match cfg.task {
         Task::PartFollowing(_) => RunnerKind::ObjectFollow,
         Task::Seam => RunnerKind::Laser,
-        Task::PoseReach => RunnerKind::PoseReach,
+        Task::PoseReach(_) => RunnerKind::PoseReach,
         Task::PlanarContour if cfg.fidelity == vg_core::FidelityTier::SyntheticImage => {
             RunnerKind::Image
         }

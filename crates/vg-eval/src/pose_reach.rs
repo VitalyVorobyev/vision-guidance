@@ -25,8 +25,8 @@ use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_control::{
     FovGovernorConfig, FovReferenceGovernor, GuidanceConfig, GuidanceLaw, GuidanceLawKind,
-    Hybrid25dConfig, LookThenMoveConfig, PoseReachTask, TargetFilterConfig, TargetPoseFilter,
-    build_guidance_law, estimate_world_se3_object,
+    Hybrid25dConfig, IbvsConfig, LookThenMoveConfig, PbvsConfig, PoseReachTask, TargetFilterConfig,
+    TargetPoseFilter, build_guidance_law, estimate_world_se3_object,
 };
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::stats::percentile_nearest_rank;
@@ -234,6 +234,19 @@ pub struct PoseReachSpec {
     /// Keeps the part in the image during the motion.
     #[serde(default)]
     pub fov_governor: FovGovernorConfig,
+    /// Settings of the law `pbvs`. The time until an old measurement is no longer used holds for
+    /// every law.
+    #[serde(default)]
+    pub pbvs: PbvsConfig,
+    /// Settings of the law `ibvs`.
+    #[serde(default)]
+    pub ibvs: IbvsConfig,
+    /// Height of the plane under the part above the table (mm). It is raised with `part_tilt_deg`.
+    #[serde(default)]
+    pub part_elevation_mm: f64,
+    /// Tilt of the plane under the part: roll, pitch (deg).
+    #[serde(default)]
+    pub part_tilt_deg: [f64; 2],
 }
 
 impl Default for PoseReachSpec {
@@ -265,6 +278,10 @@ impl Default for PoseReachSpec {
             filter: TargetFilterConfig::default(),
             perception: PartPoseConfig::default(),
             fov_governor: FovGovernorConfig::default(),
+            pbvs: PbvsConfig::default(),
+            ibvs: IbvsConfig::default(),
+            part_elevation_mm: 0.0,
+            part_tilt_deg: [0.0; 2],
         }
     }
 }
@@ -725,7 +742,7 @@ fn goal_polyline(goal: &[[f64; 2]]) -> OverlayPolyline2D {
     }
 }
 
-/// Run one pose-reach scenario in the built-in cell. `cfg.pose_reach` must be set.
+/// Run one pose-reach scenario in the built-in cell. `cfg` must have the task `pose_reach`.
 pub fn run_pose_reach(cfg: &ScenarioConfig) -> Result<PoseReachOutcome> {
     run_pose_reach_with(Cell::built_in(), cfg, RunOptions::default())
 }
@@ -767,8 +784,7 @@ fn run_with_sensor<const IMAGE: bool>(
     let wants_images =
         frame_sink.is_some() || opts.step_sink.as_ref().is_some_and(|s| s.wants_images());
     let spec = cfg
-        .pose_reach
-        .as_ref()
+        .pose_reach()
         .context("scenario has no pose-reach specification")?;
     let run_clock = WallClock::start();
     let files = RunFiles::for_run(cfg, opts.files, opts.workpieces)?;
@@ -891,8 +907,8 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
             &task,
             &GuidanceConfig {
                 look_then_move: spec.look_then_move,
-                pbvs: cfg.pbvs,
-                ibvs: cfg.ibvs,
+                pbvs: spec.pbvs,
+                ibvs: spec.ibvs,
                 hybrid: spec.hybrid,
             },
         );
@@ -928,7 +944,7 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
             filter: spec
                 .estimator_applied()
                 .then(|| TargetPoseFilter::new(spec.filter)),
-            max_stale_s: cfg.pbvs.safety.max_stale_s,
+            max_stale_s: spec.pbvs.safety.max_stale_s,
             in_true_view,
             channel: ObsChannel::new(),
             last_scored_seq: None,
@@ -1781,8 +1797,7 @@ pub fn run_pose_reach_monte_carlo_with(
     cancel: &CancelFlag,
 ) -> Result<MonteCarloReport> {
     let spec = base_cfg
-        .pose_reach
-        .as_ref()
+        .pose_reach()
         .context("scenario has no pose-reach specification")?;
     if variants.is_empty() || trials == 0 {
         bail!("Monte Carlo needs at least one law variant and one trial");
@@ -1810,7 +1825,7 @@ pub fn run_pose_reach_monte_carlo_with(
                     let seed = base_seed.wrapping_add(trial as u64);
                     let mut cfg = base_cfg.clone();
                     cfg.seed = seed;
-                    if let Some(pr) = cfg.pose_reach.as_mut() {
+                    if let Some(pr) = cfg.pose_reach_mut() {
                         pr.law = variant.law;
                         pr.use_estimator = variant.use_estimator;
                     }

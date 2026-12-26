@@ -25,6 +25,21 @@ export function taskOf<K extends TaskKind>(cfg: Partial<Pick<ScenarioConfig, "ta
   return cfg.task?.kind === kind ? (cfg.task as Extract<Task, { kind: K }>) : undefined;
 }
 
+/** `cfg` with other values of settings that its task has. */
+export const withTask = (cfg: ScenarioConfig, changed: object): ScenarioConfig => ({ ...cfg, task: { ...cfg.task, ...changed } as Task });
+
+/** Height and tilt of the plane under the part. */
+export const partPlane = (cfg: ScenarioConfig) => taskOf(cfg, "pose_reach") ?? cfg;
+export const withPartPlane = (cfg: ScenarioConfig, plane: Partial<Pick<ScenarioConfig, "part_elevation_mm" | "part_tilt_deg">>) =>
+  cfg.task.kind === "pose_reach" ? withTask(cfg, plane) : { ...cfg, ...plane };
+
+/** Where the part lies on the table at the start. */
+export const startPose = (cfg: ScenarioConfig) => (taskOf(cfg, "part_following") ?? cfg).initial_object_pose;
+export const withStartPose = (cfg: ScenarioConfig, changed: Partial<ScenarioConfig["initial_object_pose"]>): ScenarioConfig => {
+  const initial_object_pose = { ...startPose(cfg), ...changed };
+  return cfg.task.kind === "part_following" ? withTask(cfg, { initial_object_pose }) : { ...cfg, initial_object_pose };
+};
+
 export interface FamilyFlags {
   laser: boolean;
   poseReach: boolean;
@@ -59,7 +74,6 @@ export function withTaskOfController(cfg: ScenarioConfig): ScenarioConfig {
  * with what it refuses.
  */
 export const TASK_OF_SETTING = {
-  pose_reach: "pose_reach",
   seam_kind: "seam",
   surface_3d: "seam",
   custom_scene: "planar_contour",

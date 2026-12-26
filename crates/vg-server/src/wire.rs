@@ -867,7 +867,7 @@ impl ScenarioSettings {
         let delay_s = t
             .pipeline_latency
             .map_or(t.delay_s, |p| p.stages(0.0).total_delay_s());
-        let (pose_reach, object_follow) = (cfg.pose_reach.as_ref(), cfg.object_follow());
+        let (pose_reach, object_follow) = (cfg.pose_reach(), cfg.object_follow());
         // An object-follow scenario has a motion and a camera of its own.
         let table = object_follow.is_none();
         let planar = matches!(cfg.task, Task::PlanarContour | Task::SetPoint);
@@ -886,8 +886,8 @@ impl ScenarioSettings {
             calib_mismatch_deg: cfg.calibration_mismatch.eih_dyaw_deg,
             calib_mismatch_z_mm: cfg.calibration_mismatch.eih_dz_mm,
             stereo_rig: table.then_some(cfg.stereo_rig),
-            part_elevation_mm: raised.then_some(cfg.part_elevation_mm),
-            part_tilt_deg: raised.then_some(cfg.part_tilt_deg),
+            part_elevation_mm: raised.then(|| cfg.part_plane().0),
+            part_tilt_deg: raised.then(|| cfg.part_plane().1),
             bound_mpc: planar.then_some(cfg.contour.bound_mpc.enabled),
             guidance_law: pose_reach.map(|p| p.law),
             use_estimator: pose_reach.map(|p| p.use_estimator),

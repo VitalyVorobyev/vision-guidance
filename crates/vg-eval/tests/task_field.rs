@@ -460,18 +460,11 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
     let set_point = ScenarioId::E0PbvsConverge;
     let seam = ScenarioId::E5LapJointLaser;
     let reach = ScenarioId::G1PoseReachNominal;
-    let block = |id, name: &str| serde_json::to_value(preset(id)).unwrap()[name].clone();
     let panel = editable_preset(Cell::built_in(), ScenarioId::E5TiltedPlaneLaser).unwrap();
     let panel = serde_json::to_value(panel.surface_3d).unwrap();
     let scene = json!({ "primary": { "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 }, "distractors": [] });
     let line = json!({ "mode": "straight_line" });
     for (id, field, value, path) in [
-        (
-            contour,
-            "pose_reach",
-            block(reach, "pose_reach"),
-            "pose_reach",
-        ),
         (contour, "surface_3d", panel.clone(), "surface_3d"),
         (contour, "seam_kind", "lap_joint_seam".into(), "seam_kind"),
         (seam, "custom_scene", scene, "custom_scene"),
@@ -486,7 +479,6 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
         (seam, "surface_3d", panel, "seam_kind"),
         // What the task needs.
         (seam, "seam_kind", Value::Null, "task"),
-        (reach, "pose_reach", Value::Null, "task"),
         (seam, "fidelity", "analytical".into(), "fidelity"),
         (set_point, "fidelity", "synthetic_image".into(), "fidelity"),
         (
@@ -516,29 +508,47 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
 }
 
 /// Settings that stood beside the task in an older form, with the only task that has them.
-const MOVED: [(&str, &str); 1] = [("object_follow", "part_following")];
+const MOVED: [(&str, &str); 2] = [
+    ("pose_reach", "pose_reach"),
+    ("object_follow", "part_following"),
+];
 
 /// A setting of another task has no place in a configuration of today. An older file could have it
 /// beside its task, where it changed nothing.
 #[test]
 fn a_setting_of_a_task_does_not_stand_beside_it() {
-    let follow = with_word(&preset(ScenarioId::G7DomeConveyorWobble));
-    let mut config = serde_json::to_value(preset(ScenarioId::E5LapJointLaser)).unwrap();
+    let values = [
+        ScenarioId::G7DomeConveyorWobble,
+        ScenarioId::G1PoseReachNominal,
+    ]
+    .map(|id| with_word(&preset(id)));
+    let refusal = |config| {
+        let error = serde_json::from_value::<ReadConfig>(config).unwrap_err();
+        error.to_string()
+    };
     for (block, task) in MOVED {
-        config[block] = follow[block].clone();
-        let error = serde_json::from_value::<ReadConfig>(config.clone()).unwrap_err();
-        let error = error.to_string();
+        let value = values.iter().find_map(|config| config.get(block));
+        let value = value.expect("a preset has it");
+        let mut config = serde_json::to_value(preset(ScenarioId::E5LapJointLaser)).unwrap();
+        config[block] = value.clone();
+        let error = refusal(config);
         assert!(error.starts_with(block) && error.contains(task), "{error}");
+        assert!(error.contains("leave it out"), "{error}");
 
         let mut old = with_word(&preset(ScenarioId::E5LapJointLaser));
-        old[block] = follow[block].clone();
+        old[block] = value.clone();
         assert_eq!(read(old).left_out, [block]);
     }
+    // At a run that can have it, the refusal names the place.
+    let mut config = serde_json::to_value(preset(ScenarioId::G1PoseReachNominal)).unwrap();
+    config["pose_reach"] = values[1]["pose_reach"].clone();
+    assert!(refusal(config).ends_with("write it into the block, as task"));
     // The word alone does not say what to follow.
-    let mut old = follow;
-    old.as_object_mut().unwrap().remove("object_follow");
-    let error = serde_json::from_value::<ReadConfig>(old).unwrap_err();
-    assert!(error.to_string().contains("needs object_follow"), "{error}");
+    for (mut old, block) in values.into_iter().zip(["object_follow", "pose_reach"]) {
+        old.as_object_mut().unwrap().remove(block);
+        let error = refusal(old);
+        assert!(error.contains(&format!("needs {block}")), "{error}");
+    }
 }
 
 /// The names in a block that is left out are still checked, and a block with known names is not

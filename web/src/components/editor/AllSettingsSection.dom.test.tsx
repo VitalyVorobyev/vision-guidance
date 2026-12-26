@@ -17,7 +17,7 @@ const contour = configOf(e4);
 const platform = configOf(g7);
 const laser: ScenarioConfig = { ...contour, task: { kind: "seam" }, seam_kind: "tilted_plane_seam" };
 const target: ScenarioConfig = { ...contour, task: { kind: "set_point" }, fidelity: "analytical", controller: "ibvs" };
-const poseReach: ScenarioConfig = { ...contour, task: { kind: "pose_reach" }, pose_reach: { law: "pbvs", use_estimator: true } as never };
+const poseReach: ScenarioConfig = { ...contour, task: { kind: "pose_reach", law: "pbvs", use_estimator: true } as never };
 const SCENARIOS = { contour, "contour, no images": { ...contour, fidelity: "analytical" as const }, target, laser, poseReach, platform };
 
 const answers = { scenarioSchema: vi.fn(), scenarioConfig: vi.fn() };
@@ -113,7 +113,7 @@ describe("the layout and the schema agree", () => {
     const placed = GROUPS.flatMap((g) => g.fields);
     expect(new Set(placed).size).toBe(placed.length);
     // The scenario itself, and three settings that no run reads.
-    expect(LEFT_OUT).toEqual(["id", "ibvs.assumed_depth_m", "laser.control.dls", "laser.control.safety"]);
+    expect(LEFT_OUT).toEqual(["id", "ibvs.assumed_depth_m", "task.ibvs.assumed_depth_m", "laser.control.dls", "laser.control.safety"]);
   });
 
   it("a setting that the layout does not know comes last", () => {
@@ -140,23 +140,12 @@ describe("what a run does not read is not offered", () => {
 
   it("the settings of the other kinds of run", () => {
     const hides = (cfg: ScenarioConfig, path: string) => path in hiddenFields(schema, cfg, []);
-    expect(["laser", "pose_reach", "pbvs", "ibvs"].filter((p) => !hides(contour, p))).toEqual([]);
+    expect(["laser", "pbvs", "ibvs"].filter((p) => !hides(contour, p))).toEqual([]);
     expect(["contour", "render"].filter((p) => hides(contour, p))).toEqual([]);
     // A laser run stops and moves by two blocks of the contour follower.
     expect(["contour", "contour.safety", "contour.dls", "laser"].filter((p) => hides(laser, p))).toEqual([]);
     expect(hides(laser, "contour.gain_lateral")).toBe(true);
     expect(["contour", "controller", "stereo_rig"].filter((p) => !hides(platform, p))).toEqual([]);
-  });
-
-  it("a block that is missing is not a form of empty fields, and one of another task can be switched off", async () => {
-    const missing: ScenarioConfig = { ...contour, task: { kind: "pose_reach" } };
-    expect("pose_reach" in hiddenFields(schema, missing, [])).toBe(true);
-    const text = "pose_reach does not belong to task planar_contour: leave it out";
-    await open({ ...poseReach, task: { kind: "planar_contour" } }, [{ path: "pose_reach", text }]);
-    const group = groupOf("Pose reach");
-    expect(group.textContent).toContain(text);
-    await act(async () => group.querySelector<HTMLElement>('[role="switch"]')!.click());
-    expect(current.pose_reach ?? null).toBeNull();
   });
 
   it.each(Object.entries(SCENARIOS))("no control for a setting without effect: %s", async (_, cfg) => {
