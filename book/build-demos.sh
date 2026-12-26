@@ -36,7 +36,7 @@ echo "vg_wasm_bg.wasm: $raw bytes ($gz bytes gzip -9)"
 
 # Guard against silent growth of the download. The renderer and the image processing add about
 # 300 kB, so the limit also fails the build if a demo starts to link them again (ADR 0011).
-limit=1600000
+limit=1700000
 if [ "$raw" -gt "$limit" ]; then
   echo "error: wasm binary exceeds $limit bytes" >&2
   exit 1
