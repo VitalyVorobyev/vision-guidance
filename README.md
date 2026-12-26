@@ -1,8 +1,27 @@
-# vision-guidance
+<h1>
+  <a href="https://vitavision.dev/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="book/src/img/vv-favicon-dark.svg">
+      <img src="book/src/img/vv-favicon-light.svg" alt="vitavision.dev" height="48" align="left">
+    </picture>
+  </a>
+  &nbsp;vision-guidance
+</h1>
 
-A simulated robot arm that is guided by its cameras: it finds a part, an edge or a weld seam, follows it, and corrects its path from every new image.
+Part of the [vitavision.dev](https://vitavision.dev/) computer-vision atlas.
 
-**[Try it in the browser](https://vitalyvorobyev.github.io/vision-guidance/demo/)**: five recorded runs, nothing to install.
+[![CI](https://github.com/VitalyVorobyev/vision-guidance/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/VitalyVorobyev/vision-guidance/actions/workflows/ci.yml)
+[![Book](https://github.com/VitalyVorobyev/vision-guidance/actions/workflows/book-pages.yml/badge.svg?branch=main)](https://vitalyvorobyev.github.io/vision-guidance/)
+[![Live demo](https://img.shields.io/badge/demo-live-2ea44f)](https://vitalyvorobyev.github.io/vision-guidance/demo/)
+[![Latest release](https://img.shields.io/github/v/release/VitalyVorobyev/vision-guidance)](https://github.com/VitalyVorobyev/vision-guidance/releases)
+[![MSRV](https://img.shields.io/badge/MSRV-1.93-blue.svg)](https://blog.rust-lang.org/2026/01/22/Rust-1.93.0/)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+
+**A Rust workspace for robots that are guided by cameras.** It holds guidance laws, perception, a simulator of robot cells, an evaluation that is independent of both, and the Studio, a web application that shows every run. Use it to try camera guidance in simulation, also with your own 3D part or robot cell, or take single crates into your own program.
+
+It is simulation-first. There are no drivers for robots or cameras, and this code has not moved a real robot.
+
+**[Try it in the browser](https://vitalyvorobyev.github.io/vision-guidance/demo/)**: five recorded runs of the simulator, nothing to install.
 
 [![A robot arm follows a dome on a moving plate. Something covers the camera, the robot waits, and it catches up when it sees the part again. The inset shows the camera image with the edges that were found](docs/media/g7.webp)](https://vitalyvorobyev.github.io/vision-guidance/demo/)
 
@@ -20,20 +39,129 @@ Both robots plan the same path from one image of the ceiling camera. Then the pa
 
 Every picture is a run of the Studio, the web application of this project. The inset is the image that the robot worked from.
 
-The project compares classical computer vision, learned models and mixtures of both under conditions that can be repeated exactly. It is not a general robotics stack.
+## Features and algorithms
 
-## What exists today
+*In the loop*: steers the simulated robot in at least one of the 52 scenarios. *Option*: can be switched on for a run, but no scenario uses it by default. *Offline*: works on stored images, outside a loop.
 
-- **Every closed-loop result is simulated**, on images the program draws (evidence tier B) or on exact features with added noise (tier A). A few offline datasets rendered with Blender (tier C) are replayed in tests. The tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md).
-- **Real images were used once, offline.** The edge tracker measured printed chessboard edges in 94 photographs from two robot arms with a median error of 0.16 and 0.27 px ([results](docs/dev/results/real-robot.md)). No real robot has been controlled, and nothing has run on an embedded device.
-- **One built-in simulated cell**: a UR5e, a table, a wrist camera and a camera fixed above the table. Other cells, such as the example with an ABB IRB 1200, are loaded from a file. The arm moves within speed and acceleration limits; there are no dynamics, contact or collisions. In this cell you can:
-  - reach a pose relative to a detected part, with four guidance laws (look-then-move, PBVS, IBVS, hybrid 2.5D) compared by Monte Carlo;
-  - follow a planar contour with the wrist camera, also when the part moves, the image arrives late or the view is blocked for a moment;
-  - follow a 3D weld seam with a laser stripe;
-  - detect a 3D part from its CAD model and follow it in six degrees of freedom while it moves;
-  - guide a tool with the fixed camera, even when the arm hides the part;
-  - use a stereo pair on the wrist or above the table, and compare it with one camera under glare.
-- **Learned models** (SAM 3, SAM 2.1, DINOv3, PE-Core) run offline in a Python sidecar on rendered images. None runs inside a control loop. Their output enters a closed-loop run only as one proposal that names a region to search, replayed from a frozen file (the `g7_clutter_learned` preset) or, optionally, requested live once at the start of a Studio run.
+### Guidance laws
+
+Four laws for one task, to reach a pose relative to a part. All four run in the loop, and you choose one per run. [Chapter 5][ch5] derives and compares them.
+
+| Law | What it does | Method |
+|---|---|---|
+| Look-then-move | Looks once, then moves there without looking again | Pose of the part from the first usable image, then joint feedback only |
+| Position-based (PBVS) | Measures where the part is in every image and closes the remaining distance | Pose from image points by ray–plane intersection, or by a Kabsch fit if depth is measured |
+| Image-based (IBVS) | Moves image points to where they should be, without computing a pose | Interaction matrix of three or more points |
+| Hybrid 2.5D | Turns by geometry and centres in the image | Homography of a plane whose normal is known |
+
+### Tasks
+
+All of them run in the loop.
+
+| Task | What it does | Method | Explained in |
+|---|---|---|---|
+| Follow a contour | The wrist camera guides along an edge on a plane, also when the part moves | Feedforward along the curve, feedback on side offset and heading; a Kalman filter makes up for the delay of the image | [7][ch7], [8][ch8] |
+| Follow a weld seam | Approaches, searches for the seam and follows it in six degrees of freedom | Laser stripe on the wrist, control relative to the measured surface | [7][ch7] |
+| Follow a moving 3D part | Keeps the camera at a fixed pose relative to the part | Constant-velocity Kalman filter on SE(3), PBVS on the predicted pose, velocity feedforward | [13][ch13] |
+| Guide a tool with a fixed camera | Brings the tool to a part, even when the arm hides the part | The same follower; edges behind the predicted arm are left out | [13][ch13] |
+
+### Motion and safety
+
+| Function | Method | Status | Explained in |
+|---|---|---|---|
+| Joint velocities from a camera motion | Damped least squares, with more damping near a singular pose; speed limits | In the loop | [3][ch3] |
+| Stop when the camera sees nothing | Zero velocity when images stay missing or become too old, and a stop that stays if the loss lasts. Some holds do not end in a stop yet. Not a certified safety function | In the loop | [10][ch10] |
+| Keep the part in the image | Predicts the image points and changes a motion that would lose them | In the loop for 3D parts, option for pose reach | [5][ch5] |
+| Smooth the pose of a part at rest | Low-pass filter that also makes up for the delay | Option | [5][ch5] |
+| Slow down on a contour | Takes the fastest of seven speeds whose predicted error stays small enough | Option | [7][ch7] |
+
+Nothing here avoids joint limits or collisions, or uses spare joints.
+
+### Perception
+
+| Function | Method | Status | Explained in |
+|---|---|---|---|
+| Edge near the tool | Subpixel edge tracking along an expected outline | In the loop | [6][ch6] |
+| Pose of a flat part | Edges, then ICP registration to the nominal outline from several start angles | In the loop | [6][ch6] |
+| Unknown outline | Threshold, then subpixel edges, in one image of the ceiling camera | In the loop, at the start | [6][ch6] |
+| Straight line | Line segment detector on one image of the ceiling camera | One scenario, which then moves without feedback | [6][ch6] |
+| Find a 3D part from its CAD model | Oriented chamfer search over position and yaw on a known plane, then a check of the edges; it refuses to choose between two parts that fit equally well | In the loop | [13][ch13] |
+| Track a 3D part | Visible model edges, robust Gauss–Newton on SE(3) with a covariance | In the loop | [13][ch13] |
+| Weld seam in a laser stripe | Triangulated profile; V-groove, lap joint or fillet | In the loop | [7][ch7] |
+| Find a lost edge again | Image shift, then shape matching that the wrist camera must confirm | In the loop | [10][ch10] |
+| Stereo pair, on the wrist or fixed | Matching along epipolar curves, triangulation with a covariance | Option | [10][ch10] |
+| Tell parts of the same shape apart | Brightness and texture against one taught image | Option | [13][ch13] |
+| Learned models: SAM 2.1, SAM 3, DINOv3, PE-Core | Propose a region to search; the pose always comes from image edges. Nothing is trained here | Offline. One scenario replays stored proposals, and the Studio can request one at the start of a run | [11][ch11], [13][ch13] |
+
+### Simulation and evaluation
+
+| Function | What it covers | Explained in |
+|---|---|---|
+| Robot cell | Robot, cameras, table, laser, tool and their uncertainties, read from one JSON file. The built-in cell has a UR5e, and there is an example with an ABB IRB 1200 | [Cell file][cell] |
+| Arm | Limits on joint position, speed and acceleration, with optional lag, delay and joint errors | [3][ch3] |
+| Images | Exact points with noise, or drawn images of flat parts, 3D parts and laser stripes, with lens distortion, glare, shadows and sensor noise | [4][ch4] |
+| Time | Exposure, delay and lost frames; sweeps over the delay | [8][ch8] |
+| Scoring | Compares perception and control with the simulated truth, which they never receive, and tests whether the reported uncertainty matches the error | [9][ch9] |
+| Statistics | Monte Carlo runs of the guidance laws; paired studies over many seeds, with confidence intervals | [5][ch5], [13][ch13] |
+| Regression | Every scenario is compared with a stored result; the same scenario and seed repeat exactly on the same platform | [Scenarios][ch14] |
+| Recorded images | PNG sequences are replayed through the edge tracker, without a robot | [12][ch12] |
+
+## Workspace
+
+```text
+   true world (vg-sim): robot, parts, disturbances
+          │  observations: exact points | synthetic image
+          ▼
+   perception (vg-perception): assumed calibration only, never truth
+          ▼
+   guidance laws and controllers (vg-control), safety monitor
+          ▼
+   bounded kinematic actuator ──► next simulation state
+
+   An independent evaluator (vg-eval) compares every stage against the truth.
+```
+
+| Part | Contents |
+|---|---|
+| `vg-core` | Frames and units, observations with time stamps, the run log. The true and the assumed calibration have different types |
+| `vg-perception` | From an image to an edge, a pose or a seam |
+| `vg-control` | Guidance laws, followers, filters, joint velocities, safety monitor |
+| `vg-sim` | Robot cell, arm, moving parts, images, delay |
+| `vg-eval` | Scenarios, the closed loop, scoring, regression set |
+| `vg-studies` | Studies over many seeds and on recorded images |
+| `vg-server`, [`web/`](web) | The Studio: local server and web page |
+| `vg-wasm` | The project's Rust code in the browser, for the demos in the book |
+| `vg-cli`, `vg-program` | Internal: command line for development, version of the running program |
+| [`ml/`](ml/README.md) | Optional Python program that runs the learned models |
+
+Four libraries do the groundwork: [`etendue`](https://github.com/VitalyVorobyev/etendue) (robot kinematics and scene), [`vision-metrology`](https://github.com/VitalyVorobyev/vision-metrology) (edges, contours, shape matching, laser stripes), [`calibration-rs`](https://github.com/VitalyVorobyev/calibration-rs) (camera model) and [`calib-light`](https://github.com/VitalyVorobyev/calib-light) (light, materials and sensor noise).
+
+### Use a crate in your program
+
+`vg-perception` and `vg-control` do not depend on the simulator. Nothing is on crates.io, so depend on a release tag:
+
+```toml
+[dependencies]
+vg-core = { git = "https://github.com/VitalyVorobyev/vision-guidance", tag = "v0.2.0" }
+vg-control = { git = "https://github.com/VitalyVorobyev/vision-guidance", tag = "v0.2.0" }
+vg-perception = { git = "https://github.com/VitalyVorobyev/vision-guidance", tag = "v0.2.0" }
+```
+
+Know these limits first:
+
+- **You connect the hardware.** You supply images with their capture time and the joint angles, and you get joint velocities.
+- **Versions must match.** The robot model is a type of `etendue` and the image a type of `vision-metrology`. Take both from the versions in the `Cargo.toml` of the same tag.
+- **The calibration needs all of these**: a wrist camera, an external camera and the plane of the table, even if you use only one camera. Cameras are pinhole models with five distortion coefficients.
+- **Contours must lie on a known plane.**
+- **Little tried.** The number of joints is not fixed in the code, but only two six-axis arms have been run, both simulated. We know of no program outside this repository that uses the crates.
+
+## Evidence and limits
+
+- **Every closed-loop result is simulated**, on images the program draws (evidence tier B) or on exact features with added noise (tier A). A few datasets rendered with Blender (tier C) are replayed offline. The tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md).
+- **The drawn image comes from the model that perception looks for**, so tier B overstates the accuracy in a real cell.
+- **The simulated arm has no dynamics, contact or collisions.**
+- **Real images were used once, offline.** The edge tracker measured printed chessboard edges in 94 photographs from two robot arms with a median error of 0.16 and 0.27 px ([results](docs/dev/results/real-robot.md)). Nothing has run on an embedded device.
+- **Known failures are listed**, with links to all measured results, in [status.md](docs/dev/status.md).
 
 ## Read the book
 
@@ -82,23 +210,6 @@ For development, run the server (`cargo run --release -p vg-server`) and the UI 
 
   The cell appears in the *Cell* menu in the header. If the file states the tip of the tool, contour following guides the tip, wherever the camera is. Seam runs guide the camera and need a file without a tool.
 
-## How it works
-
-```text
-   true world (vg-sim): robot, parts, disturbances
-          │  observations: tier A analytical | tier B synthetic image
-          ▼
-   perception (vg-perception): assumed calibration only, never truth
-          ▼
-   guidance laws and controllers (vg-control), safety monitor
-          ▼
-   bounded kinematic actuator ──► next simulation state
-
-   An independent evaluator (vg-eval) compares every stage against the truth.
-```
-
-The headless Rust runner is the single source of truth. The Studio and the book only display its results. Perception and control receive only observations and an assumed calibration; the true calibration has its own type, and tests check the boundary.
-
 ## Project documents
 
 | Document | Contents |
@@ -113,3 +224,17 @@ The headless Rust runner is the single source of truth. The Studio and the book 
 ## License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+[ch3]: https://vitalyvorobyev.github.io/vision-guidance/ch03-kinematics.html
+[ch4]: https://vitalyvorobyev.github.io/vision-guidance/ch04-cameras.html
+[ch5]: https://vitalyvorobyev.github.io/vision-guidance/ch05-visual-servoing.html
+[ch6]: https://vitalyvorobyev.github.io/vision-guidance/ch06-perception.html
+[ch7]: https://vitalyvorobyev.github.io/vision-guidance/ch07-contour-seam.html
+[ch8]: https://vitalyvorobyev.github.io/vision-guidance/ch08-time.html
+[ch9]: https://vitalyvorobyev.github.io/vision-guidance/ch09-uncertainty.html
+[ch10]: https://vitalyvorobyev.github.io/vision-guidance/ch10-robustness.html
+[ch11]: https://vitalyvorobyev.github.io/vision-guidance/ch11-learned-perception.html
+[ch12]: https://vitalyvorobyev.github.io/vision-guidance/ch12-embedded.html
+[ch13]: https://vitalyvorobyev.github.io/vision-guidance/ch13-3d-objects.html
+[ch14]: https://vitalyvorobyev.github.io/vision-guidance/ch14-experiments.html
+[cell]: https://vitalyvorobyev.github.io/vision-guidance/cell-file.html
