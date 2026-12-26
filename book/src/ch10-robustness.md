@@ -66,8 +66,10 @@ accident.
 
 ## The safety state machine
 
-`SafetyMonitor` in `crates/vg-control/src/safety.rs` is consulted by every controller
-at every step. Its logic, shortened (the messages, the checks of the time stamps and the
+`SafetyMonitor` in `crates/vg-control/src/safety.rs` decides whether an observation may move
+the robot. Not every step asks it: look-then-move ignores the camera after its first look, the
+delay filter of the contour law may bridge a short loss, and the follower of 3D parts has its
+own times for coasting and stopping (chapter 13). Its logic, shortened (the messages, the checks of the time stamps and the
 criteria that a caller may add are left out):
 
 ```rust

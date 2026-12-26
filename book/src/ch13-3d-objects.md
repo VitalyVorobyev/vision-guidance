@@ -589,7 +589,8 @@ angle, is *masked*: it is not searched, it is neither a match nor a miss, and th
 ratio and the normal equations use the rest (Figure 13.4). When less than 40 % of the
 visible samples survive, the frame is reported as `Lost`, "occluded by robot", not as a
 pose. A blind frame does not start a new detection (the part has not gone anywhere): the
-filter coasts on its estimate, with near-zero process noise because the part is static,
+filter coasts on its estimate for up to 60 s, with near-zero process noise because the part
+is static,
 and the controller finishes the approach on it.
 
 ![Side view. A static camera at the upper left. A part on a fixture plate on the table. Above the part a thin plate held by the arm, with a dashed box around it labelled margin 5 mm plus 24 px. Lines of sight from six edge samples on the part to the camera: three pass beside the plate and end in filled blue dots, three pass through the dashed box and end in hollow grey dots, drawn dashed.](figures/g8_occlusion_mask.svg)
