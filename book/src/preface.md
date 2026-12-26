@@ -70,26 +70,8 @@ the same platform, except for wall-clock times. Floating-point results differ a 
 between platforms, for example macOS on Apple silicon and Linux on x86-64, so your last
 digits can differ from those in this book.
 
-The [releases page](https://github.com/VitalyVorobyev/vision-guidance/releases) has the
-Studio ready to start. To build it, you also need [Bun](https://bun.sh):
-
-```bash
-cd web && bun install && bun run build && cd ..
-cargo run --release -p vg-server -- --static-dir web/dist    # open http://127.0.0.1:8787
-```
-
-The left rail selects a workspace:
-
-- **Studio**: one run, with the 3D scene, the camera image, timeline charts and an
-  inspector. The inspector's *Live* tab shows each stage of the pipeline at the playhead;
-  its *Setup* tab holds the settings (*Scenario & workpiece*, *Control*, *Perturbations*).
-- **Vision Lab**: the stored results of the learned-model studies (chapter 11).
-- **Editor**: change any part of a scenario, run it, save it or export it.
-- **Compare**: several runs side by side, with a mode that compares guidance laws.
-- **Trials**: Monte Carlo batches with convergence-basin plots.
-- **Sweep**: latency sweeps.
-
-The Studio displays what the Rust runner computes; nothing in this book depends on it.
+[Running the Studio](studio.md) says how to start the web application and what its pages are
+for. The Studio displays what the Rust runner computes; nothing in this book depends on it.
 
 ## Evidence tiers: why every number carries a label
 

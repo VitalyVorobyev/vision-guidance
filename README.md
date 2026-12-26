@@ -165,11 +165,11 @@ Know these limits first:
 
 ## Read the book
 
-**<https://vitalyvorobyev.github.io/vision-guidance/>** explains the mathematics and the code from first principles: frames, kinematics, cameras, visual servoing, perception, timing, uncertainty, robustness, learned perception and embedded deployment. It quotes measured results with their tier, seed and N. Chapters 3 and 5 contain live demos that run the project's Rust code in your browser.
+**<https://vitalyvorobyev.github.io/vision-guidance/>** explains the mathematics and the code from first principles, and quotes every measured result with its evidence tier, seed and number of trials. Chapters 3 and 5 have live demos that run the project's Rust code in your browser.
 
 ## Run the Guidance Studio
 
-The Studio is a web workbench that runs scenarios on a local Rust server and replays them. It shows the 3D cell, the image the tracker actually processed, and time-aligned telemetry.
+The Studio is a web application that runs scenarios on your computer and shows the robot cell, the camera image and the measured values of each run.
 
 **Download:** the [releases page](https://github.com/VitalyVorobyev/vision-guidance/releases) has archives for Linux, Windows and macOS (Apple silicon). Unpack one, start `vg-server` (`vg-server.exe` on Windows) and open <http://127.0.0.1:8787>. The programs are not signed; `README.txt` in the archive says how to start them anyway.
 
@@ -181,34 +181,7 @@ cargo run --release -p vg-server -- --static-dir web/dist
 # open http://127.0.0.1:8787
 ```
 
-Choose a scenario with the scenario button in the header: the browser groups them by what they study, lets you search, and previews each one's goal, pass criteria and pipeline before it runs. After you change settings, press **Run simulation**. The header shows the evidence tier of the run. Both cameras are visible: the one that drives perception is large, the other is a corner inset you can swap, fold or move.
-
-Optional: the 3D view draws the UR5e from its real link meshes (about 10 MB, BSD-3-Clause) when they are installed, and from simple shapes otherwise. To install them from an [`etendue`](https://github.com/VitalyVorobyev/etendue) checkout next to this repository, run `scripts/fetch-robot-meshes.sh`.
-
-The server answers only this computer. To open the Studio from another machine, start it with `--host 0.0.0.0 --allow-host <name or address of this computer>`; there is no login, so do this only on a network you trust.
-
-For development, run the server (`cargo run --release -p vg-server`) and the UI (`cd web && bun run dev`, port 5174, which proxies `/api` to the server) side by side.
-
-### Use your own part and scene
-
-- **Editor.** The Editor workspace changes the scene, cameras, timing, errors and control settings of any scenario, runs the result, and saves or exports it as JSON. *All settings* lists every setting that the run reads, with an explanation, a mark on what differs from the scenario, and a reset.
-- **Your own 3D part.** `scripts/import_workpiece_mesh.py` turns an STL or GLB file into a trackable model (it needs [Blender](https://www.blender.org)). Start the server with `--workpiece-dir <folder>` and the part appears in the Editor under *3D Workpiece*.
-
-  ```bash
-  python3 scripts/import_workpiece_mesh.py part.stl --slug my_part --out-dir my_parts
-  cargo run --release -p vg-server -- --static-dir web/dist --workpiece-dir my_parts
-  ```
-- **Your own robot cell.** A cell file describes the robot, the cameras and the table; [the book](book/src/cell-file.md) explains its fields. Start from the example with an ABB IRB 1200 and change its values:
-
-  ```bash
-  mkdir -p my_cells/cells my_cells/robots
-  python3 scripts/fetch_robot.py abb_irb1200_5_90
-  cp -R assets/robots/abb_irb1200_5_90 my_cells/robots/
-  cp assets/cells/irb1200-bench.json my_cells/cells/my-cell.json
-  cargo run --release -p vg-server -- --static-dir web/dist --cell-dir my_cells
-  ```
-
-  The cell appears in the *Cell* menu in the header. If the file states the tip of the tool, contour following guides the tip, wherever the camera is. Seam runs guide the camera and need a file without a tool.
+You can use your own 3D part and your own robot cell: [Running the Studio](book/src/studio.md) says how, and explains the rest of the application.
 
 ## Project documents
 
