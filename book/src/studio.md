@@ -27,7 +27,7 @@ The left rail selects a workspace:
 
 - **Studio**: one run, with the 3D scene, the camera image, timeline charts and an inspector. The inspector's *Live* tab shows each stage of the pipeline at the playhead; its *Setup* tab holds the settings (*Scenario & workpiece*, *Control*, *Perturbations*).
 - **Vision Lab**: the stored results of the [learned-model studies](ch11-learned-perception.md).
-- **Editor**: changes the scene, cameras, timing, errors and control settings of any scenario, runs the result, and saves or exports it as JSON. *All settings* lists every setting that the run reads, with an explanation, a mark on what differs from the scenario, and a reset.
+- **Editor**: changes the scene, cameras, timing, errors and control settings of any scenario, runs the result, and saves or exports it as JSON. *All settings* lists every setting that the run reads, with an explanation, a mark on what differs from the scenario, and a reset. A saved or imported scenario with a setting that this version does not have is not opened at first: the Editor names the setting, and you correct it in the JSON or open the scenario without it.
 - **Compare**: several runs side by side, with a mode that compares guidance laws.
 - **Trials**: Monte Carlo batches with convergence-basin plots.
 - **Sweep**: latency sweeps.
