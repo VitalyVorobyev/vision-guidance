@@ -200,7 +200,7 @@ position-based controller brings it to the goal.
 
 ## Seeing it in the Studio
 
-Start the server and the web application (see the Preface). In the **Studio** workspace
+Start the Studio ([Running the Studio](studio.md)). In the **Studio** workspace
 pick a scenario and run it.
 
 - The **3D scene** shows the arm, the table, the part and the camera's viewing volume.
