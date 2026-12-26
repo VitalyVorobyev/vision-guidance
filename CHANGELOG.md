@@ -21,6 +21,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **etendue 0.5.0, calib-light 0.4.0 and vision-calibration-core 1.6.1.** Every preset runs as before. `etendue` now knows a polarising film on a camera; a cell file with one is refused, because the simulator does not use it.
 - **`vision-metrology` 0.5.0** (was 0.4.2). With spatter the laser tracker reports a wrong stripe in 2.4 % of the image rows instead of 3.8 %. The seam scenes pass in the same 194 of 371 runs. A stripe with about 17 grey levels of contrast, which no scenario has, is found in 95.6 % of the rows instead of 98.3 %. Every preset passes or fails as before. `e6_prior_guided_acquisition_moved` gets worse at its own seed: cross-track RMS 0.180 → 0.205 mm, 95th percentile 0.296 → 0.372 mm. Over 200 seeds its mean RMS shows no change (−0.002 mm, standard error 0.021 mm). `e4_specular_glare` and `e5_spatter_and_moving_seam` change by about 1 %.
 
+### Fixed
+
+- **Every hold ends in a stop (#221).** Too few points, a failed look, a degenerate view or a joint velocity that cannot be computed held the robot without a time limit. Now the safety monitor judges the command itself, and the stop comes after `max_dropout_s` (0.5 s).
+- **A view that is lost again and again ends in a stop (#224).** Time on hold adds up, and time in motion takes it away; before, one good image cleared the count. No scenario changes. Runs with an image delay of about 220 ms or more, which failed before too, now stop earlier or stop at all. The seam search ignores positions that are less certain than `max_pos_sigma_mm`.
+- **Only an image that shows the edge ends a hold (#296).** With a slow camera and a long prediction, the delay filter moved a robot that already held by up to 29.7 mm, and the stop could come 0.25 s late.
+
 ## [0.2.0] - 2026-12-24
 
 A release for people who see the project for the first time. The robot moves as in 0.1.0; what changed is what you see. Everything is still simulated, and no real robot is moved.
