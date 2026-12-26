@@ -32,8 +32,8 @@ mod validate;
 mod tests;
 
 pub use catalog::{
-    GuidanceLawInfo, KnownFailure, PipelineStage, PipelineStageKind, ScenarioDescriptor,
-    ScenarioEvent, ScenarioEventKind, guidance_law_catalog, list_scenarios,
+    GuidanceLawInfo, KnownFailure, PipelineStage, PipelineStageKind, RunDescription,
+    ScenarioDescriptor, ScenarioEvent, ScenarioEventKind, guidance_law_catalog, list_scenarios,
 };
 pub use config::{
     AcceptanceGate, BEFORE_EVENT_S, ControllerMode, ExternalPriorMode, LaserRunConfig,

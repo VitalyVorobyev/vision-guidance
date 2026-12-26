@@ -3,7 +3,9 @@
 
 use nalgebra::{Isometry3, Point2};
 use vg_core::frames::m_to_mm;
-use vg_core::{CalibrationBridge, DeterministicRng, StereoRigMode, WorkpieceLibrary};
+use vg_core::{
+    CalibrationBridge, DeterministicRng, ExperimentLog, StereoRigMode, WorkpieceLibrary,
+};
 use vg_eval::{CellNotes, ScenarioConfig, resolve_initial_scene};
 use vg_sim::{
     Cell, RayCache, SceneShapeSpec, Shading, Surface3D, Workcell, arm_capsules_for,
@@ -370,10 +372,21 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         surface_mesh,
         cell: cell_wire(cached),
         cell_notes: run_notes,
+        description: cached.cfg.describe(),
+        config: read_differently(&cached.log, &cached.cfg),
         changes: changes(Some(cached.cell.cell()), &cached.cfg),
         left_out: cached.left_out.clone(),
         stereo_rig,
     })
+}
+
+/// `cfg`, the configuration in `log` as this version reads it, if the log has it in another form.
+pub(crate) fn read_differently(
+    log: &ExperimentLog,
+    cfg: &ScenarioConfig,
+) -> Option<ScenarioConfig> {
+    let is_same = serde_json::to_value(cfg).is_ok_and(|cfg| cfg == log.config);
+    (!is_same).then(|| cfg.clone())
 }
 
 /// What the user should know about a run of `cfg` in `cell`, a cell of the cell folder. The

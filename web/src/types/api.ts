@@ -95,6 +95,8 @@ export interface ScenarioDescriptor {
   slug: string;
   title: string;
   description: string;
+  /** What its run does. */
+  task: Task;
   fidelity: FidelityTier;
   default_controller: ControllerMode;
   category?: ScenarioCategory;
@@ -855,6 +857,13 @@ export interface CellList {
   notes: string[];
 }
 
+/** What a run does, as its settings say and whatever scenario it names. Each as in `ScenarioDescriptor`. */
+export interface RunDescription {
+  tags: string[];
+  pipeline: PipelineStageMeta[];
+  fidelity_note: string;
+}
+
 export interface RunResponse {
   run_id: string;
   log: ExperimentLog;
@@ -879,6 +888,10 @@ export interface RunResponse {
   cell?: CellWire;
   /** What the user should know about this run in its cell. For the built-in one only `mismatch`. */
   cell_notes: CellNotes;
+  /** What the run does, from its settings (`vg_eval::RunDescription`). */
+  description: RunDescription;
+  /** The configuration of the run as the server reads it, if `log.config` has another form, as in the log of an older version. */
+  config?: ScenarioConfig;
   /** How the run differs from the scenario that it names, one text for each value; empty if it does not. */
   changes: string[];
   /** The blocks of an older configuration that its run never read, one sentence each. Absent if none. */
@@ -905,13 +918,15 @@ export interface RunResponse {
   scene_note?: string;
 }
 
-type InBothRuns = "run_id" | "log" | "changes" | "left_out" | "events" | "no_repeat" | "program_note" | "no_scene";
+type InBothRuns = "run_id" | "log" | "description" | "config" | "changes" | "left_out" | "events" | "no_repeat" | "program_note" | "no_scene";
 
 /**
  * A saved run of which only the log can be shown (`vg_server::LoggedRun`): its cell or its
  * configuration is not to be had. The server has no images of it.
  */
-export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "changes" | "left_out" | "events" | "no_repeat" | "program_note"> & {
+export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "config" | "changes" | "left_out" | "events" | "no_repeat" | "program_note"> & {
+  /** Absent if the server cannot read the configuration in the log. */
+  description?: RunDescription;
   /** Why nothing is drawn, and what to do about it. */
   no_scene: string;
 } & { [K in Exclude<keyof RunResponse, InBothRuns>]?: undefined };
@@ -1932,6 +1947,8 @@ export interface ScenarioConfig {
   stereo_mismatch?: StereoCalibrationMismatch;
   part_elevation_mm?: number;
   part_tilt_deg?: [number, number];
+  /** The outline of the part, in place of `shape_preset`. */
+  custom_scene?: Record<string, unknown> | null;
   custom_title?: string | null;
   /** G7 object-follow scenarios only. */
   object_follow?: ObjectFollowSpec | null;

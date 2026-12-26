@@ -25,7 +25,7 @@ const SCENE_OF: Record<RunFamily, SceneKind> = {
   set_point: "planar",
 };
 
-export function sceneKind(cfg: Pick<ScenarioConfig, "id" | "object_follow" | "pose_reach">): SceneKind {
+export function sceneKind(cfg: Pick<ScenarioConfig, "task">): SceneKind {
   return SCENE_OF[configFamily(cfg)];
 }
 
@@ -36,7 +36,7 @@ const PLANAR_MOTIONS: readonly ObjectMotion["type"][] = ["static", "step_shift",
  * the table plane, and keep a 6-DoF motion that an imported configuration already has.
  */
 export function motionChoices(
-  cfg: Pick<ScenarioConfig, "id" | "object_follow" | "pose_reach" | "object_motion">,
+  cfg: Pick<ScenarioConfig, "task" | "object_motion">,
 ): readonly ObjectMotion["type"][] {
   if (sceneKind(cfg) === "object") return ["rigid6_dof"];
   return cfg.object_motion.type === "rigid6_dof" ? [...PLANAR_MOTIONS, "rigid6_dof"] : PLANAR_MOTIONS;

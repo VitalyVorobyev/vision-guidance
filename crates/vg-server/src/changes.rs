@@ -15,6 +15,7 @@ pub(crate) const NOT_COMPARED: &str = "Without the cell of the run it is not kno
 
 /// What the Studio calls a value. Others have the name that they have in the configuration.
 const NAMES: &[(&str, &str)] = &[
+    ("task", "Task"),
     ("seed", "Seed"),
     ("duration_s", "Duration (s)"),
     ("shape_preset", "Target geometry"),
@@ -65,8 +66,16 @@ pub(crate) fn changes(cell: Option<&Cell>, cfg: &ScenarioConfig) -> Vec<String> 
         (run, preset) = (r, p);
     }
     let json = |cfg: &ScenarioConfig| serde_json::to_value(cfg).unwrap_or_default();
+    let (mut run, mut preset) = (json(&run), json(&preset));
     let mut out = Vec::new();
-    compare("", &json(&run), &json(&preset), &mut out);
+    // First, because a long list is cut.
+    compare(
+        "task",
+        &run["task"].take(),
+        &preset["task"].take(),
+        &mut out,
+    );
+    compare("", &run, &preset, &mut out);
     if out.len() > MAX_TEXTS {
         let more = out.len() - MAX_TEXTS;
         out.truncate(MAX_TEXTS);

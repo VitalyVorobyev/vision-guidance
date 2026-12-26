@@ -36,6 +36,27 @@ export default {
   },
   "cell_notes": {"ignored":[],"mismatch":[],"unused":[]},
   "changes": ["Duration (s): 0.2 (scenario: 10.0)"],
+  "description": {
+    "fidelity_note": "Tier B, synthetic image: the simplified CAD mesh of the workpiece and its carrier platform is rendered at 640×480 (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.",
+    "pipeline": [
+      {
+        "detail": "The posed turned housing and its carrier platform are rendered at 30.0 Hz from the true camera pose at 640×480 with 2.0 DN sensor noise.",
+        "label": "Eye-in-hand camera (rendered mesh)",
+        "stage": "camera"
+      },
+      {
+        "detail": "Cold start: oriented-chamfer search on the expected support plane, refined and verified against dense model edges; ambiguous results are reported, not guessed. Then frame-to-frame tracking: visible CAD edges are matched along their normals and the 6-DoF pose is solved with robust Gauss–Newton, with a calibrated 6×6 covariance.",
+        "label": "Model-based 3D detection and edge tracking",
+        "stage": "perception"
+      },
+      {
+        "detail": "Fuses each pose at its capture time, estimates the object's linear and angular velocity, rejects outliers by innovation gating and resolves the model's symmetry.",
+        "label": "SE(3) constant-velocity filter",
+        "stage": "estimator"
+      }
+    ],
+    "tags": ["wrist camera","closed loop","3D object","moving part"]
+  },
   "eih_border_rays_z1": [
     -0.31039026,
     -0.2327927,

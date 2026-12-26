@@ -12,6 +12,7 @@ import { Tooltip } from "@vitavision/ui";
 import { Info } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { stepAtTime } from "../lib/runModel";
+import { runConfig } from "../lib/runFamily";
 import { hiddenSpans, shownStaticView } from "../lib/g7Story";
 import {
   ROBOT_MASK_COLOUR,
@@ -158,7 +159,7 @@ export function TrackingErrorPlot({ run }: { run: ShownRun }) {
   }, [rep, steps, run]);
 
   const gates = useMemo(() => objectFollowGates(run), [run]);
-  const staticCam = run.log.config?.object_follow?.static_camera;
+  const staticCam = runConfig(run).object_follow?.static_camera;
   const sg = rep.static_guide;
   const endT = rep.time_s[rep.time_s.length - 1] ?? steps[steps.length - 1]?.sim_time_s ?? 1;
   const idx = hoverT != null ? stepAtTime(run, hoverT) : stepIndex;

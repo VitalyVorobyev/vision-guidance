@@ -6,7 +6,9 @@ import { errorMessages } from "../../lib/apiError";
 import { PLATFORM_FIELDS, motionChoices, sceneKind } from "../../lib/editorScene";
 import type { Motion6Dof, ObjectMotion } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
+import { scenarioForTask } from "../../lib/runFamily";
 import { useCellStore } from "../../store/useCellStore";
+import { useGuidanceStore } from "../../store/useGuidanceStore";
 import { ErrorCallout } from "../ErrorCallout";
 
 type MotionType = ObjectMotion["type"];
@@ -50,15 +52,16 @@ function PlatformMotionFields({ motion, update }: { motion: Motion6Dof; update: 
   );
 }
 
-/** A 3D part whose motion is not a platform motion cannot run: offer the preset's own motion. */
+/** A 3D part whose motion is not a platform motion cannot run: offer the motion of a scenario. */
 function RestoreMotion({ draft, update }: SectionProps) {
+  const from = scenarioForTask(useGuidanceStore((s) => s.scenarios), draft)?.slug ?? draft.id;
   const [problem, setProblem] = useState<string[] | null>(null);
   const restore = async () => {
     setProblem(null);
     try {
-      const { object_motion } = await api.scenarioConfig(draft.id, useCellStore.getState().selected);
+      const { object_motion } = await api.scenarioConfig(from, useCellStore.getState().selected);
       if (object_motion.type !== "rigid6_dof") {
-        throw new Error(`The preset ${draft.id} has no platform motion. Set object_motion in the JSON section.`);
+        throw new Error(`The preset ${from} has no platform motion. Set object_motion in the JSON section.`);
       }
       update((c) => (c.id === draft.id ? { ...c, object_motion } : c));
     } catch (err) {
@@ -72,7 +75,7 @@ function RestoreMotion({ draft, update }: SectionProps) {
       messages={problem ?? [`A 3D part moves with its platform, but this configuration says "${draft.object_motion.type}".`]}
       actions={
         <Button size="sm" variant="secondary" onClick={() => void restore()}>
-          Use the scenario's own motion
+          Use the motion of the scenario {from}
         </Button>
       }
     />

@@ -20,6 +20,7 @@ use crate::cells::StudioCell;
 use crate::changes::{NOT_COMPARED, changes, depends_on_cell};
 use crate::error::read_json;
 use crate::guard::checked_hash;
+use crate::scene::read_differently;
 use crate::state::{
     AppState, RunReports, build_cached_run, check_config, check_files_and_workpiece, check_seed,
 };
@@ -88,6 +89,9 @@ impl AppState {
     /// up here.
     pub fn open_log(&mut self, log: ExperimentLog) -> Option<String> {
         let read = read_json::<ReadConfig>(&log.config);
+        let description = read.as_ref().ok().map(|read| read.config.describe());
+        let config = read.as_ref().ok();
+        let config = config.and_then(|read| read_differently(&log, &read.config));
         let left_out = read.as_ref().map(ReadConfig::notes).unwrap_or_default();
         let cfg = read.as_ref().map(|read| &read.config);
         let events = cfg.map(ScenarioConfig::scheduled_events);
@@ -161,6 +165,8 @@ impl AppState {
                     run_id: RUN_ID.to_owned(),
                     log,
                     events,
+                    description,
+                    config,
                     changes,
                     left_out,
                     no_scene: no_scene.clone(),

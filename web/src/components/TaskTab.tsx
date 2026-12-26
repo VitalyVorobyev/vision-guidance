@@ -3,8 +3,8 @@ import { ArrowDown, Check, Info, Minus, X } from "lucide-react";
 import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT, failureText, savedRunNotes } from "../lib/stale";
-import { gatesOf, heightIsDeclared, isReplay, jointMargin, scenarioMeta, trackingCoverage } from "../lib/runModel";
-import { familyFlags, runFamily } from "../lib/runFamily";
+import { gatesOf, heightIsDeclared, isReplay, jointMargin, runPassed, scenarioMeta, trackingCoverage } from "../lib/runModel";
+import { familyFlags, runConfig, runFamily } from "../lib/runFamily";
 import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
 import {
   TRACK_PHASE_COLOUR,
@@ -515,7 +515,7 @@ function StaticGuideResult({ run }: { run: ShownRun }) {
   const rep = run.object_follow!;
   const sg = rep.static_guide!;
   const left = sg.tool_without_joint_error;
-  const g = run.log.config?.object_follow?.static_camera?.gates ?? {};
+  const g = runConfig(run).object_follow?.static_camera?.gates ?? {};
   const lockGate = objectFollowGates(run).max_lock_time_s;
   const m = sg.measured;
   const cs = sg.cold_start;
@@ -778,13 +778,17 @@ function GoalCard({ run }: { run: ShownRun }) {
   const sum = run.log.summary;
   const pose = run.pose_reach;
   const { laser, cameraPath, poseReach, objectFollow } = familyFlags(runFamily(run));
-  const ok = pose ? pose.metrics.success : run.object_follow ? run.object_follow.failure_reasons.length === 0 && sum.success : sum.success;
+  const ok = runPassed(run);
+  // A limit of `gate` that the report of the task knows nothing of, as after a change of the task.
+  const report = pose?.metrics ?? run.object_follow;
+  const unreported = report?.failure_reasons.length === 0 ? sum.failure_reasons : [];
   const gates = gatesOf(run);
   // A stereo run that had to stop, and did so on its way to the height, passes without one.
   const heightJudged = !(gates.finalStandoffMm != null && sum.height_approach_s == null && sum.success);
   const lastStep = run.log.steps[run.log.steps.length - 1];
 
   const goalTip = [
+    meta && run.changes?.length ? "About the scenario as it is:" : null,
     meta?.goal ?? meta?.description,
     meta?.success_criteria?.length ? `Pass: ${meta.success_criteria.join(" · ")}` : null,
   ]
@@ -859,6 +863,14 @@ function GoalCard({ run }: { run: ShownRun }) {
         )}
         {run.program_note && (
           <p className="border-l-2 border-line pl-2 text-[11px] break-words text-fg-muted">{run.program_note}</p>
+        )}
+
+        {!streaming && unreported.length > 0 && (
+          <ul className="list-disc pl-4 text-[11px] text-rose-500">
+            {unreported.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
         )}
 
         {streaming ? (
@@ -1081,7 +1093,7 @@ function GoalCard({ run }: { run: ShownRun }) {
 
 /** Per-stage wall time of the run: p50 / p95 per stage and the rate perception + control would allow. */
 function TimingBlock({ run }: { run: ShownRun }) {
-  const t = summariseTiming(run.log.steps, run.log.config.timing?.camera_fps);
+  const t = summariseTiming(run.log.steps, runConfig(run).timing?.camera_fps);
   if (!t) return null;
   const rate = rateText(t);
   return (
@@ -1126,14 +1138,11 @@ function TimingBlock({ run }: { run: ShownRun }) {
 export function TaskTab() {
   const runData = useGuidanceStore((s) => s.runData);
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
-  const scenarios = useGuidanceStore((s) => s.scenarios);
-  const activeScenario = useGuidanceStore((s) => s.activeScenario);
 
   if (!runData) {
     return <p className="text-xs text-fg-muted">Run a simulation to inspect telemetry.</p>;
   }
   const step = runData.log.steps[stepIndex];
-  const meta = scenarioMeta(scenarios, runData, activeScenario);
   const { laser, cameraPath } = familyFlags(runFamily(runData));
   const of = runData.object_follow;
   const follow: [number, number] | undefined = of
@@ -1155,7 +1164,7 @@ export function TaskTab() {
         >
           <PipelineStrip
             step={step}
-            pipeline={meta?.pipeline}
+            pipeline={runData.description?.pipeline}
             pose={cameraPath}
             laser={laser}
             follow={follow}

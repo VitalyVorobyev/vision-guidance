@@ -10,7 +10,9 @@ export function Surface3DSection({ draft, update }: SectionProps) {
     return (
       <Section title="3D Seam Surface (Laser Triangulation)">
         <p className="text-[11px] leading-snug text-fg-muted">
-          This configuration names no surface, so the scenario's own is used. Load the preset to edit it.
+          {draft.seam_kind
+            ? `This configuration states only the kind of its seam, ${draft.seam_kind.replaceAll("_", " ")}. The run puts a panel of it on the table.`
+            : "This configuration states no seam. Choose a kind of seam in All settings, under Part and its motion."}
         </p>
       </Section>
     );

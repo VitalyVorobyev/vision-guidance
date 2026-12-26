@@ -4,7 +4,8 @@ import { type Root, createRoot } from "react-dom/client";
 import { Toaster, TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
-import type { ControllerMode, PreviewSceneResponse, ReadConfigResponse, RunResponse, ScenarioConfig, ScenarioDescriptor } from "../types/api";
+import scenarioList from "../types/__fixtures__/scenarioList";
+import type { ControllerMode, PreviewSceneResponse, ReadConfigResponse, RunResponse, ScenarioConfig, ScenarioDescriptor, Task } from "../types/api";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
 import schema from "../types/__fixtures__/scenarioSchema";
@@ -13,7 +14,7 @@ const configOf = (run: unknown) => structuredClone((run as RunResponse).log.conf
 const planar = configOf(e4);
 const platform = configOf(g7);
 /** As the server logs it when the scenario's own surface was used. */
-const laserRun = { ...planar, id: "e5_tilted_plane_laser" };
+const laserRun: ScenarioConfig = { ...planar, id: "e5_tilted_plane_laser", task: "seam", seam_kind: "tilted_plane_seam" };
 const laser: ScenarioConfig = {
   ...laserRun,
   surface_3d: {
@@ -111,6 +112,7 @@ async function openEditor(draft: ScenarioConfig, section: "task" | "scene" | "se
     rawJson: JSON.stringify(draft, null, 2),
     entry: null,
     notes: [],
+    withheld: {},
     loadError: null,
     saveError: null,
     activeSection: section,
@@ -484,9 +486,9 @@ describe("the choices of the form", () => {
     expect(radio("Tier A").disabled).toBe(false);
   });
 
-  it("give a 3D part with a table-plane motion its preset's motion back", async () => {
+  it("give a 3D part with a table-plane motion the motion of a scenario", async () => {
     await openEditor({ ...platform, object_motion: { type: "static" } }, "scene");
-    await act(async () => button("Use the scenario's own motion").click());
+    await act(async () => button(`Use the motion of the scenario ${platform.id}`).click());
     expect(presets[0]!.sent).toBe(platform.id);
     await act(async () => presets[0]!.resolve(platform));
     expect(useEditorStore.getState().draft).toEqual(platform);
@@ -591,6 +593,57 @@ describe("a configuration from elsewhere is read by the server first", () => {
     await openEditor({ ...planar, id });
     const list = page.querySelector<HTMLSelectElement>("#editor-preset-select")!;
     expect(list.selectedOptions[0]!.textContent).toBe(id);
+  });
+});
+
+describe("after a change of the task", () => {
+  it("by the tier and the controller, no hidden setting of the old task stays", async () => {
+    const line: ScenarioConfig = { ...planar, controller: "open_loop_baseline", external_prior_mode: { mode: "straight_line" }, custom_scene: { shape: "x" } };
+    await openEditor(line);
+    const choose = (name: string) =>
+      act(async () => [...page.querySelectorAll<HTMLElement>('[role="radio"]')].find((r) => r.textContent!.includes(name))!.click());
+    await choose("Tier A");
+    expect(useEditorStore.getState().draft).toEqual({ ...line, fidelity: "analytical" });
+    await act(async () => useEditorStore.setState({ activeSection: "control" }));
+    await choose("PBVS");
+    const { custom_scene: _, ...rest } = line;
+    const changed = { fidelity: "analytical", controller: "pbvs", task: "set_point", external_prior_mode: { mode: "otsu" } };
+    expect(useEditorStore.getState().draft).toEqual({ ...rest, ...changed });
+    expect(page.textContent).toContain("Settings that task set_point cannot have");
+    expect(page.textContent).toContain("custom_scene was taken out");
+    expect(page.textContent).toContain("instead of straight_line");
+    await choose("Open loop");
+    expect(useEditorStore.getState().draft).toEqual({ ...line, fidelity: "analytical" });
+    expect(page.textContent).not.toContain("cannot have");
+  });
+
+  const scenarios = scenarioList as ScenarioDescriptor[];
+  const refused = (message: string) =>
+    act(async () => useEditorStore.setState({ check: { state: "invalid", messages: [message], problems: [] } }));
+
+  it("the block that is missing comes from a scenario of the new task, with the motion that it needs", async () => {
+    useGuidanceStore.setState({ scenarios });
+    await openEditor({ ...planar, task: "part_following", seed: 5 }, "all");
+    await refused("task part_following needs the block object_follow, which is missing");
+    const slug = scenarios.find((d) => d.task === "part_following")!.slug;
+    const take = () => button(`Take object_follow and object_motion from the scenario ${slug}`);
+    const wanted = presets.length;
+    await act(async () => take().click());
+    expect(presets[wanted]!.sent).toBe(slug);
+    await act(async () => presets[wanted]!.reject(new ApiRequestError(null, ["no server"])));
+    expect(page.querySelector("[role=alert]")!.textContent).toContain("no server");
+    await act(async () => take().click());
+    await act(async () => presets[wanted + 1]!.resolve(platform));
+    const { object_follow, object_motion } = platform;
+    expect(useEditorStore.getState().draft).toEqual({ ...planar, task: "part_following", seed: 5, object_follow, object_motion });
+  });
+
+  it("nothing is offered for a problem of another kind", async () => {
+    useGuidanceStore.setState({ scenarios });
+    await openEditor(planar, "all");
+    await refused("duration_s must be positive");
+    expect(page.textContent).toContain("duration_s must be positive");
+    expect(page.textContent).not.toMatch(/from the scenario/);
   });
 });
 
@@ -711,10 +764,13 @@ describe("the comparison", () => {
   });
 
   it("compares runs to a pose by their pose errors, not by one axis of them", async () => {
+    const task = (task: Task) => ({ ...run({}).log, config: { task } });
     const reach = (final_pos_err_mm: number) => ({
+      log: task("pose_reach"),
       pose_reach: { metrics: { final_pos_err_mm, final_rot_err_deg: 0.5 }, time_s: [0], pos_err_mm: [9] },
     });
     const follow = (rms_mm: number) => ({
+      log: task("part_following"),
       object_follow: {
         follow: { n: 3, rms_mm, rms_deg: 0.1, max_mm: 2 * rms_mm },
         time_s: [0],
@@ -737,15 +793,16 @@ describe("the comparison", () => {
     expect(g1).toContain("Final Position Error (mm)3.0001.000-2.000");
     expect(g1).toContain("Final Orientation Error (deg)0.5000.500");
     expect(g1).toContain("Baseline: x, changed: Seed: 7 (scenario: 1)");
-    expect(g1).toContain("Candidate: xFailed: too far");
+    expect(g1).toContain("Candidate: x");
     const g7 = await table(follow(1), follow(2));
     expect(g7).toContain("Steady Follow Position Error (mm)1.0002.000+1.000");
     expect(g7).toContain("Largest Steady Follow Position Error (mm)2.0004.000+2.000");
     // A run without images goes to a pose with a guidance law, and has no report.
+    expect(await table({}, {})).toContain("Candidate: xFailed: too far");
     const setPoint = (mm: number) => {
       const steps = [2 * mm, mm].map((e, i) => ({ sim_time_s: i, error: { pose_pos_mm: e, pose_rot_deg: 0.1 } }));
       const { log } = run({ cross_track_rms_mm: 6 });
-      return { log: { ...log, steps, config: { controller: "pbvs", fidelity: "analytical" } } };
+      return { log: { ...log, steps, config: { task: "set_point", controller: "pbvs", fidelity: "analytical" } } };
     };
     const e0 = await table(setPoint(0.483), setPoint(0.04));
     expect(e0).toContain("Final Position Error (mm)0.4830.040-0.443");

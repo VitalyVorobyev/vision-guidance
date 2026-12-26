@@ -156,11 +156,9 @@ describe("G7 detection candidates", () => {
 
 describe("camera layout", () => {
   it("leads with the camera that drives perception", () => {
-    expect(primaryCamera("e1_external_line_open_loop")).toBe("ext");
-    expect(primaryCamera("e4_eye_in_hand_contour_follow")).toBe("eih");
-    expect(primaryCamera("g1_pose_reach_pbvs")).toBe("eih");
-    expect(primaryCamera("e2_unknown_contour_suite", ["external camera", "open loop"])).toBe("ext");
-    expect(primaryCamera("e2_whatever", ["wrist camera", "closed loop"])).toBe("eih");
+    expect(primaryCamera(["external camera", "open loop"])).toBe("ext");
+    expect(primaryCamera(["wrist camera", "closed loop"])).toBe("eih");
+    expect(primaryCamera(undefined)).toBe("eih");
     expect(otherCamera("eih")).toBe("ext");
   });
 
@@ -291,9 +289,8 @@ describe("static camera (G8)", () => {
   });
 
   it("leads with the static camera", () => {
-    expect(primaryCamera("g8_static_guide_occluded", ["static camera", "eye-to-hand"])).toBe("ext");
-    expect(primaryCamera("g8_static_guide_occluded")).toBe("ext");
-    expect(primaryCamera("g7_dome_conveyor_wobble", ["wrist camera"])).toBe("eih");
+    expect(primaryCamera(["static camera", "eye-to-hand"])).toBe("ext");
+    expect(primaryCamera(["wrist camera"])).toBe("eih");
   });
 });
 

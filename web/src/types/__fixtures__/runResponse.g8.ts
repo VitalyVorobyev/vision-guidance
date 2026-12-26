@@ -36,6 +36,27 @@ export default {
   },
   "cell_notes": {"ignored":[],"mismatch":[],"unused":[]},
   "changes": ["Duration (s): 3.2 (scenario: 8.0)"],
+  "description": {
+    "fidelity_note": "Tier B, synthetic image: the simplified CAD mesh of the workpiece, its fixture plate, the robot arm and any held plate are rendered from a static camera at 1920×1200 (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.",
+    "pipeline": [
+      {
+        "detail": "The turned housing on its fixture plate, the robot arm at its true joints and the plate it holds are rendered at 15.0 Hz from the true static camera pose (1920×1200, 3.21 px/mm at the part) with 2.0 DN sensor noise.",
+        "label": "Static camera (rendered mesh)",
+        "stage": "camera"
+      },
+      {
+        "detail": "Cold start: oriented-chamfer search with hidden-line removal on the table plane around the camera's aim point, refined and verified; thresholds scale with the image scale. Tracking: edge samples behind the robot as predicted from the measured joints, the robot model and the assumed calibration are masked; too few visible samples report occluded by robot, not a pose.",
+        "label": "Model-based 3D detection and masked edge tracking",
+        "stage": "perception"
+      },
+      {
+        "detail": "Maps each pose to the world through the camera's assumed extrinsics and fuses it with near-zero process noise; coasts on the held estimate while the part is hidden. The reported covariance adds the declared calibration uncertainty.",
+        "label": "SE(3) filter, static part",
+        "stage": "estimator"
+      }
+    ],
+    "tags": ["static camera","closed loop","3D object","eye-to-hand","hidden by robot"]
+  },
   "eih_border_rays_z1": [
     -0.31039026,
     -0.2327927,

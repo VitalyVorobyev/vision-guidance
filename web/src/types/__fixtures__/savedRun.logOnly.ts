@@ -5,6 +5,27 @@ import type { LoggedRun } from "../api";
 
 export default {
   "changes": ["Seed: 9007199254740993 (scenario: 401)"],
+  "description": {
+    "fidelity_note": "Tier B, synthetic image: grayscale camera images are produced by a fast rasteriser that shades the simulated cell analytically (overhead panel light, textured table, 3 mm brushed part with soft shadow and specular highlight) and processed by the classical perception operators. Not physically rendered, not real images; the robot arm is not in the image.",
+    "pipeline": [
+      {
+        "detail": "One rendered external overhead image for initial acquisition, then rendered eye-in-hand images at 20.0 Hz, 15.0 ms delay.",
+        "label": "External + eye-in-hand cameras (synthetic images)",
+        "stage": "camera"
+      },
+      {
+        "detail": "Acquisition: Otsu threshold, mask boundary tracing and two-pass subpixel EdgeTracker on the external image. Live: a local EdgeTracker measures the edge near the expected contour position in every eye-in-hand frame, falling back to local re-registration against the previous frame if the edge is lost and rejection of glare-saturated stations.",
+        "label": "Contour acquisition + local edge tracking",
+        "stage": "perception"
+      },
+      {
+        "detail": "Moves along the contour at up to 40.0 mm/s with lateral, yaw and stand-off feedback from the latest edge observation; holds, then latches a stop, if observations are lost.",
+        "label": "Closed-loop contour follower",
+        "stage": "controller"
+      }
+    ],
+    "tags": ["wrist camera","closed loop","moving part"]
+  },
   "events": [
     {
       "kind": "disturbance",

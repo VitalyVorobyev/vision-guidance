@@ -5,7 +5,7 @@ import { useEditorStore } from "../store/useEditorStore";
 import { FIDELITY_NAME, FIDELITY_TAG } from "../lib/scenarioBrowser";
 import { useViewStore } from "../store/useViewStore";
 import { lawColour } from "../lib/poseReach";
-import { familyFlags, scenarioFamily, staticCameraScenario } from "../lib/runFamily";
+import { familyFlags, scenarioFamily } from "../lib/runFamily";
 import { type Changes, SETTINGS, type SettingKey, settingsOf } from "../lib/settings";
 import type { ControllerMode, ScenarioSettings, ShapePreset, StereoRigMode } from "../types/api";
 import { onRadioKeyDown, radioTabStop } from "../lib/radioKeys";
@@ -40,11 +40,10 @@ function useScenarioContext() {
   const meta = scenarios.find((d) => d.slug === activeScenario);
   const laws = meta?.guidance_laws ?? [];
   const { poseReach: isPoseReach, laser: isLaser, objectFollow: isObjectFollow } = familyFlags(
-    scenarioFamily(activeScenario, meta),
+    scenarioFamily(meta),
   );
-  const isImageRun =
-    /^(e1|e2|e3|e4|e5)_/.test(activeScenario) || meta?.fidelity === "synthetic_image";
-  const isStaticCamera = isObjectFollow && staticCameraScenario(activeScenario, meta);
+  const isImageRun = meta?.fidelity === "synthetic_image";
+  const isStaticCamera = meta?.tags?.includes("static camera") ?? false;
   return { meta, laws, isPoseReach, isLaser, isImageRun, isObjectFollow, isStaticCamera };
 }
 
