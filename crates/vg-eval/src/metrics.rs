@@ -779,11 +779,12 @@ fn speed_before(
 /// Whether the robot held in the last [`BEFORE_EVENT_S`] of `before`, the steps before the loss,
 /// and its view explains the hold: missing, too old, or good for only a moment. While the delay
 /// filter bridges lost frames the robot goes on, so they explain no hold and do not begin the
-/// moment after one.
+/// moment after one. A robot that holds for its view already stays on hold until it sees a good frame.
 fn held_for_its_view(before: &[StepRecord], event: &StopEvent) -> bool {
     let rule = event.view_explains_hold;
     let mut seen_s = None;
     let mut good_since_s = None;
+    let mut on_hold = false;
     before.iter().any(|s| {
         let view = &s.observation;
         let age_s = view.age_ms * 1e-3;
@@ -793,6 +794,7 @@ fn held_for_its_view(before: &[StepRecord], event: &StopEvent) -> bool {
             seen_s = Some(s.sim_time_s - age_s);
         }
         let bridged = !has_frame
+            && !on_hold
             && rule
                 .bridges_s
                 .zip(seen_s)
@@ -804,9 +806,8 @@ fn held_for_its_view(before: &[StepRecord], event: &StopEvent) -> bool {
         }
         let explained = !bridged
             && good_since_s.is_none_or(|t| s.sim_time_s - t <= rule.good_for_s + TIME_EPS_S);
-        explained
-            && s.command.status == ControllerStatus::Hold
-            && s.sim_time_s > event.lost_s - BEFORE_EVENT_S
+        on_hold = explained && s.command.status == ControllerStatus::Hold;
+        on_hold && s.sim_time_s > event.lost_s - BEFORE_EVENT_S
     })
 }
 
@@ -1621,6 +1622,42 @@ mod tests {
             assert_eq!(steps[lost].observation.is_predicted, filter);
             steps[lost].command.status = ControllerStatus::Hold;
             assert_eq!(speed_before(&steps, &event, None).is_finite(), filter);
+        }
+    }
+
+    /// The robot holds because its frame is too old. A lost frame arrives, which the filter would
+    /// bridge for a robot in motion, and the hold goes on. The view explains it to its end, also
+    /// when only the lost frame is in the 0.3 s before the loss that has to stop the robot. A hold
+    /// that begins during the lost frame is not explained.
+    #[test]
+    fn a_lost_frame_after_an_old_one_explains_the_rest_of_the_hold() {
+        let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E0LostObservationStop);
+        cfg.contour.use_delay_filter = true;
+        cfg.contour.delay_filter.max_predict_s = 1.0;
+        let event = cfg.stop_event().unwrap().unwrap();
+        assert!((event.lost_s - 0.8).abs() < 1e-9);
+        for (hold_from_s, explained) in [(0.46, true), (0.52, false)] {
+            let mut steps = tracking_steps(80);
+            for (i, s) in steps.iter_mut().enumerate() {
+                let t = i as f64 * 0.01;
+                s.sim_time_s = t;
+                s.observation.age_ms = 20.0;
+                // The last good frame is from 0.2 s, too old from 0.46 s on, and lost from 0.5 s.
+                if (0.455..0.495).contains(&t) {
+                    s.observation.status = ObservationStatus::Stale;
+                    s.observation.age_ms = (t - 0.2) * 1e3;
+                } else if (0.495..0.555).contains(&t) {
+                    s.observation.status = ObservationStatus::Lost;
+                }
+                if t > hold_from_s - 1e-6 && t < 0.555 {
+                    s.command.status = ControllerStatus::Hold;
+                }
+            }
+            assert_eq!(
+                held_for_its_view(&steps, &event),
+                explained,
+                "{hold_from_s}"
+            );
         }
     }
 

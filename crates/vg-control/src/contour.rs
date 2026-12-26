@@ -243,7 +243,9 @@ impl ContourFollowerController {
             // take is not used in its place.
             let unfiltered = est.is_none();
             let usable = latest_obs.is_some_and(|e| e.status.is_usable() && e.payload.is_some());
-            if (usable || unfiltered)
+            // The filter bridges lost frames only while the robot moves. A robot on hold waits for a
+            // frame that shows the edge.
+            if (usable || unfiltered || self.safety.holds())
                 && let Err(halt) = self.safety.check_with(t_sim, latest_obs, |_| {
                     unfiltered.then(|| "delay filter has no estimate".to_owned())
                 })
@@ -882,6 +884,41 @@ mod tests {
                 cmd.status == ControllerStatus::Stopped
             });
             assert_eq!(stopped, stop, "filter {filter}");
+        }
+    }
+
+    /// The filter may predict for 1 s, the age limit is 0.25 s, and the last good frame is from
+    /// 0 s. Lost frames that come before the robot holds are bridged. Once it holds because the good
+    /// frame is too old, a lost frame does not wake it up, and the next good one does.
+    #[test]
+    fn only_a_frame_with_the_edge_ends_a_hold() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        // First lost frame, first step on hold and first step of the next good frame.
+        for (lost, hold, seen) in [(30, 26, Some(40)), (30, 26, None), (10, 101, None)] {
+            let mut ctrl = camera_follower(ContourControlConfig {
+                use_delay_filter: true,
+                delay_filter: EdgeFilterConfig {
+                    max_predict_s: 1.0,
+                    ..EdgeFilterConfig::default()
+                },
+                ..ContourControlConfig::default()
+            });
+            for i in 0..200_u32 {
+                let t = f64::from(i) * 0.01;
+                let env = match seen {
+                    Some(seen) if i >= seen => edge_envelope(3, f64::from(seen) * 0.01),
+                    _ if i >= lost => lost_envelope(2, f64::from(lost) * 0.01),
+                    _ => edge_envelope(1, 0.0),
+                };
+                let cmd = ctrl.step(t, &robot, &Q, &assumed, Some(&env)).unwrap();
+                let moves = i < hold || seen.is_some_and(|seen| i >= seen && i <= seen + 25);
+                let what = format!("lost {lost}, step {i}: {:?}", cmd.reason);
+                assert_eq!(cmd.status.is_following(), moves, "{what}");
+                let stopped = cmd.status == ControllerStatus::Stopped;
+                if seen.is_none() {
+                    assert_eq!(stopped, i >= hold + 50, "{what}");
+                }
+            }
         }
     }
 }

@@ -70,7 +70,7 @@ All of them run in the loop.
 | Function | Method | Status | Book chapter |
 |---|---|---|---|
 | Joint velocities from a camera motion | Damped least squares, with more damping near a singular pose; speed limits | In the loop | [3][ch3] |
-| Stop when the camera sees nothing | Zero velocity when images stay missing or become too old, and a stop that stays if the loss lasts. Exceptions: look-then-move ignores the camera after its first look, and a tool guided by the fixed camera moves on without images for up to 60 s. Some holds do not end in a stop yet. Not a certified safety function | In the loop | [10][ch10] |
+| Stop when the camera sees nothing | Zero velocity when images stay missing or become too old, and a stop that stays if the loss lasts. Exceptions: look-then-move ignores the camera after its first look, and a tool guided by the fixed camera moves on without images for up to 60 s. Not a certified safety function | In the loop | [10][ch10] |
 | Keep the part in the image | Predicts the image points and changes a motion that would lose them | In the loop when the wrist camera follows a 3D part, option for pose reach | [5][ch5] |
 | Smooth the pose of a part at rest | Low-pass filter that also makes up for the delay | Option | [5][ch5] |
 | Slow down in a bend | Speed falls as the curvature of the contour grows | In the loop | [7][ch7] |

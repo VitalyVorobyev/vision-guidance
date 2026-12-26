@@ -382,6 +382,12 @@ impl SafetyMonitor {
             && t_sim - env.capture_time_s <= self.cfg.max_stale_s + STALE_EPS
     }
 
+    /// Whether the last command was a hold. Then only an observation that passes [`Self::check_with`]
+    /// may end it, not a prediction from older ones.
+    pub(crate) fn holds(&self) -> bool {
+        self.timer.hold_since_s().is_some()
+    }
+
     /// Whether `env` was refused because its stamp was in the future when it was first seen.
     pub(crate) fn has_refused<T>(&mut self, t_sim: f64, env: &ObservationEnvelope<T>) -> bool {
         self.time.refusal(t_sim, env).is_some()
