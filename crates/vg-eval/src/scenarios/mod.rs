@@ -28,6 +28,7 @@ mod schema;
 mod stop_event;
 mod task;
 mod unknown;
+mod unread;
 mod validate;
 
 #[cfg(test)]

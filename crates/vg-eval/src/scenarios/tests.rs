@@ -525,7 +525,7 @@ fn set_point_controller_modes_map_to_guidance_laws_and_keep_their_wire_names() {
 }
 
 #[test]
-fn only_a_laser_configuration_without_a_normal_limit_has_a_note() {
+fn no_preset_has_a_note() {
     for spec in SCENARIOS {
         assert_eq!(
             (spec.preset)().notes(),
@@ -544,6 +544,135 @@ fn only_a_laser_configuration_without_a_normal_limit_has_a_note() {
     assert_eq!(cfg.validate(), Ok(()));
     cfg.gate.max_yaw_rms_deg = None;
     assert_eq!(cfg.notes(), Vec::<String>::new());
+}
+
+/// One sentence for each group of settings that the run does not read, and none for the same setting
+/// in a run that does.
+#[test]
+fn a_changed_setting_that_the_run_does_not_read_has_a_note() {
+    use ScenarioId as Id;
+    type Edit = fn(&mut ScenarioConfig);
+    let cases: &[(Id, Edit, Option<&str>)] = &[
+        (
+            Id::E0LineFollowDisturbance,
+            |c| {
+                c.render.fg_dn = 100.0;
+                c.render_occlusion_window = Some((0.1, 0.2));
+            },
+            Some(
+                "render.fg_dn and render_occlusion_window have no effect: this run takes no images",
+            ),
+        ),
+        (
+            Id::E4EyeInHandContourFollow,
+            |c| c.render.fg_dn = 100.0,
+            None,
+        ),
+        (
+            Id::E5TiltedPlaneLaser,
+            |c| {
+                c.render.fg_dn = 100.0;
+                c.render.noise_std_dn = 3.0;
+            },
+            Some("render.fg_dn has no effect: a seam run takes only noise_std_dn from render"),
+        ),
+        (
+            Id::G7DomeConveyorWobble,
+            |c| c.render.motion_blur_samples = 4,
+            Some("render.motion_blur_samples has no effect: the images of a part_following run"),
+        ),
+        (
+            Id::E4EyeInHandContourFollow,
+            |c| c.render.photometric.exposure_ms *= 2.0,
+            Some("render.photometric has no effect: only photometric shading uses it"),
+        ),
+        (
+            Id::E4PhotometricCrossPolarized,
+            |c| c.render.fg_dn = 100.0,
+            Some("render.fg_dn has no effect: photometric shading takes the light"),
+        ),
+        (
+            Id::E4EyeInHandContourFollow,
+            |c| c.stereo_mismatch.eih_roll_deg = 0.1,
+            Some("stereo_mismatch.eih_roll_deg has no effect: stereo_rig does not have this pair"),
+        ),
+        (
+            Id::E4EyeInHandContourFollow,
+            |c| {
+                c.stereo_rig = StereoRigMode::WristStereo;
+                c.stereo_mismatch.eih_roll_deg = 0.1;
+            },
+            None,
+        ),
+        (
+            Id::E5TiltedPlaneLaser,
+            |c| c.stereo_rig = StereoRigMode::CeilingStereo,
+            Some("stereo_rig has no effect: a seam run uses only the overhead pair"),
+        ),
+        (
+            Id::E5OverheadGuidedLaserLock,
+            |c| c.stereo_rig = StereoRigMode::CeilingStereo,
+            None,
+        ),
+        (
+            Id::E0PbvsConverge,
+            |c| c.calibration_mismatch.ext_d_mm = [1.0, 0.0, 0.0],
+            Some("calibration_mismatch.ext_d_mm has no effect: this run does not use the overhead"),
+        ),
+        (
+            Id::E0PbvsConverge,
+            |c| c.set_point_mut().unwrap().ibvs.gain = 1.0,
+            Some("task.ibvs.gain has no effect: pbvs guides the arm"),
+        ),
+        (
+            Id::E0IbvsConverge,
+            |c| c.set_point_mut().unwrap().ibvs.gain = 1.0,
+            None,
+        ),
+        (
+            Id::E0IbvsConverge,
+            |c| c.set_point_mut().unwrap().pbvs.safety.max_stale_s = 0.1,
+            None,
+        ),
+        (
+            Id::E0IbvsConverge,
+            |c| c.set_point_mut().unwrap().ibvs.converge_pixel_rms = 1.0,
+            Some("task.ibvs.converge_pixel_rms has no effect: a run takes the depth from its goal"),
+        ),
+        (
+            Id::G8StaticGuide,
+            |c| c.object_follow_mut().unwrap().follow.fov.enabled = true,
+            Some("task.follow.fov.enabled has no effect: a run with a fixed camera"),
+        ),
+        (
+            Id::E0PbvsConverge,
+            |c| c.gate.view_lost_from_start = true,
+            Some("gate.view_lost_from_start has no effect: it belongs to gate.expect_stopped"),
+        ),
+        (
+            Id::E0LineFollowDisturbance,
+            |c| c.planar_mut().unwrap().inject_false_proposals = true,
+            Some("inject_false_proposals has no effect with fidelity analytical"),
+        ),
+        (
+            Id::E4EyeInHandContourFollow,
+            |c| c.planar_mut().unwrap().initial_offset_mm_deg = [5.0; 4],
+            Some("initial_offset_mm_deg has no effect with fidelity synthetic_image"),
+        ),
+    ];
+    for (id, edit, expected) in cases {
+        let mut cfg = ScenarioConfig::preset(*id);
+        edit(&mut cfg);
+        let notes = cfg.notes();
+        assert_eq!(cfg.validate(), Ok(()), "{expected:?}");
+        match expected {
+            None => assert_eq!(notes, Vec::<String>::new(), "{id:?}"),
+            Some(text) => {
+                assert_eq!(notes.len(), 1, "{notes:?}");
+                assert!(notes[0].starts_with(text), "{notes:?}");
+            }
+        }
+    }
 }
 
 /// A preset without a limit on the error of the body that it scores can pass with the tool far

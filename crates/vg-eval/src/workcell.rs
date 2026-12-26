@@ -196,7 +196,7 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
 }
 
 /// Whether the overhead view of a laser run comes from the external stereo pair.
-fn overhead_uses_the_pair(cfg: &ScenarioConfig) -> bool {
+pub(crate) fn overhead_uses_the_pair(cfg: &ScenarioConfig) -> bool {
     cfg.laser_sensor_mode() == Some(LaserSensorMode::OverheadGuided)
         && [StereoRigMode::CeilingStereo, StereoRigMode::DualStereo].contains(&cfg.stereo_rig)
 }
