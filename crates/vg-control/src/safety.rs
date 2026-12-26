@@ -7,7 +7,8 @@ use vg_core::{
 
 use crate::jacobian::DlsVelocityResolver;
 
-const STALE_EPS: f64 = 1e-9;
+/// Tolerance of the comparisons of times (s), far above the rounding of a sum of control steps.
+pub(crate) const STALE_EPS: f64 = 1e-9;
 
 /// Largest lead of a capture time over the control clock that counts as clock jitter (s).
 ///
@@ -130,6 +131,56 @@ impl TimeGuard {
     }
 }
 
+/// How long the robot has been told to hold. [`SafetyMonitor`] and the follower of moving objects
+/// use this one, so that they count alike.
+#[derive(Clone, Debug)]
+pub(crate) struct HoldTimer {
+    /// The last finite control time.
+    now_s: Option<f64>,
+    /// Whether the command of the last step was a hold.
+    held: bool,
+    /// Start of the present hold, or of the last one until the robot has moved for a step.
+    since_s: Option<f64>,
+    bad_s: f64,
+}
+
+impl HoldTimer {
+    pub(crate) const fn new() -> Self {
+        Self {
+            now_s: None,
+            held: false,
+            since_s: None,
+            bad_s: 0.0,
+        }
+    }
+
+    /// Take note of the command that goes out at `t_s`, a hold or not. Returns the bad time up to
+    /// now (s). The time since the last step counts as that step did; a control time that went back
+    /// or is not finite adds nothing. A second call at the same time replaces the first.
+    pub(crate) fn advance(&mut self, t_s: f64, holds: bool) -> f64 {
+        if t_s.is_finite() && self.now_s != Some(t_s) {
+            let step_s = self.now_s.map_or(0.0, |last_s| (t_s - last_s).max(0.0));
+            if self.held {
+                self.bad_s += step_s;
+            } else {
+                self.bad_s = 0.0;
+                self.since_s = None;
+            }
+            self.now_s = Some(t_s);
+        }
+        self.held = holds;
+        if holds && t_s.is_finite() {
+            self.since_s.get_or_insert(t_s);
+        }
+        self.bad_s
+    }
+
+    /// Start of the present hold (s); `None` while the robot moves.
+    fn hold_since_s(&self) -> Option<f64> {
+        self.since_s.filter(|_| self.held)
+    }
+}
+
 const fn default_stale_clear_margin_s() -> f64 {
     0.02
 }
@@ -144,7 +195,7 @@ const fn default_min_hold_s() -> f64 {
 pub struct SafetyConfig {
     /// Maximum allowable age `t_sim - capture_time_s` before entering `Hold` (s).
     pub max_stale_s: f64,
-    /// Continuous loss/staleness duration before latching `Stopped` (s).
+    /// Time on hold, whatever its reason, before latching `Stopped` (s).
     pub max_dropout_s: f64,
     /// Staleness hysteresis margin below `max_stale_s` required before exiting stale `Hold` (s).
     #[serde(default = "default_stale_clear_margin_s")]
@@ -216,11 +267,19 @@ impl Halt {
     }
 }
 
-/// Stateful monitor tracking observation freshness and latching `Stopped` on prolonged loss.
+/// Decides whether an observation may move the robot, and latches `Stopped` when the robot was told
+/// to hold for too long.
+///
+/// A controller asks [`Self::check_with`] whether it may use the observation, and passes every
+/// command that it gives through [`Self::judge`]. Only the latter counts time. It sees what the
+/// robot is told to do, so a hold that the controller decides on its own ends in a stop as well.
 #[derive(Clone, Debug)]
 pub struct SafetyMonitor {
     cfg: SafetyConfig,
-    lost_since_s: Option<f64>,
+    timer: HoldTimer,
+    /// Why the check of this step refused the observation or the clock. `None` when it did not, so
+    /// that a hold has another reason.
+    refused_for: Option<StopCause>,
     latched: Option<Halt>,
     has_seen_healthy: bool,
     in_stale_hold: bool,
@@ -234,7 +293,8 @@ impl SafetyMonitor {
     pub const fn new(cfg: SafetyConfig) -> Self {
         Self {
             cfg,
-            lost_since_s: None,
+            timer: HoldTimer::new(),
+            refused_for: None,
             latched: None,
             has_seen_healthy: false,
             in_stale_hold: false,
@@ -245,7 +305,7 @@ impl SafetyMonitor {
 
     /// Explicitly reset loss timers and any latched `Stopped` state.
     pub fn reset(&mut self) {
-        self.lost_since_s = None;
+        self.timer = HoldTimer::new();
         self.latched = None;
         self.has_seen_healthy = false;
         self.in_stale_hold = false;
@@ -260,7 +320,7 @@ impl SafetyMonitor {
 
     /// Clear any transient loss timer (used after acquiring initial seam lock-on).
     pub fn clear_loss_timer(&mut self) {
-        self.lost_since_s = None;
+        self.timer = HoldTimer::new();
         self.in_stale_hold = false;
     }
 
@@ -299,6 +359,7 @@ impl SafetyMonitor {
         t_sim: f64,
         latest: Option<&ObservationEnvelope<T>>,
     ) -> Result<(), Halt> {
+        self.refused_for = None;
         if let Some(env) = latest {
             self.time.refusal(t_sim, env);
         }
@@ -308,6 +369,7 @@ impl SafetyMonitor {
         let Some(fault) = self.time.advance(t_sim) else {
             return Ok(());
         };
+        self.refused_for = Some(StopCause::ClockFault);
         let halt = fault.halt(self.cfg.max_dropout_s);
         if halt.status == ControllerStatus::Stopped {
             self.latched = Some(halt.clone());
@@ -318,7 +380,7 @@ impl SafetyMonitor {
     /// Evaluate observation health at `t_sim`.
     ///
     /// Returns `Ok(effective_status)` when motion is permitted (`Valid` / `Delayed`),
-    /// or the [`Halt`] when motion must stop.
+    /// or the [`Halt`] when motion must stop. A lasting loss becomes a stop in [`Self::judge`].
     pub fn check<T>(
         &mut self,
         t_sim: f64,
@@ -328,8 +390,7 @@ impl SafetyMonitor {
     }
 
     /// [`Self::check`] with a criterion of the caller: `defect` returns why an otherwise healthy
-    /// observation cannot be used. Such an observation counts as lost, so it holds and then
-    /// latches `Stopped` after `max_dropout_s` like any other loss.
+    /// observation cannot be used. Such an observation counts as lost.
     pub fn check_with<T>(
         &mut self,
         t_sim: f64,
@@ -383,7 +444,7 @@ impl SafetyMonitor {
                 clear_thresh_s * 1000.0
             ))
         } else if self.has_seen_healthy
-            && let Some(start) = self.lost_since_s
+            && let Some(start) = self.timer.hold_since_s()
             && (t_sim - start) < self.cfg.min_hold_s - STALE_EPS
         {
             Some(format!(
@@ -396,24 +457,37 @@ impl SafetyMonitor {
         };
 
         if let Some(reason) = unhealthy_reason {
-            let start = *self.lost_since_s.get_or_insert(t_sim);
-            let lost_dur = t_sim - start;
-            if lost_dur >= self.cfg.max_dropout_s - STALE_EPS {
-                let stop_msg = format!(
-                    "latched stop after {:.2} s without usable observation ({reason})",
-                    lost_dur
-                );
-                let halt = Halt::stop(cause, stop_msg);
-                self.latched = Some(halt.clone());
-                return Err(halt);
-            }
+            self.refused_for = Some(cause);
             return Err(Halt::hold(reason));
         }
 
         self.has_seen_healthy = true;
         self.in_stale_hold = false;
-        self.lost_since_s = None;
         Ok(status)
+    }
+
+    /// Judge the command that the robot gets at `t_sim`: the last thing that a controller does in
+    /// every step. The time on hold counts whatever the reason of the hold. When it reaches
+    /// `max_dropout_s` the command becomes a latched stop, and its reason names the hold. A second
+    /// call at the same time, for a command that was changed after the first, replaces the first.
+    #[must_use]
+    pub fn judge(&mut self, t_sim: f64, command: RobotCommand) -> RobotCommand {
+        let holds = command.status == ControllerStatus::Hold;
+        let bad_s = self.timer.advance(t_sim, holds);
+        if holds && bad_s >= self.cfg.max_dropout_s - STALE_EPS {
+            let what = match self.refused_for {
+                Some(_) => "without usable observation",
+                None => "without a possible command",
+            };
+            let reason = command.reason.as_deref().unwrap_or("no reason given");
+            let reason = format!("latched stop after {bad_s:.2} s {what} ({reason})");
+            let cause = self.refused_for.unwrap_or(StopCause::ObservationLost);
+            self.latch_stop(cause, reason);
+        }
+        match &self.latched {
+            Some(halt) => halt.clone().into_command(command.joint_vel_rad_s.len()),
+            None => command,
+        }
     }
 }
 
@@ -443,6 +517,37 @@ mod tests {
         }
     }
 
+    /// One step of a controller that moves whenever the check of the observation allows it.
+    fn step_with(
+        mon: &mut SafetyMonitor,
+        t_s: f64,
+        latest: Option<&ObservationEnvelope<u8>>,
+        defect: impl FnOnce(&ObservationEnvelope<u8>) -> Option<String>,
+    ) -> Result<ObservationStatus, Halt> {
+        let checked = mon.check_with(t_s, latest, defect);
+        let command = match &checked {
+            Ok(_) => DlsVelocityResolver::zero_command(6, ControllerStatus::Tracking, "test"),
+            Err(halt) => halt.clone().into_command(6),
+        };
+        let command = mon.judge(t_s, command);
+        if command.status == ControllerStatus::Tracking {
+            return checked;
+        }
+        Err(Halt {
+            status: command.status,
+            reason: command.reason.unwrap(),
+            stop_cause: command.stop_cause,
+        })
+    }
+
+    fn step(
+        mon: &mut SafetyMonitor,
+        t_s: f64,
+        latest: Option<&ObservationEnvelope<u8>>,
+    ) -> Result<ObservationStatus, Halt> {
+        step_with(mon, t_s, latest, |_| None)
+    }
+
     #[test]
     fn transitions_hold_to_latched_stop_and_resets_cleanly() {
         let mut mon = SafetyMonitor::new(SafetyConfig {
@@ -451,37 +556,49 @@ mod tests {
             ..SafetyConfig::default()
         });
         assert!(
-            mon.check(0.0, Some(&obs(0.0, ObservationStatus::Valid, Some(1))))
-                .is_ok()
+            step(
+                &mut mon,
+                0.0,
+                Some(&obs(0.0, ObservationStatus::Valid, Some(1)))
+            )
+            .is_ok()
         );
 
         let lost = obs(0.1, ObservationStatus::Lost, None);
         assert_eq!(
-            mon.check(0.1, Some(&lost)).unwrap_err().status,
+            step(&mut mon, 0.1, Some(&lost)).unwrap_err().status,
             ControllerStatus::Hold
         );
         assert_eq!(
-            mon.check(0.3, Some(&lost)).unwrap_err().status,
+            step(&mut mon, 0.3, Some(&lost)).unwrap_err().status,
             ControllerStatus::Hold
         );
         assert_eq!(
-            mon.check(0.41, Some(&lost)).unwrap_err().status,
+            step(&mut mon, 0.41, Some(&lost)).unwrap_err().status,
             ControllerStatus::Stopped
         );
 
         // Once latched Stopped, even a recovered observation stays Stopped until reset.
         assert_eq!(
-            mon.check(0.5, Some(&obs(0.5, ObservationStatus::Valid, Some(1))))
-                .unwrap_err()
-                .status,
+            step(
+                &mut mon,
+                0.5,
+                Some(&obs(0.5, ObservationStatus::Valid, Some(1)))
+            )
+            .unwrap_err()
+            .status,
             ControllerStatus::Stopped
         );
 
         mon.reset();
         assert!(mon.latched_stop_reason().is_none());
         assert!(
-            mon.check(0.55, Some(&obs(0.55, ObservationStatus::Valid, Some(1))))
-                .is_ok()
+            step(
+                &mut mon,
+                0.55,
+                Some(&obs(0.55, ObservationStatus::Valid, Some(1)))
+            )
+            .is_ok()
         );
     }
 
@@ -490,14 +607,14 @@ mod tests {
         let mut mon = SafetyMonitor::new(SafetyConfig::default());
         let mut latest = obs(0.0, ObservationStatus::Valid, Some(1));
         let mut statuses = Vec::new();
-        for step in 0..85 {
-            let t = f64::from(step) * 0.01;
+        for i in 0..85 {
+            let t = f64::from(i) * 0.01;
             // 25 Hz frames arriving at 240 ms delay (e.g. t=0.24 has cap=0.00, t=0.28 has cap=0.04)
-            if step >= 24 && (step - 24) % 4 == 0 {
+            if i >= 24 && (i - 24) % 4 == 0 {
                 let cap = t - 0.24;
                 latest = obs(cap, ObservationStatus::Delayed, Some(1));
             }
-            let st = match mon.check(t, Some(&latest)) {
+            let st = match step(&mut mon, t, Some(&latest)) {
                 Ok(_) => ControllerStatus::Tracking,
                 Err(halt) => halt.status,
             };
@@ -527,7 +644,7 @@ mod tests {
         let mut mon = SafetyMonitor::new(SafetyConfig::default());
         let bad = obs(f64::NAN, ObservationStatus::Valid, Some(1));
         assert_eq!(
-            mon.check(0.1, Some(&bad)).unwrap_err().status,
+            step(&mut mon, 0.1, Some(&bad)).unwrap_err().status,
             ControllerStatus::Hold
         );
     }
@@ -538,12 +655,12 @@ mod tests {
         // The camera clock runs 10 s ahead of the robot clock: the true age is unknown.
         let ahead = |t: f64| obs(t + 10.0, ObservationStatus::Valid, Some(1));
         assert!(!mon.is_fresh(0.1, &ahead(0.1)));
-        let Halt { status, reason, .. } = mon.check(0.1, Some(&ahead(0.1))).unwrap_err();
+        let Halt { status, reason, .. } = step(&mut mon, 0.1, Some(&ahead(0.1))).unwrap_err();
         assert_eq!(status, ControllerStatus::Hold);
         assert!(reason.contains("ahead"), "{reason}");
         // It escalates like any other loss.
         assert_eq!(
-            mon.check(0.65, Some(&ahead(0.65))).unwrap_err().status,
+            step(&mut mon, 0.65, Some(&ahead(0.65))).unwrap_err().status,
             ControllerStatus::Stopped
         );
     }
@@ -554,7 +671,7 @@ mod tests {
         // 30 ms is the camera-to-robot clock offset the simulated clock-error runs use.
         let early = obs(0.13, ObservationStatus::Valid, Some(1));
         assert!(mon.is_fresh(0.1, &early));
-        assert!(mon.check(0.1, Some(&early)).is_ok());
+        assert!(step(&mut mon, 0.1, Some(&early)).is_ok());
     }
 
     /// Drive `mon` for 1 s at 100 Hz with a 20 Hz camera whose clock is `offset_s` ahead and whose
@@ -570,7 +687,7 @@ mod tests {
                 Some(1),
             );
             env.seq = u64::from(i / 5);
-            match mon.check(t, Some(&env)) {
+            match step(&mut mon, t, Some(&env)) {
                 Ok(_) => allowed += 1,
                 Err(halt) if halt.stop_cause.is_some() && stopped.is_none() => stopped = Some(t),
                 Err(_) => {}
@@ -598,17 +715,17 @@ mod tests {
             seq,
             ..obs(t, ObservationStatus::Valid, Some(1))
         };
-        assert!(mon.check(5.0, Some(&good(1, 5.0))).is_ok());
+        assert!(step(&mut mon, 5.0, Some(&good(1, 5.0))).is_ok());
         // Good frames in the new time base do not help: no age or timer can be trusted.
         for (i, expected) in [(0, "hold"), (10, "hold"), (49, "hold"), (50, "stop")] {
             let t = 4.0 + f64::from(i) * 0.01;
-            let Halt { status, reason, .. } = mon.check(t, Some(&good(2, t))).unwrap_err();
+            let Halt { status, reason, .. } = step(&mut mon, t, Some(&good(2, t))).unwrap_err();
             let stop = status == ControllerStatus::Stopped;
             assert_eq!(if stop { "stop" } else { "hold" }, expected, "t = {t}");
             assert!(reason.contains("control clock"), "{reason}");
         }
         mon.reset();
-        assert!(mon.check(1.0, Some(&good(3, 1.0))).is_ok());
+        assert!(step(&mut mon, 1.0, Some(&good(3, 1.0))).is_ok());
     }
 
     #[test]
@@ -618,7 +735,11 @@ mod tests {
         for i in 0..200_u32 {
             // 10 ms forwards, then 10 ms back.
             let t = 1.0 + 0.01 * f64::from(i % 2);
-            if let Err(halt) = mon.check(t, Some(&obs(t, ObservationStatus::Valid, Some(1)))) {
+            if let Err(halt) = step(
+                &mut mon,
+                t,
+                Some(&obs(t, ObservationStatus::Valid, Some(1))),
+            ) {
                 last = halt.status;
             }
         }
@@ -629,8 +750,13 @@ mod tests {
     fn a_control_time_that_is_not_finite_is_a_clock_fault() {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut mon = SafetyMonitor::new(SafetyConfig::default());
-            let mut check =
-                |t: f64, at: f64| mon.check(t, Some(&obs(at, ObservationStatus::Valid, Some(1))));
+            let mut check = |t: f64, at: f64| {
+                step(
+                    &mut mon,
+                    t,
+                    Some(&obs(at, ObservationStatus::Valid, Some(1))),
+                )
+            };
             assert!(check(1.0, 1.0).is_ok());
             let Halt { status, reason, .. } = check(bad, 1.01).unwrap_err();
             assert_eq!(status, ControllerStatus::Hold, "{bad}");
@@ -649,10 +775,14 @@ mod tests {
             // The frames themselves were not to blame.
             mon.reset();
             assert!(
-                mon.check(1.53, Some(&obs(1.01, ObservationStatus::Valid, Some(1))))
-                    .unwrap_err()
-                    .reason
-                    .contains("stale")
+                step(
+                    &mut mon,
+                    1.53,
+                    Some(&obs(1.01, ObservationStatus::Valid, Some(1)))
+                )
+                .unwrap_err()
+                .reason
+                .contains("stale")
             );
         }
     }
@@ -662,9 +792,9 @@ mod tests {
         let mut mon = SafetyMonitor::new(SafetyConfig::default());
         mon.latch_stop(StopCause::CalibrationFault, "test".to_owned());
         let ahead = obs(1.06, ObservationStatus::Valid, Some(1));
-        assert!(mon.check(1.0, Some(&ahead)).is_err());
+        assert!(step(&mut mon, 1.0, Some(&ahead)).is_err());
         mon.reset();
-        let Halt { status, reason, .. } = mon.check(1.04, Some(&ahead)).unwrap_err();
+        let Halt { status, reason, .. } = step(&mut mon, 1.04, Some(&ahead)).unwrap_err();
         assert_eq!(status, ControllerStatus::Hold);
         assert!(reason.contains("ahead of the control clock"), "{reason}");
     }
@@ -674,7 +804,7 @@ mod tests {
         let mut mon = SafetyMonitor::new(SafetyConfig::default());
         mon.explain_ambiguity("two readings differ");
         let reason = |mon: &mut SafetyMonitor, t: f64, status| {
-            mon.check(t, Some(&obs(t, status, Some(1))))
+            step(mon, t, Some(&obs(t, status, Some(1))))
                 .unwrap_err()
                 .reason
         };
@@ -721,7 +851,7 @@ mod tests {
                 let unusable = |env: &ObservationEnvelope<u8>| {
                     (env.status == ObservationStatus::Delayed).then(|| "test".to_owned())
                 };
-                mon.check_with(t, Some(&frame(t)), unusable).unwrap_err()
+                step_with(&mut mon, t, Some(&frame(t)), unusable).unwrap_err()
             };
             let hold = check(0.0);
             assert_eq!(hold.status, ControllerStatus::Hold, "{what}");
@@ -737,7 +867,7 @@ mod tests {
         mon.latch_stop(StopCause::CalibrationFault, "first".to_owned());
         mon.latch_stop(StopCause::ClockFault, "second".to_owned());
         let lost = obs(9.0, ObservationStatus::Lost, None);
-        let halt = mon.check(9.0, Some(&lost)).unwrap_err();
+        let halt = step(&mut mon, 9.0, Some(&lost)).unwrap_err();
         assert_eq!(
             (halt.stop_cause, halt.reason.as_str()),
             (Some(StopCause::CalibrationFault), "first")

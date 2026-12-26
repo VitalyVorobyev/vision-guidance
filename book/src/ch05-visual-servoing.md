@@ -78,10 +78,15 @@ pub trait GuidanceLaw: Send {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand>;
+
+    /// Judge the command that the robot gets instead of the one that `step` returned.
+    fn judge(&mut self, t_sim: f64, command: RobotCommand) -> RobotCommand;
 }
 ```
 
-The inputs are exactly the three things chapter 1 allowed: joint angles, assumed
+`judge` is for whoever changes a command of the law, such as the field-of-view governor: a hold
+that comes from the change then ends in a stop like any other (chapter 10). The inputs of `step`
+are exactly the three things chapter 1 allowed: joint angles, assumed
 calibration, an observation envelope. The output is a joint velocity command with a
 status.
 

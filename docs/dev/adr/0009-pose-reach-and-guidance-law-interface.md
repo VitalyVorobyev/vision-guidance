@@ -52,11 +52,12 @@ Measured accuracy (tier B, no calibration error, first image of 24 seeded draws 
 pub trait GuidanceLaw: Send {
     fn kind(&self) -> GuidanceLawKind;
     fn step(&mut self, t_sim, model, q, assumed, latest_obs) -> Result<RobotCommand>;
+    fn judge(&mut self, t_sim, command) -> RobotCommand; // a command changed after `step`
 }
 pub fn build_guidance_law(kind, &PoseReachTask, &GuidanceConfig) -> Box<dyn GuidanceLaw>;
 ```
 
-`GuidanceLawKind` (`look_then_move`, `pbvs`, `ibvs`, `hybrid_2_5d`) is a run parameter (`PoseReachSpec::law`). A new law is added by implementing `step` and adding a variant; the runner, metrics, Monte Carlo, CLI and API need no change.
+`GuidanceLawKind` (`look_then_move`, `pbvs`, `ibvs`, `hybrid_2_5d`) is a run parameter (`PoseReachSpec::law`). A new law is added by implementing `step`, passing its command through `SafetyMonitor::judge`, and adding a variant; the runner, metrics, Monte Carlo, CLI and API need no change.
 
 | Law | Follows | What it uses | Declared assumptions |
 |---|---|---|---|

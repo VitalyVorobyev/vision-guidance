@@ -217,6 +217,18 @@ impl LookThenMoveController {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
+        let command = self.command(t_sim, model, q, assumed, latest_obs)?;
+        Ok(self.safety.judge(t_sim, command))
+    }
+
+    fn command(
+        &mut self,
+        t_sim: f64,
+        model: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
+    ) -> Result<RobotCommand> {
         let dof = model.dof();
         if self.goal_world_se3_cam.is_none() {
             if let Err(halt) = self
@@ -286,6 +298,11 @@ pub trait GuidanceLaw: Send {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand>;
+
+    /// Judge the command that the robot gets instead of the one that [`Self::step`] returned at the
+    /// same time `t_sim`. Whoever changes a command of the law calls this in every step, so that a
+    /// hold which the change caused ends in a stop too ([`SafetyMonitor::judge`]).
+    fn judge(&mut self, t_sim: f64, command: RobotCommand) -> RobotCommand;
 }
 
 macro_rules! impl_guidance_law {
@@ -304,6 +321,10 @@ macro_rules! impl_guidance_law {
                 latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
             ) -> Result<RobotCommand> {
                 <$ty>::step(self, t_sim, model, q, assumed, latest_obs)
+            }
+
+            fn judge(&mut self, t_sim: f64, command: RobotCommand) -> RobotCommand {
+                self.safety.judge(t_sim, command)
             }
         }
     };
@@ -343,6 +364,7 @@ mod tests {
     use nalgebra::{Translation3, UnitQuaternion, Vector3};
     use vg_core::{
         CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId, ObservationStatus,
+        StopCause,
     };
 
     use super::*;
@@ -576,5 +598,93 @@ mod tests {
         assert!(step(5.0, Some(&at(1, 5.0))).is_some());
         assert!(step(4.0, None).is_none());
         assert!(step(4.02, Some(&at(2, 4.01))).is_some());
+    }
+
+    /// A law that holds in every step although a new, valid image arrives each 10 ms. Whatever the
+    /// reason, the hold ends in a latched stop after the default dropout limit of 0.5 s.
+    #[test]
+    fn every_hold_of_a_law_ends_in_a_stop() {
+        type Spoil = fn(&mut ObservationEnvelope<PointSetObservation>, &mut [f64; 6]);
+        let few: Spoil = |env, _| {
+            let obs = env.payload.as_mut().unwrap();
+            obs.object_points_m.truncate(2);
+            obs.observed_pixels.truncate(2);
+            obs.goal_pixels.truncate(2);
+        };
+        // The camera looks up, away from the table.
+        let looks_up: Spoil = |env, _| {
+            let pose = &mut env.assumed_world_se3_camera_at_capture;
+            *pose *= UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 3.0);
+        };
+        // All points on the optical axis.
+        let one_pixel: Spoil = |env, _| {
+            env.payload.as_mut().unwrap().observed_pixels = vec![[160.0, 120.0]; 4];
+        };
+        let no_joint_angle: Spoil = |_, q| q[0] = f64::NAN;
+        use GuidanceLawKind::{Hybrid25d, Ibvs, LookThenMove, Pbvs};
+        let mut undamped = GuidanceConfig::default();
+        undamped.ibvs.interaction_damping = 0.0;
+        for (kind, spoil, named) in [
+            (Pbvs, few, "correspondences"),
+            (Pbvs, looks_up, "intersection failed"),
+            (Pbvs, no_joint_angle, "non-finite"),
+            (Ibvs, few, "features"),
+            (Ibvs, one_pixel, "singular"),
+            (Ibvs, no_joint_angle, "non-finite"),
+            (Hybrid25d, few, "four point features"),
+            (Hybrid25d, one_pixel, "degenerate"),
+            (Hybrid25d, no_joint_angle, "non-finite"),
+            (LookThenMove, few, "look failed"),
+            (LookThenMove, looks_up, "look failed"),
+            (LookThenMove, no_joint_angle, "non-finite"),
+        ] {
+            let (robot, assumed, task, mut env) = off_goal_setup();
+            let mut law = build_guidance_law(kind, &task, &undamped);
+            let mut q = Q;
+            spoil(&mut env, &mut q);
+            for i in 0..=60_u32 {
+                let t = f64::from(i) * 0.01;
+                (env.seq, env.capture_time_s) = (u64::from(i), t);
+                let cmd = law.step(t, &robot, &q, &assumed, Some(&env)).unwrap();
+                let what = format!("{kind:?}, {named}, t = {t} s: {:?}", cmd.reason);
+                assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0), "{what}");
+                let stopped = cmd.status == ControllerStatus::Stopped;
+                assert_eq!(stopped, i >= 50, "{what}");
+                let cause = stopped.then_some(StopCause::ObservationLost);
+                assert_eq!(cmd.stop_cause, cause, "{what}");
+                if i == 0 || stopped {
+                    assert!(cmd.reason.as_ref().unwrap().contains(named), "{what}");
+                }
+            }
+            // The stop stays when everything is good again.
+            let (robot, assumed, _, mut env) = off_goal_setup();
+            env.capture_time_s = 0.61;
+            let cmd = law.step(0.61, &robot, &Q, &assumed, Some(&env)).unwrap();
+            assert_eq!(cmd.status, ControllerStatus::Stopped, "{kind:?}, {named}");
+        }
+    }
+
+    /// After its look the law ignores the camera, but not a hold: a joint angle that is not a
+    /// number stops the robot 0.5 s after it first appears.
+    #[test]
+    fn look_then_move_stops_after_a_hold_that_follows_the_look() {
+        let (robot, assumed, task, env) = off_goal_setup();
+        let kind = GuidanceLawKind::LookThenMove;
+        let mut law = build_guidance_law(kind, &task, &GuidanceConfig::default());
+        for i in 0..=350_u32 {
+            let t = f64::from(i) * 0.01;
+            let mut q = Q;
+            if i >= 300 {
+                q[0] = f64::NAN;
+            }
+            // The only image is 3 s old when the joint angle is lost.
+            let cmd = law.step(t, &robot, &q, &assumed, Some(&env)).unwrap();
+            let expected = match i {
+                0..300 => ControllerStatus::Tracking,
+                300..350 => ControllerStatus::Hold,
+                _ => ControllerStatus::Stopped,
+            };
+            assert_eq!(cmd.status, expected, "t = {t} s: {:?}", cmd.reason);
+        }
     }
 }

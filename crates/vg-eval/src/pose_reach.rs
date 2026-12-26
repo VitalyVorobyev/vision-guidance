@@ -1257,9 +1257,11 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
         };
         let law_input = self.predicted.as_ref().or(self.channel.latest());
         let raw_command = self.law.step(s.t_sim, robot, &k.q, assumed, law_input)?;
-        Ok(self
+        let command = self
             .fov_governor
-            .govern(robot, &k.q, assumed, law_input, raw_command))
+            .govern(robot, &k.q, assumed, law_input, raw_command);
+        // The governor can make a hold of a motion, and the law has not seen that.
+        Ok(self.law.judge(s.t_sim, command))
     }
 
     fn score(

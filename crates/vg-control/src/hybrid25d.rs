@@ -226,7 +226,7 @@ pub struct Hybrid25dController {
     /// Depth of the reference point at the goal pose (m), from the task definition.
     ref_goal_depth_m: f64,
     resolver: DlsVelocityResolver,
-    safety: SafetyMonitor,
+    pub(crate) safety: SafetyMonitor,
 }
 
 impl Hybrid25dController {
@@ -256,24 +256,33 @@ impl Hybrid25dController {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
+        let command = self.command(t_sim, model, q, assumed, latest_obs)?;
+        Ok(self.safety.judge(t_sim, command))
+    }
+
+    fn command(
+        &mut self,
+        t_sim: f64,
+        model: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
+    ) -> Result<RobotCommand> {
         let dof = model.dof();
-        if let Err(halt) = self
-            .safety
-            .check_with(t_sim, latest_obs, not_the_wrist_camera)
-        {
+        let unusable = |env: &ObservationEnvelope<PointSetObservation>| {
+            let obs = env.payload.as_ref()?;
+            let n = obs.observed_pixels.len();
+            not_the_wrist_camera(env).or_else(|| {
+                (n < 4 || obs.goal_pixels.len() != n)
+                    .then(|| "hybrid 2.5D needs at least four point features".to_owned())
+            })
+        };
+        if let Err(halt) = self.safety.check_with(t_sim, latest_obs, unusable) {
             return Ok(halt.into_command(dof));
         }
         let env = latest_obs.expect("safety verified payload exists");
         let obs = env.payload.as_ref().expect("safety verified payload");
-
         let n = obs.observed_pixels.len();
-        if n < 4 || obs.goal_pixels.len() != n {
-            return Ok(DlsVelocityResolver::zero_command(
-                dof,
-                ControllerStatus::Hold,
-                "hybrid 2.5D needs at least four point features",
-            ));
-        }
 
         let cam_model = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)?;
         let normalise = |px: &[f64; 2]| -> [f64; 2] {

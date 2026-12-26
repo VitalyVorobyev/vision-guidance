@@ -73,7 +73,7 @@ pub fn point_interaction_matrix(x: f64, y: f64, z_m: f64) -> SMatrix<f64, 2, 6> 
 pub struct IbvsController {
     cfg: IbvsConfig,
     resolver: DlsVelocityResolver,
-    safety: SafetyMonitor,
+    pub(crate) safety: SafetyMonitor,
 }
 
 impl IbvsController {
@@ -97,24 +97,33 @@ impl IbvsController {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
+        let command = self.command(t_sim, model, q, assumed, latest_obs)?;
+        Ok(self.safety.judge(t_sim, command))
+    }
+
+    fn command(
+        &mut self,
+        t_sim: f64,
+        model: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
+    ) -> Result<RobotCommand> {
         let dof = model.dof();
-        if let Err(halt) = self
-            .safety
-            .check_with(t_sim, latest_obs, not_the_wrist_camera)
-        {
+        let unusable = |env: &ObservationEnvelope<PointSetObservation>| {
+            let obs = env.payload.as_ref()?;
+            let n = obs.observed_pixels.len();
+            not_the_wrist_camera(env).or_else(|| {
+                (n < 3 || obs.goal_pixels.len() != n)
+                    .then(|| "insufficient point features for IBVS".to_owned())
+            })
+        };
+        if let Err(halt) = self.safety.check_with(t_sim, latest_obs, unusable) {
             return Ok(halt.into_command(dof));
         }
         let env = latest_obs.expect("safety verified payload exists");
         let obs = env.payload.as_ref().expect("safety verified payload");
-
         let n = obs.observed_pixels.len();
-        if n < 3 || obs.goal_pixels.len() != n {
-            return Ok(DlsVelocityResolver::zero_command(
-                dof,
-                ControllerStatus::Hold,
-                "insufficient point features for IBVS",
-            ));
-        }
 
         let cam_model = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)?;
         let depths_m = obs
