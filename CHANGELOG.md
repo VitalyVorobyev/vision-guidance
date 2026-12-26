@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **A configuration states its task** in the new field `task`: `planar_contour`, `seam`, `pose_reach`, `part_following` or `set_point`. What a run does no longer depends on the name of its scenario. `seam_kind` and `external_prior_mode: straight_line` say what the names of the seam scenarios and of `e1_external_line_open_loop` meant. A block of another task is refused, and the message names it.
+- **Files and saved logs of version 0.2.0 and older give the same run as before.** A block that such a run never used is left out, and a note names it.
+- **`e2_unknown_contour_suite` checks only its own run.** The outlines of the four other parts are checked by `vg-cli e2-suite` and by the regression set.
+- **`POST /api/read-config` answers `{config, left_out}`** instead of the configuration alone.
 - **A scenario configuration with a setting that does not exist is refused** by `vg-cli run --config` and by the Studio server. The message names such settings by their paths, at most 20 of them, and suggests the ones that may be meant. Before, it was ignored without a message. The Editor can open such a scenario without these settings. A saved log with them is still shown, and its note says that the run cannot be repeated with them.
 - **The README says what this is:** a workspace for robots that are guided by cameras, developed in simulation. It lists the implemented guidance laws, tasks, perception and evaluation with their methods, and says which of them steer the simulated robot, which are options and which run offline. It describes each crate and how to use one in another program.
 - **A new page of the book, "Running the Studio",** covers how to start it, its workspaces, and how to use your own 3D part and robot cell. The README keeps the download and the commands from source.
