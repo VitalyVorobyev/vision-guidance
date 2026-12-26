@@ -174,6 +174,7 @@ mod tests {
                 };
                 // The error of the area under the wrist camera hides that of the survey.
                 let mut least = 4e-6;
+                assert!(refused(&at(least)).is_some(), "{id:?}");
                 while let Some(why) = refused(&at(least)) {
                     let (_, rest) = why.split_once("must be at least ").expect(&why);
                     let named: f64 = rest.split(':').next().unwrap().parse().unwrap();
@@ -182,6 +183,10 @@ mod tests {
                     least = named;
                 }
                 assert!(refused(&at(least - 1e-5)).is_some(), "{id:?}: {least}");
+                if id == ScenarioId::G7DomeConveyorWobble && yaw_steps == 24 {
+                    // 400 mm in 203 steps: 204 places on each side, 24 turns.
+                    assert_eq!(least, 0.00197);
+                }
             }
         }
     }
