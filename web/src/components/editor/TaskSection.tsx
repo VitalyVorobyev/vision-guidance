@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { configFamily, familyFlags, fidelityOf, withChoice } from "../../lib/runFamily";
+import { configFamily, familyFlags, fidelityOf } from "../../lib/runFamily";
+import { useEditorStore } from "../../store/useEditorStore";
 import { Field, Section } from "@vitavision/ui";
 import type { FidelityTier, StopCause } from "../../types/api";
 import { STOP_CAUSE_TEXT } from "../../lib/runModel";
@@ -11,6 +12,7 @@ const LIMIT_NAMES = { max_yaw_rms_deg: "the yaw error", max_tilt_rms_deg: "the t
 
 export function TaskSection({ draft, update }: SectionProps) {
   const { laser: isLaser, objectFollow } = familyFlags(configFamily(draft));
+  const changeTask = useEditorStore((s) => s.changeTask);
   // The seed in use when a larger one than the page can hold was typed.
   const [keptSeed, setKeptSeed] = useState<number | null>(null);
   return (
@@ -26,7 +28,7 @@ export function TaskSection({ draft, update }: SectionProps) {
                 { value: "analytical", label: "Tier A · Analytical", disabled: isLaser || objectFollow },
                 { value: "synthetic_image", label: "Tier B · Synthetic" },
               ]}
-              onValueChange={(v) => update((c) => withChoice(c, { fidelity: v }))}
+              onValueChange={(v) => void changeTask({ fidelity: v })}
               columns={2}
             />
           </Field>

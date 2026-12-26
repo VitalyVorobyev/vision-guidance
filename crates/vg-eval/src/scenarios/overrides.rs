@@ -342,37 +342,11 @@ impl ScenarioOverrides {
 /// point, so `cfg` can get the other task: its settings have the values of the presets, and the
 /// start stays. The answer names what the user had chosen for the task that is gone.
 fn change_controller(cfg: &mut ScenarioConfig, controller: ControllerMode) -> Option<String> {
-    let (task, chosen) = match (&mut cfg.task, controller.to_set_point()) {
-        (Task::SetPoint(spec), Some(controller)) => {
-            spec.controller = controller;
-            return None;
-        }
-        (Task::PlanarContour(spec), Some(controller))
-            if spec.fidelity == FidelityTier::Analytical =>
-        {
-            let task = Task::SetPoint(Box::new(SetPointSpec {
-                controller,
-                initial_offset_mm_deg: spec.initial_offset_mm_deg,
-                initial_object_pose: spec.initial_object_pose,
-                ..SetPointSpec::default()
-            }));
-            (task, chosen_settings(spec))
-        }
-        // With images a run follows a contour with every controller.
-        (Task::PlanarContour(spec), _) => {
-            spec.controller = controller;
-            return None;
-        }
-        (Task::SetPoint(spec), None) => {
-            let task = Task::PlanarContour(Box::new(PlanarContourSpec {
-                controller,
-                initial_offset_mm_deg: spec.initial_offset_mm_deg,
-                initial_object_pose: spec.initial_object_pose,
-                ..PlanarContourSpec::straight_line()
-            }));
-            (task, chosen_settings(spec))
-        }
-        (Task::Seam(_) | Task::PoseReach(_) | Task::PartFollowing(_), _) => return None,
+    let task = set_controller(&mut cfg.task, controller)?;
+    let chosen = match &cfg.task {
+        Task::PlanarContour(spec) => chosen_settings(spec),
+        Task::SetPoint(spec) => chosen_settings(spec),
+        Task::Seam(_) | Task::PoseReach(_) | Task::PartFollowing(_) => Vec::new(),
     };
     cfg.task = task;
     let kept = [
@@ -395,6 +369,36 @@ fn change_controller(cfg: &mut ScenarioConfig, controller: ControllerMode) -> Op
             if left_out.len() == 1 { "it" } else { "them" }
         )
     })
+}
+
+/// Set the controller of `task`, or give the other task that this controller asks for, with the
+/// start of `task`. The tasks that have no such setting stay as they are.
+pub(crate) fn set_controller(task: &mut Task, controller: ControllerMode) -> Option<Task> {
+    match (task, controller.to_set_point()) {
+        (Task::SetPoint(spec), Some(controller)) => spec.controller = controller,
+        (Task::PlanarContour(spec), Some(controller))
+            if spec.fidelity == FidelityTier::Analytical =>
+        {
+            return Some(Task::SetPoint(Box::new(SetPointSpec {
+                controller,
+                initial_offset_mm_deg: spec.initial_offset_mm_deg,
+                initial_object_pose: spec.initial_object_pose,
+                ..SetPointSpec::default()
+            })));
+        }
+        // With images a run follows a contour with every controller.
+        (Task::PlanarContour(spec), _) => spec.controller = controller,
+        (Task::SetPoint(spec), None) => {
+            return Some(Task::PlanarContour(Box::new(PlanarContourSpec {
+                controller,
+                initial_offset_mm_deg: spec.initial_offset_mm_deg,
+                initial_object_pose: spec.initial_object_pose,
+                ..PlanarContourSpec::straight_line()
+            })));
+        }
+        (Task::Seam(_) | Task::PoseReach(_) | Task::PartFollowing(_), _) => {}
+    }
+    None
 }
 
 fn bound_mpc_elsewhere() -> OverrideError {

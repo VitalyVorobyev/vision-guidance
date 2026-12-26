@@ -249,6 +249,15 @@ impl ScenarioConfig {
     }
 }
 
+impl<'de> Deserialize<'de> for Task {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        match WrittenTask::deserialize(de)? {
+            WrittenTask::Block(task) => Ok(task),
+            WrittenTask::Word(_) => Err(D::Error::custom("the settings of the task are missing")),
+        }
+    }
+}
+
 /// The field that says which task a block is of.
 const KIND: &str = "kind";
 

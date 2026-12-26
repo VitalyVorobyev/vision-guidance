@@ -838,7 +838,7 @@ function GoalCard({ run }: { run: ShownRun }) {
           </div>
         )}
 
-        {run.left_out?.map((note) => (
+        {[...(run.left_out ?? []), ...(run.notes ?? [])].map((note) => (
           <p key={note} className="border-l-2 border-line pl-2 text-[11px] break-words text-fg-muted">{note}</p>
         ))}
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
 import { partPlane, withTask } from "../lib/runFamily";
-import type { PreviewSceneResponse, ScenarioConfig, Task } from "../types/api";
+import type { ChangeTaskResponse, KeptSettings, PreviewSceneResponse, ScenarioConfig, Task, TaskChange } from "../types/api";
 
 /** Check requests the test answers by hand, in any order. */
 const pending: {
@@ -16,14 +16,19 @@ const reads: { text: string; resolve: (c: ScenarioConfig, leftOut?: string[]) =>
 /** Requests for a preset, answered by hand too. */
 const presets: { slug: string; resolve: (c: ScenarioConfig) => void; reject: (e: unknown) => void }[] = [];
 
+/** Changes of the task, answered by hand too. */
+const changes: { config: ScenarioConfig; change: TaskChange; kept: KeptSettings; resolve: (r: ChangeTaskResponse) => void }[] = [];
+
 vi.mock("../api/client", () => ({
   api: {
     previewScene: (config: ScenarioConfig) =>
       new Promise((resolve, reject) => pending.push({ config, resolve, reject })),
     readConfig: (text: string) =>
       new Promise((resolve, reject) =>
-        reads.push({ text, resolve: (config, left_out = []) => resolve({ config, left_out }), reject }),
+        reads.push({ text, resolve: (config, left_out = []) => resolve({ config, left_out, notes: [] }), reject }),
       ),
+    changeTask: (config: ScenarioConfig, change: TaskChange, kept: KeptSettings) =>
+      new Promise((resolve) => changes.push({ config, change, kept, resolve })),
     scenarioConfig: (slug: string) =>
       new Promise((resolve, reject) => presets.push({ slug, resolve, reject })),
   },
@@ -295,6 +300,65 @@ describe("the server decides whether the draft is valid", () => {
     reads[0]!.resolve(sampleConfig(), ["custom_scene is left out: this configuration is older."]);
     await flush();
     expect(store().notes).toEqual(["custom_scene is left out: this configuration is older."]);
+  });
+});
+
+describe("a change of the task", () => {
+  const edit = (seed: number) => useEditorStore.getState().updateDraft((c) => ({ ...c, seed }));
+  const point = (cfg: ScenarioConfig): ScenarioConfig => ({ ...cfg, task: { kind: "set_point" } as Task });
+  const kept: KeptSettings = { tasks: [sampleConfig().task] };
+  const flush = () => new Promise((resolve) => setTimeout(resolve));
+  const base = sampleConfig();
+
+  beforeEach(() => {
+    changes.length = presets.length = reads.length = 0;
+    useEditorStore.setState({ draft: base, entry: null, kept: { tasks: [] }, changeError: null });
+  });
+
+  it("does not take back what the user edited meanwhile", async () => {
+    const done = useEditorStore.getState().changeTask({ kind: "set_point" });
+    await flush();
+    edit(7);
+    changes[0]!.resolve({ config: point(base), kept });
+    await flush();
+    expect(changes[1]!.config.seed).toBe(7);
+    changes[1]!.resolve({ config: point(changes[1]!.config), kept });
+    await done;
+    expect(useEditorStore.getState()).toMatchObject({ draft: { ...point(base), seed: 7 }, kept });
+  });
+
+  it("is made after the one before, on its result", async () => {
+    const { changeTask } = useEditorStore.getState();
+    void changeTask({ kind: "set_point" });
+    const done = changeTask({ kind: "seam" });
+    await flush();
+    expect(changes).toHaveLength(1);
+    changes[0]!.resolve({ config: point(base), kept });
+    await flush();
+    expect(changes[1]).toMatchObject({ config: point(base), change: { kind: "seam" }, kept });
+    changes[1]!.resolve({ config: base, kept: { tasks: [] } });
+    await done;
+  });
+
+  it("is dropped when another configuration is loaded, and the preset asked for before is", async () => {
+    const other = { ...base, id: "other" };
+    const done = useEditorStore.getState().changeTask({ kind: "set_point" });
+    await flush();
+    void useEditorStore.getState().loadPreset("other");
+    changes[0]!.resolve({ config: point(base), kept });
+    await done;
+    expect(useEditorStore.getState().draft).toEqual(base);
+    presets[0]!.resolve(other);
+    await flush();
+    expect(useEditorStore.getState()).toMatchObject({ draft: other, kept: { tasks: [] } });
+
+    void useEditorStore.getState().loadPreset("late");
+    const chosen = useEditorStore.getState().changeTask({ kind: "set_point" });
+    presets[1]!.resolve({ ...base, id: "late" });
+    await flush();
+    changes[1]!.resolve({ config: point(other), kept });
+    await chosen;
+    expect(useEditorStore.getState().draft).toEqual(point(other));
   });
 });
 

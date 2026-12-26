@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { withChoice, withTask } from "./runFamily";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
-import type { ScenarioConfig, TaskKind } from "../types/api";
-import { configNotes, readNotes } from "./readNotes";
+import { readNotes } from "./readNotes";
 
 const read = { id: "e4", seed: 5, dt_s: 0.01, tilt: [0, 0], gate: { max_mm: null }, title: "a" };
 
@@ -72,32 +70,26 @@ describe("what the server did not take as written", () => {
     ]);
   });
 
+  it("says that the form is an older one, and compares the settings that have another place now", () => {
+    const now = { seed: 5, task: { kind: "set_point", height_m: 0.4, pbvs: { gain_pos: 3 } } };
+    const text = '{"seed":6,"task":"set_point","set_point_height_m":0.35,"pbvs":{"gain_pos":3},"ibvs":{"gain":1}}';
+    const form = 'The text has the form of an older version. The settings of task set_point now stand in the block "task".';
+    expect(readNotes(text, now)).toEqual([
+      form,
+      "seed was read as 5 instead of 6.",
+      "set_point_height_m was read as 0.4 instead of 0.35.",
+    ]);
+    const reach = { task: { kind: "pose_reach", goal_standoff_m: 0.3 } };
+    expect(readNotes('{"pose_reach":{"goal_standoff_m":1e999}}', reach).slice(1)).toEqual([
+      "pose_reach.goal_standoff_m was read as 0.3 instead of 1e999.",
+    ]);
+  });
+
   it("reports numbers this page or the server cannot hold", () => {
     expect(readNotes('{"seed":9007199254740993}', { seed: 9007199254740992 })).toEqual([
       "seed was read as 9007199254740992 instead of 9007199254740993.",
     ]);
     expect(readNotes('{"seed":9007199254740992}', { seed: 9007199254740992 })).toEqual([]);
     expect(readNotes('{"gate":{"max_mm":1e999}}', read)).toEqual(["gate.max_mm was read as null instead of 1e999."]);
-  });
-});
-
-describe("a valid configuration", () => {
-  it("has a note for each setting of an image that a contour run without images does not use", () => {
-    const line = withTask(e4.log.config as unknown as ScenarioConfig, { external_prior_mode: { mode: "straight_line" }, custom_scene: {} });
-    const starts = (cfg: ScenarioConfig) => configNotes(cfg).map((n) => n.split(" has no effect")[0]);
-    expect(starts(withTask(line, { fidelity: "analytical" }))).toEqual(["custom_scene", "external_prior_mode straight_line"]);
-    expect(starts(withTask(line, { controller: "open_loop_baseline" }))).toEqual([]);
-    expect(starts(withTask(line, { fidelity: "analytical", custom_scene: null, external_prior_mode: { mode: "otsu" } }))).toEqual([]);
-    expect(starts(withChoice(line, { fidelity: "analytical", controller: "pbvs" }))).toEqual([]);
-  });
-
-  it("has a note when a laser run limits the rotation and not the normal error", () => {
-    const notes = (task: TaskKind, gate: object) => configNotes({ ...e4.log.config, task: { kind: task }, gate } as unknown as ScenarioConfig);
-    for (const gate of [{ max_yaw_rms_deg: 4.5 }, { max_yaw_rms_deg: 4.5, max_normal_rms_deg: null }]) {
-      expect(notes("seam", gate)).toEqual([expect.stringContaining("The normal error has no limit")]);
-      expect(notes("planar_contour", gate)).toEqual([]);
-    }
-    expect(notes("seam", { max_yaw_rms_deg: 4.5, max_normal_rms_deg: 4.5 })).toEqual([]);
-    expect(notes("seam", { max_yaw_rms_deg: null })).toEqual([]);
   });
 });

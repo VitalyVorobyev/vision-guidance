@@ -376,6 +376,7 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         config: read_differently(&cached.log, &cached.cfg),
         changes: changes(Some(cached.cell.cell()), &cached.cfg),
         left_out: cached.left_out.clone(),
+        notes: cached.cfg.notes(),
         stereo_rig,
     })
 }
@@ -603,6 +604,7 @@ pub(crate) fn build_preview_scene(
         ik_warning: initial.ik_warning,
         cell_notes,
         changes,
+        notes: cfg.notes(),
         panel_place,
         stereo_rig,
     })

@@ -2,16 +2,16 @@
 /** The form of all settings, built from the schema that the server sends. */
 import { act, useState } from "react";
 import { type Root, createRoot } from "react-dom/client";
-import { fieldAt } from "@vitavision/forms";
+import { type JsonSchema, fieldAt, fieldsAt } from "@vitavision/forms";
 import { TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import e4 from "../../types/__fixtures__/runResponse.e4";
 import g7 from "../../types/__fixtures__/runResponse.g7";
 import schema from "../../types/__fixtures__/scenarioSchema";
-import { AS_LIST, GROUPS, LEFT_OUT, fieldMessages, hiddenFields, schemaFor, settingsGroups, unreadSettings } from "../../lib/allSettings";
+import { AS_LIST, GROUPS, KIND, LEFT_OUT, fieldMessages, hiddenFields, schemaFor, settingsGroups, unreadSettings } from "../../lib/allSettings";
 import { ApiRequestError } from "../../lib/apiError";
-import type { ConfigError, RunResponse, ScenarioConfig } from "../../types/api";
-import { withChoice, withTask } from "../../lib/runFamily";
+import type { ConfigError, RunResponse, ScenarioConfig, TaskKind } from "../../types/api";
+import { startPose, withTask } from "../../lib/runFamily";
 import { laserOf } from "./shared";
 
 const configOf = (run: unknown) => structuredClone((run as RunResponse).log.config) as unknown as ScenarioConfig;
@@ -20,11 +20,16 @@ const platform = configOf(g7);
 const laser: ScenarioConfig = { ...contour, task: { kind: "seam", seam_kind: "tilted_plane_seam", laser: laserOf(contour) } as never };
 const LAW = { safety: { max_dropout_s: 0.5 }, dls: { lambda_max: 0.1 } };
 const line = withTask(contour, { fidelity: "analytical" });
-const target = withTask(withChoice(line, { controller: "ibvs" }), {
+const TARGET = {
+  kind: "set_point",
+  controller: "ibvs",
+  initial_object_pose: startPose(line),
+  initial_offset_mm_deg: [0, 0, 0, 0],
   height_m: 0.35,
   pbvs: { gain_pos: 2, gain_rot: 2, converge_pos_mm: 1, converge_rot_deg: 1, ...LAW },
   ibvs: { gain: 1, assumed_depth_m: 0.35, interaction_damping: 0.001, converge_pixel_rms: 1, ...LAW },
-});
+};
+const target: ScenarioConfig = { ...line, task: TARGET as never };
 const poseReach: ScenarioConfig = { ...contour, task: { kind: "pose_reach", law: "pbvs", use_estimator: true } as never };
 const SCENARIOS = { contour, "contour, no images": line, target, laser, poseReach, platform };
 
@@ -116,21 +121,36 @@ it("a setting that the configuration leaves out shows the value in use, and one 
 });
 
 describe("the layout and the schema agree", () => {
-  it("every setting is in a group, except those left out on purpose", () => {
-    expect(settingsGroups(schema).map((g) => g.id)).toEqual(GROUPS.map((g) => g.id));
-    const placed = GROUPS.flatMap((g) => g.fields);
+  const KINDS: TaskKind[] = ["planar_contour", "seam", "pose_reach", "part_following", "set_point"];
+  const groups = (kind: TaskKind, from: JsonSchema = schema) => settingsGroups(from, { task: { kind } } as ScenarioConfig);
+
+  it.each(KINDS)("every setting is in one group, except those left out on purpose: %s", (kind) => {
+    const placed = groups(kind).flatMap((g) => g.fields);
     expect(new Set(placed).size).toBe(placed.length);
+    expect(groups(kind).map((g) => g.id)).not.toContain("other");
+    const own = fieldsAt(schema, "task", schema, { task: { kind } }).map((f) => `task.${f.key}`);
+    const all = [...Object.keys(schema.properties!).filter((key) => key !== "task"), ...own, KIND];
+    expect([...placed, ...LEFT_OUT].filter((path) => !path.startsWith("task.ibvs.")).sort()).toEqual(all.sort());
+  });
+
+  it("what a run does not read is left out for a reason", () => {
     // The scenario itself, and one setting that no run reads.
     expect(LEFT_OUT).toEqual(["id", "task.ibvs.assumed_depth_m"]);
   });
 
-  it("a setting that the layout does not know comes last", () => {
-    const newer = { ...schema, properties: { ...schema.properties, brand_new: { type: "number" } } };
-    expect(settingsGroups(newer).slice(GROUPS.length)).toEqual([{ id: "other", title: "Other settings", fields: ["brand_new"] }]);
+  it("a setting that the layout does not know comes last, one of the task with the task", () => {
+    const spec = schema.$defs!.SeamSpec!;
+    const newer: JsonSchema = {
+      ...schema,
+      properties: { ...schema.properties, brand_new: { type: "number" } },
+      $defs: { ...schema.$defs, SeamSpec: { ...spec, properties: { ...spec.properties, brand_new: { type: "number" } } } },
+    };
+    expect(groups("seam", newer).slice(-1)[0]).toEqual({ id: "other", title: "Other settings", fields: ["brand_new"] });
+    expect(groups("seam", newer).find((g) => g.id === "laser")!.fields).toEqual(["task.laser", "task.brand_new"]);
   });
 
   it("every path of the layout leads to a setting", () => {
-    const paths = [...LEFT_OUT, ...Object.keys(AS_LIST), ...GROUPS.flatMap((g) => g.fields), ...Object.values(SCENARIOS).flatMap((c) => unreadSettings(c))];
+    const paths = [...LEFT_OUT, ...Object.keys(AS_LIST), ...GROUPS.flatMap((g) => g.fields.filter((path) => path !== KIND)), ...Object.values(SCENARIOS).flatMap((c) => unreadSettings(c))];
     expect(paths.filter((path) => fieldAt(schema, path) === undefined)).toEqual([]);
   });
 });

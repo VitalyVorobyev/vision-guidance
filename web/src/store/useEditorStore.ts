@@ -1,10 +1,10 @@
 import { create } from "zustand";
-import { type Withheld, isPlatformMotion, partPlane, withholdForeign } from "../lib/runFamily";
+import { partPlane } from "../lib/runFamily";
 import { api } from "../api/client";
 import { ApiRequestError, errorMessages } from "../lib/apiError";
 import { readNotes } from "../lib/readNotes";
 import { checkSelectedCell, useCellStore } from "./useCellStore";
-import type { ConfigError, PreviewSceneResponse, ScenarioConfig } from "../types/api";
+import type { ConfigError, KeptSettings, PreviewSceneResponse, ScenarioConfig, TaskChange } from "../types/api";
 
 export type EditorSection = "task" | "scene" | "sensors" | "control" | "all" | "json";
 
@@ -134,8 +134,12 @@ interface EditorState {
   entry: TextEntry | null;
   /** What the server left out of the JSON the draft came from, in its words, or changed (`readNotes`). */
   notes: string[];
-  /** What was taken out of the draft when the form changed its task, until it has a task for it. */
-  withheld: Withheld;
+  /** What the server says of the draft in use (`RunResponse.notes`). */
+  remarks: string[];
+  /** The settings of the user that the task of the draft has no place for. */
+  kept: KeptSettings;
+  /** Why the last choice of a task, a controller or a fidelity was not made. */
+  changeError: string[] | null;
   loadingConfig: boolean;
   /** The preset that could not be loaded, and why. */
   loadError: { slug: string; messages: string[] } | null;
@@ -152,10 +156,13 @@ interface EditorState {
   /** Take a saved or imported configuration, as JSON text. */
   openText: (text: string) => Promise<void>;
   updateDraft: (mutator: (prev: ScenarioConfig) => ScenarioConfig) => void;
-  /** Make `config` the draft and forget what is `withheld`. */
+  /**
+   * Another task, controller or fidelity. The server answers with a complete configuration, because
+   * the choice can lead to another block of settings.
+   */
+  changeTask: (change: TaskChange) => Promise<void>;
+  /** Make `config` the draft and forget what is `kept`. */
   resetDraft: (config: ScenarioConfig) => void;
-  /** Put settings of a scenario into the draft; a motion of the user that they replace is `withheld`. */
-  takeSettings: (settings: (prev: ScenarioConfig) => Partial<ScenarioConfig>) => void;
   /** The JSON section's text changed; the server reads it after a pause. */
   setRawJson: (text: string) => void;
   /**
@@ -203,9 +210,27 @@ function scheduleCheck(): void {
   }, CHECK_DELAY_MS);
 }
 
-/** The form has made `draft`, and holds back `withheld`. */
-function putDraft(draft: ScenarioConfig, withheld: Withheld): void {
-  useEditorStore.setState({ draft, withheld, rawJson: JSON.stringify(draft, null, 2), loadError: null, loadingConfig: false });
+/** The draft that `remarks` are about. */
+let remarksOf: ScenarioConfig | null = null;
+
+const NOTHING_KEPT: KeptSettings = { tasks: [] };
+
+/** The choices for one draft, one after the other: each is made on the draft that the one before gave. */
+let changes: Promise<void> = Promise.resolve();
+/** Counts what replaces the draft as a whole; a choice made for the one before ends. */
+let bases = 0;
+
+/** The draft is replaced as a whole. Nothing waits any more for a choice made for the one before. */
+function newBase(): void {
+  bases++;
+  changes = Promise.resolve();
+}
+
+/** The form has made `draft`, and keeps `kept`. */
+function putDraft(draft: ScenarioConfig, kept: KeptSettings): void {
+  sourceSeq++;
+  const rawJson = JSON.stringify(draft, null, 2);
+  useEditorStore.setState({ draft, kept, rawJson, loadError: null, loadingConfig: false, changeError: null });
   scheduleCheck();
 }
 
@@ -218,7 +243,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   loads: 0,
   entry: null,
   notes: [],
-  withheld: {},
+  remarks: [],
+  kept: NOTHING_KEPT,
+  changeError: null,
   loadingConfig: false,
   loadError: null,
   activeSection: "task",
@@ -231,6 +258,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   loadPreset: async (slug) => {
     const seq = ++sourceSeq;
+    newBase();
     loadingSlug = slug;
     set({ loadingConfig: true, loadError: null, saveError: null });
     try {
@@ -243,7 +271,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         rawJson: preset.text,
         entry: null,
         notes: [],
-        withheld: {},
+        remarks: [],
+        kept: NOTHING_KEPT,
+        changeError: null,
         loadingConfig: false,
       });
       void get().requestPreview();
@@ -271,29 +301,41 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { draft: cur, entry } = get();
     // The draft's text would replace the text the user is still working on.
     if (!cur || entry) return;
-    sourceSeq++;
-    const next = mutator(cur);
-    const { config, withheld } =
-      next.task.kind === cur.task.kind
-        ? { config: next, withheld: get().withheld }
-        : withholdForeign(next, get().withheld, cur.task);
-    putDraft(config, withheld);
+    putDraft(mutator(cur), get().kept);
+  },
+
+  changeTask: (change) => {
+    if (get().draft && !get().entry) {
+      // As with an edit, a preset that is loading is not wanted any more.
+      sourceSeq++;
+      set({ loadingConfig: false });
+    }
+    const base = bases;
+    const isCurrent = () => bases === base && get().entry === null;
+    const make = async (): Promise<void> => {
+      const { draft, kept } = get();
+      if (!draft || !isCurrent()) return;
+      const cell = useCellStore.getState().selected;
+      try {
+        const changed = await api.changeTask(draft, change, kept, cell);
+        if (!isCurrent()) return;
+        // The user went on editing, or chose another cell.
+        if (get().draft !== draft || useCellStore.getState().selected !== cell) return make();
+        putDraft(changed.config, changed.kept);
+      } catch (err) {
+        if (!isCurrent()) return;
+        set({ changeError: errorMessages(err) });
+        checkSelectedCell();
+      }
+    };
+    changes = changes.then(make);
+    return changes;
   },
 
   resetDraft: (config) => {
     if (!get().draft || get().entry) return;
-    sourceSeq++;
-    putDraft(config, {});
-  },
-
-  takeSettings: (settings) => {
-    const { draft: cur, entry } = get();
-    if (!cur || entry) return;
-    const taken = settings(cur);
-    if (taken.object_motion && !isPlatformMotion(cur.object_motion)) {
-      set({ withheld: { ...get().withheld, object_motion: cur.object_motion } });
-    }
-    get().updateDraft((c) => ({ ...c, ...taken }));
+    newBase();
+    putDraft(config, NOTHING_KEPT);
   },
 
   setRawJson: (text) => {
@@ -316,9 +358,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     set({ entry: { state: "reading" } });
     try {
-      const { config: draft, left_out: unused } = await api.readConfig(text, useCellStore.getState().selected, ignoreUnknown);
+      const { config: draft, left_out: unused, notes: remarks } = await api.readConfig(text, useCellStore.getState().selected, ignoreUnknown);
       if (seq !== checkSeq) return;
-      set({ draft, loads: get().loads + 1, entry: null, withheld: {}, notes: [...leftOut, ...unused, ...readNotes(text, draft, unused)], loadError: null });
+      newBase();
+      remarksOf = draft;
+      set({
+        draft,
+        loads: get().loads + 1,
+        entry: null,
+        remarks,
+        kept: NOTHING_KEPT,
+        changeError: null,
+        notes: [...leftOut, ...unused, ...readNotes(text, draft, unused)],
+        loadError: null,
+      });
       await get().requestPreview();
     } catch (err) {
       if (seq !== checkSeq) return;
@@ -400,11 +453,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     try {
       const preview = await api.previewScene(draft, useCellStore.getState().selected);
       if (seq !== checkSeq) return;
-      set({ preview, check: { state: "valid" } });
+      remarksOf = draft;
+      set({ preview, remarks: preview.notes, check: { state: "valid" } });
     } catch (err) {
       if (seq !== checkSeq) return;
       const messages = errorMessages(err);
       set({
+        ...(remarksOf !== draft && { remarks: [] }),
         check:
           err instanceof ApiRequestError && err.refusesContent
             ? { state: "invalid", messages, problems: err.problems }

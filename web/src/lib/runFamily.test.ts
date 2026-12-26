@@ -1,25 +1,7 @@
 import { describe, expect, it } from "vitest";
-import e4 from "../types/__fixtures__/runResponse.e4";
-import g8 from "../types/__fixtures__/runResponse.g8";
 import scenarioList from "../types/__fixtures__/scenarioList";
-import type { RunResponse, ScenarioConfig, ScenarioDescriptor, Task, TaskKind } from "../types/api";
-import {
-  type Withheld,
-  configFamily,
-  controllerOf,
-  familyFlags,
-  fidelityOf,
-  runConfig,
-  runFamily,
-  scenarioFamily,
-  scenarioForTask,
-  startPose,
-  withChoice,
-  withTask,
-  withheldNames,
-  withheldTexts,
-  withholdForeign,
-} from "./runFamily";
+import type { KeptSettings, ObjectMotion, RunResponse, Task, TaskKind } from "../types/api";
+import { configFamily, familyFlags, keptNames, keptTexts, runConfig, runFamily, scenarioFamily } from "./runFamily";
 
 const run = (config: object, id = "e4_eye_in_hand_contour_follow", over: object = {}) =>
   ({ log: { scenario_id: id, config }, ...over }) as unknown as RunResponse;
@@ -70,71 +52,20 @@ describe("configFamily and runFamily", () => {
   });
 });
 
-describe("scenarioForTask", () => {
-  const scenarios = scenarioList as ScenarioDescriptor[];
-  it("prefers the scenario that the configuration names, if it has that task", () => {
-    const g8Config = (g8 as unknown as RunResponse).log.config;
-    expect(scenarioForTask(scenarios, g8Config)?.slug).toBe("g8_static_guide_occluded");
-    expect(scenarioForTask(scenarios, { ...g8Config, task: { kind: "seam" } as Task })?.slug).toBe("e5_tilted_plane_laser");
-    expect(scenarioForTask([], g8Config)).toBeUndefined();
-  });
-});
-
-describe("withholdForeign", () => {
-  const line = withTask((e4 as unknown as RunResponse).log.config, {
-    fidelity: "analytical",
-    external_prior_mode: { mode: "straight_line" },
-    custom_scene: { shape: "x" },
-  });
-  const change = (cfg: ScenarioConfig, task: Task, withheld: Withheld) => withholdForeign({ ...cfg, task }, withheld, cfg.task);
-  const following = (g8 as unknown as RunResponse).log.config.task;
-  const only = (kind: TaskKind) => ({ kind }) as Task;
-
-  it("keeps the settings of a contour run, says so, and gives them back", () => {
-    const { config, withheld } = change(line, only("set_point"), {});
-    expect(config.task).toEqual({ kind: "set_point" });
-    const texts = withheldTexts(withheld);
-    expect(texts).toEqual(["The settings of task planar_contour were taken out with it."]);
-    // By way of a third task, which has no settings yet.
-    const seam = change({ ...config, custom_title: "Mine" }, only("seam"), withheld);
-    expect(withheldTexts(seam.withheld)).toEqual(texts);
-    expect(change(seam.config, only("planar_contour"), seam.withheld)).toEqual({ config: { ...line, custom_title: "Mine" }, withheld: {} });
-  });
-
-  it("gives them back with what the user has chosen for the set point since", () => {
-    const point = withChoice(line, { controller: "pbvs" });
-    const { config, withheld } = withholdForeign(point, {}, line.task);
-    const moved = withTask(config, { initial_object_pose: { ...startPose(line), x_m: 0.07 } });
-    const back = withholdForeign(withChoice(moved, { controller: "open_loop_baseline" }), withheld, moved.task);
-    expect(back.config).toEqual(withTask(line, { controller: "open_loop_baseline", initial_object_pose: { ...startPose(line), x_m: 0.07 } }));
-    expect(Object.keys(back.withheld.tasks!)).toEqual(["set_point"]);
-  });
-
-  it("changes between the motion of the user and the one of the 3D part, whatever its values are by then", () => {
-    const own = line.object_motion;
-    const platform = { type: "rigid6_dof", wobble_deg: 3 } as unknown as ScenarioConfig["object_motion"];
-    const part: ScenarioConfig = { ...line, task: following, object_motion: platform };
-    const back = change(part, { kind: "seam" } as Task, { object_motion: own });
-    expect(back.config.object_motion).toEqual(own);
-    expect(back.withheld.object_motion).toEqual(platform);
-    expect(withheldTexts(back.withheld).join()).toContain("object_motion rigid6_dof was taken out");
-    const third = change(back.config, only("planar_contour"), back.withheld);
-    expect(third.withheld.object_motion).toEqual(platform);
-    const again = change(third.config, { kind: "part_following" } as Task, third.withheld);
-    expect([again.config.object_motion, again.withheld.object_motion]).toEqual([platform, own]);
-    // Nothing is held back of a configuration that had a platform motion all along.
-    expect(change(part, { kind: "seam" } as Task, {}).config.object_motion).toEqual(platform);
-  });
-
-  it("keeps the settings of a task while the run has another one", () => {
-    const { config, withheld } = change({ ...line, task: following }, { kind: "seam" } as Task, {});
-    expect([config.task, withheld.tasks]).toEqual([{ kind: "seam" }, { part_following: following }]);
-    expect(withheldTexts(withheld).join()).toContain("The settings of task part_following were taken out");
-    expect(withheldNames(withheld)).toContain("the settings of task part_following");
-    // Also those that the form has just made from the defaults give way to them.
-    const made = { ...following, eih_scale: 1 } as Task;
-    const back = change(config, made, withheld);
-    expect([back.config.task, back.withheld.tasks]).toEqual([following, undefined]);
+describe("what is kept for another task", () => {
+  it("is named for the page and for a saved scenario", () => {
+    const kept: KeptSettings = { tasks: [{ kind: "seam" } as Task], object_motion: { type: "static" }, shading: "photometric" };
+    expect(keptNames(kept)).toEqual(["the settings of task seam", "object_motion", "render.shading"]);
+    expect(keptTexts(kept)).toEqual([
+      "The settings of task seam come back with it.",
+      expect.stringContaining("object_motion static: task part_following needs rigid6_dof"),
+      expect.stringContaining("render.shading photometric"),
+    ]);
+    const two = [{ kind: "seam" }, { kind: "set_point" }] as Task[];
+    expect(keptTexts({ tasks: two })).toEqual(["The settings of each of these tasks come back with it: seam, set_point."]);
+    const platform = { type: "rigid6_dof" } as unknown as ObjectMotion;
+    expect(keptTexts({ tasks: [], object_motion: platform })).toEqual([expect.stringContaining("the motion of the 3D part")]);
+    expect([keptNames({ tasks: [] }), keptTexts({ tasks: [] })]).toEqual([[], []]);
   });
 });
 
@@ -144,33 +75,5 @@ describe("familyFlags", () => {
     expect(familyFlags("laser").laser).toBe(true);
     expect(familyFlags("pose_reach").cameraPath).toBe(true);
     expect(familyFlags("object_follow").cameraPath).toBe(true);
-  });
-});
-
-describe("withChoice", () => {
-  const contour = (e4 as unknown as RunResponse).log.config;
-  const choose = (cfg: ScenarioConfig, choice: Parameters<typeof withChoice>[1]) => {
-    const { task } = withChoice(cfg, choice);
-    return [task.kind, fidelityOf({ task }), controllerOf({ task })];
-  };
-
-  it("moves a run between a contour and a camera pose, and keeps where it starts", () => {
-    const line = withChoice(contour, { fidelity: "analytical" });
-    expect(line).toEqual(withTask(contour, { fidelity: "analytical" }));
-    expect(choose(line, { controller: "pbvs" })).toEqual(["set_point", "analytical", "pbvs"]);
-    const point = withChoice(line, { controller: "pbvs" });
-    expect(startPose(point)).toEqual(startPose(contour));
-    expect(choose(point, { controller: "ibvs" })).toEqual(["set_point", "analytical", "ibvs"]);
-    expect(choose(point, { controller: "open_loop_baseline" })).toEqual(["planar_contour", "analytical", "open_loop_baseline"]);
-    expect(choose(point, { fidelity: "synthetic_image" })).toEqual(["planar_contour", "synthetic_image", "pbvs"]);
-    // On images there are no target points, so the contour stays.
-    expect(choose(contour, { controller: "pbvs" })).toEqual(["planar_contour", "synthetic_image", "pbvs"]);
-  });
-
-  it("leaves every other task as it is", () => {
-    const reach = { ...contour, task: { kind: "pose_reach", fidelity: "synthetic_image" } as Task };
-    expect(choose(reach, { fidelity: "analytical" })).toEqual(["pose_reach", "analytical", undefined]);
-    const seam = { ...contour, task: { kind: "seam" } as Task };
-    expect(withChoice(seam, { fidelity: "analytical" })).toEqual(seam);
   });
 });

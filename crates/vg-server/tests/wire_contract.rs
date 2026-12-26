@@ -485,6 +485,32 @@ async fn a_refused_configuration_matches_the_typescript_fixture() {
     check_typed_fixture("configRefused.ts", "ApiErrorBody", &error);
 }
 
+/// A configuration with a remark, and the same one with another task.
+#[tokio::test]
+async fn a_read_and_a_changed_configuration_match_the_typescript_fixtures() {
+    let app = build_router(AppState::new(), None);
+    let uri = "/api/scenarios/e4_photometric_metallic_glare/config";
+    let mut config = request(&app, "GET", uri, None).await;
+    config["task"]["controller"] = Value::from("pbvs");
+    let body = serde_json::json!({ "config": config });
+    let read = request(&app, "POST", "/api/read-config", Some(body)).await;
+    assert_eq!(read["notes"].as_array().unwrap().len(), 1);
+    check_typed_fixture("configRead.ts", "ReadConfigResponse", &read);
+    let body = serde_json::json!({
+        "config": read["config"],
+        "change": { "kind": "part_following" },
+    });
+    let changed = request(&app, "POST", "/api/change-task", Some(body)).await;
+    // A seam run has another renderer, so all three settings are kept.
+    let body = serde_json::json!({
+        "config": changed["config"],
+        "kept": changed["kept"],
+        "change": { "kind": "seam" },
+    });
+    let changed = request(&app, "POST", "/api/change-task", Some(body)).await;
+    check_typed_fixture("taskChanged.ts", "ChangeTaskResponse", &changed);
+}
+
 /// Removes the explanations, so that the fixture changes with the settings only.
 fn without_texts(schema: &mut Value) {
     match schema {

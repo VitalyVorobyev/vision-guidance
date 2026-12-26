@@ -724,6 +724,51 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
     }
 }
 
+/// In a cell with a tool the user goes from a contour to a set point and back, with a preset and
+/// with changes of his own. What the user did not touch is refused at no step.
+#[tokio::test]
+async fn a_changed_task_fits_to_the_tool_of_the_cell() {
+    let scratch = Scratch::new("change-task");
+    scratch.cell("torch", |c| {
+        c["tools"] = json!([{
+            "id": "torch",
+            "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [0.0, 0.0, 0.3]},
+        }]);
+        c["uncertainty"]["tools"] = json!({"torch": null});
+    });
+    let app = scratch.app();
+    let id = id_of(&app, "torch").await;
+    let hash = id["content_hash"].as_str().unwrap();
+    for (slug, setting) in [
+        ("e0_line_follow_disturbance", "tool_gap_mm"),
+        ("e4_eye_in_hand_contour_follow", "tool_gap_mm"),
+        ("e0_pbvs_converge", "height_m"),
+    ] {
+        let uri = format!("/api/scenarios/{slug}/config?cell=torch&content_hash={hash}");
+        let preset = ok(&app, &uri, None).await;
+        let mut mine = preset.clone();
+        let value = mine["task"][setting].as_f64().unwrap() * 1.2;
+        mine["task"][setting] = value.into();
+        for first in [preset, mine] {
+            let home = &first["task"]["kind"];
+            let away = if *home == "set_point" {
+                "planar_contour"
+            } else {
+                "set_point"
+            };
+            let (mut config, mut kept) = (first.clone(), json!({}));
+            for change in [json!({ "kind": away }), json!({ "kind": home })] {
+                let body = json!({ "config": config, "kept": kept, "change": change, "cell": id });
+                let changed = ok(&app, "/api/change-task", Some(body)).await;
+                (config, kept) = (changed["config"].clone(), changed["kept"].clone());
+                let body = json!({ "config": config, "cell": id });
+                ok(&app, "/api/preview-scene", Some(body)).await;
+            }
+            assert_eq!(config, first, "{slug}");
+        }
+    }
+}
+
 /// A saved run is drawn in the cell that made it, by content, and in no other.
 #[tokio::test]
 async fn a_saved_log_is_drawn_in_its_own_cell_or_not_at_all() {

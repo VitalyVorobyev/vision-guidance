@@ -1,10 +1,12 @@
 import type {
   CellId,
+  ChangeTaskResponse,
   CellList,
   CompareResponse,
   FrameCameraId,
   FrameResponse,
   JsonSchema,
+  KeptSettings,
   L1SceneInspection,
   L1StudyCatalog,
   LiveStarted,
@@ -24,6 +26,7 @@ import type {
   ShownRun,
   StereoFrameResponse,
   SweepPoint,
+  TaskChange,
   WorkpieceEntry,
 } from "../types/api";
 import { ApiRequestError, parseErrorBody } from "../lib/apiError";
@@ -116,6 +119,13 @@ const server = {
     requestJson<ReadConfigResponse>("/api/read-config", {
       method: "POST",
       body: `{"config":${text}${cell ? `,"cell":${JSON.stringify(cell)}` : ""}${ignoreUnknown ? `,"ignore_unknown_fields":true` : ""}}`,
+    }),
+
+  /** `config` after `change`, not validated. `kept` is what the answer to the change before had in it. */
+  changeTask: (config: ScenarioConfig, change: TaskChange, kept: KeptSettings, cell: CellId | null) =>
+    requestJson<ChangeTaskResponse>("/api/change-task", {
+      method: "POST",
+      body: JSON.stringify({ config, change, kept, ...inCell(cell) }),
     }),
 
   previewScene: (config: ScenarioConfig, cell: CellId | null) =>

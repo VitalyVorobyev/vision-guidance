@@ -5,9 +5,6 @@
  * here: it names them itself.
  */
 
-import type { ScenarioConfig } from "../types/api";
-import { configFamily, taskOf } from "./runFamily";
-
 /** Former names of fields, which the server still accepts and answers with the new ones. */
 const RENAMED = new Map([
   ["use_ekf_delay_comp", "use_delay_filter"],
@@ -86,48 +83,29 @@ function compare(written: unknown, read: unknown, path: string, notes: string[])
 }
 
 /**
+ * The older forms have the settings of the task beside those that every task has. Their values are
+ * compared too, under the names in the text.
+ */
+function compareOlderForm({ task: _, ...written }: Record<string, unknown>, read: Record<string, unknown>, notes: string[]): void {
+  const block = read.task as Record<string, unknown>;
+  notes.push(`The text has the form of an older version. The settings of task ${String(block.kind)} now stand in the block "task".`);
+  compare(written, read, "", notes);
+  compare(written, block, "", notes);
+  // These two were blocks of their own, and one setting has another name.
+  for (const name of ["pose_reach", "object_follow"]) if (isObject(written[name])) compare(written[name], block, name, notes);
+  if ("set_point_height_m" in written && "height_m" in block) compare(written.set_point_height_m, block.height_m, "set_point_height_m", notes);
+}
+
+/**
  * One sentence per entry of `text` that `config`, the server's reading of it, changes. A setting
  * that begins one of the sentences in `told`, which are the server's own, is not named again.
  */
 export function readNotes(text: string, config: unknown, told: readonly string[] = []): string[] {
   const notes: string[] = [];
-  compare(parseKeepingLiterals(text), config, "", notes);
+  const written = parseKeepingLiterals(text);
+  if (isObject(written) && !isObject(written.task) && isObject(config) && isObject(config.task)) compareOlderForm(written, config, notes);
+  else compare(written, config, "", notes);
   const setting = (note: string) => note.split(/[ .[]/, 1)[0];
   const known = new Set(told.map(setting));
   return notes.filter((note) => !known.has(setting(note)));
-}
-
-/** What a reader of a valid configuration may take for something else; as `ScenarioConfig::notes`. */
-export function configNotes(config: ScenarioConfig): string[] {
-  const { max_yaw_rms_deg: yaw, max_normal_rms_deg: normal } = config.gate;
-  const notes: string[] = [];
-  const family = configFamily(config);
-  if (family === "laser" && yaw != null && normal == null) {
-    notes.push(
-      "gate.max_yaw_rms_deg limits the rotation about the surface normal. The normal error has no limit; gate.max_normal_rms_deg sets one.",
-    );
-  }
-  const run = taskOf(config, "planar_contour");
-  if (run?.fidelity === "synthetic_image") {
-    const holds = "so the arm holds at the start until the controller stops";
-    if (run.controller === "pbvs" || run.controller === "ibvs") {
-      notes.push(
-        `controller pbvs and ibvs take no picture in a contour run on images, ${holds}. Choose contour_closed_loop or open_loop_baseline.`,
-      );
-    } else if (run.controller === "contour_closed_loop" && run.external_prior_mode?.mode === "straight_line") {
-      notes.push(
-        `external_prior_mode straight_line finds no contour that the wrist camera could follow, ${holds}. Choose controller open_loop_baseline, or another external_prior_mode.`,
-      );
-    }
-  }
-  if (run?.fidelity === "analytical") {
-    const ignored = [
-      run.custom_scene != null && "custom_scene",
-      run.external_prior_mode?.mode === "straight_line" && "external_prior_mode straight_line",
-    ];
-    for (const setting of ignored) {
-      if (setting) notes.push(`${setting} has no effect with fidelity analytical: that run follows a computed straight line. Choose synthetic_image to use it.`);
-    }
-  }
-  return notes;
 }

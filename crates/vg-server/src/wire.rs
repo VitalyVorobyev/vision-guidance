@@ -6,9 +6,10 @@ use vg_control::GuidanceLawKind;
 use vg_core::{CellId, ExperimentLog, OverlaySnapshot2D, StereoRigMode};
 use vg_core::{ObjectModel, WorkpieceRef};
 use vg_eval::{
-    CellNotes, ComparisonReport, ControllerMode, ObjectFollowReport, PanelPlace, PoseReachMetrics,
-    PoseReachReport, PoseTolerance, ReadConfig, RunDescription, ScenarioConfig, ScenarioDescriptor,
-    ScenarioEvent, ScenarioEventKind, ScenarioOverrides, ShapePreset,
+    CellNotes, ComparisonReport, ControllerMode, KeptSettings, ObjectFollowReport, PanelPlace,
+    PoseReachMetrics, PoseReachReport, PoseTolerance, ReadConfig, RunDescription, ScenarioConfig,
+    ScenarioDescriptor, ScenarioEvent, ScenarioEventKind, ScenarioOverrides, ShapePreset,
+    TaskChange,
 };
 use vg_sim::{ObjectMotion, PlatformSpec};
 
@@ -218,6 +219,10 @@ pub struct RunResponse {
     /// left out, and an `external_prior_mode` that was replaced.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
+    /// What a reader of the configuration may take for something else, one sentence each: such as a
+    /// changed setting that the run did not read ([`ScenarioConfig::notes`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     /// Active stereo camera rig extrinsics and baseline geometry (`F22`).
     pub stereo_rig: StereoRigWire,
 }
@@ -243,6 +248,9 @@ pub struct LoggedRun {
     /// As in [`RunResponse`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
+    /// As in [`RunResponse`]; empty if the configuration in the log cannot be read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     /// Why there is no 3D scene and no camera image, and what to do about it.
     pub no_scene: String,
     /// As in [`DrawnRun`].
@@ -698,6 +706,32 @@ pub struct ReadConfigResponse {
     pub config: ScenarioConfig,
     /// As in [`RunResponse`], but always there.
     pub left_out: Vec<String>,
+    /// As in [`RunResponse`], but always there.
+    pub notes: Vec<String>,
+}
+
+/// Request payload for `POST /api/change-task`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ChangeTaskRequest {
+    /// The configuration that the user is editing. It may be invalid.
+    pub config: ScenarioConfig,
+    /// What the user has chosen.
+    pub change: TaskChange,
+    /// What the answer to the change before had in `kept`.
+    #[serde(default)]
+    pub kept: KeptSettings,
+    /// As in [`ConfigPayloadRequest`].
+    #[serde(default)]
+    pub cell: Option<CellId>,
+}
+
+/// Response of `POST /api/change-task`, see [`vg_eval::change_task`].
+#[derive(Clone, Debug, Serialize)]
+pub struct ChangeTaskResponse {
+    /// The configuration with the change, complete.
+    pub config: ScenarioConfig,
+    /// The settings of the user that `config` has no place for.
+    pub kept: KeptSettings,
 }
 
 /// Instantaneous `t = 0` scene preview response returned by `POST /api/preview-scene`.
@@ -749,6 +783,8 @@ pub struct PreviewSceneResponse {
     pub cell_notes: CellNotes,
     /// As in [`RunResponse`].
     pub changes: Vec<String>,
+    /// As in [`RunResponse`], but always there.
+    pub notes: Vec<String>,
     /// The place of the scenario's laser panel on this cell's table, when `surface_3d` puts it
     /// elsewhere.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -795,12 +831,48 @@ pub struct ScenarioEntry {
     pub scenario: ScenarioDescriptor,
     /// Its values for the settings of the Studio.
     pub settings: ScenarioSettings,
+    /// The same after a request for each controller, which can lead to another task with other
+    /// settings. Empty if a request cannot name a controller.
+    pub with_controller: Vec<ScenarioSettings>,
+}
+
+impl ScenarioEntry {
+    /// The entry of `scenario`.
+    #[must_use]
+    pub fn new(scenario: ScenarioDescriptor) -> Self {
+        let preset = ScenarioConfig::preset(scenario.id);
+        let settings = ScenarioSettings::of(&preset);
+        let controllers = [
+            ControllerMode::ContourClosedLoop,
+            ControllerMode::OpenLoopBaseline,
+            ControllerMode::Pbvs,
+            ControllerMode::Ibvs,
+        ];
+        let with = |controller| {
+            let mut cfg = preset.clone();
+            let request = ScenarioOverrides {
+                controller: Some(controller),
+                ..ScenarioOverrides::default()
+            };
+            request.apply(&mut cfg).ok()?;
+            Some(ScenarioSettings::of(&cfg))
+        };
+        let with_controller = settings
+            .controller
+            .map(|_| controllers.into_iter().filter_map(with).collect());
+        Self {
+            scenario,
+            settings,
+            with_controller: with_controller.unwrap_or_default(),
+        }
+    }
 }
 
 /// The values of a scenario for the fields of a [`RunRequest`] that the Studio offers as
 /// settings, under the same names. Such a field with the value given here does not change the
 /// scenario, except that `delay_ms` replaces staged latencies. `null`: the scenario refuses the
-/// setting, has no use for it or, for a step of the part, moves the part in another way.
+/// setting or has no use for it, so a request has to leave it out. Only a step of the part can be
+/// `null` and still be asked for, see [`Self::takes_step`].
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ScenarioSettings {
     /// Random seed.
@@ -813,6 +885,9 @@ pub struct ScenarioSettings {
     pub disturbance_mm: Option<f64>,
     /// Step rotation of the part (deg).
     pub disturbance_yaw_deg: Option<f64>,
+    /// Whether a request can ask for a step of the part. It replaces another motion, for which
+    /// `disturbance_mm` and `disturbance_yaw_deg` are `null`.
+    pub takes_step: bool,
     /// How the part moves, in words. `null` for a part at rest.
     pub motion: Option<String>,
     /// Time from an exposure to its arrival (ms), the mean of staged latencies.
@@ -831,7 +906,7 @@ pub struct ScenarioSettings {
     pub part_elevation_mm: Option<f64>,
     /// Roll and pitch of the part (deg).
     pub part_tilt_deg: Option<[f64; 2]>,
-    /// Speed governor of the planar contour follower.
+    /// Speed governor of the contour follower, which only the closed loop has.
     pub bound_mpc: Option<bool>,
     /// Guidance law of pose reaching.
     pub guidance_law: Option<GuidanceLawKind>,
@@ -880,6 +955,7 @@ impl ScenarioSettings {
             controller: cfg.controller(),
             disturbance_mm: step.filter(|_| table).map(|s| s.0),
             disturbance_yaw_deg: step.filter(|_| table).map(|s| s.1),
+            takes_step: table,
             motion: motion.map(|e| e.label),
             // Whole nanoseconds, so that 0.035 s is 35 ms.
             delay_ms: (delay_s * 1e9).round() * 1e-6,
@@ -890,7 +966,9 @@ impl ScenarioSettings {
             stereo_rig: table.then_some(cfg.stereo_rig),
             part_elevation_mm: raised.then(|| cfg.part_plane().0),
             part_tilt_deg: raised.then(|| cfg.part_plane().1),
-            bound_mpc: planar.map(|run| run.contour.bound_mpc.enabled),
+            bound_mpc: planar
+                .filter(|run| run.is_closed_loop())
+                .map(|run| run.contour.bound_mpc.enabled),
             guidance_law: pose_reach.map(|p| p.law),
             use_estimator: pose_reach.map(|p| p.use_estimator),
             fov_governor: pose_reach

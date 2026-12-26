@@ -15,8 +15,7 @@ import {
   Upload,
 } from "lucide-react";
 import { generalProblem } from "../lib/apiError";
-import { configNotes } from "../lib/readNotes";
-import { fidelityOf, withheldNames, withheldTexts } from "../lib/runFamily";
+import { fidelityOf, keptNames, keptTexts } from "../lib/runFamily";
 import { useEditorStore, type ConfigCheck, type EditorSection, buildCliCommand, slugifyTitle } from "../store/useEditorStore";
 import { useCellStore } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
@@ -26,7 +25,6 @@ import { CellNotesCallout, CellNotice } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
 import { AllSettingsSection } from "./editor/AllSettingsSection";
 import { ControlSection } from "./editor/ControlSection";
-import { MissingBlock } from "./editor/MissingBlock";
 import { SceneSection } from "./editor/SceneSection";
 import { SensorsSection } from "./editor/SensorsSection";
 import { TaskSection } from "./editor/TaskSection";
@@ -80,8 +78,9 @@ export function ScenarioEditor() {
   const loads = useEditorStore((s) => s.loads);
   const entry = useEditorStore((s) => s.entry);
   const notes = useEditorStore((s) => s.notes);
-  const withheld = useEditorStore((s) => s.withheld);
-  const withheldNotes = withheldTexts(withheld);
+  const remarks = useEditorStore((s) => s.remarks);
+  const kept = useEditorStore((s) => s.kept);
+  const changeError = useEditorStore((s) => s.changeError);
   const loadingConfig = useEditorStore((s) => s.loadingConfig);
   const activeSection = useEditorStore((s) => s.activeSection);
   const savedScenarios = useEditorStore((s) => s.savedScenarios);
@@ -218,15 +217,15 @@ export function ScenarioEditor() {
               const done = saveCurrent();
               if (!done) return;
               setSelectedSavedId(done.saved.id);
-              const remarks = [
+              const hints = [
                 done.taken && `Another tab has saved a scenario "${done.taken}". Both are kept.`,
-                withheldNotes.length > 0 &&
-                  `What is held back while the task is ${done.saved.config.task.kind} is not in it: ${withheldNames(withheld).join(", ")}.`,
+                keptNames(kept).length > 0 &&
+                  `What is kept while the task is ${done.saved.config.task.kind} is not in it: ${keptNames(kept).join(", ")}.`,
               ].filter(Boolean);
               toast({
                 title: `Saved "${done.saved.name}" locally`,
                 tone: "success",
-                ...(remarks.length > 0 && { description: remarks.join(" ") }),
+                ...(hints.length > 0 && { description: hints.join(" ") }),
               });
             }}
             title="Save custom scenario in browser localStorage"
@@ -361,12 +360,10 @@ export function ScenarioEditor() {
                 messages={check.messages}
                 className="mb-3"
                 actions={
-                  unknownFields ? (
+                  unknownFields && (
                     <Button size="sm" variant="secondary" onClick={() => void readText(true)}>
                       Open without them
                     </Button>
-                  ) : (
-                    current && <MissingBlock draft={current} />
                   )
                 }
               />
@@ -404,19 +401,22 @@ export function ScenarioEditor() {
                 }
               />
             )}
-            {!entry && withheldNotes.length > 0 && (
+            {!entry && changeError && (
+              <ErrorCallout title="This choice could not be made" messages={changeError} className="mb-3" />
+            )}
+            {!entry && keptTexts(kept).length > 0 && (
               <ErrorCallout
                 tone="warning"
-                title={`Held back while the task is ${draft?.task.kind}`}
-                messages={withheldNotes}
+                title={`Kept while the task is ${draft?.task.kind}`}
+                messages={keptTexts(kept)}
                 className="mb-3"
               />
             )}
-            {!entry && draft && configNotes(draft).length > 0 && (
+            {!entry && remarks.length > 0 && (
               <ErrorCallout
                 tone="warning"
                 title="This may not be what you want"
-                messages={configNotes(draft)}
+                messages={remarks}
                 className="mb-3"
               />
             )}

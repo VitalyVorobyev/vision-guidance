@@ -15,7 +15,7 @@ import {
   onStart,
   reduceStep,
 } from "../lib/liveRun";
-import { type Changes, type SettingKey, settingsOf, withChanges } from "../lib/settings";
+import { type Changes, type SettingKey, withChanges } from "../lib/settings";
 import { ranInChosenCell } from "../lib/cells";
 import { checkSelectedCell, useCellStore } from "./useCellStore";
 import { useViewStore } from "./useViewStore";
@@ -249,6 +249,11 @@ useViewStore.subscribe((s, prev) => {
   if (s.insetFolded !== prev.insetFolded && !s.insetFolded) requestFrame();
 });
 
+/** The chosen scenario, if the server has listed it. */
+function activeOf(s: GuidanceState): ScenarioDescriptor | undefined {
+  return s.scenarios.find((d) => d.slug === s.activeScenario);
+}
+
 /** The `POST /api/run` (or `/api/live`) body for the scenario and settings on screen. */
 function buildRunRequest(s: GuidanceState): RunRequest {
   return { ...scenarioRequest(s), ...chosenCell() };
@@ -414,8 +419,8 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   made: null,
   savedRunId: null,
   changeSettings: (patch) =>
-    set((s) => ({ changes: withChanges(s.changes, patch, settingsOf(s.scenarios, s.activeScenario)) })),
-  resetSettings: (key) => set((s) => ({ changes: key ? withChanges(s.changes, { [key]: undefined }, undefined) : {} })),
+    set((s) => ({ changes: withChanges(s.changes, patch, activeOf(s)) })),
+  resetSettings: (key) => set((s) => ({ changes: key ? withChanges(s.changes, { [key]: undefined }, activeOf(s)) : {} })),
 
   selectScenario: (slug) => {
     applyScenario(slug);
@@ -747,9 +752,8 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       // Initial scenarios fetch failure surfaces on first run.
     }
     if (opts?.scenario && (await isKnown(opts.scenario))) applyScenario(opts.scenario);
-    const own = settingsOf(get().scenarios, get().activeScenario);
     get().changeSettings({
-      ...(opts?.shape && own?.shape_preset !== null ? { shape_preset: opts.shape } : {}),
+      ...(opts?.shape ? { shape_preset: opts.shape } : {}),
       ...(opts?.seed != null ? { seed: opts.seed } : {}),
     });
     // A scenario in the address is asked for by name; else the server may have a saved run.
@@ -803,7 +807,7 @@ export function staleReason(
   const custom = g.activeCustomConfig;
   const next = custom
     ? { scenario: custom.id, seed: custom.seed }
-    : { scenario: g.activeScenario, seed: g.changes.seed ?? settingsOf(g.scenarios, g.activeScenario)?.seed };
+    : { scenario: g.activeScenario, seed: g.changes.seed ?? activeOf(g)?.settings.seed };
   if (log.scenario_id !== next.scenario) return "scenario";
   if (g.runData.no_scene !== undefined || g.runData.no_repeat?.length) return "saved";
   const known = g.made?.runId === run_id && g.made.asked === nextRun(g);

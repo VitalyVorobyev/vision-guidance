@@ -1,7 +1,7 @@
-import type { RunRequest, ScenarioDescriptor, ScenarioSettings } from "../types/api";
+import type { ControllerMode, RunRequest, ScenarioDescriptor, ScenarioSettings } from "../types/api";
 
 /** A setting of the Studio: a field of a run request that the scenario has a value for. */
-export type SettingKey = Exclude<keyof ScenarioSettings, "motion">;
+export type SettingKey = Exclude<keyof ScenarioSettings, "motion" | "takes_step">;
 
 /** The settings that the user has changed. The scenario decides about all others. */
 export type Changes = Partial<Pick<RunRequest, SettingKey>>;
@@ -41,16 +41,28 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** `changes` with `patch`. A setting that has the value of the scenario again is not changed. */
-export function withChanges(changes: Changes, patch: Changes, scenario: ScenarioSettings | undefined): Changes {
-  const next: Record<string, unknown> = { ...changes, ...patch };
-  // One order, so that equal requests have equal texts.
-  return Object.fromEntries(
-    KEYS.filter((k) => next[k] !== undefined && !(scenario && sameValue(next[k], scenario[k]))).map((k) => [k, next[k]]),
-  );
+/** Whether a request can have this setting. */
+function takes(own: ScenarioSettings, key: SettingKey): boolean {
+  return own[key] !== null || (own.takes_step && (key === "disturbance_mm" || key === "disturbance_yaw_deg"));
 }
 
-/** The scenario's own values, if the server has listed it. */
-export function settingsOf(scenarios: readonly ScenarioDescriptor[], slug: string): ScenarioSettings | undefined {
-  return scenarios.find((d) => d.slug === slug)?.settings;
+/**
+ * `changes` with `patch`. A setting that has the value of the scenario again is not changed, and one
+ * that the run with the chosen controller does not have goes.
+ */
+export function withChanges(changes: Changes, patch: Changes, scenario: ScenarioDescriptor | undefined): Changes {
+  const next: Record<string, unknown> = { ...changes, ...patch };
+  const own = settingsOf(scenario, next.controller as ControllerMode | undefined);
+  const isChange = (k: SettingKey) => next[k] !== undefined && !(own && (!takes(own, k) || sameValue(next[k], own[k])));
+  // One order, so that equal requests have equal texts.
+  return Object.fromEntries(KEYS.filter(isChange).map((k) => [k, next[k]]));
+}
+
+/**
+ * The scenario's own values, if the server has listed it. With another `controller` they are those
+ * of the run that it leads to, except the controller itself.
+ */
+export function settingsOf(scenario: ScenarioDescriptor | undefined, controller?: ControllerMode): ScenarioSettings | undefined {
+  const run = controller && scenario?.with_controller.find((s) => s.controller === controller);
+  return run ? { ...run, controller: scenario!.settings.controller } : scenario?.settings;
 }
