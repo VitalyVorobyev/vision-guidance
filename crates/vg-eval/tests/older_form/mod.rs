@@ -35,6 +35,7 @@ pub fn with_word(config: &ScenarioConfig) -> Value {
         for beside in ["pbvs", "ibvs", "part_elevation_mm", "part_tilt_deg"] {
             old.insert(beside.to_owned(), settings.remove(beside).unwrap());
         }
+        settings.remove("fidelity");
         old.insert("pose_reach".to_owned(), settings.into());
     } else if kind == "seam" {
         // The run took these two from the contour follower.

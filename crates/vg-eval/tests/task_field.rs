@@ -3,6 +3,7 @@
 
 mod older_form;
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
@@ -728,6 +729,87 @@ fn a_wrong_name_is_found_in_an_older_file_too() {
     let task = config.as_object_mut().unwrap().remove("task").unwrap();
     config["tsak"] = task;
     assert_eq!(names(&config), ["tsak"]);
+}
+
+/// Every setting below `block`, as a dot path. Lists have none.
+fn paths(block: &Value, at: &str, out: &mut BTreeSet<String>) {
+    for (key, value) in block.as_object().into_iter().flatten() {
+        let at = format!("{at}.{key}");
+        paths(value, &at, out);
+        out.insert(at);
+    }
+}
+
+/// An older file cannot have a setting of today in its old block: the value would be lost, because
+/// the one beside the block is taken.
+#[test]
+fn a_setting_of_today_in_the_block_of_an_older_form_is_found() {
+    // The settings that the block of a task has now and never had in an older form.
+    let mut added = BTreeSet::new();
+    for line in TASK_AS_WORD.lines() {
+        let old: Value = serde_json::from_str(line).unwrap();
+        let config: ScenarioConfig = serde_json::from_value(old.clone()).unwrap();
+        let task = serde_json::to_value(&config).unwrap()["task"].clone();
+        let blocks: &[&str] = match config.task.kind() {
+            TaskKind::PoseReach => &["pose_reach"],
+            TaskKind::PartFollowing => &["object_follow"],
+            TaskKind::PlanarContour => &["contour", "external_prior_mode", "custom_scene"],
+            TaskKind::Seam => &["laser", "laser_mismatch", "surface_3d"],
+            TaskKind::SetPoint => &["pbvs", "ibvs"],
+        };
+        for block in blocks {
+            let whole = ["pose_reach", "object_follow"].contains(block);
+            let today = if whole { &task } else { &task[block] };
+            let [mut now, mut then] = [BTreeSet::new(), BTreeSet::new()];
+            paths(today, block, &mut now);
+            paths(&old[block], block, &mut then);
+            let is_new = |at: &str| !then.contains(at) && !at.ends_with(".kind");
+            // Of a new block only its own name.
+            let is_first = |at: &str| {
+                !at.rsplit_once('.')
+                    .is_some_and(|(b, _)| b != *block && is_new(b))
+            };
+            let new = now.iter().filter(|at| is_new(at) && is_first(at));
+            added.extend(new.cloned());
+        }
+    }
+    let expected = [
+        (
+            "object_follow",
+            "initial_object_pose",
+            ScenarioId::G7DomeConveyorWobble,
+        ),
+        ("pose_reach", "fidelity", ScenarioId::G1PoseReachNominal),
+        ("pose_reach", "ibvs", ScenarioId::G1PoseReachNominal),
+        (
+            "pose_reach",
+            "part_elevation_mm",
+            ScenarioId::G1PoseReachNominal,
+        ),
+        (
+            "pose_reach",
+            "part_tilt_deg",
+            ScenarioId::G1PoseReachNominal,
+        ),
+        ("pose_reach", "pbvs", ScenarioId::G1PoseReachNominal),
+    ];
+    let names: Vec<_> = expected
+        .iter()
+        .map(|(block, key, _)| format!("{block}.{key}"))
+        .collect();
+    assert_eq!(added.into_iter().collect::<Vec<_>>(), names);
+
+    for (block, key, id) in expected {
+        for write in [with_word, old_form] {
+            let mut config = write(&preset(id));
+            assert_eq!(unknown_fields(&config), vg_eval::UnknownFields::default());
+            config[block][key] = config[key].clone();
+            let found = unknown_fields(&config);
+            assert_eq!(found.unchecked, None);
+            let found: Vec<_> = found.fields.into_iter().map(|f| f.pointer).collect();
+            assert_eq!(found, [format!("/{block}/{key}")]);
+        }
+    }
 }
 
 /// What a detour over another representation would lose.
