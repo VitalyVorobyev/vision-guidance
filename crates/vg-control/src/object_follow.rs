@@ -51,7 +51,8 @@ pub struct ObjectFollowConfig {
     /// Longest time to follow the filter prediction without a fused measurement (s).
     pub max_coast_s: f64,
     /// Time without a fused measurement after which the controller latches `Stopped` (s). The
-    /// first measurement must arrive within the same time, counted from the first step.
+    /// first measurement must arrive within the same time, counted from the first step. The time on
+    /// hold, less the time in motion since, may not pass this limit either.
     pub max_dropout_s: f64,
     /// Factor on the covariance of a measurement from a `Degraded` track (no unit).
     pub degraded_cov_inflation: f64,
@@ -134,7 +135,8 @@ pub struct ObjectFollowController {
     search_refusal: Option<String>,
     stopped: Option<Halt>,
     time: TimeGuard,
-    /// Counts every hold, so that also one that has nothing to do with the track ends in a stop.
+    /// Counts every hold, so that also one that has nothing to do with the track ends in a stop, and
+    /// so does a track that is lost again and again.
     timer: HoldTimer,
     info: ObjectFollowStepInfo,
 }
@@ -155,7 +157,7 @@ impl ObjectFollowController {
             search_refusal: None,
             stopped: None,
             time: TimeGuard::new(),
-            timer: HoldTimer::new(),
+            timer: HoldTimer::new(cfg.max_coast_s),
             info: ObjectFollowStepInfo::default(),
         }
     }
@@ -169,7 +171,7 @@ impl ObjectFollowController {
         self.search_refusal = None;
         self.stopped = None;
         self.time.restart();
-        self.timer = HoldTimer::new();
+        self.timer = HoldTimer::new(self.cfg.max_coast_s);
         self.info = ObjectFollowStepInfo::default();
     }
 
@@ -260,14 +262,20 @@ impl ObjectFollowController {
         latest: Option<&ObservationEnvelope<ObjectPoseObservation>>,
     ) -> RobotCommand {
         let command = self.command(t_sim, model, q, assumed, latest);
-        let holds = command.status == ControllerStatus::Hold;
-        let bad_s = self.timer.advance(t_sim, holds);
-        if !holds || bad_s <= self.cfg.max_dropout_s + STALE_EPS {
+        let clock = self.time.has_fault()
+            || latest.is_some_and(|env| self.time.refusal(t_sim, env).is_some());
+        let cause = clock.then_some(StopCause::ClockFault);
+        let bad_s = self.timer.advance(t_sim, &command, cause);
+        if self.stopped.is_some() || bad_s <= self.cfg.max_dropout_s + STALE_EPS {
             return command;
         }
-        let why = command.reason.as_deref().unwrap_or("no reason given");
-        let reason = format!("on hold for {:.0} ms: {why}", bad_s * 1000.0);
-        self.stop(model.dof(), StopCause::ObservationLost, reason)
+        let (cause, why) = self.timer.last_hold();
+        let reason = format!("on hold for {:.0} ms in total: {why}", bad_s * 1000.0);
+        self.stop(
+            model.dof(),
+            cause.unwrap_or(StopCause::ObservationLost),
+            reason,
+        )
     }
 
     fn command(
@@ -974,6 +982,28 @@ mod tests {
             assert!(stopped || cmd.status == ControllerStatus::Hold, "{what}");
             assert_eq!(stopped, i == 101, "{what}");
             assert!(cmd.reason.unwrap().contains("non-finite"), "{what}");
+        }
+    }
+
+    /// One measurement every 0.9 s. The follower coasts for 0.31 s after each one (the limit is set
+    /// between two steps, so that rounding does not decide) and holds for the other 0.59 s, so
+    /// 0.28 s stay each time. The third hold begins at 2.11 s with 0.56 s and passes 1 s after
+    /// another 0.45 s. With a measurement every 0.6 s it holds for less than it moves.
+    #[test]
+    fn an_intermittent_measurement_ends_in_a_stop() {
+        let (robot, assumed) = (robot(), assumed());
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        for (period, stop) in [(90, Some(256)), (60, None), (4, None)] {
+            let mut ctl = follower();
+            ctl.cfg.max_coast_s = 0.305;
+            let stopped = (0..2000_u32).find(|&i| {
+                let seen = i / period * period;
+                let env = wrist_env(u64::from(seen), f64::from(seen) * 0.01, cam);
+                let cmd = ctl.step(f64::from(i) * 0.01, &robot, &q, &assumed, Some(&env));
+                cmd.status == ControllerStatus::Stopped
+            });
+            assert_eq!(stopped, stop, "a measurement every {period} steps");
         }
     }
 }

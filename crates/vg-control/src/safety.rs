@@ -102,6 +102,11 @@ impl TimeGuard {
         self.clock_fault.as_ref()
     }
 
+    /// Whether the control clock is at fault since the last [`Self::restart`].
+    pub(crate) const fn has_fault(&self) -> bool {
+        self.clock_fault.is_some()
+    }
+
     /// Start in a new time base. A refused frame stays refused.
     pub(crate) fn restart(&mut self) {
         self.now_s = None;
@@ -131,46 +136,66 @@ impl TimeGuard {
     }
 }
 
-/// How long the robot has been told to hold. [`SafetyMonitor`] and the follower of moving objects
-/// use this one, so that they count alike.
+/// Counts the time on hold after the rule of [`SafetyConfig`]. [`SafetyMonitor`] and the follower
+/// of moving objects use this one, so that they count alike.
 #[derive(Clone, Debug)]
 pub(crate) struct HoldTimer {
+    /// Longest time for which one command to move counts as good (s).
+    longest_good_s: f64,
     /// The last finite control time.
     now_s: Option<f64>,
     /// Whether the command of the last step was a hold.
     held: bool,
     /// Start of the present hold, or of the last one until the robot has moved for a step.
     since_s: Option<f64>,
+    /// Bad time that good time has not taken away (s).
     bad_s: f64,
+    /// Kind, if known, and text of the reason of the last hold.
+    last_hold: (Option<StopCause>, String),
 }
 
 impl HoldTimer {
-    pub(crate) const fn new() -> Self {
+    /// `longest_good_s` limits what one command to move takes away when the next step comes late:
+    /// nobody looked in between.
+    pub(crate) const fn new(longest_good_s: f64) -> Self {
         Self {
+            longest_good_s,
             now_s: None,
             held: false,
             since_s: None,
             bad_s: 0.0,
+            last_hold: (None, String::new()),
         }
     }
 
-    /// Take note of the command that goes out at `t_s`, a hold or not. Returns the bad time up to
-    /// now (s). The time since the last step counts as that step did; a control time that went back
-    /// or is not finite adds nothing. A second call at the same time replaces the first.
-    pub(crate) fn advance(&mut self, t_s: f64, holds: bool) -> f64 {
+    /// Take note of the `command` that goes out at `t_s`; `cause` is the kind of the reason if it
+    /// is a hold. Returns the bad time up to now (s). The time since the last step counts as that
+    /// step did; a control time that went back or is not finite adds nothing. A second call at the
+    /// same time replaces the first.
+    pub(crate) fn advance(
+        &mut self,
+        t_s: f64,
+        command: &RobotCommand,
+        cause: Option<StopCause>,
+    ) -> f64 {
         if t_s.is_finite() && self.now_s != Some(t_s) {
             let step_s = self.now_s.map_or(0.0, |last_s| (t_s - last_s).max(0.0));
             if self.held {
                 self.bad_s += step_s;
             } else {
-                self.bad_s = 0.0;
+                let good_s = step_s.min(self.longest_good_s).max(0.0);
+                self.bad_s = (self.bad_s - good_s).max(0.0);
                 self.since_s = None;
             }
             self.now_s = Some(t_s);
         }
-        self.held = holds;
-        if holds && t_s.is_finite() {
-            self.since_s.get_or_insert(t_s);
+        self.held = command.status == ControllerStatus::Hold;
+        if self.held {
+            let reason = command.reason.as_deref().unwrap_or("no reason given");
+            self.last_hold = (cause, reason.to_owned());
+            if t_s.is_finite() {
+                self.since_s.get_or_insert(t_s);
+            }
         }
         self.bad_s
     }
@@ -178,6 +203,11 @@ impl HoldTimer {
     /// Start of the present hold (s); `None` while the robot moves.
     fn hold_since_s(&self) -> Option<f64> {
         self.since_s.filter(|_| self.held)
+    }
+
+    /// Kind, if known, and text of the reason of the last hold.
+    pub(crate) fn last_hold(&self) -> (Option<StopCause>, &str) {
+        (self.last_hold.0, &self.last_hold.1)
     }
 }
 
@@ -190,12 +220,20 @@ const fn default_min_hold_s() -> f64 {
 }
 
 /// Thresholds governing conservative `Hold` and latched `Stopped` transitions.
+///
+/// The rule for the stop: the time on hold adds up as bad time, whatever the reason of the hold.
+/// The time in which the robot is told to move takes it away again at the same rate, never below
+/// zero, so good time cannot be saved up. The robot stops when the sum reaches `max_dropout_s`.
+/// One continuous loss therefore stops it `max_dropout_s` after the hold began, and a loss that
+/// comes back again and again stops it as well if the robot holds for longer than it moves.
+///
+/// `stale_clear_margin_s` and `min_hold_s` decide when the robot may move again, not when it stops.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SafetyConfig {
     /// Maximum allowable age `t_sim - capture_time_s` before entering `Hold` (s).
     pub max_stale_s: f64,
-    /// Time on hold, whatever its reason, before latching `Stopped` (s).
+    /// Time on hold, less the time in motion since, at which `Stopped` is latched (s).
     pub max_dropout_s: f64,
     /// Staleness hysteresis margin below `max_stale_s` required before exiting stale `Hold` (s).
     #[serde(default = "default_stale_clear_margin_s")]
@@ -293,7 +331,7 @@ impl SafetyMonitor {
     pub const fn new(cfg: SafetyConfig) -> Self {
         Self {
             cfg,
-            timer: HoldTimer::new(),
+            timer: HoldTimer::new(cfg.max_stale_s),
             refused_for: None,
             latched: None,
             has_seen_healthy: false,
@@ -305,7 +343,7 @@ impl SafetyMonitor {
 
     /// Explicitly reset loss timers and any latched `Stopped` state.
     pub fn reset(&mut self) {
-        self.timer = HoldTimer::new();
+        self.timer = HoldTimer::new(self.cfg.max_stale_s);
         self.latched = None;
         self.has_seen_healthy = false;
         self.in_stale_hold = false;
@@ -320,7 +358,7 @@ impl SafetyMonitor {
 
     /// Clear any transient loss timer (used after acquiring initial seam lock-on).
     pub fn clear_loss_timer(&mut self) {
-        self.timer = HoldTimer::new();
+        self.timer = HoldTimer::new(self.cfg.max_stale_s);
         self.in_stale_hold = false;
     }
 
@@ -467,22 +505,21 @@ impl SafetyMonitor {
     }
 
     /// Judge the command that the robot gets at `t_sim`: the last thing that a controller does in
-    /// every step. The time on hold counts whatever the reason of the hold. When it reaches
-    /// `max_dropout_s` the command becomes a latched stop, and its reason names the hold. A second
+    /// every step. It counts the time on hold after the rule of [`SafetyConfig`]. When that reaches
+    /// `max_dropout_s` the command becomes a latched stop, whose reason names the last hold; this
+    /// holds also for a command to move that comes in the same step. A second
     /// call at the same time, for a command that was changed after the first, replaces the first.
     #[must_use]
     pub fn judge(&mut self, t_sim: f64, command: RobotCommand) -> RobotCommand {
-        let holds = command.status == ControllerStatus::Hold;
-        let bad_s = self.timer.advance(t_sim, holds);
-        if holds && bad_s >= self.cfg.max_dropout_s - STALE_EPS {
-            let what = match self.refused_for {
+        let bad_s = self.timer.advance(t_sim, &command, self.refused_for);
+        if bad_s >= self.cfg.max_dropout_s - STALE_EPS {
+            let (cause, reason) = self.timer.last_hold();
+            let what = match cause {
                 Some(_) => "without usable observation",
                 None => "without a possible command",
             };
-            let reason = command.reason.as_deref().unwrap_or("no reason given");
             let reason = format!("latched stop after {bad_s:.2} s {what} ({reason})");
-            let cause = self.refused_for.unwrap_or(StopCause::ObservationLost);
-            self.latch_stop(cause, reason);
+            self.latch_stop(cause.unwrap_or(StopCause::ObservationLost), reason);
         }
         match &self.latched {
             Some(halt) => halt.clone().into_command(command.joint_vel_rad_s.len()),
@@ -872,5 +909,88 @@ mod tests {
             (halt.stop_cause, halt.reason.as_str()),
             (Some(StopCause::CalibrationFault), "first")
         );
+    }
+
+    /// Drive a monitor with the default limits at 100 Hz for `steps` steps. `good` says in which of
+    /// them the image is fresh and shows the target; in the others it is lost. Returns the step of
+    /// the stop.
+    fn stops_at(steps: u32, good: impl Fn(u32) -> bool) -> Option<u32> {
+        let mut mon = SafetyMonitor::new(SafetyConfig::default());
+        (0..steps).find(|&i| {
+            let t = f64::from(i) * 0.01;
+            let status = match good(i) {
+                true => ObservationStatus::Valid,
+                false => ObservationStatus::Lost,
+            };
+            let halt = step(&mut mon, t, Some(&obs(t, status, Some(1)))).err();
+            halt.is_some_and(|halt| halt.status == ControllerStatus::Stopped)
+        })
+    }
+
+    #[test]
+    fn a_continuous_loss_stops_the_robot_at_the_dropout_limit() {
+        // 0.5 s after its start, and a long healthy time before it saves nothing up.
+        for start in [0, 1, 100, 60_000] {
+            assert_eq!(stops_at(start + 100, |i| i < start), Some(start + 50));
+        }
+        // The same with other control steps (s): the first step at or after the limit.
+        for (dt_s, steps) in [(0.001, 500), (0.003, 167), (0.004, 125), (0.02, 25)] {
+            let mut mon = SafetyMonitor::new(SafetyConfig::default());
+            for i in 0..=steps {
+                let t = 2.0 + f64::from(i) * dt_s;
+                let halt = step(&mut mon, t, None).unwrap_err();
+                let stopped = halt.status == ControllerStatus::Stopped;
+                assert_eq!(stopped, i == steps, "step {i} of {dt_s} s");
+            }
+        }
+    }
+
+    /// 0.45 s without the target, then a good image for `n` control steps, again and again. After
+    /// the first gap 0.05 s are left, and `n` steps of 0.01 s come back.
+    #[test]
+    fn single_good_frames_between_long_losses_do_not_prevent_the_stop() {
+        for (n, stop) in [(1, 45 + 1 + 6), (4, 45 + 4 + 9), (20, 45 + 20 + 25)] {
+            let good = |i: u32| i % (45 + n) >= 45;
+            assert_eq!(stops_at(1000, good), Some(stop), "{n} good steps");
+        }
+    }
+
+    /// As much good time as bad time never adds up to a stop. A little more bad time does: 0.26 s
+    /// against 0.24 s leaves 0.02 s each time, so the limit comes in the 13th gap.
+    #[test]
+    fn alternating_halves_do_not_stop_the_robot_but_more_loss_than_view_does() {
+        assert_eq!(stops_at(6000, |i| i % 50 >= 25), None);
+        assert_eq!(stops_at(6000, |i| i % 50 >= 26), Some(12 * 50 + 26));
+        assert_eq!(stops_at(6000, |i| i % 50 >= 24), None);
+    }
+
+    #[test]
+    fn a_control_clock_that_jumps_forward_gives_no_credit() {
+        let good = |t: f64| obs(t, ObservationStatus::Valid, Some(1));
+        // 10 s pass in one step while the robot holds. That is a hold of 10 s, also when the next
+        // image is good.
+        let mut mon = SafetyMonitor::new(SafetyConfig::default());
+        assert!(step(&mut mon, 1.0, Some(&good(1.0))).is_ok());
+        assert!(step(&mut mon, 1.01, None).is_err());
+        let halt = step(&mut mon, 11.01, Some(&good(11.01))).unwrap_err();
+        assert_eq!(halt.stop_cause, Some(StopCause::ObservationLost));
+        assert!(halt.reason.contains("observation Lost"), "{}", halt.reason);
+
+        // 0.45 s on hold, then 10 s in one step of motion. Nobody looked during these 10 s, and one
+        // image vouches for 0.25 s at most: 0.2 s of the hold stay, and 0.3 s are left.
+        let mut mon = SafetyMonitor::new(SafetyConfig::default());
+        for i in 0..45 {
+            assert!(step(&mut mon, 1.0 + f64::from(i) * 0.01, None).is_err());
+        }
+        for t in [1.45, 11.45] {
+            assert!(step(&mut mon, t, Some(&good(t))).is_ok(), "t = {t} s");
+        }
+        let lost = |i: u32| 11.46 + f64::from(i) * 0.01;
+        // One of the steps between was good as well: 0.01 s more.
+        let stop = (0..100).find(|&i| {
+            let halt = step(&mut mon, lost(i), None).unwrap_err();
+            halt.status == ControllerStatus::Stopped
+        });
+        assert_eq!(stop, Some(31));
     }
 }
