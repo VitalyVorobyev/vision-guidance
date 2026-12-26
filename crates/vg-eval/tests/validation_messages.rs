@@ -69,7 +69,6 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
             "controller",
             "external_prior_mode",
             "object_motion",
-            "surface_3d",
             "task",
         ] {
             for other in presets.iter().filter_map(|p| p.get(group)) {
@@ -115,7 +114,6 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
         for (at, value) in [
             ("set_point_height_m", 5.0.into()),
             ("tool_gap_mm", (-1.0).into()),
-            ("seam_kind", "lap_joint_seam".into()),
             (
                 "custom_scene",
                 serde_json::json!({
@@ -136,10 +134,21 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
         let mut changed = preset.clone();
         changed["calibration_mismatch"]["ext_d_mm"] = vec![1.0, 0.0, 0.0].into();
         try_one("calibration_mismatch.ext_d_mm", changed);
-        if preset["surface_3d"].is_object() {
+        if preset["task"]["kind"] == "seam" {
+            for other in presets.iter().filter_map(|p| p["task"].get("surface_3d")) {
+                let mut changed = preset.clone();
+                changed["task"]["surface_3d"] = other.clone();
+                try_one("task.surface_3d", changed);
+            }
             let mut changed = preset.clone();
-            changed["surface_3d"]["yaw_deg"] = 200.0.into();
-            try_one("surface_3d.yaw_deg", changed);
+            changed["task"]["surface_3d"]["yaw_deg"] = 200.0.into();
+            try_one("task.surface_3d.yaw_deg", changed);
+            let mut changed = preset.clone();
+            changed["task"]["seam_kind"] = "lap_joint_seam".into();
+            try_one("task.seam_kind", changed);
+            let mut changed = preset.clone();
+            changed["task"]["surface_3d"] = serde_json::Value::Null;
+            try_one("task.surface_3d", changed);
         }
         let mut changed = preset.clone();
         changed["timing"]["dropout_windows"] = serde_json::json!([[0.0, 1.0], [2.0, 1.0]]);

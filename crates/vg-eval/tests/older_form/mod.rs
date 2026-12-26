@@ -1,5 +1,7 @@
 //! Configurations in the two forms of older versions, for tests of what reads them.
 
+#![allow(dead_code, reason = "a test uses only a part of it")]
+
 use serde_json::{Map, Value, json};
 use vg_eval::ScenarioConfig;
 
@@ -33,6 +35,12 @@ pub fn with_word(config: &ScenarioConfig) -> Value {
             old.insert(beside.to_owned(), settings.remove(beside).unwrap());
         }
         old.insert("pose_reach".to_owned(), settings.into());
+    } else if kind == "seam" {
+        // The run took these two from the contour follower.
+        for shared in ["safety", "dls"] {
+            old["contour"][shared] = settings["laser"]["control"][shared].clone();
+        }
+        old.extend(settings);
     }
     old.insert("task".to_owned(), kind);
     old.into()

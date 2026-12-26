@@ -149,16 +149,20 @@ pub fn editable_preset(cell: &Cell, id: crate::scenarios::ScenarioId) -> Result<
 /// run that states only a `seam_kind`, which then says nothing more and is left out. The run in
 /// `cell` is the same with and without it.
 pub fn with_editable_fields(cell: &Cell, mut cfg: ScenarioConfig) -> Result<ScenarioConfig> {
-    if matches!(cfg.task, Task::Seam)
-        && cfg.surface_3d.is_none()
-        && let Some(kind) = cfg.seam_kind
-    {
-        let cell = scenario_workcell(cell, &cfg)?;
-        cfg.surface_3d = Some(seam_surface(kind, cell.nominal_world_se3_table()));
-    }
-    // A contradiction stays, so that `validate` can name it.
-    if cfg.surface_3d.as_ref().map(SeamKind::of) == cfg.seam_kind {
-        cfg.seam_kind = None;
+    let without = cfg.seam().filter(|seam| seam.surface_3d.is_none());
+    let panel = match without.and_then(|seam| seam.seam_kind) {
+        Some(kind) => {
+            let cell = scenario_workcell(cell, &cfg)?;
+            Some(seam_surface(kind, cell.nominal_world_se3_table()))
+        }
+        None => None,
+    };
+    if let Some(seam) = cfg.seam_mut() {
+        seam.surface_3d = seam.surface_3d.take().or(panel);
+        // A contradiction stays, so that `validate` can name it.
+        if seam.surface_3d.as_ref().map(SeamKind::of) == seam.seam_kind {
+            seam.seam_kind = None;
+        }
     }
     Ok(cfg)
 }
@@ -176,8 +180,8 @@ pub fn resolve_initial_scene(
     let mut ik_warning = None;
     let kind = runner_kind(cfg);
 
-    if kind == RunnerKind::Laser {
-        let surf = match surface_for_scenario(cfg, cell.nominal_world_se3_table()) {
+    if let Some(seam) = cfg.seam() {
+        let surf = match surface_for_scenario(seam, cell.nominal_world_se3_table()) {
             Ok(surf) => surf,
             Err(err) => {
                 return InitialSceneState {
@@ -188,7 +192,7 @@ pub fn resolve_initial_scene(
                 };
             }
         };
-        let desired_cam_start = initial_wrist_camera_pose(cfg, &surf);
+        let desired_cam_start = initial_wrist_camera_pose(seam, &surf);
         let base_se3_tool0 =
             desired_cam_start * assumed_cal.eye_in_hand.parent_se3_camera.inverse();
         let q0 = match cell
@@ -201,7 +205,7 @@ pub fn resolve_initial_scene(
                 cell.home_q().to_vec()
             }
         };
-        let world_se3_object = panel_base_delta_iso(cfg, &surf)
+        let world_se3_object = panel_base_delta_iso(seam, &surf)
             * surf.world_se3_origin()
             * cfg.object_motion.table_se3_object(&Pose2D::identity(), 0.0);
         return InitialSceneState {
@@ -304,7 +308,7 @@ pub enum RunnerKind {
 pub fn runner_kind(cfg: &ScenarioConfig) -> RunnerKind {
     match cfg.task {
         Task::PartFollowing(_) => RunnerKind::ObjectFollow,
-        Task::Seam => RunnerKind::Laser,
+        Task::Seam(_) => RunnerKind::Laser,
         Task::PoseReach(_) => RunnerKind::PoseReach,
         Task::PlanarContour if cfg.fidelity == vg_core::FidelityTier::SyntheticImage => {
             RunnerKind::Image

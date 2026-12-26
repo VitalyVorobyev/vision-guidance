@@ -30,7 +30,7 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
-use vg_eval::{ScenarioConfig, ScenarioId, list_scenarios, scenario_schema, with_editable_fields};
+use vg_eval::{ScenarioConfig, list_scenarios, scenario_schema};
 use vg_server::{AppState, build_router};
 
 /// Name of the program in the fixtures.
@@ -465,7 +465,7 @@ async fn the_place_of_a_panel_matches_the_typescript_fixture() {
     let app = build_router(AppState::new(), None);
     let uri = "/api/scenarios/e5_tilted_plane_laser/config";
     let mut config = request(&app, "GET", uri, None).await;
-    config["surface_3d"]["yaw_deg"] = Value::from(20.0);
+    config["task"]["surface_3d"]["yaw_deg"] = Value::from(20.0);
     let body = serde_json::json!({ "config": config });
     let preview = request(&app, "POST", "/api/preview-scene", Some(body)).await;
     check_typed_fixture("panelPlace.ts", "PanelPlace", &preview["panel_place"]);
@@ -519,17 +519,11 @@ fn the_settings_that_belong_to_a_task_match_the_typescript_fixture() {
         "primary": { "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 },
         "distractors": [],
     });
-    let panel = with_editable_fields(
-        vg_sim::Cell::built_in(),
-        ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser),
-    );
-    let panel = serde_json::to_value(panel.unwrap().surface_3d).unwrap();
     // What no preset has.
     let values = BTreeMap::from([
         ("custom_scene", scene),
         ("custom_title", "Mine".into()),
         ("set_point_height_m", 0.4.into()),
-        ("surface_3d", panel),
         ("tool_error_mm_deg", serde_json::json!([0, 0, 0, 0, 0, 0])),
         ("tool_gap_mm", 5.0.into()),
     ]);

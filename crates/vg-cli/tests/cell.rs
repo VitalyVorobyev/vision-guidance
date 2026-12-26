@@ -206,7 +206,7 @@ fn an_exported_panel_lies_on_the_table_of_the_cell() {
     let export = |more: &[&str]| output(&[&["export-config", scenario][..], more].concat()).0;
     let height = |text: &str| {
         let config: Value = serde_json::from_str(text).expect("JSON");
-        let panel = config["surface_3d"].as_object().expect("a panel");
+        let panel = config["task"]["surface_3d"].as_object().expect("a panel");
         let panel = panel.get("origin_world_m").or_else(|| {
             let mut variants = panel.values();
             variants.find_map(|v| v.get("origin_world_m"))

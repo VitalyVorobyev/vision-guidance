@@ -11,7 +11,7 @@ import type { LaserSensorMode, ObjectMotion, RunResponse, ScenarioConfig, Surfac
 import e4 from "../../types/__fixtures__/runResponse.e4";
 import g7 from "../../types/__fixtures__/runResponse.g7";
 import { configFamily, taskOf } from "../../lib/runFamily";
-import { type SectionProps, defaultLaserConfig } from "./shared";
+import { type SectionProps, laserOf } from "./shared";
 
 vi.mock("../../api/client", () => ({ api: { workpieces: () => new Promise(() => {}) } }));
 
@@ -84,20 +84,20 @@ const ROWS: readonly Row[] = [
   ["scene", "Rest height (mm)", 129, "object_motion.base_height_mm", 129],
   ["scene", "Moves from (s)", 3.1, "object_motion.start_s", 3.1],
 
-  ["scene", "Cylinder radius", 600, "surface_3d.radius_m", 0.6],
-  ["scene", "Roll angle", 25, "surface_3d.roll_deg", 25],
-  ["scene", "Tilt X (roll)", 25, "surface_3d.tilt_x_deg", 25],
-  ["scene", "Tilt Y (pitch)", -25, "surface_3d.tilt_y_deg", -25],
-  ["scene", "Seam ±len (mm)", 175, "surface_3d.seam_half_length_m", 0.175],
-  ["scene", "Groove depth (mm)", 4.25, "surface_3d.groove_depth_m", 0.00425],
-  ["scene", "Half-width (mm)", 6.5, "surface_3d.groove_half_width_m", 0.0065],
-  ["scene", "Step height (mm)", 5.5, "surface_3d.step_height_m", 0.0055],
-  ["scene", "Dihedral (°)", 95, "surface_3d.dihedral_deg", 95],
-  ["scene", "S-amp (mm)", 18, "surface_3d.lateral_amp_m", 0.018],
-  ["scene", "Max depth (mm)", 5.2, "surface_3d.groove_depth_max_m", 0.0052],
-  ["scene", "Panel ΔX (mm)", 31, "laser.panel_pose_offset_mm_deg.0", 31],
-  ["scene", "Panel ΔY (mm)", 32, "laser.panel_pose_offset_mm_deg.1", 32],
-  ["scene", "Panel ΔYaw (°)", 13, "laser.panel_pose_offset_mm_deg.2", 13],
+  ["scene", "Cylinder radius", 600, "task.surface_3d.radius_m", 0.6],
+  ["scene", "Roll angle", 25, "task.surface_3d.roll_deg", 25],
+  ["scene", "Tilt X (roll)", 25, "task.surface_3d.tilt_x_deg", 25],
+  ["scene", "Tilt Y (pitch)", -25, "task.surface_3d.tilt_y_deg", -25],
+  ["scene", "Seam ±len (mm)", 175, "task.surface_3d.seam_half_length_m", 0.175],
+  ["scene", "Groove depth (mm)", 4.25, "task.surface_3d.groove_depth_m", 0.00425],
+  ["scene", "Half-width (mm)", 6.5, "task.surface_3d.groove_half_width_m", 0.0065],
+  ["scene", "Step height (mm)", 5.5, "task.surface_3d.step_height_m", 0.0055],
+  ["scene", "Dihedral (°)", 95, "task.surface_3d.dihedral_deg", 95],
+  ["scene", "S-amp (mm)", 18, "task.surface_3d.lateral_amp_m", 0.018],
+  ["scene", "Max depth (mm)", 5.2, "task.surface_3d.groove_depth_max_m", 0.0052],
+  ["scene", "Panel ΔX (mm)", 31, "task.laser.panel_pose_offset_mm_deg.0", 31],
+  ["scene", "Panel ΔY (mm)", 32, "task.laser.panel_pose_offset_mm_deg.1", 32],
+  ["scene", "Panel ΔYaw (°)", 13, "task.laser.panel_pose_offset_mm_deg.2", 13],
 
   ["sensors", "Camera FPS", 60, "timing.camera_fps", 60],
   ["sensors", "Delay", 200, "timing.delay_s", 0.2],
@@ -120,20 +120,20 @@ const ROWS: readonly Row[] = [
   ["sensors", "EIH ΔY", 10, "calibration_mismatch.eih_dy_mm", 10],
   ["sensors", "EIH ΔZ", 15, "calibration_mismatch.eih_dz_mm", 15],
   ["sensors", "EIH ΔYaw", -5, "calibration_mismatch.eih_dyaw_deg", -5],
-  ["sensors", "Laser tilt", 5, "laser_mismatch.normal_tilt_deg", 5],
-  ["sensors", "Laser offset", 10, "laser_mismatch.offset_mm", 10],
-  ["sensors", "Ghost stripe", 100, "laser.hazards.ghost_reflection_strength", 1],
-  ["sensors", "Spatter sparks", 12, "laser.hazards.spatter_blob_count", 12],
+  ["sensors", "Laser tilt", 5, "task.laser_mismatch.normal_tilt_deg", 5],
+  ["sensors", "Laser offset", 10, "task.laser_mismatch.offset_mm", 10],
+  ["sensors", "Ghost stripe", 100, "task.laser.hazards.ghost_reflection_strength", 1],
+  ["sensors", "Spatter sparks", 12, "task.laser.hazards.spatter_blob_count", 12],
 
   ["control", "Speed", 100, "contour.nominal_speed_m_s", 0.1],
   ["control", "Stand-off", 550, "contour.desired_standoff_m", 0.55],
   ["control", "Tool gap", 50, "tool_gap_mm", 50],
   ["control", "Lateral gain", 10, "contour.gain_lateral", 10],
   ["control", "Yaw gain", 0.5, "contour.gain_yaw", 0.5],
-  ["control/laser", "Speed", 100, "laser.control.nominal_speed_m_s", 0.1],
-  ["control/laser", "Stand-off", 550, "laser.control.desired_standoff_m", 0.55],
-  ["control", "Tool look-ahead", 40, "laser.control.tool_lookahead_m", 0.04],
-  ["control", "Watchdog px limit", 10, "laser.control.watchdog_max_residual_px", 10],
+  ["control/laser", "Speed", 100, "task.laser.control.nominal_speed_m_s", 0.1],
+  ["control/laser", "Stand-off", 550, "task.laser.control.desired_standoff_m", 0.55],
+  ["control", "Tool look-ahead", 40, "task.laser.control.tool_lookahead_m", 0.04],
+  ["control", "Watchdog px limit", 10, "task.laser.control.watchdog_max_residual_px", 10],
   ["control", "Velocity scale", 100, "actuator.velocity_scale", 1],
   ["control", "Accel scale", 100, "actuator.accel_scale", 1],
   ["control", "Servo lag τ", 120, "actuator.tau_servo_s", 0.12],
@@ -158,8 +158,8 @@ const moving = (object_motion: ObjectMotion): ScenarioConfig => ({ ...contour, o
 const at = { origin_world_m: [0.5, 0, 0.015] as [number, number, number], seam_half_length_m: 0.14 };
 const tilt = { ...at, tilt_x_deg: 7, tilt_y_deg: -8 };
 const seam = (surface_3d: Surface3D, sensor_mode: LaserSensorMode = "wrist_only"): ScenarioConfig => {
-  const cfg: ScenarioConfig = { ...contour, task: { kind: "seam" }, surface_3d };
-  return { ...cfg, laser: { ...defaultLaserConfig(cfg), sensor_mode } };
+  const laser_mismatch = { normal_tilt_deg: 0, offset_mm: 0, force_grazing_incidence: false };
+  return { ...contour, task: { kind: "seam", surface_3d, laser: { ...laserOf(contour), sensor_mode }, laser_mismatch } };
 };
 
 const SCENARIOS: Record<string, ScenarioConfig> = {
@@ -395,10 +395,10 @@ describe("the form offers nothing that the scenario's runner never reads", () =>
   /** Scenario, a setting that it must offer, and the ones it must not. */
   const CASES: Record<string, [ScenarioConfig, offered: string, never: RegExp[]]> = {
     "laser, wrist only": [
-      laser("laser, cylinder"), "laser.control.nominal_speed_m_s", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /watchdog/],
+      laser("laser, cylinder"), "task.laser.control.nominal_speed_m_s", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /watchdog/],
     ],
     "laser, watchdog": [
-      laser("laser, V-groove"), "laser.control.watchdog_max_residual_px", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/],
+      laser("laser, V-groove"), "task.laser.control.watchdog_max_residual_px", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/],
     ],
     "laser, overhead": [
       laser("laser, lap step"), "stereo_mismatch.ext_pitch_deg",

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Field, NumberInput, Slider, Switch, Tooltip } from "@vitavision/ui";
 import { Info } from "lucide-react";
+import { taskOf } from "../../lib/runFamily";
 import type { LaserRunConfig, ScenarioConfig, StereoCalibrationMismatch } from "../../types/api";
 
 type UpdateDraft = (fn: (prev: ScenarioConfig) => ScenarioConfig) => void;
@@ -158,9 +159,10 @@ export function OptionalNumberField({
   );
 }
 
-export function defaultLaserConfig(cfg: ScenarioConfig): LaserRunConfig {
+/** How the seam run of `cfg` senses and follows; the defaults if it does not say. */
+export function laserOf(cfg: ScenarioConfig): LaserRunConfig {
   return (
-    cfg.laser ?? {
+    taskOf(cfg, "seam")?.laser ?? {
       sensor_mode: "wrist_only",
       control: {
         desired_standoff_m: 0.35,

@@ -1,3 +1,6 @@
+#[path = "../../vg-eval/tests/older_form/mod.rs"]
+mod older_form;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
@@ -688,12 +691,12 @@ async fn scenario_config_endpoint_returns_editable_preset_with_surface_3d() {
     let e4_cfg: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(e4_cfg["id"], "e4_eye_in_hand_contour_follow");
     assert_eq!(e4_cfg["shape_preset"], "kidney");
-    assert!(e4_cfg["surface_3d"].is_null());
+    assert!(e4_cfg["task"]["surface_3d"].is_null());
 
     let (status, body) = get_json(&app, "/api/scenarios/e5_tilted_plane_laser/config").await;
     assert_eq!(status, StatusCode::OK);
     let e5_cfg: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(e5_cfg["surface_3d"]["kind"], "tilted_plane_seam");
+    assert_eq!(e5_cfg["task"]["surface_3d"]["kind"], "tilted_plane_seam");
 
     let (status, _) = get_json(&app, "/api/scenarios/nonexistent_slug/config").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -762,7 +765,7 @@ async fn preview_scene_returns_mesh_and_frames_for_custom_e5_and_planar() {
     // 2. E5 laser preview with edited surface tilt
     let (_, e5_body) = get_json(&app, "/api/scenarios/e5_tilted_plane_laser/config").await;
     let mut e5_cfg: Value = serde_json::from_slice(&e5_body).unwrap();
-    e5_cfg["surface_3d"]["tilt_x_deg"] = serde_json::json!(14.0);
+    e5_cfg["task"]["surface_3d"]["tilt_x_deg"] = serde_json::json!(14.0);
     let (status, preview_laser) = post_json(
         &app,
         "/api/preview-scene",
@@ -784,7 +787,7 @@ async fn run_config_executes_valid_config_and_rejects_invalid_config() {
     let mut e5_cfg: Value = serde_json::from_slice(&e5_body).unwrap();
     e5_cfg["custom_title"] = serde_json::json!("Steeper bevel test");
     e5_cfg["duration_s"] = serde_json::json!(0.8);
-    e5_cfg["surface_3d"]["tilt_x_deg"] = serde_json::json!(12.0);
+    e5_cfg["task"]["surface_3d"]["tilt_x_deg"] = serde_json::json!(12.0);
     let (status, run_resp) = post_json(
         &app,
         "/api/run-config",
@@ -1774,7 +1777,7 @@ async fn read_config_completes_optional_fields_and_names_a_missing_one() {
 
     let mut partial = preset.clone();
     let fields = partial.as_object_mut().unwrap();
-    for optional in ["render", "laser", "laser_mismatch", "external_prior_mode"] {
+    for optional in ["render", "stereo_mismatch", "external_prior_mode"] {
         assert!(fields.remove(optional).is_some(), "{optional}");
     }
     fields.insert("dt_s".to_owned(), serde_json::json!(-1.0));
@@ -1819,13 +1822,14 @@ async fn read_config_writes_out_the_surface_of_a_laser_scenario() {
     let (_, raw) = get_json(&app, "/api/scenarios/e5_lap_joint_laser/config").await;
     let preset: Value = serde_json::from_slice(&raw).unwrap();
     let mut without = preset.clone();
-    let fields = without.as_object_mut().unwrap();
+    let fields = without["task"].as_object_mut().unwrap();
     assert!(fields.remove("surface_3d").is_some());
-    let mut older = without.clone();
-    assert!(older.as_object_mut().unwrap().remove("task").is_some());
-    without["seam_kind"] = "lap_joint_seam".into();
+    without["task"]["seam_kind"] = "lap_joint_seam".into();
+    let older = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E5LapJointLaser);
+    let older = older_form::without_task(&older);
+    assert!(older.get("seam_kind").is_none() && older.get("surface_3d").is_none());
     let mut tilted = preset.clone();
-    tilted["surface_3d"]["tilt_x_deg"] = serde_json::json!(14.0);
+    tilted["task"]["surface_3d"]["tilt_x_deg"] = serde_json::json!(14.0);
     for (sent, expected) in [
         (without, &preset),
         (older, &preset),
@@ -1845,16 +1849,22 @@ async fn a_block_that_is_left_out_of_an_older_configuration_is_named() {
     let (_, raw) = get_json(&app, "/api/scenarios/e5_lap_joint_laser/config").await;
     let panel: Value = serde_json::from_slice(&raw).unwrap();
     let cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E0LineFollowDisturbance);
-    let mut config = serde_json::to_value(&cfg).unwrap();
-    config["surface_3d"] = panel["surface_3d"].clone();
+    let panel = &panel["task"]["surface_3d"];
 
-    // With a task it is a contradiction.
+    // In a configuration of today it is a contradiction.
     let body = |config: &Value| serde_json::json!({ "config": config });
+    let mut config = serde_json::to_value(&cfg).unwrap();
+    config["surface_3d"] = panel.clone();
     let (status, refused) = post_json(&app, "/api/run-config", body(&config)).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(refused["validation_errors"][0]["path"], "surface_3d");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let why = refused["error"].as_str().unwrap();
+    assert!(
+        why.contains("surface_3d stands beside the block task"),
+        "{why}"
+    );
 
-    assert!(config.as_object_mut().unwrap().remove("task").is_some());
+    let mut config = older_form::without_task(&cfg);
+    config["surface_3d"] = panel.clone();
     let named = |left_out: &Value| {
         let notes = left_out.as_array().expect("the block is named");
         assert_eq!(notes.len(), 1, "{left_out}");

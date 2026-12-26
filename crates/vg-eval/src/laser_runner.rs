@@ -18,8 +18,9 @@ use vg_perception::{
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
-    Cell, ObjectMotion, Surface3D, Workcell, render_laser_stripe_image_with_hazards,
-    render_surface_overhead_image, render_surface_stereo_view,
+    Cell, LaserRenderHazards, ObjectMotion, Surface3D, Workcell,
+    render_laser_stripe_image_with_hazards, render_surface_overhead_image,
+    render_surface_stereo_view,
 };
 use vision_metrology::Image;
 
@@ -29,7 +30,7 @@ use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::joint_limits::add_failures;
 use crate::metrics::summarize_scenario;
 use crate::run_files::RunFiles;
-use crate::scenarios::{LaserSensorMode, ScenarioConfig, SeamKind};
+use crate::scenarios::{LaserSensorMode, ScenarioConfig, SeamKind, SeamSpec};
 use crate::seam_travel::SeamTravel;
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
@@ -37,18 +38,18 @@ use crate::sim_loop::{
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
 
-/// The panel of a laser run: `cfg.surface_3d`, or the one of `cfg.seam_kind` on the table.
+/// The panel of a laser run: its `surface_3d`, or the one of its `seam_kind` on the table.
 ///
 /// # Errors
 /// The configuration has neither, which [`ScenarioConfig::validate`] refuses.
 pub fn surface_for_scenario(
-    cfg: &ScenarioConfig,
+    seam: &SeamSpec,
     world_se3_table: &Isometry3<f64>,
 ) -> Result<Surface3D> {
-    if let Some(surf) = &cfg.surface_3d {
+    if let Some(surf) = &seam.surface_3d {
         return Ok(surf.clone());
     }
-    let kind = cfg
+    let kind = seam
         .seam_kind
         .context("a laser run needs seam_kind or surface_3d")?;
     Ok(seam_surface(kind, world_se3_table))
@@ -113,18 +114,18 @@ pub fn seam_surface(kind: SeamKind, world_se3_table: &Isometry3<f64>) -> Surface
     }
 }
 
-/// Rigid SE(3) panel base shift from `cfg.laser.panel_pose_offset_mm_deg`, in the panel's frame.
+/// Rigid SE(3) panel base shift from `laser.panel_pose_offset_mm_deg`, in the panel's frame.
 #[must_use]
-pub(crate) fn panel_base_delta_iso(cfg: &ScenarioConfig, surface: &Surface3D) -> Isometry3<f64> {
-    let [dx_mm, dy_mm, dyaw_deg] = cfg.laser.panel_pose_offset_mm_deg;
+pub(crate) fn panel_base_delta_iso(seam: &SeamSpec, surface: &Surface3D) -> Isometry3<f64> {
+    let [dx_mm, dy_mm, dyaw_deg] = seam.laser.panel_pose_offset_mm_deg;
     let world_se3_origin = surface.world_se3_origin();
     let local = Pose2D::from_mm_deg(dx_mm, dy_mm, dyaw_deg).to_isometry();
     world_se3_origin * local * world_se3_origin.inverse()
 }
 
 /// Seam parameter (m) at which the path starts.
-const fn path_start_u(cfg: &ScenarioConfig) -> f64 {
-    if cfg.laser.control.adaptive_speed_enabled {
+const fn path_start_u(seam: &SeamSpec) -> f64 {
+    if seam.laser.control.adaptive_speed_enabled {
         -0.085
     } else {
         -0.055
@@ -137,18 +138,15 @@ const fn path_start_u(cfg: &ScenarioConfig) -> f64 {
 /// `surface` is the panel as drawn. Where it really lies (`panel_pose_offset_mm_deg` and the
 /// object motion) is not an input: the run has to find that out with its sensors.
 #[must_use]
-pub(crate) fn initial_wrist_camera_pose(
-    cfg: &ScenarioConfig,
-    surface: &Surface3D,
-) -> Isometry3<f64> {
-    let overhead_guided = cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided;
-    let [du_mm, dv_mm, dn_mm, dyaw_deg] = cfg.laser.initial_search_offset_mm_deg;
+pub(crate) fn initial_wrist_camera_pose(seam: &SeamSpec, surface: &Surface3D) -> Isometry3<f64> {
+    let overhead_guided = seam.laser.sensor_mode == LaserSensorMode::OverheadGuided;
+    let [du_mm, dv_mm, dn_mm, dyaw_deg] = seam.laser.initial_search_offset_mm_deg;
     let du_m = if overhead_guided { 0.0 } else { mm_to_m(du_mm) };
-    let f0_raw = surface.eval_seam(path_start_u(cfg) + du_m);
+    let f0_raw = surface.eval_seam(path_start_u(seam) + du_m);
     let p0 = Vector3::from_row_slice(&f0_raw.point_world_m);
     let t0 = Vector3::from_row_slice(&f0_raw.tangent_world);
     let n0 = Vector3::from_row_slice(&f0_raw.normal_world);
-    let standoff = cfg.laser.control.camera_standoff_m();
+    let standoff = seam.laser.control.camera_standoff_m();
 
     if overhead_guided {
         // Park right over the drawn seam start: the overhead view gives the approach target.
@@ -160,10 +158,10 @@ pub(crate) fn initial_wrist_camera_pose(
 
     let b_pos = n0.cross(&t0).normalize();
 
-    let lookahead_u = if cfg.laser.control.search_enabled {
+    let lookahead_u = if seam.laser.control.search_enabled {
         0.0
     } else {
-        cfg.laser.control.lookahead_m()
+        seam.laser.control.lookahead_m()
     };
 
     let cam_pos = p0 + n0 * (standoff + mm_to_m(dn_mm)) + t0 * lookahead_u + b_pos * mm_to_m(dv_mm);
@@ -208,7 +206,7 @@ pub fn run_laser_scenario_with(
     let rng = DeterministicRng::new(cfg.seed);
     let (mut mode, q0) = LaserMode::new(cfg, &cell)?;
     let mut kernel = LoopKernel::new(cfg, &cell, files, rng, q0, run_clock);
-    if cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
+    if mode.sensor_mode == LaserSensorMode::OverheadGuided {
         mode.localize_from_overhead(&mut kernel)?;
     }
     run_loop(kernel, mode, frame_sink, opts.step_sink)
@@ -224,6 +222,8 @@ struct LaserMode {
     world_se3_surf_origin: Isometry3<f64>,
     panel_offset_local: Isometry3<f64>,
     surf_cfg: Surface3dControlConfig,
+    sensor_mode: LaserSensorMode,
+    hazards: LaserRenderHazards,
     tracker: LaserSeamTracker,
     controller: Surface3dController,
     channel: ObsChannel<LocalSurfaceSeamObservation>,
@@ -260,20 +260,19 @@ const TOTAL_TRAVEL_SPAN_M: f64 = 0.11;
 impl LaserMode {
     /// Mode and start configuration `q0` (inverse kinematics of the initial wrist pose).
     fn new(cfg: &ScenarioConfig, cell: &Workcell) -> Result<(Self, Vec<f64>)> {
-        let surface = surface_for_scenario(cfg, cell.nominal_world_se3_table())?;
+        let seam = cfg.seam().context("a laser run needs the task seam")?;
+        let surface = surface_for_scenario(seam, cell.nominal_world_se3_table())?;
         let world_se3_surf_origin = surface.world_se3_origin();
-        let [off_x_mm, off_y_mm, off_yaw_deg] = cfg.laser.panel_pose_offset_mm_deg;
+        let [off_x_mm, off_y_mm, off_yaw_deg] = seam.laser.panel_pose_offset_mm_deg;
         let panel_offset_local = Pose2D::from_mm_deg(off_x_mm, off_y_mm, off_yaw_deg).to_isometry();
 
         let delta_0 = cfg.object_motion.table_se3_object(&Pose2D::identity(), 0.0);
         let world_se3_object_0 = world_se3_surf_origin * panel_offset_local * delta_0;
         let world_se3_surface_delta_0 = world_se3_object_0 * world_se3_surf_origin.inverse();
 
-        let mut surf_cfg = cfg.laser.control;
-        surf_cfg.safety = cfg.contour.safety;
-        surf_cfg.dls = cfg.contour.dls;
+        let surf_cfg = seam.laser.control;
 
-        let desired_cam_start = initial_wrist_camera_pose(cfg, &surface);
+        let desired_cam_start = initial_wrist_camera_pose(seam, &surface);
         let q0 = solve_camera_ik(
             cell,
             &desired_cam_start,
@@ -286,7 +285,7 @@ impl LaserMode {
             "IK failed for E5 initial 3D surface pose",
         )?;
 
-        let f0_raw = surface.eval_seam(path_start_u(cfg));
+        let f0_raw = surface.eval_seam(path_start_u(seam));
         let tracker = LaserSeamTracker::new(LaserSeamTrackerConfig {
             joint_kind: surface.joint_kind(),
             pixel_sigma_px: cell
@@ -301,6 +300,8 @@ impl LaserMode {
             world_se3_surf_origin,
             panel_offset_local,
             surf_cfg,
+            sensor_mode: seam.laser.sensor_mode,
+            hazards: seam.laser.hazards,
             tracker,
             controller: Surface3dController::new(surf_cfg),
             channel: ObsChannel::new(),
@@ -312,7 +313,7 @@ impl LaserMode {
             watchdog_tripped: false,
             false_alarm: None,
             seam_lock_emitted: false,
-            travel: SeamTravel::new(path_start_u(cfg), TOTAL_TRAVEL_SPAN_M),
+            travel: SeamTravel::new(path_start_u(seam), TOTAL_TRAVEL_SPAN_M),
             panel_jump: PartJump::default(),
             p0_raw: Vector3::from_row_slice(&f0_raw.point_world_m),
             t0_raw: Vector3::from_row_slice(&f0_raw.tangent_world),
@@ -525,7 +526,9 @@ impl LaserMode {
         t_sim: f64,
     ) -> (ObservationSummary, Option<f64>) {
         let latest = self.channel.latest();
-        let mut summary = self.channel.summary(t_sim, cfg.contour.safety.max_stale_s);
+        let mut summary = self
+            .channel
+            .summary(t_sim, self.surf_cfg.safety.max_stale_s);
         let Some(env) = latest else {
             return (summary, None);
         };
@@ -712,7 +715,7 @@ impl LoopMode for LaserMode {
                 true_eih,
                 true_laser,
                 noise_dn,
-                &cfg.laser.hazards,
+                &self.hazards,
                 &mut k.rng,
             )
         };
@@ -758,7 +761,7 @@ impl LoopMode for LaserMode {
                 }
             }
 
-            if cfg.laser.sensor_mode == LaserSensorMode::OverheadWatchdog && !occluded {
+            if self.sensor_mode == LaserSensorMode::OverheadWatchdog && !occluded {
                 self.overhead_watchdog(k, &cam_in_unmoved, &obs.profile_points_world_m)?;
             }
         }

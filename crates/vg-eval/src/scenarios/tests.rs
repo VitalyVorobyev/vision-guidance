@@ -149,7 +149,7 @@ fn validation_rejects_bad_intervals_bounds_and_surface() {
     let mut bad = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
     bad.dt_s = -0.01;
     bad.render_occlusion_window = Some((1.5, 1.0));
-    bad.surface_3d = Some(Surface3D::CylindricalFilletSeam {
+    bad.seam_mut().unwrap().surface_3d = Some(Surface3D::CylindricalFilletSeam {
         origin_world_m: [0.5, 0.0, 0.02],
         yaw_deg: 0.0,
         radius_m: 0.005,
@@ -273,7 +273,7 @@ fn validation_refuses_an_impossible_image_noise() {
 fn custom_surface_3d_round_trips_in_scenario_config() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
     cfg.custom_title = Some("Custom steep bevel".to_owned());
-    cfg.surface_3d = Some(Surface3D::TiltedPlaneSeam {
+    cfg.seam_mut().unwrap().surface_3d = Some(Surface3D::TiltedPlaneSeam {
         origin_world_m: [0.52, -0.02, 0.02],
         yaw_deg: 0.0,
         tilt_x_deg: 14.0,
@@ -284,7 +284,10 @@ fn custom_surface_3d_round_trips_in_scenario_config() {
     });
     let json = serde_json::to_string(&cfg).unwrap();
     let back: ScenarioConfig = serde_json::from_str(&json).unwrap();
-    assert_eq!(back.surface_3d, cfg.surface_3d);
+    assert_eq!(
+        back.seam().unwrap().surface_3d,
+        cfg.seam().unwrap().surface_3d
+    );
     assert_eq!(back.custom_title.as_deref(), Some("Custom steep bevel"));
     assert!(back.validate().is_ok());
 }

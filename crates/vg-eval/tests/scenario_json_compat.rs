@@ -92,8 +92,8 @@ fn an_absent_standoff_stays_absent_and_means_the_default() {
         .expect("preset is written");
     for (at, field) in [
         ("/contour", "desired_standoff_m"),
-        ("/laser/control", "desired_standoff_m"),
-        ("/laser/control", "tool_lookahead_m"),
+        ("/task/laser/control", "desired_standoff_m"),
+        ("/task/laser/control", "tool_lookahead_m"),
     ] {
         let block = json.pointer_mut(at).and_then(|b| b.as_object_mut());
         let given = block.expect("a block").remove(field);
@@ -102,6 +102,6 @@ fn an_absent_standoff_stays_absent_and_means_the_default() {
     let cfg: ScenarioConfig = serde_json::from_value(json.clone()).expect("fields are optional");
     assert_eq!(serde_json::to_value(&cfg).expect("config is written"), json);
     assert_eq!(cfg.contour_standoff_m(), 0.35);
-    assert_eq!(cfg.laser.control.camera_standoff_m(), 0.35);
-    assert_eq!(cfg.laser.control.lookahead_m(), 0.0);
+    assert_eq!(cfg.seam().unwrap().laser.control.camera_standoff_m(), 0.35);
+    assert_eq!(cfg.seam().unwrap().laser.control.lookahead_m(), 0.0);
 }

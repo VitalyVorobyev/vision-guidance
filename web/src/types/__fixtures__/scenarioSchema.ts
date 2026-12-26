@@ -1335,6 +1335,59 @@ export default {
         {"const":"curved_variable_gap_seam","type":"string"}
       ]
     },
+    "SeamSpec": {
+      "properties": {
+        "laser": {
+          "$ref": "#/$defs/LaserRunConfig",
+          "default": {
+            "control": {
+              "adaptive_speed_enabled": false,
+              "dls": {
+                "lambda_max": 0.08,
+                "lambda_min": 0.001,
+                "manipulability_threshold": 0.015,
+                "max_angular_speed_rad_s": 1.6,
+                "max_linear_speed_m_s": 0.25,
+                "velocity_scale": 0.5
+              },
+              "gain_ori": 4.0,
+              "gain_pos": 5.0,
+              "lock_frames_required": 3,
+              "max_angular_rad_s": 0.75,
+              "max_linear_m_s": 0.14,
+              "max_pos_sigma_mm": 5.0,
+              "max_speed_m_s": 0.055,
+              "min_speed_m_s": 0.012,
+              "nominal_groove_area_mm2": 19.25,
+              "nominal_speed_m_s": 0.032,
+              "safety": {"max_dropout_s":0.5,"max_stale_s":0.25,"min_hold_s":0.03,"stale_clear_margin_s":0.02},
+              "search_enabled": false,
+              "search_sweep_amp_m": 0.042,
+              "search_sweep_speed_m_s": 0.055,
+              "search_timeout_s": 4.0,
+              "watchdog_fault_frames": 3,
+              "watchdog_max_residual_px": 3.0
+            },
+            "hazards": {
+              "ghost_offset_px": 18.0,
+              "ghost_reflection_strength": 0.0,
+              "spatter_blob_count": 0,
+              "spatter_peak_dn": 230.0
+            },
+            "initial_search_offset_mm_deg": [0.0,0.0,0.0,0.0],
+            "panel_pose_offset_mm_deg": [0.0,0.0,0.0],
+            "sensor_mode": "wrist_only"
+          }
+        },
+        "laser_mismatch": {
+          "$ref": "#/$defs/LaserCalibrationMismatch",
+          "default": {"force_grazing_incidence":false,"normal_tilt_deg":0.0,"offset_mm":0.0}
+        },
+        "seam_kind": {"anyOf":[{"$ref":"#/$defs/SeamKind"},{"type":"null"}]},
+        "surface_3d": {"anyOf":[{"$ref":"#/$defs/Surface3D"},{"type":"null"}]}
+      },
+      "type": "object"
+    },
     "Shading": {
       "oneOf": [
         {"const":"lit","type":"string"},
@@ -1680,7 +1733,12 @@ export default {
           "required": ["kind"],
           "type": "object"
         },
-        {"properties":{"kind":{"const":"seam","type":"string"}},"required":["kind"],"type":"object"},
+        {
+          "$ref": "#/$defs/SeamSpec",
+          "properties": {"kind":{"const":"seam","type":"string"}},
+          "required": ["kind"],
+          "type": "object"
+        },
         {
           "$ref": "#/$defs/PoseReachSpec",
           "properties": {"kind":{"const":"pose_reach","type":"string"}},
@@ -1754,52 +1812,6 @@ export default {
     "initial_object_pose": {"$ref":"#/$defs/Pose2D"},
     "initial_offset_mm_deg": {"items":{"format":"double","type":"number"},"maxItems":4,"minItems":4,"type":"array"},
     "inject_false_proposals": {"default":false,"type":"boolean"},
-    "laser": {
-      "$ref": "#/$defs/LaserRunConfig",
-      "default": {
-        "control": {
-          "adaptive_speed_enabled": false,
-          "dls": {
-            "lambda_max": 0.08,
-            "lambda_min": 0.001,
-            "manipulability_threshold": 0.015,
-            "max_angular_speed_rad_s": 1.6,
-            "max_linear_speed_m_s": 0.25,
-            "velocity_scale": 0.5
-          },
-          "gain_ori": 4.0,
-          "gain_pos": 5.0,
-          "lock_frames_required": 3,
-          "max_angular_rad_s": 0.75,
-          "max_linear_m_s": 0.14,
-          "max_pos_sigma_mm": 5.0,
-          "max_speed_m_s": 0.055,
-          "min_speed_m_s": 0.012,
-          "nominal_groove_area_mm2": 19.25,
-          "nominal_speed_m_s": 0.032,
-          "safety": {"max_dropout_s":0.5,"max_stale_s":0.25,"min_hold_s":0.03,"stale_clear_margin_s":0.02},
-          "search_enabled": false,
-          "search_sweep_amp_m": 0.042,
-          "search_sweep_speed_m_s": 0.055,
-          "search_timeout_s": 4.0,
-          "watchdog_fault_frames": 3,
-          "watchdog_max_residual_px": 3.0
-        },
-        "hazards": {
-          "ghost_offset_px": 18.0,
-          "ghost_reflection_strength": 0.0,
-          "spatter_blob_count": 0,
-          "spatter_peak_dn": 230.0
-        },
-        "initial_search_offset_mm_deg": [0.0,0.0,0.0,0.0],
-        "panel_pose_offset_mm_deg": [0.0,0.0,0.0],
-        "sensor_mode": "wrist_only"
-      }
-    },
-    "laser_mismatch": {
-      "$ref": "#/$defs/LaserCalibrationMismatch",
-      "default": {"force_grazing_incidence":false,"normal_tilt_deg":0.0,"offset_mm":0.0}
-    },
     "object_motion": {"$ref":"#/$defs/ObjectMotion"},
     "part_elevation_mm": {"default":0.0,"format":"double","title":"Part elevation","type":"number","x-unit":"mm"},
     "part_tilt_deg": {
@@ -1850,7 +1862,6 @@ export default {
       "prefixItems": [{"format":"double","type":"number"},{"format":"double","type":"number"}],
       "type": ["array","null"]
     },
-    "seam_kind": {"anyOf":[{"$ref":"#/$defs/SeamKind"},{"type":"null"}]},
     "seed": {"format":"uint64","minimum":0,"type":"integer"},
     "set_point_height_m": {"format":"double","title":"Set point height","type":["number","null"],"x-unit":"m"},
     "shape_preset": {"$ref":"#/$defs/ShapePreset","default":"kidney"},
@@ -1868,7 +1879,6 @@ export default {
       }
     },
     "stereo_rig": {"$ref":"#/$defs/StereoRigMode","default":"mono"},
-    "surface_3d": {"anyOf":[{"$ref":"#/$defs/Surface3D"},{"type":"null"}]},
     "task": {"$ref":"#/$defs/Task"},
     "timing": {"$ref":"#/$defs/TimingPerturbations"},
     "tool_error_mm_deg": {"items":{"format":"double","type":"number"},"maxItems":6,"minItems":6,"type":["array","null"]},

@@ -357,7 +357,7 @@ fn g3_ceiling_stereo_guides_overhead_laser_lock_on_elevated_panel() {
         .table_centre_world_m();
     let mut cfg = ScenarioConfig::preset(ScenarioId::E5OverheadGuidedLaserLock);
     cfg.stereo_rig = StereoRigMode::CeilingStereo;
-    cfg.surface_3d = Some(Surface3D::TiltedPlaneSeam {
+    cfg.seam_mut().unwrap().surface_3d = Some(Surface3D::TiltedPlaneSeam {
         origin_world_m: [table[0], table[1], table[2] + 0.080],
         yaw_deg: 0.0,
         tilt_x_deg: 9.0,

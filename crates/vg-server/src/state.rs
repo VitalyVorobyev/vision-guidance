@@ -468,11 +468,9 @@ pub(crate) fn build_cached_run(
     let given = cell;
     let cell = scenario_workcell(given, &cfg)?;
     let kind = runner_kind(&cfg);
-    let surface_3d = if kind == RunnerKind::Laser {
-        Some(surface_for_scenario(&cfg, cell.nominal_world_se3_table())?)
-    } else {
-        None
-    };
+    let table = cell.nominal_world_se3_table();
+    let panel = cfg.seam().map(|seam| surface_for_scenario(seam, table));
+    let surface_3d = panel.transpose()?;
     let scene_shape = scene_shape_for_cfg(&cfg);
     let ext_overlay = if kind == RunnerKind::Image {
         extract_external_overlay_for_run(given, &cfg, files).ok()

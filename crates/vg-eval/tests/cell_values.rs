@@ -305,7 +305,13 @@ fn a_run_with_another_camera_than_the_cell_says_so() {
 fn a_panel_that_points_away_from_the_table_is_named_if_the_overhead_view_guides() {
     let note = |id: ScenarioId, turn_deg: f64| {
         let mut cfg = editable_preset(Cell::built_in(), id).expect("exported");
-        match cfg.surface_3d.as_mut().expect("a panel") {
+        match cfg
+            .seam_mut()
+            .unwrap()
+            .surface_3d
+            .as_mut()
+            .expect("a panel")
+        {
             Surface3D::TiltedPlaneSeam { yaw_deg, .. } => *yaw_deg = turn_deg,
             other => panic!("another panel: {other:?}"),
         }
@@ -370,7 +376,13 @@ fn a_panel_from_another_cell_is_named() {
     let there = editable_preset(&higher, id).expect("exported");
     assert_eq!(panel(&higher, &there), None);
     let cell = scenario_workcell(&higher, &there).expect("runs");
-    let origin = there.surface_3d.expect("a panel").origin_world_m();
+    let origin = there
+        .seam()
+        .unwrap()
+        .surface_3d
+        .as_ref()
+        .expect("a panel")
+        .origin_world_m();
     assert!((origin[2] - cell.table_centre_world_m()[2] - 0.015).abs() < 1e-12);
 }
 

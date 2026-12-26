@@ -33,7 +33,9 @@ pub fn scenario_workcell(cell: &Cell, cfg: &ScenarioConfig) -> Result<Workcell> 
     let static_camera = follow.and_then(|f| f.static_camera.as_ref());
     let mut deviations = CellDeviations {
         cameras: cfg.calibration_mismatch,
-        laser: cfg.laser_mismatch,
+        laser: cfg
+            .seam()
+            .map_or_else(Default::default, |seam| seam.laser_mismatch),
         stereo: cfg.stereo_mismatch,
     };
     let with_camera;
@@ -96,7 +98,9 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
         || kind == RunnerKind::Image
             && cfg.render.shading == Shading::Photometric
             && cfg.render.photometric.enable_arm_occlusion;
-    let overhead = kind == RunnerKind::Laser && cfg.laser.sensor_mode != LaserSensorMode::WristOnly;
+    let overhead = cfg
+        .laser_sensor_mode()
+        .is_some_and(|m| m != LaserSensorMode::WristOnly);
     let pair = |mode| {
         rendered
             && kind != RunnerKind::ObjectFollow
@@ -197,7 +201,7 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
 
 /// Whether the overhead view of a laser run comes from the external stereo pair.
 fn overhead_uses_the_pair(cfg: &ScenarioConfig) -> bool {
-    cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided
+    cfg.laser_sensor_mode() == Some(LaserSensorMode::OverheadGuided)
         && [StereoRigMode::CeilingStereo, StereoRigMode::DualStereo].contains(&cfg.stereo_rig)
 }
 
@@ -457,9 +461,9 @@ impl PanelPlace {
     }
 }
 
-/// The panel of `cfg.surface_3d` and the one that a run without it puts on the table of `cell`, when they stand at different places.
+/// The `surface_3d` of a seam run and the one that a run without it puts on the table of `cell`, when they stand at different places.
 fn panels_apart(cell: &Cell, cfg: &ScenarioConfig) -> Option<PanelsApart> {
-    let panel = cfg.surface_3d.as_ref()?;
+    let panel = cfg.seam()?.surface_3d.as_ref()?;
     // A cell that cannot run has no calibration; the run itself reports that.
     let table = cell.assumed_calibration().ok()?.world_se3_table;
     let own = seam_surface(SeamKind::of(panel), &table);
@@ -481,7 +485,7 @@ struct PanelsApart {
     turn_deg: f64,
 }
 
-/// The place of the scenario's laser panel on the table of `cell`; `None` when `cfg.surface_3d`
+/// The place of the scenario's laser panel on the table of `cell`; `None` when `surface_3d`
 /// is there already or states no panel.
 #[must_use]
 pub fn panel_place(cell: &Cell, cfg: &ScenarioConfig) -> Option<PanelPlace> {
@@ -508,17 +512,17 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
     }) = panels_apart(cell, cfg)
     {
         notes.mismatch.push(format!(
-            "surface_3d puts the panel {:.1} mm from its place on this cell's table \
+            "task.surface_3d puts the panel {:.1} mm from its place on this cell's table \
              ({:.1} mm in height) and turns it by {turn_deg:.1} deg. It is stated in the \
              world frame. The Scene section of the Editor can put it in its place, and \
              `export-config --cell` writes the scenario for this cell",
             by_mm.norm(),
             by_mm.z
         ));
-        if turn_deg > 90.0 && cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
+        if turn_deg > 90.0 && cfg.laser_sensor_mode() == Some(LaserSensorMode::OverheadGuided) {
             notes.mismatch.push(format!(
                 "the overhead view takes the table's +X as the direction of travel, and the panel \
-                 of surface_3d points the other way ({turn_deg:.0} deg): this run scans the seam \
+                 of task.surface_3d points the other way ({turn_deg:.0} deg): this run scans the seam \
                  backwards and fails"
             ));
         }

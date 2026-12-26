@@ -272,9 +272,9 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     let wrist = pose_reach || cfg.controller == ControllerMode::ContourClosedLoop;
     tags.push(
         match runner_kind(cfg) {
-            RunnerKind::Laser => match cfg.laser.sensor_mode {
-                LaserSensorMode::WristOnly => "laser stripe",
-                LaserSensorMode::OverheadGuided | LaserSensorMode::OverheadWatchdog => {
+            RunnerKind::Laser => match cfg.laser_sensor_mode() {
+                None | Some(LaserSensorMode::WristOnly) => "laser stripe",
+                Some(LaserSensorMode::OverheadGuided | LaserSensorMode::OverheadWatchdog) => {
                     "overhead + laser"
                 }
             },
@@ -935,8 +935,8 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
             }
         }
         RunnerKind::Laser => {
-            if cfg.laser.sensor_mode != LaserSensorMode::WristOnly {
-                let role = if cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
+            if cfg.laser_sensor_mode() != Some(LaserSensorMode::WristOnly) {
+                let role = if cfg.laser_sensor_mode() == Some(LaserSensorMode::OverheadGuided) {
                     "overhead camera localizes the shifted panel at startup; "
                 } else {
                     "overhead camera monitors live laser stripe reprojection; "

@@ -36,7 +36,7 @@ pub enum LaserSensorMode {
     OverheadWatchdog,
 }
 
-/// Complete E5 laser runner configuration serialized inside `ScenarioConfig::laser`.
+/// How a seam run senses, searches and follows.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LaserRunConfig {
@@ -58,6 +58,25 @@ pub struct LaserRunConfig {
     /// surface (mm, deg). The run has to find that out with its sensors.
     #[serde(default)]
     pub panel_pose_offset_mm_deg: [f64; 3],
+}
+
+/// Settings of the task `seam`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SeamSpec {
+    /// Kind of seam with the default sizes of that kind. The panel lies in the middle of the table.
+    /// `surface_3d` states the sizes and the place instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam_kind: Option<SeamKind>,
+    /// Surface and seam with all their sizes and their place. Absent: those of `seam_kind`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_3d: Option<Surface3D>,
+    /// Sensors, control and hazards.
+    #[serde(default)]
+    pub laser: LaserRunConfig,
+    /// Error of the laser plane that the controller does not know.
+    #[serde(default)]
+    pub laser_mismatch: LaserCalibrationMismatch,
 }
 
 /// Procedural workpiece shape preset for tier B (synthetic image) experiments.
@@ -508,20 +527,6 @@ pub struct ScenarioConfig {
     /// overhead stereo only `straight_line` is used.
     #[serde(default)]
     pub external_prior_mode: ExternalPriorMode,
-    /// Error of the calibration of the laser plane that the controller does not know.
-    #[serde(default)]
-    pub laser_mismatch: LaserCalibrationMismatch,
-    /// Kind of seam of a laser run, with the default sizes of that kind. The panel lies in the
-    /// middle of the table. `surface_3d` states the sizes and the place instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seam_kind: Option<SeamKind>,
-    /// Surface and seam of a laser run, with all their sizes and their place. Absent: those of
-    /// `seam_kind`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub surface_3d: Option<Surface3D>,
-    /// Sensors, control and hazards of a laser run.
-    #[serde(default)]
-    pub laser: LaserRunConfig,
     /// Which cameras are stereo pairs. Only for runs on images, not for object-follow runs. A laser
     /// run uses only the overhead pair, and only when the overhead view guides the arm.
     #[serde(default)]
@@ -651,9 +656,11 @@ impl ScenarioConfig {
     pub fn preset(id: ScenarioId) -> Self {
         let mut cfg = (id.spec().preset)();
         cfg.contour.desired_standoff_m = Some(cfg.contour_standoff_m());
-        let laser = &mut cfg.laser.control;
-        laser.desired_standoff_m = Some(laser.camera_standoff_m());
-        laser.tool_lookahead_m = Some(laser.lookahead_m());
+        if let Some(seam) = cfg.seam_mut() {
+            let control = &mut seam.laser.control;
+            control.desired_standoff_m = Some(control.camera_standoff_m());
+            control.tool_lookahead_m = Some(control.lookahead_m());
+        }
         cfg
     }
 

@@ -84,10 +84,10 @@ fn e5_start_pose_does_not_depend_on_the_true_panel_pose() {
         LaserSensorMode::OverheadGuided,
     ] {
         let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
-        cfg.laser.sensor_mode = mode;
+        cfg.seam_mut().unwrap().laser.sensor_mode = mode;
         cfg.duration_s = 0.2;
         let nominal = run_laser_scenario(&cfg).unwrap().log;
-        cfg.laser.panel_pose_offset_mm_deg = [2.0, 3.0, 0.0];
+        cfg.seam_mut().unwrap().laser.panel_pose_offset_mm_deg = [2.0, 3.0, 0.0];
         let moved = run_laser_scenario(&cfg).unwrap().log;
         assert_eq!(
             nominal.steps[0].q, moved.steps[0].q,
@@ -150,7 +150,7 @@ fn e5_renders_the_requested_image_noise() {
 fn e5_3d_error_covers_the_steps_it_is_divided_by() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::E5BlindSearchAndLock);
     cfg.duration_s = 1.0;
-    cfg.laser.control.search_timeout_s = 0.3;
+    cfg.seam_mut().unwrap().laser.control.search_timeout_s = 0.3;
     let run = run_laser_scenario(&cfg).unwrap();
     let s = &run.log.summary;
     assert!(s.laser.lock_time_s.is_none(), "the search must not lock");
@@ -176,7 +176,7 @@ fn e5_3d_error_covers_the_steps_it_is_divided_by() {
 fn e5_tells_yaw_about_the_normal_from_the_normal_error_and_gates_both() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::E5BlindSearchAndLock);
     cfg.duration_s = 0.2;
-    let offset_deg = cfg.laser.initial_search_offset_mm_deg[3];
+    let offset_deg = cfg.seam().unwrap().laser.initial_search_offset_mm_deg[3];
     let first = run_laser_scenario(&cfg).unwrap().log.steps[0].clone();
     let normal_deg = first
         .laser
@@ -523,7 +523,7 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
 
     // The same run with the right calibration: lost frames stop the robot, the watchdog does not.
     let mut lost = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog);
-    lost.laser_mismatch = Default::default();
+    lost.seam_mut().unwrap().laser_mismatch = Default::default();
     lost.timing.dropout_windows = vec![(1.0, 2.8)];
     let summary = run_laser_scenario(&lost).unwrap().log.summary;
     assert!(!summary.success);
@@ -544,9 +544,13 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
         (0.05, 0.4, true, "px, limit 0.40 px"),
     ] {
         let mut cfg = preset.clone();
-        cfg.laser_mismatch.normal_tilt_deg *= share_of_error;
-        cfg.laser_mismatch.offset_mm *= share_of_error;
-        cfg.laser.control.watchdog_max_residual_px = limit_px;
+        cfg.seam_mut().unwrap().laser_mismatch.normal_tilt_deg *= share_of_error;
+        cfg.seam_mut().unwrap().laser_mismatch.offset_mm *= share_of_error;
+        cfg.seam_mut()
+            .unwrap()
+            .laser
+            .control
+            .watchdog_max_residual_px = limit_px;
         cfg.gate.expect_calibration_fault = expect_calibration_fault;
         let summary = run_laser_scenario(&cfg).unwrap().log.summary;
         println!("E5 false alarm: {:?}", summary.failure_reasons);
@@ -558,7 +562,7 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
 
     // Negative control: nominal tilted plane with OverheadWatchdog enabled must NOT false-trip.
     let mut nom_cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
-    nom_cfg.laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
+    nom_cfg.seam_mut().unwrap().laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
     let nom = run_laser_scenario(&nom_cfg).unwrap();
     let nom_res = nom
         .log
@@ -604,9 +608,9 @@ fn simulated_result(cfg: &ScenarioConfig) -> serde_json::Value {
 fn e5_run_is_the_same_with_its_surface_written_out() {
     let mut preset = ScenarioConfig::preset(ScenarioId::E5LapJointLaser);
     preset.duration_s = 0.4;
-    assert!(preset.surface_3d.is_none());
+    assert!(preset.seam().unwrap().surface_3d.is_none());
     let mut written_out = with_editable_fields(vg_sim::Cell::built_in(), preset.clone()).unwrap();
-    assert!(written_out.surface_3d.is_some());
+    assert!(written_out.seam().unwrap().surface_3d.is_some());
 
     let expected = simulated_result(&preset);
     assert!(!expected["steps"].as_array().unwrap().is_empty());
@@ -616,7 +620,9 @@ fn e5_run_is_the_same_with_its_surface_written_out() {
     );
 
     // The comparison notices another surface.
-    let Some(Surface3D::LapJointSeam { tilt_x_deg, .. }) = &mut written_out.surface_3d else {
+    let Some(Surface3D::LapJointSeam { tilt_x_deg, .. }) =
+        &mut written_out.seam_mut().unwrap().surface_3d
+    else {
         panic!("a lap joint scenario has a lap joint surface");
     };
     *tilt_x_deg += 1.0;
@@ -632,7 +638,8 @@ fn the_overhead_camera_of_the_watchdog_preset_sees_the_whole_panel() {
     let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
     let ext = &cell.true_calibration().inner().external;
     let camera = CalibrationBridge::to_calib_camera(&ext.params).unwrap();
-    let surface = surface_for_scenario(&cfg, cell.nominal_world_se3_table()).unwrap();
+    let surface =
+        surface_for_scenario(cfg.seam().unwrap(), cell.nominal_world_se3_table()).unwrap();
     let origin = surface.origin_world_m();
     let mesh = surface.sample_mesh(8, 9, surface.panel_half_width_m());
     let mut margin_px = f64::INFINITY;
@@ -663,14 +670,14 @@ fn a_watchdog_that_never_sees_the_stripe_is_reported() {
         .unwrap()
         .table_centre_world_m();
     let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
-    cfg.laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
+    cfg.seam_mut().unwrap().laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
     cfg.duration_s = 1.0;
     cfg.gate = AcceptanceGate {
         min_watchdog_evaluated_frac: Some(1.0),
         ..AcceptanceGate::NONE
     };
     // Beside the overhead camera's view, within the robot's reach.
-    cfg.surface_3d = Some(Surface3D::TiltedPlaneSeam {
+    cfg.seam_mut().unwrap().surface_3d = Some(Surface3D::TiltedPlaneSeam {
         origin_world_m: [table[0], table[1] - 0.24, table[2] + 0.015],
         yaw_deg: 0.0,
         tilt_x_deg: 0.0,
@@ -699,8 +706,8 @@ fn a_tool_that_stands_still_on_the_seam_has_no_progress() {
     ] {
         let mut cfg = ScenarioConfig::preset(id);
         cfg.duration_s = 1.0;
-        cfg.laser.control.nominal_speed_m_s = 0.0;
-        cfg.laser.initial_search_offset_mm_deg = [along_mm, 0.0, 0.0, 0.0];
+        cfg.seam_mut().unwrap().laser.control.nominal_speed_m_s = 0.0;
+        cfg.seam_mut().unwrap().laser.initial_search_offset_mm_deg = [along_mm, 0.0, 0.0, 0.0];
         let summary = run_laser_scenario(&cfg).unwrap().log.summary;
         let progress = summary.final_progress_frac.unwrap();
         assert!(

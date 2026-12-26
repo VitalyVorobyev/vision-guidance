@@ -977,7 +977,8 @@ mod deviation_tests {
     /// seen only in the time stamp of a frame, as from a real camera.
     #[test]
     fn every_deviation_of_a_scenario_stays_on_the_true_side() {
-        let nominal = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        // A seam run: only its task has a laser plane to deviate.
+        let nominal = ScenarioConfig::preset(ScenarioId::E5CurvedSurfaceSeam);
         let mut cfg = nominal.clone();
         cfg.calibration_mismatch = CalibrationMismatch {
             eih_dx_mm: 2.0,
@@ -985,7 +986,7 @@ mod deviation_tests {
             ext_d_mm: [1.0, 2.0, 3.0],
             ..Default::default()
         };
-        cfg.laser_mismatch = LaserCalibrationMismatch {
+        cfg.seam_mut().unwrap().laser_mismatch = LaserCalibrationMismatch {
             normal_tilt_deg: 1.0,
             offset_mm: 2.0,
             ..Default::default()

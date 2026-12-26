@@ -166,8 +166,9 @@ mod tests {
         let cfg = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog);
         let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
         let base = cell.assumed_calibration().inner();
-        let surface = surface_for_scenario(&cfg, cell.nominal_world_se3_table()).unwrap();
-        let cam = initial_wrist_camera_pose(&cfg, &surface);
+        let surface =
+            surface_for_scenario(cfg.seam().unwrap(), cell.nominal_world_se3_table()).unwrap();
+        let cam = initial_wrist_camera_pose(cfg.seam().unwrap(), &surface);
         // A panel that moved together with the camera.
         let moved = Isometry3::translation(0.01, -0.02, 0.0);
         stripe_disagreement_px(&truth(base), base, &surface, &moved, &(moved * cam))
@@ -179,7 +180,10 @@ mod tests {
     fn the_stripe_disagrees_only_with_a_wrong_calibration() {
         assert!(stripe_px(CalibrationSet::clone) < 1e-6);
 
-        let preset = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog).laser_mismatch;
+        let preset = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog)
+            .seam()
+            .unwrap()
+            .laser_mismatch;
         let sheet = |scale: f64| {
             let error = LaserCalibrationMismatch {
                 normal_tilt_deg: scale * preset.normal_tilt_deg,

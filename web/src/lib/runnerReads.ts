@@ -26,9 +26,9 @@ export interface RunnerReads {
   startOffset: boolean;
   /** `external_prior_mode`: how the contour is found in the overhead image. */
   externalPrior: boolean;
-  /** `laser.control.search_enabled`: a start guided from above always approaches on its own. */
+  /** `task.laser.control.search_enabled`: a start guided from above always approaches on its own. */
   laserSearch: boolean;
-  /** `laser.control.watchdog_max_residual_px`. */
+  /** `task.laser.control.watchdog_max_residual_px`. */
   laserWatchdog: boolean;
   /** `gate.max_yaw_rms_deg`; a 3D part's run has no yaw error, only a full rotation error. */
   yawGate: boolean;
@@ -62,6 +62,7 @@ const READOUT_NOISE_DN = 2;
 export function runnerReads(cfg: ScenarioConfig): RunnerReads {
   const family = configFamily(cfg);
   const laser = family === "laser";
+  const sensors = taskOf(cfg, "seam")?.laser?.sensor_mode;
   const object = family === "object_follow";
   const image = laser || cfg.fidelity === "synthetic_image";
   const photometric = !laser && cfg.render.shading === "photometric";
@@ -75,8 +76,8 @@ export function runnerReads(cfg: ScenarioConfig): RunnerReads {
     contourPart: image,
     startOffset: !image,
     externalPrior: image && family === "contour",
-    laserSearch: laser && cfg.laser?.sensor_mode !== "overhead_guided",
-    laserWatchdog: laser && cfg.laser?.sensor_mode === "overhead_watchdog",
+    laserSearch: laser && sensors !== "overhead_guided",
+    laserWatchdog: laser && sensors === "overhead_watchdog",
     yawGate: !object,
     tiltGate: family === "contour" && cfg.controller !== "pbvs" && cfg.controller !== "ibvs",
     normalGate: laser,
@@ -85,7 +86,7 @@ export function runnerReads(cfg: ScenarioConfig): RunnerReads {
       : !laser
         ? ["mono", "wrist_stereo", "ceiling_stereo", "dual_stereo"]
         : // A laser run looks through a stereo pair once, to find the seam from above.
-          cfg.laser?.sensor_mode === "overhead_guided"
+          sensors === "overhead_guided"
           ? ["mono", "ceiling_stereo"]
           : [],
     // The point targets of `pbvs` and `ibvs` exist only without images: on images such a run takes

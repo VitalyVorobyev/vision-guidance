@@ -46,17 +46,17 @@ def scenes(preset, seed0, count):
         def draw(slug, offset, **tilt):
             cfg, rng = preset(slug), random.Random(seed0 + offset + i)
             cfg["seed"] = seed0 + offset + i
-            cfg["surface_3d"].update({k: rng.uniform(-a, a) for k, a in tilt.items()})
+            cfg["task"]["surface_3d"].update({k: rng.uniform(-a, a) for k, a in tilt.items()})
             return cfg, rng
 
         cfg, rng = draw("e5_variable_gap_adaptive_speed", 0, tilt_x_deg=10, tilt_y_deg=10)
-        cfg["surface_3d"]["lateral_amp_m"] = rng.uniform(0.004, 0.014) * rng.choice([-1, 1])
-        cfg["surface_3d"]["lateral_wavelength_m"] = rng.uniform(0.20, 0.36)
+        cfg["task"]["surface_3d"]["lateral_amp_m"] = rng.uniform(0.004, 0.014) * rng.choice([-1, 1])
+        cfg["task"]["surface_3d"]["lateral_wavelength_m"] = rng.uniform(0.20, 0.36)
         yield "variable gap", cfg["seed"], cfg
 
         for radius_m in (0.18, 0.28, 0.45, 0.90):
             cfg, _ = draw("e5_curved_surface_seam", 1000, roll_deg=10)
-            cfg["surface_3d"]["radius_m"] = radius_m
+            cfg["task"]["surface_3d"]["radius_m"] = radius_m
             yield f"radius {radius_m * 1000:.0f} mm", cfg["seed"], cfg
 
         cfg, rng = draw("e5_spatter_and_moving_seam", 2000, tilt_x_deg=10, tilt_y_deg=10)
@@ -66,7 +66,7 @@ def scenes(preset, seed0, count):
         motion["omega_deg_s"] = rng.uniform(-1.5, 1.5)
         yield "moving, spatter", cfg["seed"], cfg
         clean = copy.deepcopy(cfg)
-        clean["laser"]["hazards"].update(ghost_reflection_strength=0.0, spatter_blob_count=0)
+        clean["task"]["laser"]["hazards"].update(ghost_reflection_strength=0.0, spatter_blob_count=0)
         yield "moving, clean", cfg["seed"], clean
         still = copy.deepcopy(cfg)
         still["object_motion"].update(vx_mm_s=0.0, vy_mm_s=0.0, omega_deg_s=0.0)
@@ -78,12 +78,12 @@ def scenes(preset, seed0, count):
             ("misplaced fillet", "e5_fillet_corner_laser", 6000),
         ):
             cfg, rng = draw(slug, offset, tilt_x_deg=12, tilt_y_deg=12)
-            cfg["laser"]["panel_pose_offset_mm_deg"] = [rng.uniform(-a, a) for a in (4, 4, 6)]
+            cfg["task"]["laser"]["panel_pose_offset_mm_deg"] = [rng.uniform(-a, a) for a in (4, 4, 6)]
             yield kind, cfg["seed"], cfg
 
         cfg, rng = draw("e5_blind_search_and_lock", 4000, tilt_x_deg=10, tilt_y_deg=10)
         offset = [0.0, rng.uniform(-90, 90), rng.uniform(-8, 10), rng.uniform(-8, 8)]
-        cfg["laser"]["initial_search_offset_mm_deg"] = offset
+        cfg["task"]["laser"]["initial_search_offset_mm_deg"] = offset
         yield "search", cfg["seed"], cfg
 
 

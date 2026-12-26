@@ -90,13 +90,16 @@ pub(crate) fn changes(cell: Option<&Cell>, cfg: &ScenarioConfig) -> Vec<String> 
 /// whose place a scenario leaves to the program.
 fn with_values_of_cell(mut preset: ScenarioConfig, cfg: &ScenarioConfig) -> ScenarioConfig {
     preset.contour.desired_standoff_m = cfg.contour.desired_standoff_m;
-    preset.laser.control.desired_standoff_m = cfg.laser.control.desired_standoff_m;
-    preset.laser.control.tool_lookahead_m = cfg.laser.control.tool_lookahead_m;
     preset.tool_gap_mm = cfg.tool_gap_mm;
-    if preset.surface_3d.is_none() && cfg.surface_3d.is_some() {
-        preset.surface_3d.clone_from(&cfg.surface_3d);
-        // The panel says it, too.
-        preset.seam_kind = cfg.seam_kind;
+    if let (Some(preset), Some(seam)) = (preset.seam_mut(), cfg.seam()) {
+        let (control, given) = (&mut preset.laser.control, &seam.laser.control);
+        control.desired_standoff_m = given.desired_standoff_m;
+        control.tool_lookahead_m = given.tool_lookahead_m;
+        if preset.surface_3d.is_none() && seam.surface_3d.is_some() {
+            preset.surface_3d.clone_from(&seam.surface_3d);
+            // The panel says it, too.
+            preset.seam_kind = seam.seam_kind;
+        }
     }
     preset
 }
@@ -200,7 +203,7 @@ mod tests {
     #[test]
     fn a_run_from_a_cell_that_is_not_here_is_not_blamed_for_the_tool_of_that_cell() {
         let mut cfg = ScenarioConfig::preset(ScenarioId::E5LapJointLaser);
-        cfg.laser.control.desired_standoff_m = None;
+        cfg.seam_mut().unwrap().laser.control.desired_standoff_m = None;
         cfg.tool_gap_mm = Some(5.0);
         // The built-in cell has no tool, so this run does not fit it and its panel is not known.
         assert!(with_editable_fields(Cell::built_in(), cfg.clone()).is_err());
@@ -212,7 +215,7 @@ mod tests {
 
         // Also with the panel written out, as the editor does it.
         cfg = with_editable_fields(Cell::built_in(), ScenarioConfig::preset(cfg.id)).unwrap();
-        assert!(cfg.surface_3d.is_some());
+        assert!(cfg.seam().unwrap().surface_3d.is_some());
         assert_eq!(changes(None, &cfg), Vec::<String>::new());
         assert!(depends_on_cell(&cfg));
         assert!(!depends_on_cell(&ScenarioConfig::preset(cfg.id)));

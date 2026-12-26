@@ -6,7 +6,7 @@ use vg_sim::{LaserCalibrationMismatch, LaserRenderHazards, ObjectMotion};
 
 use super::e4;
 use crate::scenarios::{
-    AcceptanceGate, LaserSensorMode, ScenarioConfig, ScenarioId, SeamKind, Task,
+    AcceptanceGate, LaserSensorMode, ScenarioConfig, ScenarioId, SeamKind, SeamSpec, Task,
 };
 
 /// A laser-seam gate on cross-track, orientation and stand-off RMS, for a run that covers at
@@ -48,6 +48,12 @@ fn derived(mut base: ScenarioConfig, id: ScenarioId, seed: u64, duration_s: f64)
     base
 }
 
+/// The settings of the task in a preset of this family.
+fn seam(cfg: &mut ScenarioConfig) -> &mut SeamSpec {
+    cfg.seam_mut()
+        .expect("every preset here is made from a seam preset")
+}
+
 pub(crate) fn tilted_plane_laser() -> ScenarioConfig {
     let mut cfg = derived(
         e4::eye_in_hand_contour_follow(),
@@ -55,8 +61,10 @@ pub(crate) fn tilted_plane_laser() -> ScenarioConfig {
         501,
         3.2,
     );
-    cfg.task = Task::Seam;
-    cfg.seam_kind = Some(SeamKind::TiltedPlaneSeam);
+    cfg.task = Task::Seam(Box::new(SeamSpec {
+        seam_kind: Some(SeamKind::TiltedPlaneSeam),
+        ..SeamSpec::default()
+    }));
     cfg.object_motion = ObjectMotion::Static;
     cfg.gate = seam_gate(0.60, 2.5, 0.60);
     cfg
@@ -69,7 +77,7 @@ pub(crate) fn curved_surface_seam() -> ScenarioConfig {
         502,
         3.5,
     );
-    cfg.seam_kind = Some(SeamKind::CylindricalFilletSeam);
+    seam(&mut cfg).seam_kind = Some(SeamKind::CylindricalFilletSeam);
     cfg.gate = seam_gate(1.0, 3.5, 1.0);
     cfg
 }
@@ -78,7 +86,7 @@ pub(crate) fn laser_calib_mismatch() -> ScenarioConfig {
     let mut cfg = tilted_plane_laser();
     cfg.id = ScenarioId::E5LaserCalibMismatch;
     cfg.seed = 503;
-    cfg.laser_mismatch = LaserCalibrationMismatch {
+    seam(&mut cfg).laser_mismatch = LaserCalibrationMismatch {
         normal_tilt_deg: 1.5,
         offset_mm: 2.2,
         force_grazing_incidence: false,
@@ -94,7 +102,7 @@ pub(crate) fn grazing_ray_guard() -> ScenarioConfig {
         504,
         2.5,
     );
-    cfg.laser_mismatch = LaserCalibrationMismatch {
+    seam(&mut cfg).laser_mismatch = LaserCalibrationMismatch {
         force_grazing_incidence: true,
         ..LaserCalibrationMismatch::default()
     };
@@ -104,8 +112,8 @@ pub(crate) fn grazing_ray_guard() -> ScenarioConfig {
 
 pub(crate) fn lap_joint_laser() -> ScenarioConfig {
     let mut cfg = derived(tilted_plane_laser(), ScenarioId::E5LapJointLaser, 506, 3.4);
-    cfg.laser.control.tool_lookahead_m = Some(0.025);
-    cfg.seam_kind = Some(SeamKind::LapJointSeam);
+    seam(&mut cfg).laser.control.tool_lookahead_m = Some(0.025);
+    seam(&mut cfg).seam_kind = Some(SeamKind::LapJointSeam);
     cfg.gate = seam_gate(0.75, 2.5, 0.75);
     cfg
 }
@@ -117,8 +125,8 @@ pub(crate) fn fillet_corner_laser() -> ScenarioConfig {
         507,
         3.4,
     );
-    cfg.laser.control.tool_lookahead_m = Some(0.025);
-    cfg.seam_kind = Some(SeamKind::FilletCornerSeam);
+    seam(&mut cfg).laser.control.tool_lookahead_m = Some(0.025);
+    seam(&mut cfg).seam_kind = Some(SeamKind::FilletCornerSeam);
     cfg.gate = seam_gate(0.85, 3.0, 0.85);
     cfg
 }
@@ -130,13 +138,13 @@ pub(crate) fn variable_gap_adaptive_speed() -> ScenarioConfig {
         508,
         4.2,
     );
-    let c = &mut cfg.laser.control;
+    let c = &mut seam(&mut cfg).laser.control;
     c.tool_lookahead_m = Some(0.018);
     c.adaptive_speed_enabled = true;
     c.nominal_groove_area_mm2 = 28.0;
     c.min_speed_m_s = 0.014;
     c.max_speed_m_s = 0.055;
-    cfg.seam_kind = Some(SeamKind::CurvedVariableGapSeam);
+    seam(&mut cfg).seam_kind = Some(SeamKind::CurvedVariableGapSeam);
     cfg.gate = seam_gate(1.60, 4.5, 0.95);
     cfg
 }
@@ -148,9 +156,9 @@ pub(crate) fn blind_search_and_lock() -> ScenarioConfig {
         509,
         5.4,
     );
-    cfg.laser.sensor_mode = LaserSensorMode::WristOnly;
-    cfg.laser.initial_search_offset_mm_deg = [0.0, 92.0, 10.0, 6.0];
-    let c = &mut cfg.laser.control;
+    seam(&mut cfg).laser.sensor_mode = LaserSensorMode::WristOnly;
+    seam(&mut cfg).laser.initial_search_offset_mm_deg = [0.0, 92.0, 10.0, 6.0];
+    let c = &mut seam(&mut cfg).laser.control;
     c.search_enabled = true;
     c.search_sweep_amp_m = 0.105;
     c.search_sweep_speed_m_s = 0.12;
@@ -167,9 +175,9 @@ pub(crate) fn overhead_guided_laser_lock() -> ScenarioConfig {
         510,
         4.5,
     );
-    cfg.laser.sensor_mode = LaserSensorMode::OverheadGuided;
-    cfg.laser.panel_pose_offset_mm_deg = [50.0, -78.0, 8.0];
-    let c = &mut cfg.laser.control;
+    seam(&mut cfg).laser.sensor_mode = LaserSensorMode::OverheadGuided;
+    seam(&mut cfg).laser.panel_pose_offset_mm_deg = [50.0, -78.0, 8.0];
+    let c = &mut seam(&mut cfg).laser.control;
     c.search_enabled = true;
     c.search_sweep_amp_m = 0.050;
     c.search_sweep_speed_m_s = 0.095;
@@ -186,9 +194,9 @@ pub(crate) fn cross_sensor_calib_watchdog() -> ScenarioConfig {
         511,
         2.8,
     );
-    cfg.laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
-    cfg.laser.control.watchdog_max_residual_px = 3.0;
-    cfg.laser.control.watchdog_fault_frames = 3;
+    seam(&mut cfg).laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
+    seam(&mut cfg).laser.control.watchdog_max_residual_px = 3.0;
+    seam(&mut cfg).laser.control.watchdog_fault_frames = 3;
     cfg.gate = AcceptanceGate {
         // Every reading: the overhead view of this cell shows the whole panel and no arm, so
         // nothing can hide the stripe.
@@ -212,7 +220,7 @@ pub(crate) fn spatter_and_moving_seam() -> ScenarioConfig {
         vy_mm_s: 5.0,
         omega_deg_s: 1.2,
     };
-    cfg.laser.hazards = LaserRenderHazards {
+    seam(&mut cfg).laser.hazards = LaserRenderHazards {
         ghost_reflection_strength: 0.55,
         ghost_offset_px: 18.0,
         spatter_blob_count: 6,

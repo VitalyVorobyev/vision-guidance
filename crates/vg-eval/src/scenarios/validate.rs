@@ -109,15 +109,11 @@ impl ScenarioConfig {
     fn task_errors(&self) -> Vec<ConfigError> {
         let task = self.task.kind();
         let mut errors = Vec::new();
-        let blocks = [
-            ("seam_kind", self.seam_kind.is_some(), TaskKind::Seam),
-            ("surface_3d", self.surface_3d.is_some(), TaskKind::Seam),
-            (
-                "custom_scene",
-                self.custom_scene.is_some(),
-                TaskKind::PlanarContour,
-            ),
-        ];
+        let blocks = [(
+            "custom_scene",
+            self.custom_scene.is_some(),
+            TaskKind::PlanarContour,
+        )];
         let is_foreign = |(_, is_given, of): &(_, bool, _)| *is_given && *of != task;
         for (block, ..) in blocks.into_iter().filter(is_foreign) {
             let rule = format!("does not belong to task {}: leave it out", task.slug());
@@ -133,25 +129,18 @@ impl ScenarioConfig {
                 ),
             ));
         }
-        let missing = match task {
-            TaskKind::Seam if self.seam_kind.is_none() && self.surface_3d.is_none() => {
-                Some("seam_kind or surface_3d, and both are missing")
-            }
-            _ => None,
-        };
-        if let Some(missing) = missing {
-            errors.push(ConfigError::at(
+        match self.seam().map(|seam| (seam.seam_kind, &seam.surface_3d)) {
+            Some((None, None)) => errors.push(ConfigError::at(
                 "task",
-                format!("{} needs {missing}", task.slug()),
-            ));
-        }
-        if let (Some(kind), Some(surface)) = (self.seam_kind, &self.surface_3d)
-            && kind != SeamKind::of(surface)
-        {
-            errors.push(ConfigError::at(
-                "seam_kind",
-                "must be the kind of surface_3d, which states the seam: leave seam_kind out",
-            ));
+                "seam needs seam_kind or surface_3d, and both are missing",
+            )),
+            Some((Some(kind), Some(surface))) if kind != SeamKind::of(surface) => {
+                errors.push(ConfigError::at(
+                    "task.seam_kind",
+                    "must be the kind of surface_3d, which states the seam: leave seam_kind out",
+                ));
+            }
+            _ => {}
         }
         let has_law = self.controller.guidance_law().is_some();
         let without_images = runner_kind(self) == RunnerKind::Analytical;
@@ -189,7 +178,7 @@ impl ScenarioConfig {
             && (self.part_elevation_mm != 0.0 || self.part_tilt_deg != [0.0; 2])
         {
             let why = match kind {
-                RunnerKind::Laser => "a laser run, where surface_3d places the panel",
+                RunnerKind::Laser => "a laser run, where task.surface_3d places the panel",
                 RunnerKind::ObjectFollow => {
                     "a run with a 3D part, where object_motion and task place it"
                 }
@@ -309,6 +298,10 @@ impl ScenarioConfig {
             (
                 "contour.safety.max_dropout_s",
                 Some(self.contour.safety.max_dropout_s),
+            ),
+            (
+                "task.laser.control.safety.max_dropout_s",
+                self.seam().map(|s| s.laser.control.safety.max_dropout_s),
             ),
             (
                 "pbvs.safety.max_dropout_s",
@@ -682,10 +675,10 @@ impl ScenarioConfig {
                 }
             }
         }
-        if let Some(surf) = &self.surface_3d {
+        if let Some(surf) = self.seam().and_then(|seam| seam.surface_3d.as_ref()) {
             if !surf.yaw_deg().is_finite() || surf.yaw_deg().abs() > 180.0 {
                 errors.push(ConfigError::at(
-                    "surface_3d.yaw_deg",
+                    "task.surface_3d.yaw_deg",
                     "must be within [-180, 180]",
                 ));
             }
@@ -701,31 +694,31 @@ impl ScenarioConfig {
                 } => {
                     if !origin_world_m.iter().all(|v| v.is_finite()) {
                         errors.push(ConfigError::at(
-                            "surface_3d.origin_world_m",
+                            "task.surface_3d.origin_world_m",
                             "must be finite",
                         ));
                     }
                     if !tilt_x_deg.is_finite() || tilt_x_deg.abs() > 45.0 {
                         errors.push(ConfigError::at(
-                            "surface_3d.tilt_x_deg",
+                            "task.surface_3d.tilt_x_deg",
                             "must be within [-45, 45]",
                         ));
                     }
                     if !tilt_y_deg.is_finite() || tilt_y_deg.abs() > 45.0 {
                         errors.push(ConfigError::at(
-                            "surface_3d.tilt_y_deg",
+                            "task.surface_3d.tilt_y_deg",
                             "must be within [-45, 45]",
                         ));
                     }
                     if !seam_half_length_m.is_finite() || *seam_half_length_m <= 0.01 {
                         errors.push(ConfigError::at(
-                            "surface_3d.seam_half_length_m",
+                            "task.surface_3d.seam_half_length_m",
                             "must be > 0.01 m",
                         ));
                     }
                     if !groove_depth_m.is_finite() || !(0.0..=0.03).contains(groove_depth_m) {
                         errors.push(ConfigError::at(
-                            "surface_3d.groove_depth_m",
+                            "task.surface_3d.groove_depth_m",
                             "must be in [0, 0.03] m",
                         ));
                     }
@@ -733,7 +726,7 @@ impl ScenarioConfig {
                         || !(0.0005..=0.05).contains(groove_half_width_m)
                     {
                         errors.push(ConfigError::at(
-                            "surface_3d.groove_half_width_m",
+                            "task.surface_3d.groove_half_width_m",
                             "must be in [0.0005, 0.05] m",
                         ));
                     }
@@ -749,31 +742,31 @@ impl ScenarioConfig {
                 } => {
                     if !origin_world_m.iter().all(|v| v.is_finite()) {
                         errors.push(ConfigError::at(
-                            "surface_3d.origin_world_m",
+                            "task.surface_3d.origin_world_m",
                             "must be finite",
                         ));
                     }
                     if !radius_m.is_finite() || !(0.05..=5.0).contains(radius_m) {
                         errors.push(ConfigError::at(
-                            "surface_3d.radius_m",
+                            "task.surface_3d.radius_m",
                             "must be in [0.05, 5.0] m",
                         ));
                     }
                     if !roll_deg.is_finite() || roll_deg.abs() > 45.0 {
                         errors.push(ConfigError::at(
-                            "surface_3d.roll_deg",
+                            "task.surface_3d.roll_deg",
                             "must be within [-45, 45]",
                         ));
                     }
                     if !seam_half_length_m.is_finite() || *seam_half_length_m <= 0.01 {
                         errors.push(ConfigError::at(
-                            "surface_3d.seam_half_length_m",
+                            "task.surface_3d.seam_half_length_m",
                             "must be > 0.01 m",
                         ));
                     }
                     if !groove_depth_m.is_finite() || !(0.0..=0.03).contains(groove_depth_m) {
                         errors.push(ConfigError::at(
-                            "surface_3d.groove_depth_m",
+                            "task.surface_3d.groove_depth_m",
                             "must be in [0, 0.03] m",
                         ));
                     }
@@ -781,7 +774,7 @@ impl ScenarioConfig {
                         || !(0.0005..=0.05).contains(groove_half_width_m)
                     {
                         errors.push(ConfigError::at(
-                            "surface_3d.groove_half_width_m",
+                            "task.surface_3d.groove_half_width_m",
                             "must be in [0.0005, 0.05] m",
                         ));
                     }
@@ -796,31 +789,31 @@ impl ScenarioConfig {
                 } => {
                     if !origin_world_m.iter().all(|v| v.is_finite()) {
                         errors.push(ConfigError::at(
-                            "surface_3d.origin_world_m",
+                            "task.surface_3d.origin_world_m",
                             "must be finite",
                         ));
                     }
                     if !tilt_x_deg.is_finite() || tilt_x_deg.abs() > 45.0 {
                         errors.push(ConfigError::at(
-                            "surface_3d.tilt_x_deg",
+                            "task.surface_3d.tilt_x_deg",
                             "must be within [-45, 45]",
                         ));
                     }
                     if !tilt_y_deg.is_finite() || tilt_y_deg.abs() > 45.0 {
                         errors.push(ConfigError::at(
-                            "surface_3d.tilt_y_deg",
+                            "task.surface_3d.tilt_y_deg",
                             "must be within [-45, 45]",
                         ));
                     }
                     if !seam_half_length_m.is_finite() || *seam_half_length_m <= 0.01 {
                         errors.push(ConfigError::at(
-                            "surface_3d.seam_half_length_m",
+                            "task.surface_3d.seam_half_length_m",
                             "must be > 0.01 m",
                         ));
                     }
                     if !step_height_m.is_finite() || !(0.001..=0.025).contains(step_height_m) {
                         errors.push(ConfigError::at(
-                            "surface_3d.step_height_m",
+                            "task.surface_3d.step_height_m",
                             "must be in [0.001, 0.025] m",
                         ));
                     }
@@ -835,32 +828,32 @@ impl ScenarioConfig {
                 } => {
                     if !origin_world_m.iter().all(|v| v.is_finite()) {
                         errors.push(ConfigError::at(
-                            "surface_3d.origin_world_m",
+                            "task.surface_3d.origin_world_m",
                             "must be finite",
                         ));
                     }
                     if !tilt_x_deg.is_finite() || tilt_x_deg.abs() > 45.0 {
                         errors.push(ConfigError::at(
-                            "surface_3d.tilt_x_deg",
+                            "task.surface_3d.tilt_x_deg",
                             "must be within [-45, 45]",
                         ));
                     }
                     if !tilt_y_deg.is_finite() || tilt_y_deg.abs() > 45.0 {
                         errors.push(ConfigError::at(
-                            "surface_3d.tilt_y_deg",
+                            "task.surface_3d.tilt_y_deg",
                             "must be within [-45, 45]",
                         ));
                     }
                     if !seam_half_length_m.is_finite() || *seam_half_length_m <= 0.01 {
                         errors.push(ConfigError::at(
-                            "surface_3d.seam_half_length_m",
+                            "task.surface_3d.seam_half_length_m",
                             "must be > 0.01 m",
                         ));
                     }
                     if !dihedral_deg.is_finite() || !Surface3D::DIHEDRAL_DEG.contains(dihedral_deg)
                     {
                         errors.push(ConfigError::at(
-                            "surface_3d.dihedral_deg",
+                            "task.surface_3d.dihedral_deg",
                             "must be in [85, 150] deg",
                         ));
                     }
@@ -880,55 +873,55 @@ impl ScenarioConfig {
                 } => {
                     if !origin_world_m.iter().all(|v| v.is_finite()) {
                         errors.push(ConfigError::at(
-                            "surface_3d.origin_world_m",
+                            "task.surface_3d.origin_world_m",
                             "must be finite",
                         ));
                     }
                     if !tilt_x_deg.is_finite() || tilt_x_deg.abs() > 45.0 {
                         errors.push(ConfigError::at(
-                            "surface_3d.tilt_x_deg",
+                            "task.surface_3d.tilt_x_deg",
                             "must be within [-45, 45]",
                         ));
                     }
                     if !tilt_y_deg.is_finite() || tilt_y_deg.abs() > 45.0 {
                         errors.push(ConfigError::at(
-                            "surface_3d.tilt_y_deg",
+                            "task.surface_3d.tilt_y_deg",
                             "must be within [-45, 45]",
                         ));
                     }
                     if !seam_half_length_m.is_finite() || *seam_half_length_m <= 0.01 {
                         errors.push(ConfigError::at(
-                            "surface_3d.seam_half_length_m",
+                            "task.surface_3d.seam_half_length_m",
                             "must be > 0.01 m",
                         ));
                     }
                     if !lateral_amp_m.is_finite() || lateral_amp_m.abs() > 0.04 {
                         errors.push(ConfigError::at(
-                            "surface_3d.lateral_amp_m",
+                            "task.surface_3d.lateral_amp_m",
                             "must be in [-0.04, 0.04] m",
                         ));
                     }
                     if !lateral_wavelength_m.is_finite() || *lateral_wavelength_m < 0.03 {
                         errors.push(ConfigError::at(
-                            "surface_3d.lateral_wavelength_m",
+                            "task.surface_3d.lateral_wavelength_m",
                             "must be >= 0.03 m",
                         ));
                     }
                     if !groove_depth_min_m.is_finite() || *groove_depth_min_m < 0.0005 {
                         errors.push(ConfigError::at(
-                            "surface_3d.groove_depth_min_m",
+                            "task.surface_3d.groove_depth_min_m",
                             "must be >= 0.0005 m",
                         ));
                     }
                     if !groove_depth_max_m.is_finite() || groove_depth_max_m < groove_depth_min_m {
                         errors.push(ConfigError::new(
-                            "surface_3d",
-                            "surface_3d.groove_depth_max_m must be >= groove_depth_min_m",
+                            "task.surface_3d",
+                            "task.surface_3d.groove_depth_max_m must be >= groove_depth_min_m",
                         ));
                     }
                     if !groove_half_width_min_m.is_finite() || *groove_half_width_min_m < 0.001 {
                         errors.push(ConfigError::at(
-                            "surface_3d.groove_half_width_min_m",
+                            "task.surface_3d.groove_half_width_min_m",
                             "must be >= 0.001 m",
                         ));
                     }
@@ -936,25 +929,25 @@ impl ScenarioConfig {
                         || groove_half_width_max_m < groove_half_width_min_m
                     {
                         errors.push(ConfigError::new(
-                            "surface_3d",
-                            "surface_3d.groove_half_width_max_m must be >= groove_half_width_min_m",
+                            "task.surface_3d",
+                            "task.surface_3d.groove_half_width_max_m must be >= groove_half_width_min_m",
                         ));
                     }
                 }
             }
         }
-        let lookahead = self.laser.control.tool_lookahead_m;
+        let laser = self.seam().map(|seam| &seam.laser);
+        let lookahead = laser.and_then(|laser| laser.control.tool_lookahead_m);
         if lookahead.is_some_and(|m| !(0.0..=0.08).contains(&m)) {
             errors.push(ConfigError::at(
-                "laser.control.tool_lookahead_m",
+                "task.laser.control.tool_lookahead_m",
                 "must be in [0.0, 0.08] m",
             ));
         }
-        if !self.laser.hazards.ghost_reflection_strength.is_finite()
-            || !(0.0..=1.0).contains(&self.laser.hazards.ghost_reflection_strength)
-        {
+        let ghost = laser.map(|laser| laser.hazards.ghost_reflection_strength);
+        if ghost.is_some_and(|strength| !(0.0..=1.0).contains(&strength)) {
             errors.push(ConfigError::at(
-                "laser.hazards.ghost_reflection_strength",
+                "task.laser.hazards.ghost_reflection_strength",
                 "must be in [0.0, 1.0]",
             ));
         }

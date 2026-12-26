@@ -21,14 +21,14 @@ export const GROUPS: readonly SettingsGroup[] = [
   {
     id: "part",
     title: "Part and its motion",
-    fields: ["shape_preset", "custom_scene", "initial_object_pose", "part_elevation_mm", "part_tilt_deg", "seam_kind", "surface_3d", "object_motion"],
+    fields: ["shape_preset", "custom_scene", "initial_object_pose", "part_elevation_mm", "part_tilt_deg", "object_motion"],
   },
   { id: "timing", title: "Frame rate, delay and lost frames", fields: ["timing", "render_occlusion_window"] },
   { id: "images", title: "Images", fields: ["render", "reject_glare_stations"] },
   {
     id: "calibration",
     title: "Stereo and calibration errors",
-    fields: ["stereo_rig", "stereo_mismatch", "calibration_mismatch", "laser_mismatch", "tool_error_mm_deg"],
+    fields: ["stereo_rig", "stereo_mismatch", "calibration_mismatch", "tool_error_mm_deg"],
   },
   {
     id: "finding",
@@ -40,14 +40,13 @@ export const GROUPS: readonly SettingsGroup[] = [
     title: "Contour following",
     fields: ["contour_offset_mm", "tool_gap_mm", "initial_offset_mm_deg", "contour"],
   },
-  { id: "laser", title: "Laser seam following", fields: ["laser"] },
   { id: "target", title: "Point target", fields: ["set_point_height_m", "pbvs", "ibvs"] },
   { id: "arm", title: "Arm", fields: ["actuator"] },
   { id: "gate", title: "Limits for a passed run", fields: ["gate"] },
 ];
 
 /** `id` is the scenario itself, chosen above the form; a change of the others changes no run. */
-export const LEFT_OUT: readonly string[] = ["id", "ibvs.assumed_depth_m", "task.ibvs.assumed_depth_m", "laser.control.dls", "laser.control.safety"];
+export const LEFT_OUT: readonly string[] = ["id", "ibvs.assumed_depth_m", "task.ibvs.assumed_depth_m"];
 
 /** Choices whose few names are too long to stand side by side in the column of the form. */
 const LONG_NAMES = [
@@ -55,7 +54,7 @@ const LONG_NAMES = [
   "controller",
   "fidelity",
   "stereo_rig",
-  "laser.sensor_mode",
+  "task.laser.sensor_mode",
   "render.shading",
   "render.photometric.light_rig",
   "render.photometric.polarization",
@@ -87,15 +86,13 @@ export function unreadSettings(schema: JsonSchema, cfg: ScenarioConfig): string[
     [contour && reads.image, "shape_preset", "custom_scene", "reject_glare_stations", "external_prior_mode"],
     [contour && reads.image, "global_reloc_fps", "global_reloc_delay_s", "inject_false_proposals", "false_proposal_times_s"],
     [contour && reads.image, "part_elevation_mm", "part_tilt_deg"],
-    [laser, "laser", "laser_mismatch", "seam_kind", "surface_3d"],
-    [reads.laserSearch, "laser.control.search_enabled"],
-    [reads.laserWatchdog, "laser.control.watchdog_max_residual_px", "laser.control.watchdog_fault_frames"],
+    [!laser || reads.laserSearch, "task.laser.control.search_enabled"],
+    [!laser || reads.laserWatchdog, "task.laser.control.watchdog_max_residual_px", "task.laser.control.watchdog_fault_frames"],
     [setPoint, "pbvs", "ibvs"],
     [setPoint, "set_point_height_m"],
     [contour, "contour_offset_mm", "tool_gap_mm", "tool_error_mm_deg"],
-    [contour || setPoint || laser, "contour"],
+    [contour || setPoint, "contour"],
     [!setPoint, ...contourBut("desired_standoff_m")],
-    [!laser, ...contourBut("safety", "dls")],
     [(contour || setPoint) && !reads.image, "initial_offset_mm_deg"],
     [reads.stereoRigs.length > 1, "stereo_rig", "stereo_mismatch"],
     [reads.stereoRigs.includes("wrist_stereo"), ...["baseline_mm", "pitch_deg", "roll_deg", "vergence_deg"].map((k) => `stereo_mismatch.eih_${k}`)],

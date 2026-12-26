@@ -59,10 +59,6 @@ impl ScenarioConfig {
             global_reloc_delay_s: _,
             inject_false_proposals: _,
             false_proposal_times_s: _,
-            laser_mismatch: _,
-            seam_kind: _,
-            surface_3d: _,
-            laser: _,
             stereo_rig: _,
             stereo_mismatch: _,
             part_elevation_mm: _,
@@ -86,7 +82,7 @@ impl ScenarioConfig {
         }
         match task {
             Task::PartFollowing(spec) => of_object(spec, &mut refs),
-            Task::PlanarContour | Task::Seam | Task::PoseReach(_) | Task::SetPoint => {}
+            Task::PlanarContour | Task::Seam(_) | Task::PoseReach(_) | Task::SetPoint => {}
         }
         let mut once = Vec::new();
         for r in refs {

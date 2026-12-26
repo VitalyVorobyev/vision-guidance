@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
-import type { PreviewSceneResponse, ScenarioConfig } from "../types/api";
+import type { PreviewSceneResponse, ScenarioConfig, Task } from "../types/api";
 
 /** Check requests the test answers by hand, in any order. */
 const pending: {
@@ -33,7 +33,7 @@ const { CHECK_DELAY_MS, buildCliCommand, slugifyTitle, useEditorStore } = await 
 function sampleConfig(): ScenarioConfig {
   return {
     id: "e5_tilted_plane_laser",
-    task: { kind: "seam" },
+    task: { kind: "seam" } as Task,
     fidelity: "synthetic_image",
     seed: 501,
     dt_s: 0.01,
@@ -108,20 +108,6 @@ function sampleConfig(): ScenarioConfig {
     global_reloc_delay_s: 0.08,
     inject_false_proposals: false,
     external_prior_mode: { mode: "otsu" },
-    laser_mismatch: {
-      normal_tilt_deg: 0,
-      offset_mm: 0,
-      force_grazing_incidence: false,
-    },
-    surface_3d: {
-      kind: "tilted_plane_seam",
-      origin_world_m: [0.5, 0, 0.015],
-      tilt_x_deg: 9,
-      tilt_y_deg: -10,
-      seam_half_length_m: 0.14,
-      groove_depth_m: 0.0035,
-      groove_half_width_m: 0.0055,
-    },
     custom_title: "Steep V-Groove Test",
     gate: {
       max_cross_track_rms_mm: 0.6,
