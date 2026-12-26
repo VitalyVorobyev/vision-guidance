@@ -114,9 +114,54 @@ fn a_field_in_an_added_block_or_in_a_list_is_found() {
     let others = json!([[part, [50, 0]], [wrong, [0, 50]]]);
     config["custom_scene"] = json!({ "primary": part, "distractors": others });
     only(&config, "custom_scene.distractors[1][0].radius_m");
+}
 
-    config["dt_s"] = "fast".into();
-    assert_eq!(unknown_fields(&config), Default::default());
+/// The fields of a block can also be read from a list of its values, whose names nobody sees.
+#[test]
+fn a_block_written_as_a_list_is_not_passed_over() {
+    let mut config = exported(ScenarioId::E4EyeInHandContourFollow);
+    config["initial_object_pose"] = json!([0.0, 0.0, 0.0]);
+    known(&config, "a list without names");
+    let contour = config["contour"].clone();
+    let values = [
+        "nominal_speed_m_s",
+        "desired_lateral_offset_mm",
+        "desired_standoff_m",
+        "gain_lateral",
+        "gain_standoff",
+        "gain_yaw",
+        "curvature_slowdown_mm",
+        "use_delay_filter",
+        "delay_filter",
+        "bound_mpc",
+        "safety",
+        "dls",
+    ];
+    assert_eq!(
+        contour.as_object().map(serde_json::Map::len),
+        Some(values.len())
+    );
+    config["contour"] = values.map(|name| contour[name].clone()).into();
+    // Known in the block before it.
+    config["contour"][11]["max_stale_s"] = 0.1.into();
+    let read = serde_json::from_value::<ScenarioConfig>(config.clone());
+    assert!(read.is_ok(), "{read:?}");
+    let why = unknown_fields(&config).unchecked.expect("not checked");
+    assert!(why.starts_with("contour is a list"), "{why}");
+}
+
+#[test]
+fn a_configuration_that_cannot_be_read_again_is_not_passed_over() {
+    let mut config = exported(ScenarioId::E4EyeInHandContourFollow);
+    // More than its single-precision type can hold.
+    config["contour_offset_mm"] = 1e300.into();
+    config["warp_drive"] = 9.into();
+    assert!(serde_json::from_value::<ScenarioConfig>(config.clone()).is_ok());
+    let why = unknown_fields(&config).unchecked.expect("not checked");
+    assert!(why.contains("too large"), "{why}");
+    config["contour_offset_mm"] = "wide".into();
+    let why = unknown_fields(&config).unchecked.expect("not checked");
+    assert!(why.contains("cannot be read"), "{why}");
 }
 
 /// A request can hold a list of many thousand items, and the server answers it before it checks how

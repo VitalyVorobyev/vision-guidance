@@ -72,9 +72,10 @@ pub fn run(args: RunArgs) -> Result<()> {
     let mut cfg = if let Some(path) = &args.config {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read config `{}`", path.display()))?;
-        let parsed: ScenarioConfig = serde_json::from_str(&raw)
-            .with_context(|| format!("failed to parse ScenarioConfig in `{}`", path.display()))?;
-        let checked = refuse_unknown_fields(&serde_json::from_str(&raw)?);
+        let failed = || format!("failed to parse ScenarioConfig in `{}`", path.display());
+        let parsed: ScenarioConfig = serde_json::from_str(&raw).with_context(failed)?;
+        // `Value` cannot hold everything that the type skips under a name it does not know.
+        let checked = refuse_unknown_fields(&serde_json::from_str(&raw).with_context(failed)?);
         if let Err(errs) = checked.and_then(|()| parsed.validate()) {
             bail!("invalid ScenarioConfig: {}", ConfigError::join(&errs));
         }
