@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { type Withheld, withholdForeign } from "../lib/runFamily";
+import { type Withheld, isPlatformMotion, withholdForeign } from "../lib/runFamily";
 import { api } from "../api/client";
 import { ApiRequestError, errorMessages } from "../lib/apiError";
 import { readNotes } from "../lib/readNotes";
@@ -151,6 +151,10 @@ interface EditorState {
   /** Take a saved or imported configuration, as JSON text. */
   openText: (text: string) => Promise<void>;
   updateDraft: (mutator: (prev: ScenarioConfig) => ScenarioConfig) => void;
+  /** Make `config` the draft and forget what is `withheld`. */
+  resetDraft: (config: ScenarioConfig) => void;
+  /** Put settings of a scenario into the draft; a motion of the user that they replace is `withheld`. */
+  takeSettings: (settings: (prev: ScenarioConfig) => Partial<ScenarioConfig>) => void;
   /** The JSON section's text changed; the server reads it after a pause. */
   setRawJson: (text: string) => void;
   /**
@@ -196,6 +200,12 @@ function scheduleCheck(): void {
   checkTimer = setTimeout(() => {
     void useEditorStore.getState().requestPreview();
   }, CHECK_DELAY_MS);
+}
+
+/** The form has made `draft`, and holds back `withheld`. */
+function putDraft(draft: ScenarioConfig, withheld: Withheld): void {
+  useEditorStore.setState({ draft, withheld, rawJson: JSON.stringify(draft, null, 2), loadError: null, loadingConfig: false });
+  scheduleCheck();
 }
 
 const found = loadSavedFromStorage();
@@ -261,19 +271,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     // The draft's text would replace the text the user is still working on.
     if (!cur || entry) return;
     sourceSeq++;
-    let next = mutator(cur);
-    if (next.task !== cur.task) {
-      const { config, withheld } = withholdForeign(next, get().withheld);
-      next = config;
-      set({ withheld });
+    const next = mutator(cur);
+    const { config, withheld } =
+      next.task === cur.task ? { config: next, withheld: get().withheld } : withholdForeign(next, get().withheld);
+    putDraft(config, withheld);
+  },
+
+  resetDraft: (config) => {
+    if (!get().draft || get().entry) return;
+    sourceSeq++;
+    putDraft(config, {});
+  },
+
+  takeSettings: (settings) => {
+    const { draft: cur, entry } = get();
+    if (!cur || entry) return;
+    const taken = settings(cur);
+    if (taken.object_motion && !isPlatformMotion(cur.object_motion)) {
+      set({ withheld: { ...get().withheld, object_motion: cur.object_motion } });
     }
-    set({
-      draft: next,
-      rawJson: JSON.stringify(next, null, 2),
-      loadError: null,
-      loadingConfig: false,
-    });
-    scheduleCheck();
+    get().updateDraft((c) => ({ ...c, ...taken }));
   },
 
   setRawJson: (text) => {

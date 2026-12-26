@@ -18,6 +18,7 @@ import {
 } from "../../lib/allSettings";
 import { errorMessages } from "../../lib/apiError";
 import { useCellStore } from "../../store/useCellStore";
+import { useEditorStore } from "../../store/useEditorStore";
 import type { ConfigError, ScenarioConfig } from "../../types/api";
 import { ErrorCallout } from "../ErrorCallout";
 import type { SectionProps } from "./shared";
@@ -87,10 +88,13 @@ function comparable(preset: ScenarioConfig, draft: ScenarioConfig): unknown {
 export function AllSettingsSection({
   draft: written,
   update,
+  reset,
   source,
   problems,
   onUnread,
 }: SectionProps & {
+  /** Like `update`, for all settings at once: nothing of the configuration before comes back. */
+  reset: (config: ScenarioConfig) => void;
   /** Changes when another configuration or cell is loaded: input that the form still holds goes with the one before. */
   source: string;
   problems: ConfigError[];
@@ -98,6 +102,7 @@ export function AllSettingsSection({
   onUnread: (paths: string[]) => void;
 }) {
   const cell = useCellStore((s) => s.selected);
+  const isWithheld = useEditorStore((s) => Object.keys(s.withheld).length > 0);
   const schema = useAnswer(
     () => api.scenarioSchema().then((s) => (loadedSchema = s)),
     "schema",
@@ -195,12 +200,12 @@ export function AllSettingsSection({
           <Button
             size="sm"
             variant="secondary"
-            disabled={!baseline || (changed.length === 0 && unread === "")}
+            disabled={!baseline || (changed.length === 0 && unread === "" && !isWithheld)}
             onClick={() => {
               if (!baseline) return;
               setRefused(null);
               setResets((n) => n + 1);
-              update(() => withoutDefaults(schema.value!, written, preset.value, baseline));
+              reset(withoutDefaults(schema.value!, written, preset.value, baseline));
             }}
           >
             Reset all

@@ -118,6 +118,22 @@ describe("withholdForeign", () => {
     expect(withholdForeign({ ...config, task: "set_point" }, withheld)).toEqual({ config: point, withheld: {} });
   });
 
+  it("changes between the motion of the user and the one of the 3D part, whatever its values are by then", () => {
+    const own = line.object_motion;
+    const platform = { type: "rigid6_dof", wobble_deg: 3 } as unknown as ScenarioConfig["object_motion"];
+    const part: ScenarioConfig = { ...line, task: "part_following", object_motion: platform };
+    const back = withholdForeign({ ...part, task: "seam" }, { object_motion: own });
+    expect(back.config.object_motion).toEqual(own);
+    expect(back.withheld.object_motion).toEqual(platform);
+    expect(withheldTexts(back.withheld).join()).toContain("object_motion rigid6_dof was taken out");
+    const third = withholdForeign({ ...back.config, task: "planar_contour" }, back.withheld);
+    expect(third.withheld.object_motion).toEqual(platform);
+    const again = withholdForeign({ ...third.config, task: "part_following" }, third.withheld);
+    expect([again.config.object_motion, again.withheld.object_motion]).toEqual([platform, own]);
+    // Nothing is held back of a configuration that had a platform motion all along.
+    expect(withholdForeign({ ...part, task: "seam" }, {}).config.object_motion).toEqual(platform);
+  });
+
   it("keeps every block with its own task only", () => {
     const blocks = { pose_reach: {}, object_follow: {}, seam_kind: "lap_joint_seam", surface_3d: {}, custom_scene: {} };
     const kept = (task: Task) => Object.keys(blocks).filter((b) => b in withholdForeign({ ...line, ...blocks, task } as never, {}).config);

@@ -779,9 +779,9 @@ function GoalCard({ run }: { run: ShownRun }) {
   const pose = run.pose_reach;
   const { laser, cameraPath, poseReach, objectFollow } = familyFlags(runFamily(run));
   const ok = runPassed(run);
-  // A limit of `gate` that the report of the task knows nothing of, as after a change of the task.
+  // Limits of `gate` that the report of the task knows nothing of, as after a change of the task.
   const report = pose?.metrics ?? run.object_follow;
-  const unreported = report?.failure_reasons.length === 0 ? sum.failure_reasons : [];
+  const unreported = report ? sum.failure_reasons.filter((r) => !report.failure_reasons.includes(r)) : [];
   const gates = gatesOf(run);
   // A stereo run that had to stop, and did so on its way to the height, passes without one.
   const heightJudged = !(gates.finalStandoffMm != null && sum.height_approach_s == null && sum.success);

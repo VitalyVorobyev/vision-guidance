@@ -345,8 +345,9 @@ impl ScenarioOverrides {
     }
 }
 
-/// Give `cfg` this task and take out what [`ScenarioConfig::validate`] refuses in it: the user has
-/// changed the controller and not these settings. One sentence for each.
+/// Give `cfg` this task and take out the settings that belong to the other one: the user has changed
+/// the controller and not them. One sentence for each. In a cell with a tool, `tool_gap_mm` and
+/// `contour.desired_standoff_m` stay, and the run is refused if they do not fit.
 fn move_to(cfg: &mut ScenarioConfig, task: Task) -> Vec<String> {
     if cfg.task == task {
         return Vec::new();
