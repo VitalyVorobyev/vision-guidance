@@ -196,6 +196,38 @@ impl ScenarioConfig {
                 "must be finite and >= 0",
             ));
         }
+        let pose_reach = self.pose_reach.as_ref();
+        for (path, max_dropout_s) in [
+            (
+                "contour.safety.max_dropout_s",
+                Some(self.contour.safety.max_dropout_s),
+            ),
+            (
+                "pbvs.safety.max_dropout_s",
+                Some(self.pbvs.safety.max_dropout_s),
+            ),
+            (
+                "ibvs.safety.max_dropout_s",
+                Some(self.ibvs.safety.max_dropout_s),
+            ),
+            (
+                "pose_reach.hybrid.safety.max_dropout_s",
+                pose_reach.map(|p| p.hybrid.safety.max_dropout_s),
+            ),
+            (
+                "pose_reach.look_then_move.safety.max_dropout_s",
+                pose_reach.map(|p| p.look_then_move.safety.max_dropout_s),
+            ),
+            (
+                "object_follow.follow.max_dropout_s",
+                self.object_follow.as_ref().map(|o| o.follow.max_dropout_s),
+            ),
+        ] {
+            // Without a wait the robot stops before the first image, and with NaN it never stops.
+            if max_dropout_s.is_some_and(|s| !s.is_finite() || s <= 0.0) {
+                errors.push(ConfigError::at(path, "must be finite and > 0 s"));
+            }
+        }
         if !self.timing.pixel_noise_std_px.is_finite() || self.timing.pixel_noise_std_px < 0.0 {
             errors.push(ConfigError::at(
                 "timing.pixel_noise_std_px",
@@ -914,6 +946,64 @@ mod tests {
     use super::*;
     use crate::scenarios::ScenarioId;
     use crate::sim_loop::step_count;
+
+    /// The robot stops after this time on hold. With 0 s it stops while it waits for the first image,
+    /// and with a value that is not a number it never does.
+    #[test]
+    fn the_time_to_a_stop_is_positive() {
+        type Limit = fn(&mut ScenarioConfig) -> &mut f64;
+        let limits: [(&str, ScenarioId, Limit); 6] = [
+            (
+                "contour.safety.max_dropout_s",
+                ScenarioId::E4EyeInHandContourFollow,
+                |c| &mut c.contour.safety.max_dropout_s,
+            ),
+            (
+                "pbvs.safety.max_dropout_s",
+                ScenarioId::G1PoseReachNominal,
+                |c| &mut c.pbvs.safety.max_dropout_s,
+            ),
+            (
+                "ibvs.safety.max_dropout_s",
+                ScenarioId::G1PoseReachNominal,
+                |c| &mut c.ibvs.safety.max_dropout_s,
+            ),
+            (
+                "pose_reach.hybrid.safety.max_dropout_s",
+                ScenarioId::G1PoseReachNominal,
+                |c| &mut c.pose_reach.as_mut().unwrap().hybrid.safety.max_dropout_s,
+            ),
+            (
+                "pose_reach.look_then_move.safety.max_dropout_s",
+                ScenarioId::G1PoseReachNominal,
+                |c| {
+                    &mut c
+                        .pose_reach
+                        .as_mut()
+                        .unwrap()
+                        .look_then_move
+                        .safety
+                        .max_dropout_s
+                },
+            ),
+            (
+                "object_follow.follow.max_dropout_s",
+                ScenarioId::G7HousingTurntable,
+                |c| &mut c.object_follow.as_mut().unwrap().follow.max_dropout_s,
+            ),
+        ];
+        for (field, id, limit) in limits {
+            for (value_s, valid) in [(0.01, true), (0.0, false), (-0.5, false), (f64::NAN, false)] {
+                let mut cfg = ScenarioConfig::preset(id);
+                *limit(&mut cfg) = value_s;
+                let errors = cfg.validate().err().unwrap_or_default();
+                let named = errors
+                    .iter()
+                    .any(|e| e.path == field && e.text.contains(field));
+                assert_eq!(named, !valid, "{field} = {value_s}: {errors:?}");
+            }
+        }
+    }
 
     #[test]
     fn no_valid_run_has_more_steps_than_the_maximum() {
