@@ -48,7 +48,7 @@ pub(super) fn named(settings: &[String]) -> String {
     let Some((last, names)) = settings.split_last() else {
         return String::new();
     };
-    let (names, last) = if names.len() < MAX_NAMED {
+    let (names, last) = if names.len() <= MAX_NAMED {
         (names, last.clone())
     } else {
         let more = settings.len() - MAX_NAMED;
@@ -496,6 +496,14 @@ pub(super) fn chosen_settings(spec: &impl Serialize) -> Vec<String> {
         }
     }
     chosen
+}
+
+/// The settings of the block `name` of a task that a user has chosen, as dot paths.
+pub(super) fn chosen_in(name: &str, block: &impl Serialize) -> Vec<String> {
+    let mut chosen = Vec::new();
+    let value = serde_json::to_value(block).unwrap_or_default();
+    name_chosen(name, &value, &usual_values(), &mut chosen);
+    chosen.iter().map(|at| format!("task.{at}")).collect()
 }
 
 /// The settings in `value` that have none of their [`usual_values`], as dot paths.

@@ -678,6 +678,36 @@ fn an_older_seam_file_keeps_the_settings_that_its_run_took_from_the_contour() {
     }
 }
 
+/// Every number of a task, also one that no preset has, has its way out of both older forms. The run
+/// depends on nothing but the configuration, so it is the same.
+#[test]
+fn an_older_file_keeps_every_number_that_a_user_has_chosen() {
+    fn change(value: &mut Value, changed: &mut usize) {
+        match value {
+            Value::Number(n) if !n.is_u64() => {
+                *value = (n.as_f64().unwrap() * 1.01 + 1e-3).into();
+                *changed += 1;
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| change(v, changed)),
+            Value::Object(fields) => fields.values_mut().for_each(|v| change(v, changed)),
+            _ => {}
+        }
+    }
+    for id in ids() {
+        let mut config = serde_json::to_value(preset(id)).unwrap();
+        let mut changed = 0;
+        change(&mut config["task"], &mut changed);
+        assert!(changed > 20, "{id:?}: {changed}");
+        let config: ScenarioConfig = serde_json::from_value(config).unwrap();
+        for write in [with_word, old_form] {
+            let read = read(write(&config));
+            assert_eq!(read.left_out, Vec::<String>::new(), "{id:?}");
+            let read = serde_json::to_value(read.config).unwrap();
+            assert_eq!(read, serde_json::to_value(&config).unwrap(), "{id:?}");
+        }
+    }
+}
+
 /// The names in a block that is left out are still checked, and a block with known names is not
 /// reported.
 #[test]

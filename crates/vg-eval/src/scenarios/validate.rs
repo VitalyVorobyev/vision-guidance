@@ -8,6 +8,7 @@ use vg_sim::{
 };
 
 use super::config::{AcceptanceGate, PlanarContourSpec, ScenarioConfig, SeamKind};
+use super::unread::unread_notes;
 use crate::runner::{RunnerKind, runner_kind};
 use serde::{Deserialize, Serialize};
 
@@ -123,7 +124,7 @@ impl ScenarioConfig {
     /// What a reader of a valid configuration may take for something else, one sentence each.
     #[must_use]
     pub fn notes(&self) -> Vec<String> {
-        let mut notes = Vec::new();
+        let mut notes = unread_notes(self);
         if runner_kind(self) == RunnerKind::Laser
             && self.gate.max_yaw_rms_deg.is_some()
             && self.gate.max_normal_rms_deg.is_none()
@@ -139,6 +140,13 @@ impl ScenarioConfig {
             return notes;
         };
         if run.fidelity == FidelityTier::SyntheticImage {
+            if run.initial_offset_mm_deg != [0.0; 4] {
+                notes.push(
+                    "initial_offset_mm_deg has no effect with fidelity synthetic_image: that run \
+                     starts above the contour that the overhead camera sees."
+                        .to_owned(),
+                );
+            }
             let holds = "so the arm holds at the start until the controller stops";
             if run.controller.to_set_point().is_some() {
                 notes.push(format!(
@@ -154,9 +162,28 @@ impl ScenarioConfig {
             }
         } else {
             // Accepted for the same reason.
+            let usual = PlanarContourSpec::straight_line();
             let ignored = [
                 ("custom_scene", run.custom_scene.is_some()),
                 ("external_prior_mode straight_line", run.traces_a_line()),
+                ("shape_preset", run.shape_preset != usual.shape_preset),
+                (
+                    "global_reloc_fps",
+                    run.global_reloc_fps != usual.global_reloc_fps,
+                ),
+                (
+                    "global_reloc_delay_s",
+                    run.global_reloc_delay_s != usual.global_reloc_delay_s,
+                ),
+                ("inject_false_proposals", run.inject_false_proposals),
+                (
+                    "false_proposal_times_s",
+                    run.false_proposal_times_s != usual.false_proposal_times_s,
+                ),
+                (
+                    "reject_glare_stations",
+                    run.reject_glare_stations != usual.reject_glare_stations,
+                ),
             ];
             for (setting, _) in ignored.into_iter().filter(|(_, is_set)| *is_set) {
                 notes.push(format!(
