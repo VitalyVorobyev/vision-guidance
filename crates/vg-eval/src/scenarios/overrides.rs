@@ -11,7 +11,7 @@ use vg_control::GuidanceLawKind;
 use vg_core::{FidelityTier, StereoRigMode, WorkpieceRef};
 use vg_sim::ObjectMotion;
 
-use super::config::{ControllerMode, ScenarioConfig, ShapePreset, Task};
+use super::config::{ControllerMode, ExternalPriorMode, ScenarioConfig, ShapePreset, Task};
 use super::id::ScenarioId;
 use super::validate::ConfigError;
 use crate::pose_reach::StartPoseBox;
@@ -122,7 +122,8 @@ impl ScenarioOverrides {
         Ok(cfg)
     }
 
-    /// Apply the overrides to `cfg`, then validate it.
+    /// Apply the overrides to `cfg`, then validate it. The answer has one sentence for each setting
+    /// that was taken out of `cfg` because the task that `controller` asks for cannot have it.
     ///
     /// # Errors
     ///
@@ -131,7 +132,7 @@ impl ScenarioOverrides {
     /// family, `bound_mpc` on a scenario without the planar contour follower, or
     /// `delay_filter` on one that is not contour closed-loop. `cfg` may be partly modified on
     /// error.
-    pub fn apply(&self, cfg: &mut ScenarioConfig) -> Result<(), OverrideError> {
+    pub fn apply(&self, cfg: &mut ScenarioConfig) -> Result<Vec<String>, OverrideError> {
         if cfg.task == Task::PartFollowing {
             self.reject_outside_object_follow(cfg.id.slug())?;
         } else if self.feedforward.is_some() || self.asset.is_some() {
@@ -145,13 +146,16 @@ impl ScenarioOverrides {
                 cfg.id.slug()
             )));
         }
-        self.apply_fields(cfg);
+        let notes = self.apply_fields(cfg);
         cfg.validate().map_err(OverrideError::Invalid)?;
-        self.apply_family_knobs(cfg)
+        self.apply_family_knobs(cfg)?;
+        Ok(notes)
     }
 
-    /// Set every field that exists on `cfg` (pose-reach fields only when it has that block).
-    fn apply_fields(&self, cfg: &mut ScenarioConfig) {
+    /// Set every field that exists on `cfg` (pose-reach fields only when it has that block), with the
+    /// notes of [`Self::apply`].
+    fn apply_fields(&self, cfg: &mut ScenarioConfig) -> Vec<String> {
+        let mut notes = Vec::new();
         if let Some(duration_s) = self.duration_s {
             cfg.duration_s = duration_s;
         }
@@ -168,10 +172,11 @@ impl ScenarioOverrides {
             if cfg.fidelity != FidelityTier::SyntheticImage
                 && matches!(cfg.task, Task::PlanarContour | Task::SetPoint)
             {
-                cfg.task = match controller.guidance_law() {
+                let task = match controller.guidance_law() {
                     Some(_) => Task::SetPoint,
                     None => Task::PlanarContour,
                 };
+                notes = move_to(cfg, task);
             }
         }
         if let Some(delay_ms) = self.delay_ms {
@@ -261,6 +266,7 @@ impl ScenarioOverrides {
                 pr.start_box = start_box;
             }
         }
+        notes
     }
 
     /// Object-follow scenarios take the timing, seed, duration, dropout and hand-eye knobs,
@@ -337,6 +343,35 @@ impl ScenarioOverrides {
         }
         Ok(())
     }
+}
+
+/// Give `cfg` this task and take out what [`ScenarioConfig::validate`] refuses in it: the user has
+/// changed the controller and not these settings. One sentence for each.
+fn move_to(cfg: &mut ScenarioConfig, task: Task) -> Vec<String> {
+    if cfg.task == task {
+        return Vec::new();
+    }
+    cfg.task = task;
+    let mut left_out = Vec::new();
+    if task == Task::SetPoint {
+        if cfg.custom_scene.take().is_some() {
+            left_out.push("custom_scene");
+        }
+        if cfg.traces_a_line() {
+            cfg.external_prior_mode = ExternalPriorMode::default();
+            left_out.push("external_prior_mode straight_line");
+        }
+    } else if cfg.set_point_height_m.take().is_some() {
+        left_out.push("set_point_height_m");
+    }
+    let task = task.slug();
+    let note = |setting| {
+        format!(
+            "{setting} is left out: the changed controller makes this a run of the task {task}, \
+             which cannot have it."
+        )
+    };
+    left_out.into_iter().map(note).collect()
 }
 
 fn bound_mpc_elsewhere() -> OverrideError {

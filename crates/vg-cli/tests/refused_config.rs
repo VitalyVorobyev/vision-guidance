@@ -1,4 +1,4 @@
-//! `vg-cli run --config <file>` with a configuration that cannot be run.
+//! `vg-cli run` with a configuration that cannot be run, or that does not do what one may think.
 
 use std::path::Path;
 use std::process::Command;
@@ -18,6 +18,46 @@ fn run(name: &str, text: &str) -> (bool, String) {
         .expect("runs");
     let text = String::from_utf8(output.stderr).expect("text");
     (output.status.success(), text.trim_end().to_owned())
+}
+
+/// The notes are those of the configuration that runs, with the changes of the command line.
+#[test]
+fn a_changed_controller_runs_and_says_what_it_does() {
+    let run = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vg-cli"));
+        let output = command.arg("run").args(args).output().expect("runs");
+        let text = String::from_utf8(output.stderr).expect("text");
+        assert!(output.status.success(), "{text}");
+        text
+    };
+    // A file of version 0.2.0 whose controller is changed: it has no task and names no line.
+    let mut old = serde_json::to_value(ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop))
+        .expect("JSON");
+    assert!(old.as_object_mut().expect("a map").remove("task").is_some());
+    old["external_prior_mode"] = json!({ "mode": "coarse_mask_only" });
+    old["fidelity"] = "analytical".into();
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("old-line.json");
+    std::fs::write(&file, old.to_string()).expect("written");
+    let file = file.to_str().expect("text");
+    let text = run(&["--config", file, "--controller", "pbvs"]);
+    assert!(
+        text.contains("note: external_prior_mode coarse_mask_only is replaced"),
+        "{text}"
+    );
+    assert!(
+        text.contains("note: external_prior_mode straight_line is left out"),
+        "{text}"
+    );
+    assert!(!text.contains("has no effect"), "{text}");
+    let text = run(&["--config", file]);
+    assert!(
+        text.contains("note: external_prior_mode straight_line has no effect"),
+        "{text}"
+    );
+
+    let text = run(&["e4_eye_in_hand_contour_follow", "--controller", "ibvs"]);
+    assert!(text.contains("take no picture"), "{text}");
+    assert_eq!(run(&["e0_pbvs_converge"]), "");
 }
 
 /// Every problem, in the words of `ScenarioConfig::validate`, in one line.
