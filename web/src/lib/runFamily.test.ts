@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g8 from "../types/__fixtures__/runResponse.g8";
 import scenarioList from "../types/__fixtures__/scenarioList";
+import taskSettings from "../types/__fixtures__/taskSettings";
 import type { RunResponse, ScenarioConfig, ScenarioDescriptor, Task } from "../types/api";
 import {
+  TASK_OF_SETTING,
   configFamily,
   familyFlags,
   runConfig,
@@ -103,7 +105,20 @@ describe("withholdForeign", () => {
     expect(withholdForeign(chosen, withheld)).toEqual({ config: chosen, withheld: {} });
   });
 
-  it("knows the task of every block", () => {
+  it("knows the task of every setting that the server takes with one task only", () => {
+    const known = Object.entries({ ...TASK_OF_SETTING, external_prior_mode: "planar_contour" });
+    expect(Object.fromEntries(known.map(([name, task]) => [name, [task]]))).toEqual(taskSettings);
+  });
+
+  it("takes the height of a set point out of a contour run, and gives it back", () => {
+    const point: ScenarioConfig = { ...line, task: "set_point", external_prior_mode: { mode: "otsu" }, custom_scene: null, set_point_height_m: 0.4 };
+    const { config, withheld } = withholdForeign({ ...point, task: "planar_contour" }, {});
+    expect(config).not.toHaveProperty("set_point_height_m");
+    expect(withheldTexts(withheld)).toEqual(["set_point_height_m was taken out: it belongs to task set_point."]);
+    expect(withholdForeign({ ...config, task: "set_point" }, withheld)).toEqual({ config: point, withheld: {} });
+  });
+
+  it("keeps every block with its own task only", () => {
     const blocks = { pose_reach: {}, object_follow: {}, seam_kind: "lap_joint_seam", surface_3d: {}, custom_scene: {} };
     const kept = (task: Task) => Object.keys(blocks).filter((b) => b in withholdForeign({ ...line, ...blocks, task } as never, {}).config);
     expect(kept("planar_contour")).toEqual(["custom_scene"]);

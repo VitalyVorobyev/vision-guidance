@@ -85,11 +85,16 @@ function compare(written: unknown, read: unknown, path: string, notes: string[])
   if (!same) notes.push(`${path} was read as ${short(read)} instead of ${short(written)}.`);
 }
 
-/** One sentence per entry of `text` that `config`, the server's reading of it, changes. */
-export function readNotes(text: string, config: unknown): string[] {
+/**
+ * One sentence per entry of `text` that `config`, the server's reading of it, changes. A setting
+ * that begins one of the sentences in `told`, which are the server's own, is not named again.
+ */
+export function readNotes(text: string, config: unknown, told: readonly string[] = []): string[] {
   const notes: string[] = [];
   compare(parseKeepingLiterals(text), config, "", notes);
-  return notes;
+  const setting = (note: string) => note.split(/[ .[]/, 1)[0];
+  const known = new Set(told.map(setting));
+  return notes.filter((note) => !known.has(setting(note)));
 }
 
 /** What a reader of a valid configuration may take for something else; as `ScenarioConfig::notes`. */
@@ -112,6 +117,15 @@ export function configNotes(config: ScenarioConfig): string[] {
       notes.push(
         `external_prior_mode straight_line finds no contour that the wrist camera could follow, ${holds}. Choose controller open_loop_baseline, or another external_prior_mode.`,
       );
+    }
+  }
+  if (family === "contour" && config.fidelity === "analytical") {
+    const ignored = [
+      config.custom_scene != null && "custom_scene",
+      config.external_prior_mode.mode === "straight_line" && "external_prior_mode straight_line",
+    ];
+    for (const setting of ignored) {
+      if (setting) notes.push(`${setting} has no effect with fidelity analytical: that run follows a computed straight line. Choose synthetic_image to use it.`);
     }
   }
   return notes;
