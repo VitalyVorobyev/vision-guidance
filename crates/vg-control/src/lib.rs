@@ -1,5 +1,6 @@
-//! Visual servoing controllers (PBVS, IBVS, planar contour follower, open-loop baseline)
-//! with adaptive damped-least-squares Jacobian velocity resolution and explicit safety states.
+//! Guidance laws for reaching a pose (look-then-move, PBVS, IBVS, hybrid 2.5D) and followers
+//! for planar contours, laser seams and moving objects, with an open-loop baseline. All of them
+//! give joint velocities, by damped least squares, and report explicit safety states.
 
 pub mod contour;
 pub mod error;

@@ -1,6 +1,6 @@
 [package]
 name = "vg-control"
-description = "Visual servoing controllers (PBVS, IBVS, planar contour follower) with adaptive DLS Jacobian velocity resolution and safety state machine"
+description = "Guidance laws (look-then-move, PBVS, IBVS, hybrid 2.5D), followers for contours, laser seams and moving objects, damped-least-squares joint velocities and a safety monitor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
