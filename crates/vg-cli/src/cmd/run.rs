@@ -70,6 +70,7 @@ pub struct RunArgs {
 
 pub fn run(args: RunArgs) -> Result<()> {
     let cell = load_cell(args.cell.as_deref())?;
+    let mut out_of_file = false;
     let mut cfg = if let Some(path) = &args.config {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read config `{}`", path.display()))?;
@@ -83,6 +84,7 @@ pub fn run(args: RunArgs) -> Result<()> {
         for note in read.notes() {
             eprintln!("note: {note}");
         }
+        out_of_file = !read.left_out.is_empty();
         read.config
     } else {
         ScenarioConfig::preset(args.scenario.context("missing scenario slug")?)
@@ -112,6 +114,13 @@ pub fn run(args: RunArgs) -> Result<()> {
     }
     for note in left_out.into_iter().chain(cfg.notes()) {
         eprintln!("note: {note}");
+    }
+    if out_of_file && cfg.task.kind() != task {
+        eprintln!(
+            "note: what the file has for the task {} stays left out: the settings of that task are \
+             those of a preset.",
+            cfg.task.kind().slug()
+        );
     }
     let notes = cell_notes(&cell, &cfg);
     for note in &notes.mismatch {
