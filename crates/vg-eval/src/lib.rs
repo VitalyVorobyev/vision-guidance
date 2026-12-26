@@ -83,15 +83,15 @@ pub use runner::{
     editable_preset, resolve_initial_scene, run_scenario, run_scenario_with, run_sweep,
     run_sweep_with, runner_kind, with_editable_fields,
 };
-#[cfg(feature = "schema")]
-pub use scenarios::scenario_schema;
 pub use scenarios::{
     AcceptanceGate, ConfigError, ContentRef, ControllerMode, ExternalPriorMode, GuidanceLawInfo,
     KnownFailure, LaserRunConfig, LaserSensorMode, MAX_RUN_STEPS, OverrideError, PipelineStage,
     PipelineStageKind, SCENARIOS, ScenarioCategory, ScenarioConfig, ScenarioDescriptor,
     ScenarioEvent, ScenarioEventKind, ScenarioFamily, ScenarioId, ScenarioOverrides, ScenarioSpec,
-    ShapePreset, guidance_law_catalog, list_scenarios,
+    ShapePreset, UnknownField, UnknownFields, guidance_law_catalog, list_scenarios, unknown_fields,
 };
+#[cfg(feature = "schema")]
+pub use scenarios::{refuse_unknown_fields, scenario_schema};
 pub use static_camera::{
     HeldToolSpec, MaskAtEstimate, ObjectFrameError, OcclusionMaskSpec, OcclusionScore, PoseMmDeg,
     StaticCameraSpec, StaticColdStart, StaticGates, StaticGuideReport, ToolWithoutJointError,

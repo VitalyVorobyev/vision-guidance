@@ -2,15 +2,17 @@
 //! [`ApiJson`], the body extractor that answers a malformed request with it.
 
 use axum::Json;
+use axum::body::{Body, Bytes};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
-use vg_eval::{ConfigError, OverrideError};
+use vg_eval::{ConfigError, OverrideError, refuse_unknown_fields};
 use vg_sim::SimError;
 
 use crate::cells::problems;
+use crate::wire::ConfigPayloadRequest;
 
 /// Typed HTTP API error wrapper.
 pub struct ApiError {
@@ -135,7 +137,8 @@ impl From<OverrideError> for ApiError {
 }
 
 /// A JSON request body. Unlike [`Json`], a body that cannot be read is refused with an
-/// [`ApiError`], so every error of the API has the same shape.
+/// [`ApiError`], so every error of the API has the same shape. So is one whose `config` has settings
+/// that this version does not know: the types ignore them, and a handler could not tell.
 pub(crate) struct ApiJson<T>(pub(crate) T);
 
 impl<T, S> FromRequest<S> for ApiJson<T>
@@ -146,8 +149,24 @@ where
     type Rejection = ApiError;
 
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
-        let Json(value) = Json::<T>::from_request(req, state).await?;
+        let (parts, body) = req.into_parts();
+        let body = Request::from_parts(parts.clone(), body);
+        let body = Bytes::from_request(body, state).await;
+        let body = body.map_err(JsonRejection::from)?;
+        let again = Request::from_parts(parts, Body::from(body.clone()));
+        let Json(value) = Json::<T>::from_request(again, state).await?;
+        refuse_unknown_settings(&body)?;
         Ok(Self(value))
+    }
+}
+
+/// Check the configuration in a request that can be read. Most requests have none.
+fn refuse_unknown_settings(body: &[u8]) -> Result<(), ApiError> {
+    match serde_json::from_slice::<ConfigPayloadRequest<serde_json::Value>>(body) {
+        Ok(sent) if !sent.ignore_unknown_fields => {
+            refuse_unknown_fields(&sent.config).map_err(ApiError::validation)
+        }
+        _ => Ok(()),
     }
 }
 

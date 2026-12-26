@@ -15,7 +15,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 vg-control = { workspace = true }
 vg-core = { workspace = true }
-vg-eval = { workspace = true }
+vg-eval = { workspace = true, features = ["schema"] }
 vg-program = { workspace = true }
 vg-sim = { workspace = true }
 vg-studies = { workspace = true }

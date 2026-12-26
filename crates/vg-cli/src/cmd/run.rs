@@ -9,7 +9,7 @@ use vg_control::GuidanceLawKind;
 use vg_core::{WorkpieceLibrary, WorkpieceRef};
 use vg_eval::{
     ConfigError, RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, cell_notes,
-    fit_to_tool, run_pose_reach_with, run_scenario_with,
+    fit_to_tool, refuse_unknown_fields, run_pose_reach_with, run_scenario_with,
 };
 use vg_program::PROGRAM;
 
@@ -74,7 +74,8 @@ pub fn run(args: RunArgs) -> Result<()> {
             .with_context(|| format!("failed to read config `{}`", path.display()))?;
         let parsed: ScenarioConfig = serde_json::from_str(&raw)
             .with_context(|| format!("failed to parse ScenarioConfig in `{}`", path.display()))?;
-        if let Err(errs) = parsed.validate() {
+        let checked = refuse_unknown_fields(&serde_json::from_str(&raw)?);
+        if let Err(errs) = checked.and_then(|()| parsed.validate()) {
             bail!("invalid ScenarioConfig: {}", ConfigError::join(&errs));
         }
         for note in parsed.notes() {

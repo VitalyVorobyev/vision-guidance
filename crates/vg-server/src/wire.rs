@@ -658,14 +658,18 @@ pub struct FrameResponse {
     pub overlay: OverlaySnapshot2D,
 }
 
-/// Request payload for `POST /api/run-config`, `/api/preview-scene` and `/api/read-config`.
+/// Request payload for `POST /api/run-config`, `/api/preview-scene` and `/api/read-config`, and one
+/// of `/api/live`.
 #[derive(Clone, Debug, Deserialize)]
-pub struct ConfigPayloadRequest {
+pub struct ConfigPayloadRequest<C = ScenarioConfig> {
     /// The configuration as sent: well-formed, but not yet validated.
-    pub config: ScenarioConfig,
+    pub config: C,
     /// Cell to run in, one of `GET /api/cells`. Absent: the built-in cell.
     #[serde(default)]
     pub cell: Option<CellId>,
+    /// Leave out the settings that this version does not know, instead of refusing the request.
+    #[serde(default)]
+    pub ignore_unknown_fields: bool,
 }
 
 /// Instantaneous `t = 0` scene preview response returned by `POST /api/preview-scene`.
