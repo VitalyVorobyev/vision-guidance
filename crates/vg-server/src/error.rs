@@ -7,7 +7,8 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use vg_eval::{ConfigError, OverrideError, refuse_unknown_fields};
 use vg_sim::SimError;
 
@@ -138,7 +139,8 @@ impl From<OverrideError> for ApiError {
 
 /// A JSON request body. Unlike [`Json`], a body that cannot be read is refused with an
 /// [`ApiError`], so every error of the API has the same shape. So is one whose `config` has settings
-/// that this version does not know: the types ignore them, and a handler could not tell.
+/// that this version does not know, or cannot be checked for them: the types ignore them, and a
+/// handler could not tell.
 pub(crate) struct ApiJson<T>(pub(crate) T);
 
 impl<T, S> FromRequest<S> for ApiJson<T>
@@ -155,19 +157,34 @@ where
         let body = body.map_err(JsonRejection::from)?;
         let again = Request::from_parts(parts, Body::from(body.clone()));
         let Json(value) = Json::<T>::from_request(again, state).await?;
-        refuse_unknown_settings(&body)?;
+        check_config_in(&body)?;
         Ok(Self(value))
     }
 }
 
-/// Check the configuration in a request that can be read. Most requests have none.
-fn refuse_unknown_settings(body: &[u8]) -> Result<(), ApiError> {
-    match serde_json::from_slice::<ConfigPayloadRequest<serde_json::Value>>(body) {
-        Ok(sent) if !sent.ignore_unknown_fields => {
-            refuse_unknown_fields(&sent.config).map_err(ApiError::validation)
-        }
-        _ => Ok(()),
+/// Check the configuration in a request, if it has one. The request must then be readable as a
+/// [`ConfigPayloadRequest`]: `/api/live` takes other requests too, and would drop the configuration.
+fn check_config_in(body: &[u8]) -> Result<(), ApiError> {
+    #[derive(Deserialize)]
+    struct WithConfig {
+        #[serde(rename = "config")]
+        _config: IgnoredAny,
     }
+    if body.trim_ascii_start().starts_with(b"[") {
+        // The fields of a type can also be read from a list of their values.
+        return Err(ApiError::unprocessable(
+            "the request must be an object with named fields, not a list",
+        ));
+    }
+    if serde_json::from_slice::<WithConfig>(body).is_err() {
+        return Ok(());
+    }
+    let Json(_) = Json::<ConfigPayloadRequest>::from_bytes(body)?;
+    let Json(sent) = Json::<ConfigPayloadRequest<serde_json::Value>>::from_bytes(body)?;
+    if sent.ignore_unknown_fields {
+        return Ok(());
+    }
+    refuse_unknown_fields(&sent.config).map_err(ApiError::validation)
 }
 
 /// `config.dt_s: invalid type: string "a", expected f64 at line 1 column 90`, after axum's own

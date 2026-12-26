@@ -1604,6 +1604,62 @@ async fn a_setting_that_does_not_exist_is_refused_wherever_a_configuration_is_se
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+/// What the types skip and `serde_json::Value` cannot hold must not switch the check off.
+#[tokio::test]
+async fn a_configuration_that_cannot_be_checked_is_refused() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(&app, "/api/scenarios/e0_pbvs_converge/config").await;
+    let config = String::from_utf8(raw).unwrap();
+    let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
+    for more in [
+        r#""tool_gap": 1e999"#,
+        r#""tool_gap": 5, "warp": -1e999"#,
+        r#""tool_gap": "\ud800""#,
+        &format!(r#""tool_gap": {deep}"#),
+    ] {
+        let body = format!(r#"{{"config": {{{more}, {}}}"#, &config[1..]);
+        for uri in [
+            "/api/run-config",
+            "/api/preview-scene",
+            "/api/live",
+            "/api/read-config",
+        ] {
+            let (status, text) = post_raw(&app, uri, Some("application/json"), &body).await;
+            let sent = &more[..more.len().min(40)];
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri} {sent}");
+            assert!(text.contains("config."), "{uri} {sent}: {text}");
+        }
+    }
+    // The same in a request without a configuration, whose types ignore it.
+    let run = r#"{"scenario": "e0_pbvs_converge", "tool_gap": 1e999}"#;
+    let (status, _) = post_raw(&app, "/api/run", Some("application/json"), run).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// A request that names a scenario too would otherwise run that one, without a word.
+#[tokio::test]
+async fn a_live_request_with_a_configuration_is_never_read_as_a_named_run() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(&app, "/api/scenarios/e4_eye_in_hand_contour_follow/config").await;
+    let good: Value = serde_json::from_slice(&raw).unwrap();
+    let mut bad = good.clone();
+    bad["dt_s"] = "fast".into();
+    for (config, ignore, expected) in [
+        (&good, Value::from("yes"), "ignore_unknown_fields"),
+        (&bad, false.into(), "dt_s"),
+        (&bad, true.into(), "dt_s"),
+        (&Value::Null, false.into(), "config"),
+    ] {
+        let body = serde_json::json!({
+            "config": config, "scenario": "e0_pbvs_converge", "ignore_unknown_fields": ignore,
+        });
+        let (status, body) = post_json(&app, "/api/live", body).await;
+        assert!(status.is_client_error(), "{expected}: {status} {body}");
+        let error = body["error"].as_str().unwrap();
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+}
+
 /// The log of a run of version 0.2.0, cut to two steps, with a setting in it that later versions
 /// do not have.
 #[tokio::test]
@@ -1624,6 +1680,21 @@ async fn a_saved_log_with_a_setting_from_another_version_is_shown_with_a_note() 
         note.len() == 1 && note[0].contains("refuses to repeat"),
         "{notes:?}"
     );
+
+    let has =
+        |notes: &[&Value], text: &str| notes.iter().any(|n| n.as_str().unwrap().contains(text));
+    assert!(has(&notes, "Editor can open it"), "{notes:?}");
+
+    // The Editor refuses a seed that the page would round.
+    let mut log = vg_core::ExperimentLog::from_json(text).unwrap();
+    log.seed = 9_007_199_254_740_993;
+    log.config["seed"] = log.seed.into();
+    let mut state = AppState::new();
+    assert_eq!(state.open_log(log), None);
+    let large = saved_run(state).await;
+    let notes: Vec<_> = large["no_repeat"].as_array().unwrap().iter().collect();
+    assert!(has(&notes, "`timing.old_delay_s`"), "{notes:?}");
+    assert!(!has(&notes, "Editor can open it"), "{notes:?}");
 
     // The note is true.
     let app = build_router(AppState::new(), None);

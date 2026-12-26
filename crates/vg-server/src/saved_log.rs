@@ -254,17 +254,27 @@ fn no_repeat(
     if !ignored.is_empty() {
         reasons.push(refusal(cfg, &ConfigError::join(&ignored)));
     }
-    let UnknownFields { fields, more } = unknown_fields(&log.config);
+    let UnknownFields {
+        fields,
+        more,
+        unchecked,
+    } = unknown_fields(&log.config);
     if !fields.is_empty() {
         let names: Vec<_> = fields.iter().map(|f| format!("`{}`", f.name)).collect();
         let more = if more { " and more" } else { "" };
+        // It refuses such a seed too.
+        let editor = if check_seed("seed", cfg.seed).is_ok() {
+            ". The Editor can open it without them"
+        } else {
+            ""
+        };
         let why = format!(
-            "this version does not know these fields in the configuration of the log: {}{more}. \
-             The Editor can open it without them",
+            "this version does not know these fields in the configuration of the log: {}{more}{editor}",
             names.join(", ")
         );
         reasons.push(refusal(cfg, &why));
     }
+    reasons.extend(unchecked.map(|why| refusal(cfg, &why)));
     reasons
 }
 

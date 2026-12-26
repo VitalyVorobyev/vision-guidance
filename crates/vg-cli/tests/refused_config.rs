@@ -37,6 +37,19 @@ fn every_problem_is_printed_with_its_setting_and_the_allowed_range() {
     assert_eq!(text, expected);
 }
 
+/// `serde` skips these below a name that it does not know.
+#[test]
+fn a_value_that_cannot_be_checked_is_an_error_with_the_file() {
+    let config = ScenarioConfig::preset(ScenarioId::E0PbvsConverge);
+    let config = serde_json::to_string(&config).expect("JSON");
+    let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
+    for (name, value) in [("large", "1e999"), ("half", r#""\ud800""#), ("deep", &deep)] {
+        let (ran, text) = run(name, &format!(r#"{{"tool_gap": {value}, {}"#, &config[1..]));
+        assert!(!ran, "{name} was run");
+        assert!(text.contains(&format!("{name}.json")), "{text}");
+    }
+}
+
 /// A setting that nothing reads would change nothing, and the user would not notice.
 #[test]
 fn a_setting_that_does_not_exist_is_refused_by_its_path() {
