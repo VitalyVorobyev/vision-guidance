@@ -931,6 +931,13 @@ impl ScenarioConfig {
                 "must be in [0.0, 0.08] m",
             ));
         }
+        let control = laser.map(|laser| &laser.control);
+        if control.is_some_and(|c| c.adaptive_speed_enabled && c.min_speed_m_s > c.max_speed_m_s) {
+            errors.push(ConfigError::at(
+                "task.laser.control.max_speed_m_s",
+                "must be >= min_speed_m_s with adaptive_speed_enabled",
+            ));
+        }
         let ghost = laser.map(|laser| laser.hazards.ghost_reflection_strength);
         if ghost.is_some_and(|strength| !(0.0..=1.0).contains(&strength)) {
             errors.push(ConfigError::at(
