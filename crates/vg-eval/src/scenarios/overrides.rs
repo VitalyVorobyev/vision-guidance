@@ -11,7 +11,7 @@ use vg_control::GuidanceLawKind;
 use vg_core::{FidelityTier, StereoRigMode, WorkpieceRef};
 use vg_sim::ObjectMotion;
 
-use super::config::{ControllerMode, ScenarioConfig, ShapePreset};
+use super::config::{ControllerMode, ScenarioConfig, ShapePreset, Task};
 use super::id::ScenarioId;
 use super::validate::ConfigError;
 use crate::pose_reach::StartPoseBox;
@@ -33,7 +33,8 @@ pub struct ScenarioOverrides {
     pub seed: Option<u64>,
     /// Procedural workpiece shape (tier B planar scenarios).
     pub shape_preset: Option<ShapePreset>,
-    /// Controller mode.
+    /// Controller mode. Without images it also decides between following a contour and moving to a
+    /// set point.
     pub controller: Option<ControllerMode>,
     /// Capture-to-arrival observation delay (ms). Negative values count as 0. The
     /// delay replaces a staged latency model of the scenario.
@@ -131,7 +132,7 @@ impl ScenarioOverrides {
     /// `delay_filter` on one that is not contour closed-loop. `cfg` may be partly modified on
     /// error.
     pub fn apply(&self, cfg: &mut ScenarioConfig) -> Result<(), OverrideError> {
-        if cfg.object_follow.is_some() {
+        if cfg.task == Task::PartFollowing {
             self.reject_outside_object_follow(cfg.id.slug())?;
         } else if self.feedforward.is_some() || self.asset.is_some() {
             let name = if self.feedforward.is_some() {
@@ -149,7 +150,7 @@ impl ScenarioOverrides {
         self.apply_family_knobs(cfg)
     }
 
-    /// Set every field that exists on `cfg` (pose-reach fields only when it has a task).
+    /// Set every field that exists on `cfg` (pose-reach fields only when it has that block).
     fn apply_fields(&self, cfg: &mut ScenarioConfig) {
         if let Some(duration_s) = self.duration_s {
             cfg.duration_s = duration_s;
@@ -162,6 +163,16 @@ impl ScenarioOverrides {
         }
         if let Some(controller) = self.controller {
             cfg.controller = controller;
+            // Without images the controller decides between these two. With images a run follows
+            // a contour with every controller.
+            if cfg.fidelity != FidelityTier::SyntheticImage
+                && matches!(cfg.task, Task::PlanarContour | Task::SetPoint)
+            {
+                cfg.task = match controller.guidance_law() {
+                    Some(_) => Task::SetPoint,
+                    None => Task::PlanarContour,
+                };
+            }
         }
         if let Some(delay_ms) = self.delay_ms {
             // Negative delays count as zero; a non-finite one is left for `validate`.
@@ -294,7 +305,7 @@ impl ScenarioOverrides {
             }
             return Ok(());
         }
-        if cfg.pose_reach.is_some() {
+        if cfg.task == Task::PoseReach {
             if self.bound_mpc.is_some() {
                 return Err(bound_mpc_elsewhere());
             }
@@ -313,7 +324,7 @@ impl ScenarioOverrides {
             )));
         }
         if let Some(on) = self.bound_mpc {
-            if cfg.id.is_e5_laser() {
+            if cfg.task == Task::Seam {
                 return Err(bound_mpc_elsewhere());
             }
             cfg.contour.bound_mpc.enabled = on;

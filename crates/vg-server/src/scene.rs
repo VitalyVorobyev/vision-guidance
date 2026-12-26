@@ -371,6 +371,7 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         cell: cell_wire(cached),
         cell_notes: run_notes,
         changes: changes(Some(cached.cell.cell()), &cached.cfg),
+        left_out: cached.left_out.clone(),
         stereo_rig,
     })
 }
@@ -454,7 +455,7 @@ pub(crate) fn build_preview_scene(
 
     let mut eih_png_base64 = None;
     let mut ext_png_base64 = None;
-    if cfg.fidelity == vg_core::FidelityTier::SyntheticImage || cfg.id.is_e5_laser() {
+    if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
         let mut frame_rng = DeterministicRng::new(cfg.seed);
         if cfg.object_follow.is_some() {
             let static_cam = cfg

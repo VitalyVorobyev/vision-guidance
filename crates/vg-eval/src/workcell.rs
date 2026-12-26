@@ -8,9 +8,9 @@ use vg_core::{FidelityTier, StereoRigMode, m_to_mm};
 use vg_sim::{Cell, CellDeviations, Shading, SimError, Surface3D, Workcell};
 
 use crate::image_runner::external_render_config;
-use crate::laser_runner::surface_for_scenario;
+use crate::laser_runner::seam_surface;
 use crate::runner::{RunnerKind, runner_kind};
-use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId, list_scenarios};
+use crate::scenarios::{LaserSensorMode, ScenarioConfig, SeamKind, list_scenarios};
 use crate::tip::{
     check_tool, follows_contour, follows_edge, no_controller, tool_notes, unknown_tool_note,
 };
@@ -103,7 +103,8 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
             && [mode, StereoRigMode::DualStereo].contains(&cfg.stereo_rig)
     };
     let ceiling_laser = overhead && overhead_uses_the_pair(cfg);
-    let open_loop = cfg.id == ScenarioId::E1ExternalLineOpenLoop;
+    // Along a line the wrist camera takes no image, whatever the controller is.
+    let open_loop = cfg.traces_a_line();
     // The trackers of the workpiece's edge state their uncertainty from all sigmas, the laser
     // tracker from some, and nothing else does.
     let edge = kind == RunnerKind::Image && !open_loop
@@ -459,15 +460,12 @@ impl PanelPlace {
     }
 }
 
-/// The panel of `cfg.surface_3d` and the one that the scenario itself puts on the table of
-/// `cell`, when they stand at different places.
+/// The panel of `cfg.surface_3d` and the one that a run without it puts on the table of `cell`, when they stand at different places.
 fn panels_apart(cell: &Cell, cfg: &ScenarioConfig) -> Option<PanelsApart> {
     let panel = cfg.surface_3d.as_ref()?;
     // A cell that cannot run has no calibration; the run itself reports that.
     let table = cell.assumed_calibration().ok()?.world_se3_table;
-    let mut preset = cfg.clone();
-    preset.surface_3d = None;
-    let own = surface_for_scenario(&preset, &table);
+    let own = seam_surface(SeamKind::of(panel), &table);
     let (here, there) = (own.world_se3_origin(), panel.world_se3_origin());
     let by_mm = (there.translation.vector - here.translation.vector).map(m_to_mm);
     let turn_deg = there.rotation.angle_to(&here.rotation).to_degrees();

@@ -147,9 +147,9 @@ jobs:
         run: |
           cargo fetch --locked
           python3 scripts/fetch_robot.py abb_irb1200_5_90
-      # Left out here: the golden log hashes (the `regress` job compares them), the renamed robot
-      # and the unused values of a cell in every preset (`renamed_robot.rs` and `cell_values.rs`
-      # each have a shorter test that runs), the multi-seed print-only study (`seed_studies`), the
+      # Left out here: the golden log hashes (the `regress` job compares them), the renamed robot,
+      # the renamed scenario and the unused values of a cell in every preset (`renamed_robot.rs`,
+      # `task_field.rs` and `cell_values.rs` each have a shorter test that runs), the multi-seed print-only study (`seed_studies`), the
       # two timing tests and the PNG-writing test of the mesh renderer. A wall-clock assertion on
       # a shared runner is not a correctness gate, and the PNG writer only produces example
       # images. All stay runnable locally (CONTRIBUTING.md).
@@ -163,6 +163,7 @@ jobs:
           cargo test --release --locked --workspace -- --ignored "${select[@]}" \
             --skip every_preset_reproduces_its_golden_log_hash \
             --skip every_preset_runs_the_same_with_the_renamed_arm \
+            --skip a_preset_under_another_name_has_its_golden_log_hash \
             --skip every_preset_is_free_of_the_values_that_it_is_said_not_to_use \
             --skip no_whole_run_differs_in_a_turned_or_moved_cell \
             --skip stereo_glare_win_rates \

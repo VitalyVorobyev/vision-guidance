@@ -7,7 +7,9 @@ use vg_sim::{CalibrationMismatch, PipelineLatencyModel, TimingPerturbations};
 
 use super::base;
 use crate::pose_reach::{PoseReachSpec, StartPoseBox};
-use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId, ShapePreset};
+use crate::scenarios::{
+    AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId, ShapePreset, Task,
+};
 
 /// The pose-reach base: an L-bracket, the default task and a final-position gate.
 fn base_g1(id: ScenarioId, seed: u64, fidelity: FidelityTier) -> ScenarioConfig {
@@ -20,6 +22,7 @@ fn base_g1(id: ScenarioId, seed: u64, fidelity: FidelityTier) -> ScenarioConfig 
             max_final_pos_mm: Some(spec.tolerance.pos_mm),
             ..AcceptanceGate::NONE
         },
+        task: Task::PoseReach,
         pose_reach: Some(spec),
         // Same gain as PBVS and the hybrid law; light damping so that the weakly
         // observable tilt/translation direction is not slowed down.

@@ -10,10 +10,11 @@ use vg_core::{
     CameraCalibration, CellId, ExperimentLog, OverlaySnapshot2D, StepRecord, WorkpieceLibrary,
 };
 use vg_eval::{
-    CancelFlag, CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunFiles, RunOptions,
-    ScenarioConfig, ScenarioEvent, StepSink, extract_external_overlay_for_run, install_root,
-    run_memory, run_object_follow_with, run_pose_reach_with, run_scenario_with, scenario_workcell,
-    scene_shape_for_config, surface_for_scenario,
+    CancelFlag, CapturedEihFrame, ObjectFollowReport, PoseReachReport, ReadConfig, RunFiles,
+    RunOptions, RunnerKind, ScenarioConfig, ScenarioEvent, StepSink,
+    extract_external_overlay_for_run, install_root, run_memory, run_object_follow_with,
+    run_pose_reach_with, run_scenario_with, runner_kind, scenario_workcell, scene_shape_for_config,
+    surface_for_scenario,
 };
 use vg_program::PROGRAM;
 use vg_sim::{Cell, CellFolder, PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
@@ -125,6 +126,8 @@ impl FrameCache {
 /// Cached run artifacts kept in memory for frame serving.
 pub(crate) struct CachedRun {
     pub(crate) cfg: ScenarioConfig,
+    /// What was left out of the configuration, see [`RunResponse::left_out`].
+    pub(crate) left_out: Vec<String>,
     pub(crate) log: ExperimentLog,
     pub(crate) cell: Workcell,
     /// Rays of each camera, by [`FrameCamera`]: built for its first image that is rendered
@@ -255,7 +258,7 @@ impl RunStore {
 /// One live run (`POST /api/live`): waiting for its event stream, or running.
 pub(crate) struct LiveSlot {
     /// The configuration and its cell, until the first `GET .../events` takes it and starts the run.
-    pub(crate) pending: Option<(ScenarioConfig, Arc<StudioCell>)>,
+    pub(crate) pending: Option<(ReadConfig, Arc<StudioCell>)>,
     /// Set by `DELETE /api/live/{id}`; the running step sink breaks on it.
     pub(crate) cancel: CancelFlag,
     /// When the run was registered.
@@ -451,27 +454,27 @@ pub(crate) fn scene_shape_for_cfg(cfg: &ScenarioConfig) -> SceneShapeSpec {
 /// has read.
 pub(crate) fn build_cached_run(
     cell: &Cell,
-    cfg: ScenarioConfig,
+    cfg: impl Into<ReadConfig>,
     log: ExperimentLog,
     files: &RunFiles,
     eih_frames: Vec<CapturedEihFrame>,
     reports: RunReports,
     workpieces: Arc<WorkpieceLibrary>,
 ) -> anyhow::Result<CachedRun> {
+    let read = cfg.into();
+    let left_out = read.notes();
+    let cfg = read.config;
     // Draw and re-render with the workcell of the run.
     let given = cell;
     let cell = scenario_workcell(given, &cfg)?;
-    let surface_3d = if cfg.id.is_e5_laser() {
-        Some(surface_for_scenario(&cfg, cell.nominal_world_se3_table()))
+    let kind = runner_kind(&cfg);
+    let surface_3d = if kind == RunnerKind::Laser {
+        Some(surface_for_scenario(&cfg, cell.nominal_world_se3_table())?)
     } else {
         None
     };
     let scene_shape = scene_shape_for_cfg(&cfg);
-    let ext_overlay = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage
-        && !cfg.id.is_e5_laser()
-        && cfg.pose_reach.is_none()
-        && cfg.object_follow.is_none()
-    {
+    let ext_overlay = if kind == RunnerKind::Image {
         extract_external_overlay_for_run(given, &cfg, files).ok()
     } else {
         None
@@ -480,6 +483,7 @@ pub(crate) fn build_cached_run(
     let events = cfg.scheduled_events();
     Ok(CachedRun {
         cfg,
+        left_out,
         log,
         cell,
         rays: std::array::from_fn(|_| OnceLock::new()),
@@ -557,7 +561,7 @@ fn check_memory(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), ApiError> {
 pub(crate) fn execute_and_cache(
     state: &AppState,
     cell: &Cell,
-    cfg: ScenarioConfig,
+    cfg: impl Into<ReadConfig>,
     cancel: &CancelFlag,
 ) -> Result<RunResponse, ApiError> {
     let (run_id, cached) = run_and_cache(state, cell, cfg, &mut cancel.clone())?;
@@ -569,13 +573,15 @@ pub(crate) fn execute_and_cache(
 pub(crate) fn run_and_cache(
     state: &AppState,
     cell: &Cell,
-    cfg: ScenarioConfig,
+    cfg: impl Into<ReadConfig>,
     step_sink: &mut dyn StepSink,
 ) -> Result<(String, Arc<CachedRun>), RunFailure> {
-    check_config(state, cell, &cfg).map_err(RunFailure::Api)?;
+    let read = cfg.into();
+    let cfg = &read.config;
+    check_config(state, cell, cfg).map_err(RunFailure::Api)?;
     let workpieces = Arc::clone(&state.workpieces);
     // Kept for the outline that is drawn after the run.
-    let files = RunFiles::of(&cfg, Some(&workpieces)).map_err(RunFailure::from_run)?;
+    let files = RunFiles::of(cfg, Some(&workpieces)).map_err(RunFailure::from_run)?;
     // Passive sink: records the exact eye-in-hand images the tracker processes.
     let mut eih_frames: Vec<CapturedEihFrame> = Vec::new();
     let mut reports = RunReports::default();
@@ -583,20 +589,24 @@ pub(crate) fn run_and_cache(
         .with_workpieces(&workpieces)
         .with_files(&files)
         .and_step_sink(step_sink);
-    let mut log = if cfg.pose_reach.is_some() {
-        let outcome = run_pose_reach_with(cell, &cfg, opts).map_err(RunFailure::from_run)?;
-        reports.pose_reach = Some(outcome.report);
-        outcome.log
-    } else if cfg.object_follow.is_some() {
-        let outcome = run_object_follow_with(cell, &cfg, opts).map_err(RunFailure::from_run)?;
-        reports.object_follow = Some(outcome.report);
-        outcome.log
-    } else {
-        run_scenario_with(cell, &cfg, opts).map_err(RunFailure::from_run)?
+    let mut log = match runner_kind(cfg) {
+        RunnerKind::PoseReach => {
+            let outcome = run_pose_reach_with(cell, cfg, opts).map_err(RunFailure::from_run)?;
+            reports.pose_reach = Some(outcome.report);
+            outcome.log
+        }
+        RunnerKind::ObjectFollow => {
+            let outcome = run_object_follow_with(cell, cfg, opts).map_err(RunFailure::from_run)?;
+            reports.object_follow = Some(outcome.report);
+            outcome.log
+        }
+        RunnerKind::Laser | RunnerKind::Image | RunnerKind::Analytical => {
+            run_scenario_with(cell, cfg, opts).map_err(RunFailure::from_run)?
+        }
     };
     log.program = Some(PROGRAM.to_owned());
     let cached = Arc::new(
-        build_cached_run(cell, cfg, log, &files, eih_frames, reports, workpieces)
+        build_cached_run(cell, read, log, &files, eih_frames, reports, workpieces)
             .map_err(RunFailure::from_run)?,
     );
     let run_id = state.alloc_run_id();

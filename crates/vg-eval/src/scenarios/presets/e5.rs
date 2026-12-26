@@ -1,11 +1,13 @@
 //! E5: laser stripe following a seam. [`tilted_plane_laser`] is the family base; the 3D
-//! surface of each scenario comes from `laser_runner::surface_for_scenario`.
+//! surface of each scenario is the one of its [`SeamKind`], see `laser_runner::seam_surface`.
 
 use vg_core::StopCause;
 use vg_sim::{LaserCalibrationMismatch, LaserRenderHazards, ObjectMotion};
 
 use super::e4;
-use crate::scenarios::{AcceptanceGate, LaserSensorMode, ScenarioConfig, ScenarioId};
+use crate::scenarios::{
+    AcceptanceGate, LaserSensorMode, ScenarioConfig, ScenarioId, SeamKind, Task,
+};
 
 /// A laser-seam gate on cross-track, orientation and stand-off RMS, for a run that covers at
 /// least 40 % of the seam. The angle limits the surface-normal error and the rotation about the
@@ -53,6 +55,8 @@ pub(crate) fn tilted_plane_laser() -> ScenarioConfig {
         501,
         3.2,
     );
+    cfg.task = Task::Seam;
+    cfg.seam_kind = Some(SeamKind::TiltedPlaneSeam);
     cfg.object_motion = ObjectMotion::Static;
     cfg.gate = seam_gate(0.60, 2.5, 0.60);
     cfg
@@ -65,6 +69,7 @@ pub(crate) fn curved_surface_seam() -> ScenarioConfig {
         502,
         3.5,
     );
+    cfg.seam_kind = Some(SeamKind::CylindricalFilletSeam);
     cfg.gate = seam_gate(1.0, 3.5, 1.0);
     cfg
 }
@@ -100,6 +105,7 @@ pub(crate) fn grazing_ray_guard() -> ScenarioConfig {
 pub(crate) fn lap_joint_laser() -> ScenarioConfig {
     let mut cfg = derived(tilted_plane_laser(), ScenarioId::E5LapJointLaser, 506, 3.4);
     cfg.laser.control.tool_lookahead_m = Some(0.025);
+    cfg.seam_kind = Some(SeamKind::LapJointSeam);
     cfg.gate = seam_gate(0.75, 2.5, 0.75);
     cfg
 }
@@ -112,6 +118,7 @@ pub(crate) fn fillet_corner_laser() -> ScenarioConfig {
         3.4,
     );
     cfg.laser.control.tool_lookahead_m = Some(0.025);
+    cfg.seam_kind = Some(SeamKind::FilletCornerSeam);
     cfg.gate = seam_gate(0.85, 3.0, 0.85);
     cfg
 }
@@ -129,6 +136,7 @@ pub(crate) fn variable_gap_adaptive_speed() -> ScenarioConfig {
     c.nominal_groove_area_mm2 = 28.0;
     c.min_speed_m_s = 0.014;
     c.max_speed_m_s = 0.055;
+    cfg.seam_kind = Some(SeamKind::CurvedVariableGapSeam);
     cfg.gate = seam_gate(1.60, 4.5, 0.95);
     cfg
 }

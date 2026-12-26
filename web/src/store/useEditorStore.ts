@@ -286,9 +286,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     set({ entry: { state: "reading" } });
     try {
-      const draft = await api.readConfig(text, useCellStore.getState().selected, ignoreUnknown);
+      const { config: draft, left_out: unused } = await api.readConfig(text, useCellStore.getState().selected, ignoreUnknown);
       if (seq !== checkSeq) return;
-      set({ draft, loads: get().loads + 1, entry: null, notes: [...leftOut, ...readNotes(text, draft)], loadError: null });
+      set({ draft, loads: get().loads + 1, entry: null, notes: [...leftOut, ...unused, ...readNotes(text, draft)], loadError: null });
       await get().requestPreview();
     } catch (err) {
       if (seq !== checkSeq) return;

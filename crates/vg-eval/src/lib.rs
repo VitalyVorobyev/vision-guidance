@@ -45,7 +45,8 @@ pub use image_runner::{
 pub use install::{InstallRoot, install_root, resolve_prior_path};
 pub use joint_limits::joint_was_held;
 pub use laser_runner::{
-    E5RunDiagnostics, run_laser_scenario, run_laser_scenario_with, surface_for_scenario,
+    E5RunDiagnostics, run_laser_scenario, run_laser_scenario_with, seam_surface,
+    surface_for_scenario,
 };
 pub use memory::{RunMemory, run_memory};
 pub use metrics::{
@@ -86,9 +87,10 @@ pub use runner::{
 pub use scenarios::{
     AcceptanceGate, ConfigError, ContentRef, ControllerMode, ExternalPriorMode, GuidanceLawInfo,
     KnownFailure, LaserRunConfig, LaserSensorMode, MAX_RUN_STEPS, OverrideError, PipelineStage,
-    PipelineStageKind, SCENARIOS, ScenarioCategory, ScenarioConfig, ScenarioDescriptor,
+    PipelineStageKind, ReadConfig, SCENARIOS, ScenarioCategory, ScenarioConfig, ScenarioDescriptor,
     ScenarioEvent, ScenarioEventKind, ScenarioFamily, ScenarioId, ScenarioOverrides, ScenarioSpec,
-    ShapePreset, UnknownField, UnknownFields, guidance_law_catalog, list_scenarios, unknown_fields,
+    SeamKind, ShapePreset, Task, UnknownField, UnknownFields, guidance_law_catalog, list_scenarios,
+    unknown_fields,
 };
 #[cfg(feature = "schema")]
 pub use scenarios::{refuse_unknown_fields, scenario_schema};

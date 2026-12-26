@@ -264,9 +264,7 @@ impl Goal {
         let pair = [StereoRigMode::WristStereo, StereoRigMode::DualStereo];
         let cameras: Vec<(&str, &CameraCalibration)> = match &set.stereo_eih {
             // A run on a given path does not look at the edge.
-            _ if cfg.controller == ControllerMode::OpenLoopBaseline
-                || cfg.id == ScenarioId::E1ExternalLineOpenLoop =>
-            {
+            _ if cfg.controller == ControllerMode::OpenLoopBaseline || cfg.traces_a_line() => {
                 Vec::new()
             }
             Some(rig) if !laser && pair.contains(&cfg.stereo_rig) => vec![

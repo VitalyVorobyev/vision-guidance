@@ -39,6 +39,15 @@ function toSetPoint(controller: ControllerMode | undefined, fidelity: FidelityTi
   return fidelity === "analytical" && (controller === "pbvs" || controller === "ibvs");
 }
 
+/**
+ * `cfg` with the task that its controller and its fidelity ask for, after a change of one of them:
+ * the runner without images follows a contour or guides the camera to a pose, by the controller.
+ */
+export function withTaskOfController(cfg: ScenarioConfig): ScenarioConfig {
+  if (cfg.task !== "planar_contour" && cfg.task !== "set_point") return cfg;
+  return { ...cfg, task: toSetPoint(cfg.controller, cfg.fidelity) ? "set_point" : "planar_contour" };
+}
+
 /** Family of a scenario: by the server's descriptor, or by slug for one that the page has not listed. */
 export function scenarioFamily(
   slug: string,

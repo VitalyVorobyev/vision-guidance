@@ -7,8 +7,8 @@ use vg_core::{CellId, ExperimentLog, OverlaySnapshot2D, StereoRigMode};
 use vg_core::{ObjectModel, WorkpieceRef};
 use vg_eval::{
     CellNotes, ComparisonReport, ControllerMode, ObjectFollowReport, PanelPlace, PoseReachMetrics,
-    PoseReachReport, PoseTolerance, ScenarioConfig, ScenarioDescriptor, ScenarioEvent,
-    ScenarioEventKind, ScenarioOverrides, ShapePreset,
+    PoseReachReport, PoseTolerance, ReadConfig, ScenarioConfig, ScenarioDescriptor, ScenarioEvent,
+    ScenarioEventKind, ScenarioOverrides, ShapePreset, Task,
 };
 use vg_sim::{ObjectMotion, PlatformSpec};
 
@@ -208,6 +208,10 @@ pub struct RunResponse {
     /// How the configuration of the run differs from the scenario that it names, one text for each
     /// value. Empty for a run of the scenario as it is.
     pub changes: Vec<String>,
+    /// The blocks of an older configuration that were left out because its run never read them, one
+    /// sentence each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
     /// Active stereo camera rig extrinsics and baseline geometry (`F22`).
     pub stereo_rig: StereoRigWire,
 }
@@ -224,6 +228,9 @@ pub struct LoggedRun {
     pub events: Vec<ScenarioEvent>,
     /// As in [`RunResponse`]; empty if the configuration in the log cannot be read.
     pub changes: Vec<String>,
+    /// As in [`RunResponse`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
     /// Why there is no 3D scene and no camera image, and what to do about it.
     pub no_scene: String,
     /// As in [`DrawnRun`].
@@ -661,7 +668,7 @@ pub struct FrameResponse {
 /// Request payload for `POST /api/run-config`, `/api/preview-scene` and `/api/read-config`, and one
 /// of `/api/live`.
 #[derive(Clone, Debug, Deserialize)]
-pub struct ConfigPayloadRequest<C = ScenarioConfig> {
+pub struct ConfigPayloadRequest<C = ReadConfig> {
     /// The configuration as sent: well-formed, but not yet validated.
     pub config: C,
     /// Cell to run in, one of `GET /api/cells`. Absent: the built-in cell.
@@ -670,6 +677,15 @@ pub struct ConfigPayloadRequest<C = ScenarioConfig> {
     /// Leave out the settings that this version does not know, instead of refusing the request.
     #[serde(default)]
     pub ignore_unknown_fields: bool,
+}
+
+/// Response of `POST /api/read-config`.
+#[derive(Clone, Debug, Serialize)]
+pub struct ReadConfigResponse {
+    /// The configuration as the server reads it, complete.
+    pub config: ScenarioConfig,
+    /// As in [`RunResponse`], but always there.
+    pub left_out: Vec<String>,
 }
 
 /// Instantaneous `t = 0` scene preview response returned by `POST /api/preview-scene`.
@@ -842,7 +858,7 @@ impl ScenarioSettings {
         let (pose_reach, object_follow) = (cfg.pose_reach.as_ref(), cfg.object_follow.as_ref());
         // An object-follow scenario has a motion and a camera of its own.
         let table = object_follow.is_none();
-        let planar = table && pose_reach.is_none() && !cfg.id.is_e5_laser();
+        let planar = matches!(cfg.task, Task::PlanarContour | Task::SetPoint);
         let raised = !cfg.ignores_part_plane();
         Self {
             seed: cfg.seed,

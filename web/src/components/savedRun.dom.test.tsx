@@ -84,6 +84,11 @@ it("names every reason why a saved run cannot be repeated, and does not show a r
   expect(text).not.toContain("9007199254740992");
 });
 
+it("names what was left out of the configuration of an older log", async () => {
+  const left_out = ["surface_3d is left out: this configuration is older."];
+  expect(await textOf({ ...(e4 as unknown as RunResponse), left_out }, <App />)).toContain(left_out[0]);
+});
+
 it("says as information that another version made a saved run, and not that it is out of date", async () => {
   const program_note = "This is a saved run of version 0.1.0 (0123456789ab).";
   const { log } = e4 as unknown as RunResponse;

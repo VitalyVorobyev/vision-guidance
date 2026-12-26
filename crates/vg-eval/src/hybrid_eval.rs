@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use nalgebra::Point3;
 use serde::{Deserialize, Serialize};
 use vg_core::frames::{m_to_mm, mm_to_m};
@@ -291,6 +291,9 @@ pub(crate) fn acquire_external_contour_for_mode(
         }
         ExternalPriorMode::InlinePrior { proposal } => {
             acquire_from_proposal(ext_img, assumed, assumed_ext_cam, proposal, offset_mm)
+        }
+        ExternalPriorMode::StraightLine { .. } => {
+            bail!("external_prior_mode straight_line finds a line, which is no contour")
         }
     }
 }
@@ -648,7 +651,7 @@ pub fn extract_external_overlay_for_run(
         .inner()
         .external
         .parent_se3_camera;
-    if cfg.id == ScenarioId::E1ExternalLineOpenLoop {
+    if cfg.traces_a_line() {
         let line = vg_perception::extract_line_lsd(
             &ext_img,
             cell.assumed_calibration(),

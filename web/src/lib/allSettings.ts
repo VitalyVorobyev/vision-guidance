@@ -17,11 +17,11 @@ export interface SettingsGroup {
 
 /** From what a run is, over what it sees, to how it is judged. */
 export const GROUPS: readonly SettingsGroup[] = [
-  { id: "run", title: "Run", fields: ["custom_title", "fidelity", "controller", "seed", "duration_s", "dt_s"] },
+  { id: "run", title: "Run", fields: ["custom_title", "task", "fidelity", "controller", "seed", "duration_s", "dt_s"] },
   {
     id: "part",
     title: "Part and its motion",
-    fields: ["shape_preset", "custom_scene", "initial_object_pose", "part_elevation_mm", "part_tilt_deg", "surface_3d", "object_motion"],
+    fields: ["shape_preset", "custom_scene", "initial_object_pose", "part_elevation_mm", "part_tilt_deg", "seam_kind", "surface_3d", "object_motion"],
   },
   { id: "timing", title: "Frame rate, delay and lost frames", fields: ["timing", "render_occlusion_window"] },
   { id: "images", title: "Images", fields: ["render", "reject_glare_stations"] },
@@ -53,6 +53,7 @@ export const LEFT_OUT: readonly string[] = ["id", "ibvs.assumed_depth_m", "laser
 
 /** Choices whose few names are too long to stand side by side in the column of the form. */
 const LONG_NAMES = [
+  "task",
   "controller",
   "fidelity",
   "stereo_rig",
@@ -89,7 +90,7 @@ export function unreadSettings(schema: JsonSchema, cfg: ScenarioConfig): string[
     [contour && reads.image, "shape_preset", "custom_scene", "reject_glare_stations", "external_prior_mode"],
     [contour && reads.image, "global_reloc_fps", "global_reloc_delay_s", "inject_false_proposals", "false_proposal_times_s"],
     [(contour && reads.image) || poseReach, "part_elevation_mm", "part_tilt_deg"],
-    [laser, "laser", "laser_mismatch", "surface_3d"],
+    [laser, "laser", "laser_mismatch", "seam_kind", "surface_3d"],
     [reads.laserSearch, "laser.control.search_enabled"],
     [reads.laserWatchdog, "laser.control.watchdog_max_residual_px", "laser.control.watchdog_fault_frames"],
     [poseReach, "pose_reach"],

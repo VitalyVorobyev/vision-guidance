@@ -37,6 +37,7 @@ impl ScenarioConfig {
             external_prior_mode,
             object_follow,
             id: _,
+            task: _,
             fidelity: _,
             seed: _,
             dt_s: _,
@@ -61,6 +62,7 @@ impl ScenarioConfig {
             false_proposal_times_s: _,
             laser_mismatch: _,
             pose_reach: _,
+            seam_kind: _,
             surface_3d: _,
             laser: _,
             stereo_rig: _,
@@ -81,7 +83,8 @@ impl ScenarioConfig {
             ExternalPriorMode::Otsu
             | ExternalPriorMode::CoarseMaskOnly
             | ExternalPriorMode::HybridSubpixelFromPrior
-            | ExternalPriorMode::InlinePrior { proposal: _ } => {}
+            | ExternalPriorMode::InlinePrior { proposal: _ }
+            | ExternalPriorMode::StraightLine { use_render: _ } => {}
         }
         if let Some(spec) = object_follow {
             of_object(spec, &mut refs);

@@ -14,6 +14,7 @@ import type {
   MlSidecarStatus,
   PoseCompareResponse,
   PreviewSceneResponse,
+  ReadConfigResponse,
   RobotInfo,
   RunLearnedGuidanceRequest,
   RunRequest,
@@ -108,10 +109,11 @@ const server = {
   /**
    * The configuration in `text` as the server reads it: complete, but not validated. `text` is
    * JSON and goes out as written: parsing it here could already change a number. A setting that the
-   * server does not know is refused, or left out with `ignoreUnknown`.
+   * server does not know is refused, or left out with `ignoreUnknown`. `left_out` names the blocks
+   * of an older configuration that its run never read.
    */
   readConfig: (text: string, cell: CellId | null, ignoreUnknown = false) =>
-    requestJson<ScenarioConfig>("/api/read-config", {
+    requestJson<ReadConfigResponse>("/api/read-config", {
       method: "POST",
       body: `{"config":${text}${cell ? `,"cell":${JSON.stringify(cell)}` : ""}${ignoreUnknown ? `,"ignore_unknown_fields":true` : ""}}`,
     }),

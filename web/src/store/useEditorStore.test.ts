@@ -10,7 +10,7 @@ const pending: {
 }[] = [];
 
 /** Requests to read JSON text, answered by hand too. */
-const reads: { text: string; resolve: (c: ScenarioConfig) => void; reject: (e: unknown) => void }[] = [];
+const reads: { text: string; resolve: (c: ScenarioConfig, leftOut?: string[]) => void; reject: (e: unknown) => void }[] = [];
 
 /** Requests for a preset, answered by hand too. */
 const presets: { slug: string; resolve: (c: ScenarioConfig) => void; reject: (e: unknown) => void }[] = [];
@@ -20,7 +20,9 @@ vi.mock("../api/client", () => ({
     previewScene: (config: ScenarioConfig) =>
       new Promise((resolve, reject) => pending.push({ config, resolve, reject })),
     readConfig: (text: string) =>
-      new Promise((resolve, reject) => reads.push({ text, resolve, reject })),
+      new Promise((resolve, reject) =>
+        reads.push({ text, resolve: (config, left_out = []) => resolve({ config, left_out }), reject }),
+      ),
     scenarioConfig: (slug: string) =>
       new Promise((resolve, reject) => presets.push({ slug, resolve, reject })),
   },
@@ -31,6 +33,7 @@ const { CHECK_DELAY_MS, buildCliCommand, slugifyTitle, useEditorStore } = await 
 function sampleConfig(): ScenarioConfig {
   return {
     id: "e5_tilted_plane_laser",
+    task: "seam",
     fidelity: "synthetic_image",
     seed: 501,
     dt_s: 0.01,
@@ -333,6 +336,13 @@ describe("the server decides whether the draft is valid", () => {
     expect(store().notes[3]).toContain("seed was read as");
     void store().openText(JSON.stringify(config));
     expect(store().notes).toEqual([]);
+  });
+
+  it("names the blocks that an older configuration had and its run never read", async () => {
+    void store().openText(JSON.stringify(sampleConfig()));
+    reads[0]!.resolve(sampleConfig(), ["custom_scene is left out: this configuration is older."]);
+    await flush();
+    expect(store().notes).toEqual(["custom_scene is left out: this configuration is older."]);
   });
 });
 

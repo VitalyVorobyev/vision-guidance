@@ -42,6 +42,7 @@ LOGS = ROOT / "target/gates"
 NOT_IN_WHOLE_STUDY = (
     "every_preset_reproduces_its_golden_log_hash",
     "every_preset_runs_the_same_with_the_renamed_arm",
+    "a_preset_under_another_name_has_its_golden_log_hash",
     "every_preset_is_free_of_the_values_that_it_is_said_not_to_use",
     "no_whole_run_differs_in_a_turned_or_moved_cell",
     "stereo_glare_win_rates",

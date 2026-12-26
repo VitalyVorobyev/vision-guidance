@@ -9,9 +9,9 @@ use std::sync::Arc;
 use anyhow::{Context, Result as AnyResult, bail};
 use vg_core::{CellId, ExperimentLog};
 use vg_eval::{
-    ConfigError, ContentRef, ExternalPriorMode, FileDoubt, MAX_RUN_STEPS, RunFiles, ScenarioConfig,
-    UPSTREAM_PINS, UnknownFields, doubtful_files, file_note, program_note, run_memory,
-    unknown_fields,
+    ConfigError, ContentRef, ExternalPriorMode, FileDoubt, MAX_RUN_STEPS, ReadConfig, RunFiles,
+    ScenarioConfig, UPSTREAM_PINS, UnknownFields, doubtful_files, file_note, program_note,
+    run_memory, unknown_fields,
 };
 use vg_program::PROGRAM;
 use vg_sim::Cell;
@@ -87,20 +87,22 @@ impl AppState {
     /// Call it after the cell folder and the workpieces are set: the cell of the log is looked
     /// up here.
     pub fn open_log(&mut self, log: ExperimentLog) -> Option<String> {
-        let cfg = read_json::<ScenarioConfig>(&log.config);
-        let events = cfg.as_ref().map(ScenarioConfig::scheduled_events);
+        let read = read_json::<ReadConfig>(&log.config);
+        let left_out = read.as_ref().map(ReadConfig::notes).unwrap_or_default();
+        let cfg = read.as_ref().map(|read| &read.config);
+        let events = cfg.map(ScenarioConfig::scheduled_events);
         let made_in = log.cell.as_ref();
         let made_in = made_in.and_then(|id| self.cells.with_content_of(id));
         let cell = made_in.as_ref().map(|c| &c.cell);
-        let changes = cfg.as_ref().map(|cfg| changes(cell, cfg));
+        let changes = cfg.map(|cfg| changes(cell, cfg));
         let changes = changes.unwrap_or_default();
-        let not_compared = cell.is_none() && cfg.as_ref().is_ok_and(depends_on_cell);
+        let not_compared = cell.is_none() && cfg.is_ok_and(depends_on_cell);
         let events = events.unwrap_or_default();
-        let seed_refused = cfg.as_ref().ok().and_then(|cfg| {
+        let seed_refused = cfg.ok().and_then(|cfg| {
             let refused = check_seed("seed", cfg.seed).err()?;
             Some(refusal(cfg, &refused.error))
         });
-        let known = cfg.as_ref().ok().map(|cfg| {
+        let known = cfg.ok().map(|cfg| {
             let files = doubtful_files(&log, cfg, |r| checked_hash(&self.workpieces, r));
             // A run with such a file is not drawn, and `no_scene` may give the same reason.
             let unreadable = files.iter().filter_map(|(file, doubt)| match doubt {
@@ -116,17 +118,18 @@ impl AppState {
         });
         let (mut no_repeat, scene_note, unreadable) = known.unwrap_or_default();
         let program_note = program_note(&log, PROGRAM);
-        let drawn = cfg
+        let drawn = read
             .map_err(|e| format!("This version cannot read the configuration in the log: {e}."))
-            .and_then(|cfg| self.cell_to_draw(&log, &cfg).map(|cell| (cell, cfg)))
-            .and_then(|(cell, cfg)| {
-                let refused = check_config(self, &cell.cell, &cfg).err();
-                let refused = refused.map(|e| refusal(&cfg, &e.error));
-                let files = RunFiles::of(&cfg, Some(&self.workpieces))
+            .and_then(|read| Ok((self.cell_to_draw(&log, &read.config)?, read)))
+            .and_then(|(cell, read)| {
+                let cfg = &read.config;
+                let refused = check_config(self, &cell.cell, cfg).err();
+                let refused = refused.map(|e| refusal(cfg, &e.error));
+                let files = RunFiles::of(cfg, Some(&self.workpieces))
                     .map_err(|e| format!("The scene of the log cannot be built: {e:#}."))?;
                 let run = build_cached_run(
                     &cell.cell,
-                    cfg,
+                    read,
                     log.clone(),
                     &files,
                     Vec::new(),
@@ -159,6 +162,7 @@ impl AppState {
                     log,
                     events,
                     changes,
+                    left_out,
                     no_scene: no_scene.clone(),
                     no_repeat,
                     program_note,

@@ -632,7 +632,7 @@ fn the_overhead_camera_of_the_watchdog_preset_sees_the_whole_panel() {
     let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
     let ext = &cell.true_calibration().inner().external;
     let camera = CalibrationBridge::to_calib_camera(&ext.params).unwrap();
-    let surface = surface_for_scenario(&cfg, cell.nominal_world_se3_table());
+    let surface = surface_for_scenario(&cfg, cell.nominal_world_se3_table()).unwrap();
     let origin = surface.origin_world_m();
     let mesh = surface.sample_mesh(8, 9, surface.panel_half_width_m());
     let mut margin_px = f64::INFINITY;

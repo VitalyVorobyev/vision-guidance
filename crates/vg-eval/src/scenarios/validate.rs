@@ -7,7 +7,7 @@ use vg_sim::{
     TimingPerturbations,
 };
 
-use super::config::{AcceptanceGate, ScenarioConfig};
+use super::config::{AcceptanceGate, ControllerMode, ScenarioConfig, SeamKind, Task};
 use crate::runner::{RunnerKind, runner_kind};
 use serde::{Deserialize, Serialize};
 
@@ -70,7 +70,88 @@ impl ScenarioConfig {
                     .to_owned(),
             );
         }
+        // Accepted, because older files have it and their runs must stay what they are.
+        if runner_kind(self) == RunnerKind::Image {
+            let holds = "so the arm holds at the start until the controller stops";
+            if self.controller.guidance_law().is_some() {
+                notes.push(format!(
+                    "controller pbvs and ibvs take no picture in a contour run on images, {holds}. \
+                     Choose contour_closed_loop or open_loop_baseline."
+                ));
+            } else if self.traces_a_line() && self.controller == ControllerMode::ContourClosedLoop {
+                notes.push(format!(
+                    "external_prior_mode straight_line finds no contour that the wrist camera could \
+                     follow, {holds}. Choose controller open_loop_baseline, or another \
+                     external_prior_mode."
+                ));
+            }
+        }
         notes
+    }
+
+    /// Settings that contradict `task`, or that it needs and that are missing.
+    fn task_errors(&self) -> Vec<ConfigError> {
+        let task = self.task;
+        let mut errors = Vec::new();
+        for block in self.foreign_blocks() {
+            let rule = format!("does not belong to task {}: leave it out", task.slug());
+            errors.push(ConfigError::at(block, rule));
+        }
+        if self.traces_a_line() && task != Task::PlanarContour {
+            errors.push(ConfigError::new(
+                "external_prior_mode",
+                format!(
+                    "external_prior_mode straight_line does not belong to task {}: only a \
+                     planar_contour run traces a line",
+                    task.slug()
+                ),
+            ));
+        }
+        let missing = match task {
+            Task::PoseReach if self.pose_reach.is_none() => Some("pose_reach"),
+            Task::PartFollowing if self.object_follow.is_none() => Some("object_follow"),
+            Task::Seam if self.seam_kind.is_none() && self.surface_3d.is_none() => {
+                Some("seam_kind or surface_3d")
+            }
+            _ => None,
+        };
+        if let Some(missing) = missing {
+            errors.push(ConfigError::at(
+                "task",
+                format!("{} needs {missing}", task.slug()),
+            ));
+        }
+        if let (Some(kind), Some(surface)) = (self.seam_kind, &self.surface_3d)
+            && kind != SeamKind::of(surface)
+        {
+            errors.push(ConfigError::at(
+                "seam_kind",
+                "must be the kind of surface_3d, which states the seam: leave seam_kind out",
+            ));
+        }
+        let has_law = self.controller.guidance_law().is_some();
+        let without_images = runner_kind(self) == RunnerKind::Analytical;
+        if task == Task::SetPoint && !has_law {
+            errors.push(ConfigError::at(
+                "controller",
+                "must be pbvs or ibvs in task set_point; to follow a contour, set task to \
+                 planar_contour",
+            ));
+        }
+        if task == Task::SetPoint && self.fidelity == FidelityTier::SyntheticImage {
+            errors.push(ConfigError::at(
+                "fidelity",
+                "must be analytical in task set_point, whose four target points are in no image",
+            ));
+        }
+        if task == Task::PlanarContour && has_law && without_images {
+            errors.push(ConfigError::at(
+                "controller",
+                "must be contour_closed_loop or open_loop_baseline in task planar_contour; for \
+                 pbvs and ibvs, set task to set_point",
+            ));
+        }
+        errors
     }
 
     /// Settings with another value than the default that the runner of this scenario never reads.
@@ -150,12 +231,12 @@ impl ScenarioConfig {
     }
 
     fn check(&self, ignored_settings: Vec<ConfigError>) -> Result<(), Vec<ConfigError>> {
-        let mut errors = Vec::new();
+        let mut errors = self.task_errors();
         // The log copies the tier, so it must be the one the runner produces.
         match self.fidelity {
-            FidelityTier::Analytical if self.id.is_e5_laser() => errors.push(ConfigError::new(
+            FidelityTier::Analytical if self.task == Task::Seam => errors.push(ConfigError::new(
                 "fidelity",
-                "fidelity: laser scenarios run on tier B (synthetic_image) only",
+                "fidelity: laser runs (task seam) are made on tier B (synthetic_image) only",
             )),
             FidelityTier::Analytical | FidelityTier::SyntheticImage => {}
             _ => errors.push(ConfigError::new(
@@ -405,12 +486,10 @@ impl ScenarioConfig {
                 "must be within [0.10, 1.0] m",
             ));
         }
-        let set_point =
-            runner_kind(self) == RunnerKind::Analytical && self.controller.guidance_law().is_some();
-        if self.set_point_height_m.is_some() && !set_point {
+        if self.set_point_height_m.is_some() && self.task != Task::SetPoint {
             errors.push(ConfigError::at(
                 "set_point_height_m",
-                "is only for an analytical run with controller pbvs or ibvs",
+                "is only for task set_point",
             ));
         }
         if self
@@ -489,12 +568,6 @@ impl ScenarioConfig {
                 errors.push(ConfigError::new(
                     "render.shading",
                     "object_follow renders with lit or photometric shading, not flat",
-                ));
-            }
-            if self.pose_reach.is_some() {
-                errors.push(ConfigError::new(
-                    "",
-                    "object_follow and pose_reach are exclusive",
                 ));
             }
             match self.object_motion {

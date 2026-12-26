@@ -834,6 +834,10 @@ function GoalCard({ run }: { run: ShownRun }) {
           </div>
         )}
 
+        {run.left_out?.map((note) => (
+          <p key={note} className="border-l-2 border-line pl-2 text-[11px] break-words text-fg-muted">{note}</p>
+        ))}
+
         {!streaming && sum.stop_not_judged && (
           <p className="text-[11px] text-amber-500">
             {ok && "Passed, time of the stop not judged. "}

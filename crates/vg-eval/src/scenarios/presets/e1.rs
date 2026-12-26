@@ -5,7 +5,9 @@ use vg_core::{FidelityTier, Pose2D};
 
 use super::base;
 use crate::image_runner::{LINE_PATH_SHARE, STRAIGHT_EDGE_HALF_LENGTH_MM};
-use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId, ShapePreset};
+use crate::scenarios::{
+    AcceptanceGate, ControllerMode, ExternalPriorMode, ScenarioConfig, ScenarioId, ShapePreset,
+};
 
 /// Time to drive the whole path at the nominal speed, rounded up to 0.1 s: 167.2 mm at 45 mm/s
 /// take 3.72 s.
@@ -21,6 +23,7 @@ pub(crate) fn external_line_open_loop() -> ScenarioConfig {
         initial_offset_mm_deg: [0.0; 4],
         initial_object_pose: Pose2D::from_mm_deg(10.0, -14.0, 16.0),
         shape_preset: ShapePreset::StraightEdge,
+        external_prior_mode: ExternalPriorMode::StraightLine { use_render: false },
         ..base(
             ScenarioId::E1ExternalLineOpenLoop,
             201,

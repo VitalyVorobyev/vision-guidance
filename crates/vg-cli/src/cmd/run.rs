@@ -8,8 +8,9 @@ use clap::Args;
 use vg_control::GuidanceLawKind;
 use vg_core::{WorkpieceLibrary, WorkpieceRef};
 use vg_eval::{
-    ConfigError, RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, cell_notes,
-    fit_to_tool, refuse_unknown_fields, run_pose_reach_with, run_scenario_with,
+    ConfigError, ReadConfig, RunOptions, RunnerKind, ScenarioConfig, ScenarioId, ScenarioOverrides,
+    cell_notes, fit_to_tool, refuse_unknown_fields, run_pose_reach_with, run_scenario_with,
+    runner_kind,
 };
 use vg_program::PROGRAM;
 
@@ -73,22 +74,22 @@ pub fn run(args: RunArgs) -> Result<()> {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read config `{}`", path.display()))?;
         let failed = || format!("failed to parse ScenarioConfig in `{}`", path.display());
-        let parsed: ScenarioConfig = serde_json::from_str(&raw).with_context(failed)?;
+        let read: ReadConfig = serde_json::from_str(&raw).with_context(failed)?;
         // `Value` cannot hold everything that the type skips under a name it does not know.
         let checked = refuse_unknown_fields(&serde_json::from_str(&raw).with_context(failed)?);
-        if let Err(errs) = checked.and_then(|()| parsed.validate()) {
+        if let Err(errs) = checked.and_then(|()| read.config.validate()) {
             bail!("invalid ScenarioConfig: {}", ConfigError::join(&errs));
         }
-        for note in parsed.notes() {
+        for note in read.notes().into_iter().chain(read.config.notes()) {
             eprintln!("note: {note}");
         }
-        parsed
+        read.config
     } else {
         ScenarioConfig::preset(args.scenario.context("missing scenario slug")?)
     };
     // `--estimator` is the target pose filter on a pose-reach scenario and the
     // delay-compensating edge filter on a contour scenario.
-    let pose_reach = cfg.pose_reach.is_some();
+    let pose_reach = runner_kind(&cfg) == RunnerKind::PoseReach;
     let estimator = args.estimator.map(bool::from);
     ScenarioOverrides {
         seed: args.seed,

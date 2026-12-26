@@ -82,8 +82,10 @@ fn with_values_of_cell(mut preset: ScenarioConfig, cfg: &ScenarioConfig) -> Scen
     preset.laser.control.desired_standoff_m = cfg.laser.control.desired_standoff_m;
     preset.laser.control.tool_lookahead_m = cfg.laser.control.tool_lookahead_m;
     preset.tool_gap_mm = cfg.tool_gap_mm;
-    if preset.surface_3d.is_none() {
+    if preset.surface_3d.is_none() && cfg.surface_3d.is_some() {
         preset.surface_3d.clone_from(&cfg.surface_3d);
+        // The panel says it, too.
+        preset.seam_kind = cfg.seam_kind;
     }
     preset
 }

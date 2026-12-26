@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::ScenarioConfig;
+use super::read::AsWritten;
 
 /// Most fields that are named.
 const MAX_NAMED_FIELDS: usize = 20;
@@ -136,7 +136,10 @@ impl Search {
             found: Vec::new(),
             unchecked: None,
         };
-        let read = ScenarioConfig::deserialize(config).and_then(serde_json::to_value);
+        // As it is written: an older file is searched before the blocks that its run never read are
+        // left out, so that a wrong name in them is found, too.
+        let read = AsWritten::deserialize(config);
+        let read = read.and_then(|read| serde_json::to_value(read.config));
         match read {
             Ok(read) => {
                 search.known = shortened(&read);
@@ -250,7 +253,7 @@ impl Search {
         }
         self.trials += 1;
         // Otherwise every name would seem to be known.
-        if ScenarioConfig::deserialize(&self.known).is_err() {
+        if AsWritten::deserialize(&self.known).is_err() {
             self.stop(
                 "the settings cannot be checked, because a number is too large for its setting",
             );
@@ -295,7 +298,7 @@ impl Search {
             take.and_then(|key| fields.remove(key))
         };
         let taken = edit(&mut self.known, Some((key, value)), instead_of);
-        let reads = ScenarioConfig::deserialize(&self.known).is_ok();
+        let reads = AsWritten::deserialize(&self.known).is_ok();
         edit(&mut self.known, instead_of.zip(taken), Some(key));
         reads
     }
@@ -466,14 +469,14 @@ pub use refuse::refuse_unknown_fields;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scenarios::ScenarioId;
+    use crate::scenarios::{ScenarioConfig, ScenarioId};
 
     fn preset(id: ScenarioId) -> Value {
         serde_json::to_value(ScenarioConfig::preset(id)).unwrap()
     }
 
     fn search(config: &Value) -> Search {
-        assert!(ScenarioConfig::deserialize(config).is_ok());
+        assert!(AsWritten::deserialize(config).is_ok());
         Search::run(config, MAX_TRIALS)
     }
 

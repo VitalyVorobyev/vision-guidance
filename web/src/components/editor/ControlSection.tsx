@@ -1,4 +1,4 @@
-import { configFamily, familyFlags } from "../../lib/runFamily";
+import { configFamily, familyFlags, withTaskOfController } from "../../lib/runFamily";
 import { Field, Section, Switch } from "@vitavision/ui";
 import type { ControllerMode, ExternalPriorMode, Surface3dControlConfig } from "../../types/api";
 import { runnerReads } from "../../lib/runnerReads";
@@ -130,7 +130,7 @@ function ContourControl({ draft, update }: SectionProps) {
         options={CONTROLLER_CHOICES.filter(
           ({ value }) => runnerReads(draft).controllers.includes(value) || value === draft.controller,
         )}
-        onValueChange={(v) => update((c) => ({ ...c, controller: v }))}
+        onValueChange={(v) => update((c) => withTaskOfController({ ...c, controller: v }))}
         columns={2}
       />
       <div className="grid grid-cols-2 gap-2">
@@ -219,6 +219,7 @@ function ContourControl({ draft, update }: SectionProps) {
               { value: "otsu", label: "Classical Otsu" },
               { value: "coarse_mask_only", label: "Coarse prior" },
               { value: "hybrid_subpixel_from_prior", label: "Hybrid subpixel" },
+              { value: "straight_line", label: "Straight line" },
             ]}
             onValueChange={(m) => {
               const modeObj: ExternalPriorMode =
@@ -226,10 +227,12 @@ function ContourControl({ draft, update }: SectionProps) {
                   ? { mode: "coarse_mask_only" }
                   : m === "hybrid_subpixel_from_prior"
                     ? { mode: "hybrid_subpixel_from_prior" }
-                    : { mode: "otsu" };
+                    : m === "straight_line"
+                      ? { mode: "straight_line" }
+                      : { mode: "otsu" };
               update((c) => ({ ...c, external_prior_mode: modeObj }));
             }}
-            columns={3}
+            columns={2}
           />
         </Field>
       )}

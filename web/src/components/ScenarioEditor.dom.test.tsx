@@ -4,7 +4,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { Toaster, TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
-import type { ControllerMode, PreviewSceneResponse, RunResponse, ScenarioConfig, ScenarioDescriptor } from "../types/api";
+import type { ControllerMode, PreviewSceneResponse, ReadConfigResponse, RunResponse, ScenarioConfig, ScenarioDescriptor } from "../types/api";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
 import schema from "../types/__fixtures__/scenarioSchema";
@@ -40,7 +40,7 @@ interface Pending<T> {
   resolve: (v: T) => void;
   reject: (e: unknown) => void;
 }
-const reads: Pending<ScenarioConfig>[] = [];
+const reads: Pending<ReadConfigResponse>[] = [];
 const previews: Pending<PreviewSceneResponse>[] = [];
 const runs: Pending<RunResponse>[] = [];
 const presets: Pending<ScenarioConfig>[] = [];
@@ -303,7 +303,7 @@ describe("the badge and the actions follow the text on screen", () => {
   it("says what the server changed, until the text is what runs", async () => {
     await openEditor(planar, "json");
     await edit(JSON.stringify({ ...planar, seed: 0 }).replace('"seed":0', '"seed":1e999'));
-    await act(async () => reads[0]!.resolve(planar));
+    await act(async () => reads[0]!.resolve({ config: planar, left_out: [] }));
     await act(async () => previews[0]!.resolve(accepted));
     expect(badge()).toBe("Valid, see note");
     expect(page.textContent).toContain("instead of 1e999");
@@ -547,7 +547,7 @@ describe("a configuration from elsewhere is read by the server first", () => {
 
     await act(async () => button("Open without them").click());
     expect(reads).toHaveLength(2);
-    await act(async () => reads[1]!.resolve(planar));
+    await act(async () => reads[1]!.resolve({ config: planar, left_out: [] }));
     await act(async () => previews[0]!.resolve(accepted));
     expect(useEditorStore.getState().draft).toEqual(planar);
     expect(badge()).toBe("Valid, see note");

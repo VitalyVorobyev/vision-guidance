@@ -9,7 +9,7 @@ use vg_sim::{Motion6Dof, ObjectMotion, PlatformSpec};
 
 use super::base;
 use crate::object_follow::{ObjectFollowGates, ObjectFollowSpec};
-use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId};
+use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId, Task};
 use crate::static_camera::{HeldToolSpec, PoseMmDeg, StaticCameraSpec, StaticGates};
 
 /// Height of the part's underside above the table's work plane (mm): a 12 mm fixture plate
@@ -76,6 +76,7 @@ fn base_g8(id: ScenarioId, seed: u64, duration_s: f64, camera: StaticCameraSpec)
             ..Motion6Dof::default()
         }),
         gate: AcceptanceGate::NONE,
+        task: Task::PartFollowing,
         object_follow: Some(spec),
         ..base(
             id,
