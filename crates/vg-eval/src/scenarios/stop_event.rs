@@ -403,18 +403,18 @@ impl ScenarioConfig {
             GuidanceLawKind::LookThenMove | GuidanceLawKind::Hybrid25d => None,
         };
         match runner_kind(self) {
-            RunnerKind::Analytical | RunnerKind::Image => match self.controller.guidance_law() {
-                Some(kind) => law(kind, &self.pbvs, &self.ibvs),
-                None => {
-                    let c = &self.contour;
-                    Some(Watch {
-                        safety: c.safety,
-                        bridges_s: c
-                            .use_delay_filter
-                            .then(|| c.delay_filter.max_predict_s.max(c.safety.max_stale_s)),
-                    })
+            RunnerKind::Analytical | RunnerKind::Image => {
+                if let Some(spec) = self.set_point() {
+                    return law(spec.controller.into(), &spec.pbvs, &spec.ibvs);
                 }
-            },
+                let c = &self.planar()?.contour;
+                Some(Watch {
+                    safety: c.safety,
+                    bridges_s: c
+                        .use_delay_filter
+                        .then(|| c.delay_filter.max_predict_s.max(c.safety.max_stale_s)),
+                })
+            }
             RunnerKind::Laser => self
                 .seam()
                 .map(|seam| &seam.laser)
@@ -434,10 +434,12 @@ impl ScenarioConfig {
     /// Commanded speed (m/s) along the path of a part that stands still.
     fn commanded_speed_m_s(&self) -> Option<f64> {
         let speed_m_s = match runner_kind(self) {
-            RunnerKind::Analytical | RunnerKind::Image
-                if self.controller.guidance_law().is_none() =>
-            {
-                self.contour.nominal_speed_m_s
+            RunnerKind::Analytical | RunnerKind::Image => {
+                let run = self.planar()?;
+                if run.controller.to_set_point().is_some() {
+                    return None;
+                }
+                run.contour.nominal_speed_m_s
             }
             RunnerKind::Laser => {
                 let control = &self.seam()?.laser.control;
@@ -543,16 +545,21 @@ impl ScenarioConfig {
 
 #[cfg(test)]
 mod tests {
+    use vg_control::ContourControlConfig;
     use vg_core::{ControllerStatus, DeterministicRng, ExperimentLog, StepRecord};
     use vg_sim::TimingPerturbations;
 
-    use super::super::{AcceptanceGate, ControllerMode, ScenarioId};
+    use super::super::{AcceptanceGate, ScenarioId};
     use super::*;
     use crate::metrics::summarize_scenario;
     use crate::run_scenario;
 
     fn lost_view(windows: &[(f64, f64)]) -> ScenarioConfig {
-        let mut cfg = ScenarioConfig::preset(ScenarioId::E0LostObservationStop);
+        lost_view_of(ScenarioId::E0LostObservationStop, windows)
+    }
+
+    fn lost_view_of(id: ScenarioId, windows: &[(f64, f64)]) -> ScenarioConfig {
+        let mut cfg = ScenarioConfig::preset(id);
         cfg.duration_s = 4.0;
         cfg.gate = AcceptanceGate {
             expect_stopped: Some(StopCause::ObservationLost),
@@ -560,6 +567,10 @@ mod tests {
         };
         cfg.timing.dropout_windows = windows.to_vec();
         cfg
+    }
+
+    fn contour(cfg: &mut ScenarioConfig) -> &mut ContourControlConfig {
+        &mut cfg.planar_mut().unwrap().contour
     }
 
     fn judged(cfg: &ScenarioConfig) -> StopEvent {
@@ -584,9 +595,12 @@ mod tests {
             cfg.timing
         );
         let mut slow = cfg.clone();
-        for safety in [&mut slow.contour.safety, &mut slow.pbvs.safety] {
-            safety.max_dropout_s += 3.0 * cfg.dt_s;
-        }
+        let safety = if slow.planar().is_some() {
+            &mut contour(&mut slow).safety
+        } else {
+            &mut slow.set_point_mut().unwrap().pbvs.safety
+        };
+        safety.max_dropout_s += 3.0 * cfg.dt_s;
         let late = run_scenario(&slow).unwrap();
         let late = summarize_scenario(&late.steps, 1.0, cfg);
         assert!(!late.success, "{what}: a stop three steps too late passes");
@@ -604,12 +618,12 @@ mod tests {
             cfg.dt_s = [0.01, 0.005, 0.02][i % 3];
             cfg.timing.camera_fps = rng.uniform_range(3.0, 60.0);
             cfg.timing.delay_s = [0.0, rng.uniform_range(0.0, 0.2)][i % 2];
-            let safety = &mut cfg.contour.safety;
+            let safety = &mut contour(&mut cfg).safety;
             safety.max_dropout_s = rng.uniform_range(0.2, 1.0);
             safety.max_stale_s = rng.uniform_range(0.1, 0.4);
-            cfg.contour.use_delay_filter = i % 4 == 0;
-            cfg.contour.delay_filter.max_predict_s = rng.uniform_range(0.05, 1.0);
-            cfg.contour.nominal_speed_m_s = rng.uniform_range(0.01, 0.08);
+            contour(&mut cfg).use_delay_filter = i % 4 == 0;
+            contour(&mut cfg).delay_filter.max_predict_s = rng.uniform_range(0.05, 1.0);
+            contour(&mut cfg).nominal_speed_m_s = rng.uniform_range(0.01, 0.08);
             cfg.actuator.accel_scale = rng.uniform_range(0.3, 1.0);
             cfg.actuator.tau_servo_s = [0.0, rng.uniform_range(0.0, 0.05)][i % 2];
             cfg.actuator.command_delay_steps = i % 3;
@@ -646,8 +660,9 @@ mod tests {
                         cfg.duration_s = 2.5;
                         cfg.timing.camera_fps = fps;
                         cfg.timing.delay_s = delay_s;
-                        cfg.contour.use_delay_filter = max_predict_s.is_some();
-                        cfg.contour.delay_filter.max_predict_s = max_predict_s.unwrap_or(0.25);
+                        contour(&mut cfg).use_delay_filter = max_predict_s.is_some();
+                        contour(&mut cfg).delay_filter.max_predict_s =
+                            max_predict_s.unwrap_or(0.25);
                         let s = run_scenario(&cfg).unwrap().summary;
                         let what = format!("{fps} {delay_s} {max_predict_s:?} {start_s} {i}");
                         assert!(s.success, "{what}: {:?}", s.failure_reasons);
@@ -670,9 +685,9 @@ mod tests {
             let mut cfg = lost_view(&[(a_s, b_s), (c_s, 4.0)]);
             cfg.timing.camera_fps = [25.0, 30.0, 120.0, 10.0][i % 4];
             cfg.timing.delay_s = [0.0, 0.015, 0.06][i % 3];
-            cfg.contour.safety.min_hold_s = [0.03, 0.173][i / 2 % 2];
-            cfg.contour.use_delay_filter = i % 5 == 0;
-            cfg.contour.delay_filter.max_predict_s = [0.25, 0.4, 0.7][i / 5 % 3];
+            contour(&mut cfg).safety.min_hold_s = [0.03, 0.173][i / 2 % 2];
+            contour(&mut cfg).use_delay_filter = i % 5 == 0;
+            contour(&mut cfg).delay_filter.max_predict_s = [0.25, 0.4, 0.7][i / 5 % 3];
             let s = run_scenario(&cfg).unwrap().summary;
             assert!(
                 s.success,
@@ -723,7 +738,7 @@ mod tests {
             cfg.timing.camera_fps = 60.0;
             cfg.timing.delay_s = 0.05;
             cfg.timing.jitter_s = 0.005;
-            cfg.contour.use_delay_filter = true;
+            contour(&mut cfg).use_delay_filter = true;
             let s = run_scenario(&cfg).unwrap().summary;
             assert!(s.success, "seed {seed}: {:?}", s.failure_reasons);
             assert_eq!(s.stop_not_judged, None);
@@ -736,7 +751,7 @@ mod tests {
     fn the_shortest_hold_does_not_count_before_the_first_frame() {
         let mut cfg = lost_view(&[(0.8, 4.0)]);
         cfg.timing.delay_s = 0.06;
-        cfg.contour.safety.min_hold_s = 0.7;
+        contour(&mut cfg).safety.min_hold_s = 0.7;
         assert_eq!(judged(&cfg).lost_s, 0.8);
         assert_exact(&cfg, "long shortest hold");
     }
@@ -747,7 +762,7 @@ mod tests {
         for (fps, min_hold_s, second_s) in [(120.0, 0.03, 0.82), (25.0, 0.173, 0.88)] {
             let mut cfg = lost_view(&[(0.8, 0.801), (second_s, 4.0)]);
             cfg.timing.camera_fps = fps;
-            cfg.contour.safety.min_hold_s = min_hold_s;
+            contour(&mut cfg).safety.min_hold_s = min_hold_s;
             assert_eq!(judged(&cfg).lost_s, 0.8);
             assert!((stop_s(&run_scenario(&cfg).unwrap()) - 1.3).abs() < 1e-9);
             assert_exact(&cfg, "short return");
@@ -856,8 +871,8 @@ mod tests {
                 lost_view(&[]),
                 ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity),
             ] {
-                cfg.contour.use_delay_filter = max_predict_s.is_some();
-                cfg.contour.delay_filter.max_predict_s = max_predict_s.unwrap_or(0.25);
+                contour(&mut cfg).use_delay_filter = max_predict_s.is_some();
+                contour(&mut cfg).delay_filter.max_predict_s = max_predict_s.unwrap_or(0.25);
                 let what = format!("{:?}, {max_predict_s:?}", cfg.id);
                 assert_stays_on_hold(cfg, &what);
             }
@@ -867,10 +882,10 @@ mod tests {
     #[test]
     fn the_filter_and_the_age_limit_count_from_the_same_frame() {
         let mut cfg = lost_view(&[(0.8, 4.0)]);
-        cfg.contour.use_delay_filter = true;
+        contour(&mut cfg).use_delay_filter = true;
         // The last good frame is from 0.76 s; the filter bridges at least the age limit of 0.25 s.
         for (max_predict_s, stop) in [(0.1, 1.52), (0.25, 1.52), (0.4, 1.67)] {
-            cfg.contour.delay_filter.max_predict_s = max_predict_s;
+            contour(&mut cfg).delay_filter.max_predict_s = max_predict_s;
             let [from_s, _] = judged(&cfg).stop_window_s.unwrap();
             assert!(
                 (from_s + 0.01 - stop).abs() < 1e-9,
@@ -882,9 +897,8 @@ mod tests {
 
     #[test]
     fn a_set_point_law_is_judged_by_its_own_limits() {
-        let mut cfg = lost_view(&[(0.2, 3.0)]);
-        cfg.controller = ControllerMode::Pbvs;
-        cfg.pbvs.safety.max_dropout_s = 0.9;
+        let mut cfg = lost_view_of(ScenarioId::E0PbvsConverge, &[(0.2, 3.0)]);
+        cfg.set_point_mut().unwrap().pbvs.safety.max_dropout_s = 0.9;
         let event = judged(&cfg);
         assert!(
             (event.stop_window_s.unwrap()[0] - 1.09).abs() < 1e-9,
@@ -1040,7 +1054,7 @@ mod tests {
             cfg.timing.dropout_windows[3].1 = 9.0;
             cfg.duration_s = 5.0;
             cfg.timing.camera_fps = [50.0, 20.0, 10.0][i % 3];
-            cfg.contour.use_delay_filter = i % 4 == 0;
+            contour(&mut cfg).use_delay_filter = i % 4 == 0;
             let log = run_scenario(&cfg).unwrap();
             let why = &log.summary.failure_reasons;
             let events = cfg.stop_events().unwrap();

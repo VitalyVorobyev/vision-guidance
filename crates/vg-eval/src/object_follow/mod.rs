@@ -444,7 +444,7 @@ pub fn run_object_follow_with(
         .object_follow()
         .context("scenario has no object-follow specification")?;
     let model = workpieces.model(&spec.asset)?;
-    if cfg.fidelity != FidelityTier::SyntheticImage {
+    if cfg.fidelity() != FidelityTier::SyntheticImage {
         bail!("object following renders Tier B images only");
     }
     let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {

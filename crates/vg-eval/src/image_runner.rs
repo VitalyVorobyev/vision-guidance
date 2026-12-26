@@ -37,7 +37,9 @@ use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
 use crate::metrics::{compute_2d_nees, summarize_contour};
 use crate::run_files::RunFiles;
-use crate::scenarios::{ControllerMode, ExternalPriorMode, ScenarioConfig, ShapePreset};
+use crate::scenarios::{
+    ControllerMode, ExternalPriorMode, PlanarContourSpec, ScenarioConfig, ShapePreset,
+};
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, is_from_future, lost_summary,
     run_loop, solve_camera_ik,
@@ -81,13 +83,16 @@ pub struct E2SuiteReport {
 /// re-renders the external view with the same settings, so it shows the image perception saw.
 #[must_use]
 pub fn external_render_config(cfg: &ScenarioConfig) -> RenderConfig {
-    if matches!(
-        cfg.external_prior_mode,
-        ExternalPriorMode::Otsu | ExternalPriorMode::StraightLine { use_render: false }
-    ) {
-        RenderConfig::default()
-    } else {
+    let uses_render = cfg.planar().is_some_and(|run| {
+        !matches!(
+            run.external_prior_mode,
+            ExternalPriorMode::Otsu | ExternalPriorMode::StraightLine { use_render: false }
+        )
+    });
+    if uses_render {
         cfg.render.clone()
+    } else {
+        RenderConfig::default()
     }
 }
 
@@ -126,12 +131,13 @@ pub(crate) fn scene_shape_for_preset(preset: ShapePreset) -> SceneShapeSpec {
     }
 }
 
-/// Resolve the scene geometry for a [`ScenarioConfig`], preferring `custom_scene` if set.
+/// The scene of a contour run on images: `custom_scene` if it has one, else that of
+/// `shape_preset`.
 #[must_use]
-pub fn scene_shape_for_config(cfg: &ScenarioConfig) -> SceneShapeSpec {
-    cfg.custom_scene
+pub fn scene_shape_for_config(run: &PlanarContourSpec) -> SceneShapeSpec {
+    run.custom_scene
         .clone()
-        .unwrap_or_else(|| scene_shape_for_preset(cfg.shape_preset))
+        .unwrap_or_else(|| scene_shape_for_preset(run.shape_preset))
 }
 
 /// RMS and largest distance of the curve from the outline of `shape` (mm).
@@ -341,6 +347,11 @@ fn plane_path_waypoints(
     Ok((wps, tans))
 }
 
+/// The settings of the contour run `cfg`.
+fn planar(cfg: &ScenarioConfig) -> Result<&PlanarContourSpec> {
+    cfg.planar().context("the run follows no contour")
+}
+
 /// Acquisition stage: render the external view(s) at `t = 0` and extract the path the
 /// controller follows (a straight line; ceiling stereo: triangulated contour; otherwise the
 /// configured classical / hybrid / frozen prior).
@@ -353,6 +364,7 @@ fn acquire_path(
     scene_shape: &SceneShapeSpec,
     rng: &mut DeterministicRng,
 ) -> Result<PathAcquisition> {
+    let run = planar(cfg)?;
     let ext_true = &cell.true_calibration().inner().external;
     let true_poses_init = cell.resolve_true_poses(cell.home_q());
     let table_z_m = cell.table_centre_world_m()[2];
@@ -371,7 +383,7 @@ fn acquire_path(
     let assumed_ext_cam = assumed.inner().external.parent_se3_camera;
     let assumed_table = assumed.inner().world_se3_table;
 
-    if cfg.traces_a_line() {
+    if run.traces_a_line() {
         let line = extract_line_lsd(&ext_img, assumed, &assumed_ext_cam)?;
         let n_wp = 50usize;
         let mut wps = Vec::with_capacity(n_wp + 1);
@@ -395,7 +407,7 @@ fn acquire_path(
         });
     }
 
-    let offset_path = cfg.contour.desired_lateral_offset_mm.abs() > 1e-6;
+    let offset_path = run.contour.desired_lateral_offset_mm.abs() > 1e-6;
     if let Some((ref cache_l, ref cache_r)) = caches.ext_stereo {
         let rig = assumed
             .inner()
@@ -444,7 +456,7 @@ fn acquire_path(
             &img_r,
             rig,
             &assumed_ext_left,
-            cfg.contour_offset_mm,
+            run.contour_offset_mm,
             &stereo_cfg,
         )?;
         let world_se3_plane = acq.world_se3_plane;
@@ -473,7 +485,7 @@ fn acquire_path(
     }
 
     let acq = acquire_external_contour_for_mode(
-        &cfg.external_prior_mode,
+        &run.external_prior_mode,
         files,
         &ext_img,
         assumed,
@@ -482,7 +494,7 @@ fn acquire_path(
         &true_poses_init.world_se3_cam_ext,
         initial_world_se3_obj,
         &scene_shape.primary,
-        cfg.contour_offset_mm,
+        run.contour_offset_mm,
         cfg.seed,
     )?;
     let (wps, tans) = plane_path_waypoints(
@@ -629,6 +641,8 @@ fn make_adversarial_false_proposal(
 /// eye-in-hand local / hierarchical / stereo edge tracking, slow Tier-3 global
 /// relocalisation with a geometric consistency gate, and scoring against the true SDF.
 struct ImageMode {
+    /// The settings of the contour run.
+    run: PlanarContourSpec,
     part_plane: Isometry3<f64>,
     scene_shape: Rc<SceneShapeSpec>,
     caches: ImageCaches,
@@ -686,12 +700,13 @@ impl ImageMode {
         files: &RunFiles,
         rng: &mut DeterministicRng,
     ) -> Result<(Self, Vec<f64>)> {
+        let run = planar(cfg)?;
         let part_plane = cfg.table_se3_part_plane();
         let caches = ImageCaches::build(cfg, cell)?;
         let true_poses_init = cell.resolve_true_poses(cell.home_q());
         let initial_world_se3_obj =
-            true_poses_init.world_se3_table * part_plane * cfg.initial_object_pose.to_isometry();
-        let scene_shape = scene_shape_for_config(cfg);
+            true_poses_init.world_se3_table * part_plane * run.initial_object_pose.to_isometry();
+        let scene_shape = scene_shape_for_config(run);
         let point = guided_point(cell.cell(), cfg);
         let acq = acquire_path(
             cfg,
@@ -726,7 +741,7 @@ impl ImageMode {
         )?;
 
         let assumed_ext_cam = assumed.inner().external.parent_se3_camera;
-        let global_model = if cfg.global_reloc_fps > 0.0
+        let global_model = if run.global_reloc_fps > 0.0
             && let Some(ref c) = acq.prior_curve
         {
             Some(build_global_contour_model(
@@ -742,7 +757,7 @@ impl ImageMode {
             StereoEdgeTracker::new(
                 StereoEdgeConfig {
                     local: LocalTrackerConfig {
-                        reject_glare_stations: cfg.reject_glare_stations,
+                        reject_glare_stations: run.reject_glare_stations,
                         ..LocalTrackerConfig::default()
                     },
                     pixel_sigma_px: cell
@@ -765,6 +780,7 @@ impl ImageMode {
         let path_start_tangent = acq.tangents_world[0];
 
         let mode = Self {
+            run: run.clone(),
             part_plane,
             scene_shape: Rc::new(scene_shape),
             caches,
@@ -774,9 +790,9 @@ impl ImageMode {
             active_world_se3_plane: acq.world_se3_plane,
             tip: Tip::of(cell.cell(), cfg),
             loss: LossReport::default(),
-            contour_ctrl: ContourFollowerController::new(cfg.contour, point),
+            contour_ctrl: ContourFollowerController::new(run.contour, point),
             open_loop_ctrl: OpenLoopPathController::new(
-                cfg.contour,
+                run.contour,
                 point,
                 acq.waypoints_world_m,
                 acq.tangents_world,
@@ -786,8 +802,8 @@ impl ImageMode {
             global_model,
             global: ObsChannel::new(),
             global_timing: TimingPerturbations {
-                camera_fps: cfg.global_reloc_fps.max(1.0),
-                delay_s: cfg.global_reloc_delay_s,
+                camera_fps: run.global_reloc_fps.max(1.0),
+                delay_s: run.global_reloc_delay_s,
                 jitter_s: 0.005,
                 dropout_windows: Vec::new(),
                 random_dropout_prob: 0.0,
@@ -797,8 +813,8 @@ impl ImageMode {
                 clock_offset_s: 0.0,
                 clock_drift_ppm: 0.0,
             },
-            global_period_s: if cfg.global_reloc_fps > 0.0 {
-                1.0 / cfg.global_reloc_fps
+            global_period_s: if run.global_reloc_fps > 0.0 {
+                1.0 / run.global_reloc_fps
             } else {
                 f64::INFINITY
             },
@@ -878,9 +894,11 @@ impl ImageMode {
     /// False-proposal injection stage: at the configured times, enqueue an adversarial
     /// shifted contour hypothesis the geometric gate must reject.
     fn inject_false_proposal(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) {
-        let cfg = k.cfg;
-        if cfg.inject_false_proposals
-            && let Some(&t_inj) = cfg.false_proposal_times_s.get(self.next_false_inject_idx)
+        if self.run.inject_false_proposals
+            && let Some(&t_inj) = self
+                .run
+                .false_proposal_times_s
+                .get(self.next_false_inject_idx)
             && s.t_sim + 1e-12 >= t_inj
             && let Some(ref cur) = self.active_prior_curve
         {
@@ -951,7 +969,6 @@ impl ImageMode {
         render: &EihRender<'_>,
         sink: Option<&mut dyn EihFrameSink>,
     ) -> Result<()> {
-        let cfg = k.cfg;
         let cell = k.cell;
         let (Some(st_tracker), Some((cache_l, cache_r))) = (
             self.stereo_edge_tracker.as_mut(),
@@ -1056,7 +1073,7 @@ impl ImageMode {
                 (&rig.right, assumed_right_now),
             ];
             self.note_loss(self.last_eih_usable, near.as_ref(), &plane, &cameras)?;
-            if cfg.contour.use_delay_filter
+            if self.run.contour.use_delay_filter
                 && st_outcome.status.is_usable()
                 && let Some(obs) = st_outcome.observation.as_ref()
             {
@@ -1085,7 +1102,6 @@ impl ImageMode {
         render: &EihRender<'_>,
         sink: Option<&mut dyn EihFrameSink>,
     ) -> Result<()> {
-        let cfg = k.cfg;
         let cell = k.cell;
         let eih_img = render.render(&self.caches.eih, &s.poses.world_se3_cam_eih, &mut k.rng);
         if let Some(sink) = sink {
@@ -1095,13 +1111,13 @@ impl ImageMode {
         self.latest_eih_frame = Some(EihFrame::new(s, &eih_img));
 
         let tracker_cfg = LocalTrackerConfig {
-            reject_glare_stations: cfg.reject_glare_stations,
+            reject_glare_stations: self.run.reject_glare_stations,
             ..LocalTrackerConfig::default()
         };
         let near = self
             .tip
             .map(|tip| tip.seen_from(&s.assumed_cam_cap, cell.assumed_calibration()));
-        let outcome = if cfg.global_reloc_fps > 0.0 || self.prev_eih_img.is_some() {
+        let outcome = if self.run.global_reloc_fps > 0.0 || self.prev_eih_img.is_some() {
             let hier = track_hierarchical_edge(
                 &eih_img,
                 self.prev_eih_img.as_ref(),
@@ -1146,7 +1162,7 @@ impl ImageMode {
         self.note_loss(self.last_eih_usable, near.as_ref(), &table, &cameras)?;
 
         // Keep active prior curve slowly anchored on moving dynamic workpieces (using observation only).
-        if cfg.contour.use_delay_filter
+        if self.run.contour.use_delay_filter
             && outcome.status.is_usable()
             && let Some(obs) = outcome.observation.as_ref()
         {
@@ -1163,7 +1179,6 @@ impl ImageMode {
     /// Global relocalisation stage, delivery side: run the geometric consistency gate on a
     /// delivered proposal strictly against a current, un-stale live eye-in-hand frame (H16).
     fn verify_global_proposal(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
-        let cfg = k.cfg;
         let t_sim = s.t_sim;
         let Some(g_env) = self.global.take_ready(t_sim) else {
             return Ok(());
@@ -1179,7 +1194,7 @@ impl ImageMode {
             return Ok(());
         };
         if !(frame.stamp_s >= g_env.capture_time_s - k.cam_period_s
-            && (t_sim - frame.stamp_s) <= cfg.contour.safety.max_stale_s + 1e-9
+            && (t_sim - frame.stamp_s) <= self.run.contour.safety.max_stale_s + 1e-9
             && !is_from_future(frame.capture_time_s, frame.stamp_s))
         {
             return Ok(());
@@ -1263,7 +1278,7 @@ impl ImageMode {
 
     /// Observation summary and perception NEES against the true SDF at capture time.
     fn edge_summary(&self, cfg: &ScenarioConfig, s: &StepCtx) -> (ObservationSummary, Option<f64>) {
-        if cfg.controller != ControllerMode::ContourClosedLoop {
+        if self.run.controller != ControllerMode::ContourClosedLoop {
             return (
                 ObservationSummary {
                     seq: Some(0),
@@ -1275,7 +1290,9 @@ impl ImageMode {
             );
         }
         let latest = self.edge.latest();
-        let mut summary = self.edge.summary(s.t_sim, cfg.contour.safety.max_stale_s);
+        let mut summary = self
+            .edge
+            .summary(s.t_sim, self.run.contour.safety.max_stale_s);
         let Some(env) = latest else {
             return (summary, None);
         };
@@ -1288,7 +1305,7 @@ impl ImageMode {
                 * self.part_plane
                 * cfg
                     .object_motion
-                    .table_se3_object(&cfg.initial_object_pose, env.capture_time_s);
+                    .table_se3_object(&self.run.initial_object_pose, env.capture_time_s);
             let p_obj = obj_cap.inverse() * Point3::from(obs.edge_point_world_m);
             let (_, sdf_cap_mm, true_cw_tan_cap) = self
                 .scene_shape
@@ -1328,7 +1345,8 @@ impl ImageMode {
             }
             None => {
                 let height_m = link_in_obj.translation.vector.z;
-                let error_mm = crate::runner::tool_height_error_mm(k.cell, cfg, height_m);
+                let standoff_m = self.run.standoff_m();
+                let error_mm = crate::runner::tool_height_error_mm(k.cell, standoff_m, height_m);
                 (link_in_obj, error_mm)
             }
         };
@@ -1349,7 +1367,7 @@ impl ImageMode {
         } else {
             -sdf_mm
         };
-        let cross_track_mm = signed_sdf_along_n - cfg.contour.desired_lateral_offset_mm;
+        let cross_track_mm = signed_sdf_along_n - self.run.contour.desired_lateral_offset_mm;
         let tcp_x_in_obj = eval_pose_obj.rotation * Vector3::x();
         let actual_yaw = tcp_x_in_obj.y.atan2(tcp_x_in_obj.x);
         let ref_yaw = true_cw_tan[1].atan2(true_cw_tan[0]);
@@ -1444,7 +1462,7 @@ impl LoopMode for ImageMode {
         let true_table_se3_obj = k
             .cfg
             .object_motion
-            .table_se3_object(&k.cfg.initial_object_pose, t_sim);
+            .table_se3_object(&self.run.initial_object_pose, t_sim);
         poses.world_se3_table * self.part_plane * true_table_se3_obj
     }
 
@@ -1464,7 +1482,7 @@ impl LoopMode for ImageMode {
     }
 
     fn capture_due(&self, k: &LoopKernel<'_>, s: &StepCtx) -> bool {
-        k.cfg.controller == ControllerMode::ContourClosedLoop
+        self.run.controller == ControllerMode::ContourClosedLoop
             && self.active_prior_curve.is_some()
             && k.camera_due(s.t_sim)
     }
@@ -1517,7 +1535,7 @@ impl LoopMode for ImageMode {
     }
 
     fn deliver(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
-        if k.cfg.controller == ControllerMode::ContourClosedLoop {
+        if self.run.controller == ControllerMode::ContourClosedLoop {
             self.verify_global_proposal(k, s)?;
             self.edge.poll(s.t_sim);
         }
@@ -1526,7 +1544,7 @@ impl LoopMode for ImageMode {
 
     fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
         let (robot, assumed) = (k.cell.robot(), k.cell.assumed_calibration());
-        let mut command = match k.cfg.controller {
+        let mut command = match self.run.controller {
             ControllerMode::OpenLoopBaseline => self.open_loop_ctrl.step(robot, &k.q, assumed),
             _ => self
                 .contour_ctrl

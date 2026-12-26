@@ -3,11 +3,13 @@
 //! processing pipeline and the scheduled perturbation events of a configuration.
 
 use serde::{Deserialize, Serialize};
-use vg_control::GuidanceLawKind;
+use vg_control::{ContourControlConfig, GuidanceLawKind};
 use vg_core::FidelityTier;
 use vg_sim::{ObjectMotion, TimingPerturbations};
 
-use super::config::{ControllerMode, ExternalPriorMode, LaserSensorMode, ScenarioConfig};
+use super::config::{
+    ControllerMode, ExternalPriorMode, LaserSensorMode, PlanarContourSpec, ScenarioConfig,
+};
 use super::fmt_num;
 use super::id::{ScenarioCategory, ScenarioId};
 use super::registry::SCENARIOS;
@@ -31,8 +33,8 @@ pub struct ScenarioDescriptor {
     pub task: TaskKind,
     /// Evidence fidelity tier.
     pub fidelity: FidelityTier,
-    /// Default controller mode.
-    pub default_controller: ControllerMode,
+    /// Controller of a contour or a set-point scenario. The other tasks have none.
+    pub default_controller: Option<ControllerMode>,
     /// Whether this preset belongs to primary experiments or the engineering regression suite.
     #[serde(default)]
     pub category: ScenarioCategory,
@@ -195,8 +197,8 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
                 title: spec.title.to_owned(),
                 description: spec.description.to_owned(),
                 task: cfg.task.kind(),
-                fidelity: cfg.fidelity,
-                default_controller: cfg.controller,
+                fidelity: cfg.fidelity(),
+                default_controller: cfg.controller(),
                 category: spec.category,
                 experiment: spec.family.code().to_owned(),
                 experiment_title: spec.family.title().to_owned(),
@@ -269,7 +271,7 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     // for closed-loop contour following; otherwise one external image drives an open-loop path.
     // Pose reach has its own runner, always servoing on the wrist camera.
     let pose_reach = cfg.task.kind() == TaskKind::PoseReach;
-    let wrist = pose_reach || cfg.controller == ControllerMode::ContourClosedLoop;
+    let wrist = pose_reach || cfg.planar().is_some_and(PlanarContourSpec::is_closed_loop);
     tags.push(
         match runner_kind(cfg) {
             RunnerKind::Laser => match cfg.laser_sensor_mode() {
@@ -278,7 +280,9 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
                     "overhead + laser"
                 }
             },
-            RunnerKind::PoseReach if cfg.fidelity == FidelityTier::SyntheticImage => "wrist camera",
+            RunnerKind::PoseReach if cfg.fidelity() == FidelityTier::SyntheticImage => {
+                "wrist camera"
+            }
             RunnerKind::ObjectFollow if is_static_camera(cfg) => "static camera",
             RunnerKind::ObjectFollow => "wrist camera",
             RunnerKind::Image if wrist => "wrist camera",
@@ -288,7 +292,7 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
         .to_owned(),
     );
     let open = (runner_kind(cfg) == RunnerKind::Image && !wrist)
-        || cfg.controller == ControllerMode::OpenLoopBaseline;
+        || cfg.controller() == Some(ControllerMode::OpenLoopBaseline);
     tags.push(if open { "open loop" } else { "closed loop" }.to_owned());
     if pose_reach {
         tags.push("choose guidance law".to_owned());
@@ -414,7 +418,7 @@ impl ScenarioConfig {
         // Runners that render the eye-in-hand image honour the full-occlusion window.
         let renders_eih = match kind {
             RunnerKind::Image | RunnerKind::Laser | RunnerKind::ObjectFollow => true,
-            RunnerKind::PoseReach => self.fidelity == FidelityTier::SyntheticImage,
+            RunnerKind::PoseReach => self.fidelity() == FidelityTier::SyntheticImage,
             RunnerKind::Analytical => false,
         };
         // The observation queue of every runner applies the frame-drop windows.
@@ -454,8 +458,8 @@ impl ScenarioConfig {
     pub fn uses_observations(&self) -> bool {
         match runner_kind(self) {
             RunnerKind::Laser | RunnerKind::PoseReach | RunnerKind::ObjectFollow => true,
-            RunnerKind::Image => self.controller == ControllerMode::ContourClosedLoop,
-            RunnerKind::Analytical => self.controller != ControllerMode::OpenLoopBaseline,
+            RunnerKind::Image => self.planar().is_some_and(PlanarContourSpec::is_closed_loop),
+            RunnerKind::Analytical => self.controller() != Some(ControllerMode::OpenLoopBaseline),
         }
     }
 }
@@ -491,7 +495,7 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
         }
         out.push("Estimated surface normal never flips sign".to_owned());
     }
-    if cfg.inject_false_proposals {
+    if cfg.planar().is_some_and(|run| run.inject_false_proposals) {
         out.push("No injected false relocalization proposal is accepted".to_owned());
     }
     if let Some(pr) = cfg.pose_reach() {
@@ -501,11 +505,7 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
         ));
         out.push("The part stays measurable: no latched safe stop".to_owned());
     }
-    let goal_is_a_camera_pose = match runner_kind(cfg) {
-        RunnerKind::PoseReach => true,
-        RunnerKind::Analytical => cfg.controller.guidance_law().is_some(),
-        RunnerKind::Image | RunnerKind::Laser | RunnerKind::ObjectFollow => false,
-    };
+    let goal_is_a_camera_pose = cfg.guidance_law().is_some();
     match cfg.stop_events() {
         None => {}
         Some(Err(unknown)) => out.extend(unknown_stop_criteria(unknown)),
@@ -565,7 +565,9 @@ fn fidelity_note_for(cfg: &ScenarioConfig) -> &'static str {
         return "Tier B, synthetic image: the simplified CAD mesh of the workpiece, its fixture plate, the robot arm and any held plate are rendered from a static camera at 1920×1200 (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.";
     }
     let kind = match runner_kind(cfg) {
-        RunnerKind::PoseReach if cfg.fidelity == FidelityTier::SyntheticImage => RunnerKind::Image,
+        RunnerKind::PoseReach if cfg.fidelity() == FidelityTier::SyntheticImage => {
+            RunnerKind::Image
+        }
         RunnerKind::PoseReach => RunnerKind::Analytical,
         other => other,
     };
@@ -641,8 +643,7 @@ fn ekf_stage() -> PipelineStage {
     }
 }
 
-fn contour_controller_stage(cfg: &ScenarioConfig) -> PipelineStage {
-    let c = &cfg.contour;
+fn contour_controller_stage(c: &ContourControlConfig) -> PipelineStage {
     let mut detail = format!(
         "Moves along the contour at up to {} mm/s with lateral, yaw and stand-off feedback from the latest edge observation",
         fmt_num(c.nominal_speed_m_s * 1e3)
@@ -653,6 +654,16 @@ fn contour_controller_stage(cfg: &ScenarioConfig) -> PipelineStage {
         label: "Closed-loop contour follower".to_owned(),
         detail,
     }
+}
+
+/// The filter, if there is one, and the controller of a run that steers along an edge.
+fn contour_stages(contour: Option<&ContourControlConfig>) -> Vec<PipelineStage> {
+    let Some(contour) = contour else {
+        return Vec::new();
+    };
+    let filter = contour.use_delay_filter.then(ekf_stage);
+    let controller = contour_controller_stage(contour);
+    filter.into_iter().chain([controller]).collect()
 }
 
 fn open_loop_controller_stage() -> PipelineStage {
@@ -758,7 +769,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
     }
     if cfg.task.kind() == TaskKind::PoseReach {
         let mut out = Vec::new();
-        if cfg.fidelity == FidelityTier::SyntheticImage {
+        if cfg.fidelity() == FidelityTier::SyntheticImage {
             out.push(stage(
                 PipelineStageKind::Camera,
                 "Eye-in-hand camera (rendered)",
@@ -798,7 +809,9 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
     let mut out = Vec::new();
 
     let kind = match runner_kind(cfg) {
-        RunnerKind::PoseReach if cfg.fidelity == FidelityTier::SyntheticImage => RunnerKind::Image,
+        RunnerKind::PoseReach if cfg.fidelity() == FidelityTier::SyntheticImage => {
+            RunnerKind::Image
+        }
         RunnerKind::PoseReach => RunnerKind::Analytical,
         other => other,
     };
@@ -806,8 +819,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
         // Object following returned its own pipeline above.
         RunnerKind::ObjectFollow => {}
         RunnerKind::PoseReach | RunnerKind::Analytical => {
-            let setpoint = cfg.controller.guidance_law().is_some();
-            let features = if setpoint {
+            let features = if cfg.set_point().is_some() {
                 "the four target points"
             } else {
                 "points on the straight edge"
@@ -820,41 +832,43 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
                     fmt_num(cfg.timing.pixel_noise_std_px)
                 ),
             ));
-            match cfg.controller {
-                ControllerMode::Pbvs => out.push(stage(
+            let contour = cfg.planar().map(|run| &run.contour);
+            match cfg.controller() {
+                None => {}
+                Some(ControllerMode::Pbvs) => out.push(stage(
                     PipelineStageKind::Controller,
                     "PBVS (position-based visual servo)",
                     "Reconstructs the planar target pose from the observed points using the assumed calibration and drives the camera to the goal pose relative to it.".to_owned(),
                 )),
-                ControllerMode::Ibvs => out.push(stage(
+                Some(ControllerMode::Ibvs) => out.push(stage(
                     PipelineStageKind::Controller,
                     "IBVS (image-based visual servo)",
                     "Drives the four observed image points toward their goal pixel positions through the image interaction matrix.".to_owned(),
                 )),
-                ControllerMode::ContourClosedLoop => {
+                Some(ControllerMode::ContourClosedLoop) => {
                     out.push(stage(
                         PipelineStageKind::Perception,
                         "Line fit on back-projected points",
                         "The noisy edge pixels are back-projected onto the assumed table plane and a line is fitted; no image operator runs.".to_owned(),
                     ));
-                    if cfg.contour.use_delay_filter {
-                        out.push(ekf_stage());
-                    }
-                    out.push(contour_controller_stage(cfg));
+                    out.extend(contour_stages(contour));
                 }
-                ControllerMode::OpenLoopBaseline => out.push(open_loop_controller_stage()),
+                Some(ControllerMode::OpenLoopBaseline) => out.push(open_loop_controller_stage()),
             }
         }
         RunnerKind::Image => {
-            let closed_loop = cfg.controller == ControllerMode::ContourClosedLoop;
+            let Some(run) = cfg.planar() else {
+                return out;
+            };
+            let closed_loop = run.is_closed_loop();
             if closed_loop {
                 let mut detail = format!(
                     "One rendered external overhead image for initial acquisition, then rendered eye-in-hand images at {fps} Hz{latency}."
                 );
-                if cfg.global_reloc_fps > 0.0 {
+                if run.global_reloc_fps > 0.0 {
                     detail.push_str(&format!(
                         " The external view is re-rendered at {} Hz for relocalization.",
-                        fmt_num(cfg.global_reloc_fps)
+                        fmt_num(run.global_reloc_fps)
                     ));
                 }
                 out.push(stage(
@@ -870,7 +884,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
                 ));
             }
 
-            let acquisition = match &cfg.external_prior_mode {
+            let acquisition = match &run.external_prior_mode {
                 ExternalPriorMode::StraightLine { .. } => None,
                 ExternalPriorMode::Otsu => {
                     Some("Otsu threshold, mask boundary tracing and two-pass subpixel EdgeTracker on the external image".to_owned())
@@ -896,10 +910,10 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
                     let mut detail = format!(
                         "Acquisition: {acquisition}. Live: a local EdgeTracker measures the edge near the expected contour position in every eye-in-hand frame, falling back to local re-registration against the previous frame if the edge is lost"
                     );
-                    if cfg.reject_glare_stations {
+                    if run.reject_glare_stations {
                         detail.push_str(" and rejection of glare-saturated stations");
                     }
-                    if cfg.global_reloc_fps > 0.0 {
+                    if run.global_reloc_fps > 0.0 {
                         detail.push_str(
                             "; ShapeMatcher relocalization proposals from the external view are accepted only after verification against the live image",
                         );
@@ -926,10 +940,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
             }
 
             if closed_loop {
-                if cfg.contour.use_delay_filter {
-                    out.push(ekf_stage());
-                }
-                out.push(contour_controller_stage(cfg));
+                out.extend(contour_stages(Some(&run.contour)));
             } else {
                 out.push(open_loop_controller_stage());
             }

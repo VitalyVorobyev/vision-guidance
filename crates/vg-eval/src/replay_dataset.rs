@@ -517,6 +517,9 @@ pub fn write_synthetic_replay_dataset(
     max_frames: usize,
 ) -> Result<PathBuf> {
     refuse_tool(cell)?;
+    let run = cfg
+        .planar()
+        .context("a replay dataset is made from a contour run")?;
     let frames_dir = out_dir.join("frames");
     std::fs::create_dir_all(&frames_dir)?;
 
@@ -524,10 +527,10 @@ pub fn write_synthetic_replay_dataset(
     let cell = crate::scenario_workcell(cell, cfg)?;
     let eih = &cell.true_calibration().inner().eye_in_hand;
     let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
-    let scene_shape = scene_shape_for_config(cfg);
+    let scene_shape = scene_shape_for_config(run);
     let mut rng = DeterministicRng::new(cfg.seed ^ 0xBEEF);
 
-    let initial_obj = cfg.initial_object_pose.to_isometry();
+    let initial_obj = run.initial_object_pose.to_isometry();
     let true_table = cell.true_calibration().inner().world_se3_table;
     let pts_mm = scene_shape.primary.sample_true_boundary_mm(96);
     let initial_prior_table_mm: Vec<[f32; 2]> = pts_mm
@@ -596,10 +599,10 @@ pub fn write_synthetic_replay_dataset(
             notes: None,
         }),
         assumed_calibration: cell.assumed_calibration().inner().clone(),
-        shape_preset: Some(cfg.shape_preset),
+        shape_preset: Some(run.shape_preset),
         initial_prior_table_mm,
         closed: true,
-        contour_control: cfg.contour,
+        contour_control: run.contour,
         gate: AcceptanceGate {
             max_cross_track_rms_mm: Some(1.0),
             max_final_pos_mm: None,

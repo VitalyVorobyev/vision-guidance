@@ -1,6 +1,6 @@
 import type { Band, Marker } from "@vitavision/charts";
 import type { RecoveryEventKind, RunSummary, ScenarioConfig, ScenarioDescriptor, ShownRun, StopCause } from "../types/api";
-import { runConfig, runFamily } from "./runFamily";
+import { controllerOf, fidelityOf, runConfig, runFamily } from "./runFamily";
 
 /** Pass/fail limits recorded in the run's own config. Every field is optional. */
 export interface RunGates {
@@ -52,7 +52,7 @@ export function gatesOf(run: ShownRun | null): RunGates {
   const cfg = (run && runConfig(run)) as
     | {
         gate?: Record<string, unknown>;
-        contour?: { dls?: { manipulability_threshold?: unknown } };
+        task?: { contour?: { dls?: { manipulability_threshold?: unknown } } };
       }
     | null;
   const g = cfg?.gate;
@@ -67,7 +67,7 @@ export function gatesOf(run: ShownRun | null): RunGates {
     crossTrackBeforeEventMm: num(g?.max_cross_track_before_event_mm),
     yawBeforeEventDeg: num(g?.max_yaw_before_event_deg),
     expectStopped: STOP_CAUSE_TEXT[g?.expect_stopped as StopCause],
-    manipulabilityGuard: num(cfg?.contour?.dls?.manipulability_threshold),
+    manipulabilityGuard: num(cfg?.task?.contour?.dls?.manipulability_threshold),
   };
 }
 
@@ -76,9 +76,9 @@ export function heightIsDeclared(run: ShownRun): boolean {
   const cfg = runConfig(run);
   return (
     runFamily(run) === "contour" &&
-    cfg.controller !== "pbvs" &&
-    cfg.controller !== "ibvs" &&
-    (cfg.fidelity === "analytical" || !["wrist_stereo", "dual_stereo"].includes(cfg.stereo_rig ?? "mono"))
+    controllerOf(cfg) !== "pbvs" &&
+    controllerOf(cfg) !== "ibvs" &&
+    (fidelityOf(cfg) === "analytical" || !["wrist_stereo", "dual_stereo"].includes(cfg.stereo_rig ?? "mono"))
   );
 }
 
@@ -87,7 +87,7 @@ export function heightIsDeclared(run: ShownRun): boolean {
  * uses none. The log of an older version has 100 there.
  */
 export function trackingCoverage(run: Pick<ShownRun, "log" | "config">): number | undefined {
-  const openLoop = runConfig(run).controller === "open_loop_baseline" && runFamily(run) === "contour";
+  const openLoop = controllerOf(runConfig(run)) === "open_loop_baseline" && runFamily(run) === "contour";
   return openLoop ? undefined : (run.log.summary.tracking_coverage_pct ?? undefined);
 }
 

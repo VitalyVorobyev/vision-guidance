@@ -11,18 +11,18 @@ use std::mem::{replace, take};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
-use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig};
+use vg_control::{ContourControlConfig, DEFAULT_STANDOFF_M, IbvsConfig, PbvsConfig};
 use vg_core::{FidelityTier, Pose2D, StereoRigMode};
 use vg_sim::{
     ActuatorLimits, CalibrationMismatch, LaserCalibrationMismatch, ObjectMotion, RenderConfig,
     SceneShapeSpec, StereoCalibrationMismatch, Surface3D, TimingPerturbations,
 };
 
-use super::config::{default_false_proposal_times_s, default_true};
+use super::config::default_false_proposal_times_s;
 use super::task::{Task, TaskKind, WrittenTask};
 use super::{
-    AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, ScenarioConfig, ScenarioId,
-    SeamKind, SeamSpec, ShapePreset,
+    AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, PlanarContourSpec,
+    ScenarioConfig, ScenarioId, SeamKind, SeamSpec, SetPointSpec, ShapePreset,
 };
 use crate::object_follow::ObjectFollowSpec;
 use crate::pose_reach::PoseReachSpec;
@@ -43,22 +43,35 @@ pub struct ReadConfig {
 /// Most settings that the note about [`ReadConfig::left_out`] names.
 const MAX_NAMED: usize = 8;
 
+/// `settings` in a sentence, without most of a long list.
+pub(super) fn named(settings: &[String]) -> String {
+    let Some((last, names)) = settings.split_last() else {
+        return String::new();
+    };
+    let (names, last) = if names.len() < MAX_NAMED {
+        (names, last.clone())
+    } else {
+        let more = settings.len() - MAX_NAMED;
+        (&names[..MAX_NAMED], format!("{more} other settings"))
+    };
+    if names.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", names.join(", "))
+    }
+}
+
 impl ReadConfig {
     /// One sentence for the settings that were left out, and one for a mode that was replaced.
     #[must_use]
     pub fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
-        if let [names @ .., last] = self.left_out.as_slice() {
-            let (names, last) = if names.len() < MAX_NAMED {
-                (names, last.clone())
+        if !self.left_out.is_empty() {
+            let names = named(&self.left_out);
+            let (are, them) = if self.left_out.len() == 1 {
+                ("is", "it")
             } else {
-                let more = self.left_out.len() - MAX_NAMED;
-                (&names[..MAX_NAMED], format!("{more} other settings"))
-            };
-            let (names, are, them) = if names.is_empty() {
-                (last, "is", "it")
-            } else {
-                (format!("{} and {last}", names.join(", ")), "are", "them")
+                ("are", "them")
             };
             let task = self.config.task.kind().slug();
             notes.push(format!(
@@ -101,90 +114,92 @@ impl<'de> Deserialize<'de> for ScenarioConfig {
     }
 }
 
-/// A configuration with the settings that are written in it and no others, in any of its forms.
-#[derive(Serialize, Deserialize)]
-pub(super) struct Written {
-    id: ScenarioId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    task: Option<WrittenTask>,
-    fidelity: FidelityTier,
-    seed: u64,
-    dt_s: f64,
-    duration_s: f64,
-    controller: ControllerMode,
-    initial_offset_mm_deg: [f64; 4],
-    initial_object_pose: Pose2D,
-    object_motion: ObjectMotion,
-    timing: TimingPerturbations,
-    calibration_mismatch: CalibrationMismatch,
-    actuator: ActuatorLimits,
-    pbvs: PbvsConfig,
-    ibvs: IbvsConfig,
-    contour: ContourControlConfig,
-    #[serde(default)]
-    shape_preset: ShapePreset,
-    #[serde(default)]
-    contour_offset_mm: f32,
-    #[serde(default)]
-    render_occlusion_window: Option<(f64, f64)>,
-    #[serde(default)]
-    render: RenderConfig,
-    #[serde(default)]
-    global_reloc_fps: f64,
-    #[serde(default)]
-    global_reloc_delay_s: f64,
-    #[serde(default)]
-    inject_false_proposals: bool,
-    #[serde(default = "default_false_proposal_times_s")]
-    false_proposal_times_s: Vec<f64>,
-    #[serde(default)]
-    external_prior_mode: ExternalPriorMode,
-    #[serde(default)]
-    stereo_rig: StereoRigMode,
-    #[serde(default)]
-    stereo_mismatch: StereoCalibrationMismatch,
-    #[serde(default)]
-    part_elevation_mm: f64,
-    #[serde(default)]
-    part_tilt_deg: [f64; 2],
-    #[serde(default = "default_true")]
-    reject_glare_stations: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    custom_title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    custom_scene: Option<SceneShapeSpec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    set_point_height_m: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    tool_gap_mm: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    tool_error_mm_deg: Option<[f64; 6]>,
-    gate: AcceptanceGate,
-    // Only in the older forms.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    seam_kind: Option<SeamKind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    surface_3d: Option<Surface3D>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    laser: Option<LaserRunConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    laser_mismatch: Option<LaserCalibrationMismatch>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pose_reach: Option<PoseReachSpec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    object_follow: Option<ObjectFollowSpec>,
+/// Calls the macro `$with` with the settings that stand beside the task in the older forms only.
+/// Each has its name, its type, the tasks that have it now, and its place there.
+macro_rules! older_settings {
+    ($with:ident) => {
+        $with! {
+            fidelity: FidelityTier => [PlanarContour, PoseReach] "task.fidelity",
+            controller: ControllerMode => [PlanarContour, SetPoint] "task.controller",
+            initial_offset_mm_deg: [f64; 4] =>
+                [PlanarContour, SetPoint] "task.initial_offset_mm_deg",
+            initial_object_pose: Pose2D =>
+                [PlanarContour, PartFollowing, SetPoint] "task.initial_object_pose",
+            pbvs: PbvsConfig => [PoseReach, SetPoint] "task.pbvs",
+            ibvs: IbvsConfig => [PoseReach, SetPoint] "task.ibvs",
+            contour: ContourControlConfig => [PlanarContour] "task.contour",
+            shape_preset: ShapePreset => [PlanarContour] "task.shape_preset",
+            contour_offset_mm: f32 => [PlanarContour] "task.contour_offset_mm",
+            global_reloc_fps: f64 => [PlanarContour] "task.global_reloc_fps",
+            global_reloc_delay_s: f64 => [PlanarContour] "task.global_reloc_delay_s",
+            inject_false_proposals: bool => [PlanarContour] "task.inject_false_proposals",
+            false_proposal_times_s: Vec<f64> => [PlanarContour] "task.false_proposal_times_s",
+            external_prior_mode: ExternalPriorMode => [PlanarContour] "task.external_prior_mode",
+            part_elevation_mm: f64 => [PlanarContour, PoseReach] "task.part_elevation_mm",
+            part_tilt_deg: [f64; 2] => [PlanarContour, PoseReach] "task.part_tilt_deg",
+            reject_glare_stations: bool => [PlanarContour] "task.reject_glare_stations",
+            custom_scene: SceneShapeSpec => [PlanarContour] "task.custom_scene",
+            set_point_height_m: f64 => [SetPoint] "task.height_m",
+            tool_gap_mm: f64 => [PlanarContour] "task.tool_gap_mm",
+            tool_error_mm_deg: [f64; 6] => [PlanarContour] "task.tool_error_mm_deg",
+            seam_kind: SeamKind => [Seam] "task.seam_kind",
+            surface_3d: Surface3D => [Seam] "task.surface_3d",
+            laser: LaserRunConfig => [Seam] "task.laser",
+            laser_mismatch: LaserCalibrationMismatch => [Seam] "task.laser_mismatch",
+            pose_reach: PoseReachSpec => [PoseReach] "task",
+            object_follow: ObjectFollowSpec => [PartFollowing] "task",
+        }
+    };
 }
 
-/// The settings that stood beside the task in the older forms: the tasks that have them now, and
-/// where.
-const MOVED: &[(&str, &[TaskKind], &str)] = &[
-    ("seam_kind", &[TaskKind::Seam], "task.seam_kind"),
-    ("surface_3d", &[TaskKind::Seam], "task.surface_3d"),
-    ("laser", &[TaskKind::Seam], "task.laser"),
-    ("laser_mismatch", &[TaskKind::Seam], "task.laser_mismatch"),
-    ("pose_reach", &[TaskKind::PoseReach], "task"),
-    ("object_follow", &[TaskKind::PartFollowing], "task"),
-];
+/// Makes the type of a written configuration from the list of [`older_settings`].
+macro_rules! written {
+    ($($name:ident: $type:ty => [$($task:ident),*] $at:literal,)*) => {
+        /// A configuration with the settings that are written in it and no others, in any of its
+        /// forms.
+        #[derive(Serialize, Deserialize)]
+        pub(super) struct Written {
+            id: ScenarioId,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            task: Option<WrittenTask>,
+            seed: u64,
+            dt_s: f64,
+            duration_s: f64,
+            object_motion: ObjectMotion,
+            timing: TimingPerturbations,
+            calibration_mismatch: CalibrationMismatch,
+            actuator: ActuatorLimits,
+            #[serde(default)]
+            render_occlusion_window: Option<(f64, f64)>,
+            #[serde(default)]
+            render: RenderConfig,
+            #[serde(default)]
+            stereo_rig: StereoRigMode,
+            #[serde(default)]
+            stereo_mismatch: StereoCalibrationMismatch,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            custom_title: Option<String>,
+            gate: AcceptanceGate,
+            $(
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                $name: Option<$type>,
+            )*
+        }
+
+        /// The settings of the older forms: the tasks that have them now, and where.
+        const MOVED: &[(&str, &[TaskKind], &str)] =
+            &[$((stringify!($name), &[$(TaskKind::$task),*], $at)),*];
+
+        impl Written {
+            /// The settings of the older forms that are still here.
+            fn beside(&self) -> [Option<(String, Value)>; MOVED.len()] {
+                [$(unread(stringify!($name), self.$name.as_ref())),*]
+            }
+        }
+    };
+}
+
+older_settings!(written);
 
 /// A setting of an older file that a run does not read. `None` if the file does not have it.
 fn unread<T: Serialize>(name: &str, setting: Option<T>) -> Option<(String, Value)> {
@@ -202,18 +217,6 @@ impl Written {
         self.of_an_older_version(word)
     }
 
-    /// The settings of the older forms that are still here.
-    fn beside(&self) -> [Option<(String, Value)>; MOVED.len()] {
-        [
-            unread("seam_kind", self.seam_kind.as_ref()),
-            unread("surface_3d", self.surface_3d.as_ref()),
-            unread("laser", self.laser.as_ref()),
-            unread("laser_mismatch", self.laser_mismatch.as_ref()),
-            unread("pose_reach", self.pose_reach.as_ref()),
-            unread("object_follow", self.object_follow.as_ref()),
-        ]
-    }
-
     /// With a block `task`, a setting that belongs into it must not stand beside it.
     fn of_today(self, task: Task) -> Result<ReadConfig, String> {
         if let Some((name, _)) = self.beside().into_iter().flatten().next() {
@@ -224,6 +227,10 @@ impl Written {
 
     /// The configuration of today that gives the run which the version of this form made of it.
     fn of_an_older_version(mut self, word: Option<TaskKind>) -> Result<ReadConfig, String> {
+        // Every older version wrote these two.
+        if word.is_none() && self.fidelity.is_none() && self.controller.is_none() {
+            return Err("missing field `task`".to_owned());
+        }
         if self.object_follow.is_some() && self.pose_reach.is_some() {
             return Err(
                 "pose_reach and object_follow are the settings of two tasks: leave out \
@@ -237,50 +244,30 @@ impl Written {
             replaced_prior = self.state_what_its_name_meant(kind);
         }
         let mut dropped = Vec::new();
-        let is = |other| kind == other;
-        if !is(TaskKind::PlanarContour) {
-            dropped.push(unread("custom_scene", self.custom_scene.take()));
-        }
         let task = match kind {
-            TaskKind::PlanarContour => Task::PlanarContour,
-            TaskKind::Seam => {
-                let mut laser = self.laser.take().unwrap_or_default();
-                // The run took these two from the contour follower and never read its own.
-                let (control, contour) = (&mut laser.control, &self.contour);
-                if control.safety != contour.safety {
-                    let own = replace(&mut control.safety, contour.safety);
-                    dropped.push(unread("laser.control.safety", Some(own)));
-                }
-                if control.dls != contour.dls {
-                    let own = replace(&mut control.dls, contour.dls);
-                    dropped.push(unread("laser.control.dls", Some(own)));
-                }
-                Task::Seam(Box::new(SeamSpec {
-                    seam_kind: self.seam_kind.take(),
-                    surface_3d: self.surface_3d.take(),
-                    laser,
-                    laser_mismatch: self.laser_mismatch.take().unwrap_or_default(),
-                }))
-            }
+            TaskKind::PlanarContour => Task::PlanarContour(Box::new(self.planar_contour()?)),
+            TaskKind::Seam => Task::Seam(Box::new(self.seam(&mut dropped)?)),
             TaskKind::PoseReach => {
-                let spec = self.pose_reach.take();
+                let spec = needed("pose_reach", self.pose_reach.take(), kind)?;
                 Task::PoseReach(Box::new(PoseReachSpec {
-                    pbvs: take(&mut self.pbvs),
-                    ibvs: take(&mut self.ibvs),
-                    part_elevation_mm: take(&mut self.part_elevation_mm),
-                    part_tilt_deg: take(&mut self.part_tilt_deg),
-                    ..needed("pose_reach", spec, kind)?
+                    fidelity: needed("fidelity", self.fidelity.take(), kind)?,
+                    pbvs: needed("pbvs", self.pbvs.take(), kind)?,
+                    ibvs: needed("ibvs", self.ibvs.take(), kind)?,
+                    part_elevation_mm: self.part_elevation_mm.take().unwrap_or_default(),
+                    part_tilt_deg: self.part_tilt_deg.take().unwrap_or_default(),
+                    ..spec
                 }))
             }
             TaskKind::PartFollowing => {
-                let spec = self.object_follow.take();
-                let start = replace(&mut self.initial_object_pose, Pose2D::identity());
+                self.has_fidelity(FidelityTier::SyntheticImage, kind)?;
+                let spec = needed("object_follow", self.object_follow.take(), kind)?;
+                let start = self.initial_object_pose.take();
                 Task::PartFollowing(Box::new(ObjectFollowSpec {
-                    initial_object_pose: start,
-                    ..needed("object_follow", spec, kind)?
+                    initial_object_pose: needed("initial_object_pose", start, kind)?,
+                    ..spec
                 }))
             }
-            TaskKind::SetPoint => Task::SetPoint,
+            TaskKind::SetPoint => Task::SetPoint(Box::new(self.set_point()?)),
         };
         // What no task has taken.
         dropped.extend(self.beside());
@@ -295,12 +282,106 @@ impl Written {
         })
     }
 
+    fn planar_contour(&mut self) -> Result<PlanarContourSpec, String> {
+        let task = TaskKind::PlanarContour;
+        let offset = self.initial_offset_mm_deg.take();
+        let pose = self.initial_object_pose.take();
+        Ok(PlanarContourSpec {
+            fidelity: needed("fidelity", self.fidelity.take(), task)?,
+            controller: needed("controller", self.controller.take(), task)?,
+            initial_offset_mm_deg: needed("initial_offset_mm_deg", offset, task)?,
+            initial_object_pose: needed("initial_object_pose", pose, task)?,
+            contour: needed("contour", self.contour.take(), task)?,
+            // The files of the first versions do not have all of the others.
+            shape_preset: self.shape_preset.take().unwrap_or_default(),
+            contour_offset_mm: self.contour_offset_mm.take().unwrap_or_default(),
+            global_reloc_fps: self.global_reloc_fps.take().unwrap_or_default(),
+            global_reloc_delay_s: self.global_reloc_delay_s.take().unwrap_or_default(),
+            inject_false_proposals: self.inject_false_proposals.take().unwrap_or_default(),
+            false_proposal_times_s: self
+                .false_proposal_times_s
+                .take()
+                .unwrap_or_else(default_false_proposal_times_s),
+            external_prior_mode: self.external_prior_mode.take().unwrap_or_default(),
+            part_elevation_mm: self.part_elevation_mm.take().unwrap_or_default(),
+            part_tilt_deg: self.part_tilt_deg.take().unwrap_or_default(),
+            reject_glare_stations: self.reject_glare_stations.take().unwrap_or(true),
+            custom_scene: self.custom_scene.take(),
+            tool_gap_mm: self.tool_gap_mm.take(),
+            tool_error_mm_deg: self.tool_error_mm_deg.take(),
+        })
+    }
+
+    /// The run took its safety monitor and its solver from the contour follower. Those of its own
+    /// block, which it never read, go into `dropped`.
+    fn seam(&mut self, dropped: &mut Vec<Option<(String, Value)>>) -> Result<SeamSpec, String> {
+        self.has_fidelity(FidelityTier::SyntheticImage, TaskKind::Seam)?;
+        let mut laser = self.laser.take().unwrap_or_default();
+        let control = &mut laser.control;
+        let contour = needed("contour", self.contour.as_mut(), TaskKind::Seam)?;
+        let safety = take(&mut contour.safety);
+        if control.safety != safety {
+            let own = replace(&mut control.safety, safety);
+            dropped.push(unread("laser.control.safety", Some(own)));
+        }
+        let dls = take(&mut contour.dls);
+        if control.dls != dls {
+            let own = replace(&mut control.dls, dls);
+            dropped.push(unread("laser.control.dls", Some(own)));
+        }
+        Ok(SeamSpec {
+            seam_kind: self.seam_kind.take(),
+            surface_3d: self.surface_3d.take(),
+            laser,
+            laser_mismatch: self.laser_mismatch.take().unwrap_or_default(),
+        })
+    }
+
+    fn set_point(&mut self) -> Result<SetPointSpec, String> {
+        let task = TaskKind::SetPoint;
+        self.has_fidelity(FidelityTier::Analytical, task)?;
+        let controller = needed("controller", self.controller.take(), task)?;
+        let height_m = self.set_point_height_m.take().or_else(|| {
+            // Then the height was the stand-off of the contour follower.
+            self.contour.as_mut()?.desired_standoff_m.take()
+        });
+        let offset = self.initial_offset_mm_deg.take();
+        let pose = self.initial_object_pose.take();
+        Ok(SetPointSpec {
+            controller: controller.to_set_point().ok_or(
+                "controller must be pbvs or ibvs in task set_point; to follow a contour, set task \
+                 to planar_contour",
+            )?,
+            initial_offset_mm_deg: needed("initial_offset_mm_deg", offset, task)?,
+            initial_object_pose: needed("initial_object_pose", pose, task)?,
+            height_m: height_m.unwrap_or(DEFAULT_STANDOFF_M),
+            pbvs: needed("pbvs", self.pbvs.take(), task)?,
+            ibvs: needed("ibvs", self.ibvs.take(), task)?,
+        })
+    }
+
+    /// Runs of this `task` are made in one way only, so a file that states another one was never
+    /// run.
+    fn has_fidelity(&mut self, only: FidelityTier, task: TaskKind) -> Result<(), String> {
+        match self.fidelity.take() {
+            Some(other) if other != only => Err(format!(
+                "fidelity must be {} in task {}, which has no other way to measure",
+                word(only),
+                task.slug()
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// The task of a file from a version without this setting.
     fn implied_task(&self) -> TaskKind {
         // Without images only, as with images there are no target points: such a run looked for a
         // contour, and stopped because it takes no picture for these controllers.
-        let set_point = self.fidelity != FidelityTier::SyntheticImage
-            && self.controller.guidance_law().is_some();
+        let set_point = self.fidelity != Some(FidelityTier::SyntheticImage)
+            && self
+                .controller
+                .and_then(ControllerMode::to_set_point)
+                .is_some();
         if self.object_follow.is_some() {
             TaskKind::PartFollowing
         } else if self.pose_reach.is_some() {
@@ -334,104 +415,45 @@ impl Written {
         // `otsu` is that of the preset, so nobody has to hear of it. No older version wrote
         // `straight_line`: who has added it means it as it is.
         let replaced = match self.external_prior_mode {
-            ExternalPriorMode::StraightLine { .. } => return None,
-            ExternalPriorMode::Otsu => None,
-            ExternalPriorMode::CoarseMaskOnly => Some("coarse_mask_only"),
-            ExternalPriorMode::HybridSubpixelFromPrior => Some("hybrid_subpixel_from_prior"),
-            ExternalPriorMode::FrozenJsonPrior { .. } => Some("frozen_json_prior"),
-            ExternalPriorMode::InlinePrior { .. } => Some("inline_prior"),
+            Some(ExternalPriorMode::StraightLine { .. }) => return None,
+            None | Some(ExternalPriorMode::Otsu) => None,
+            Some(ExternalPriorMode::CoarseMaskOnly) => Some("coarse_mask_only"),
+            Some(ExternalPriorMode::HybridSubpixelFromPrior) => Some("hybrid_subpixel_from_prior"),
+            Some(ExternalPriorMode::FrozenJsonPrior { .. }) => Some("frozen_json_prior"),
+            Some(ExternalPriorMode::InlinePrior { .. }) => Some("inline_prior"),
         };
-        self.external_prior_mode = ExternalPriorMode::StraightLine {
+        self.external_prior_mode = Some(ExternalPriorMode::StraightLine {
             use_render: replaced.is_some(),
-        };
+        });
         replaced
     }
 
-    /// The settings that every task has, and this one. Those of the older forms are gone by now.
+    /// The settings that every task has, and this one.
     fn with_task(self, task: Task) -> ScenarioConfig {
-        let Self {
-            id,
-            task: _,
-            fidelity,
-            seed,
-            dt_s,
-            duration_s,
-            controller,
-            initial_offset_mm_deg,
-            initial_object_pose,
-            object_motion,
-            timing,
-            calibration_mismatch,
-            actuator,
-            pbvs,
-            ibvs,
-            contour,
-            shape_preset,
-            contour_offset_mm,
-            render_occlusion_window,
-            render,
-            global_reloc_fps,
-            global_reloc_delay_s,
-            inject_false_proposals,
-            false_proposal_times_s,
-            external_prior_mode,
-            stereo_rig,
-            stereo_mismatch,
-            part_elevation_mm,
-            part_tilt_deg,
-            reject_glare_stations,
-            custom_title,
-            custom_scene,
-            set_point_height_m,
-            tool_gap_mm,
-            tool_error_mm_deg,
-            gate,
-            seam_kind: _,
-            surface_3d: _,
-            laser: _,
-            laser_mismatch: _,
-            pose_reach: _,
-            object_follow: _,
-        } = self;
         ScenarioConfig {
-            id,
+            id: self.id,
             task,
-            fidelity,
-            seed,
-            dt_s,
-            duration_s,
-            controller,
-            initial_offset_mm_deg,
-            initial_object_pose,
-            object_motion,
-            timing,
-            calibration_mismatch,
-            actuator,
-            pbvs,
-            ibvs,
-            contour,
-            shape_preset,
-            contour_offset_mm,
-            render_occlusion_window,
-            render,
-            global_reloc_fps,
-            global_reloc_delay_s,
-            inject_false_proposals,
-            false_proposal_times_s,
-            external_prior_mode,
-            stereo_rig,
-            stereo_mismatch,
-            part_elevation_mm,
-            part_tilt_deg,
-            reject_glare_stations,
-            custom_title,
-            custom_scene,
-            set_point_height_m,
-            tool_gap_mm,
-            tool_error_mm_deg,
-            gate,
+            seed: self.seed,
+            dt_s: self.dt_s,
+            duration_s: self.duration_s,
+            object_motion: self.object_motion,
+            timing: self.timing,
+            calibration_mismatch: self.calibration_mismatch,
+            actuator: self.actuator,
+            render_occlusion_window: self.render_occlusion_window,
+            render: self.render,
+            stereo_rig: self.stereo_rig,
+            stereo_mismatch: self.stereo_mismatch,
+            custom_title: self.custom_title,
+            gate: self.gate,
         }
     }
+}
+
+/// The word for `fidelity` in a file.
+fn word(fidelity: FidelityTier) -> String {
+    let word = serde_json::to_value(fidelity).unwrap_or_default();
+    word.as_str().unwrap_or_default().to_owned()
 }
 
 /// The refusal of the setting `name` beside a block `task` of this kind.
@@ -464,6 +486,18 @@ fn usual_values() -> Value {
     serde_json::from_str(include_str!("usual_values.json")).expect("a test reads this file")
 }
 
+/// The settings in the block `spec` of a task that a user has chosen: those with another value than
+/// the usual one.
+pub(super) fn chosen_settings(spec: &impl Serialize) -> Vec<String> {
+    let mut chosen = Vec::new();
+    if let Ok(Value::Object(settings)) = serde_json::to_value(spec) {
+        for (name, value) in &settings {
+            name_chosen(name, value, &usual_values(), &mut chosen);
+        }
+    }
+    chosen
+}
+
 /// The settings in `value` that have none of their [`usual_values`], as dot paths.
 fn name_chosen(name: &str, value: &Value, usual: &Value, chosen: &mut Vec<String>) {
     let usual: Vec<&Value> = usual[name].as_array().into_iter().flatten().collect();
@@ -474,7 +508,12 @@ fn name_chosen(name: &str, value: &Value, usual: &Value, chosen: &mut Vec<String
         if usual.contains(&value) {
             return;
         }
-        let blocks: Vec<_> = usual.iter().filter(|u| u.is_object()).collect();
+        // Of a block with other settings for each kind, only those of the same kind.
+        let kind = |v: &Value| ["kind", "mode", "type"].map(|tag| v.get(tag).cloned());
+        let blocks: Vec<_> = usual
+            .iter()
+            .filter(|u| u.is_object() && kind(u) == kind(value))
+            .collect();
         match value {
             Value::Object(fields) if !blocks.is_empty() => {
                 for (key, value) in fields {

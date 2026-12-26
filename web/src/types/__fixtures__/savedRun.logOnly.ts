@@ -47,43 +47,8 @@ export default {
         "velocity_scale": 0.5
       },
       "calibration_mismatch": {"eih_dx_mm":0.0,"eih_dy_mm":0.0,"eih_dyaw_deg":0.0,"eih_dz_mm":0.0},
-      "contour": {
-        "bound_mpc": {
-          "corridor_lat_mm": 1.2,
-          "corridor_yaw_deg": 5.0,
-          "enabled": false,
-          "horizon_s": 0.2,
-          "integral_clamp_mm": 1.5,
-          "integral_gain": 0.5,
-          "lat_damping_weight": 1.0,
-          "min_speed_scale": 0.35
-        },
-        "curvature_slowdown_mm": 35.0,
-        "delay_filter": {"chi2_gate":36.0,"max_predict_s":0.25,"sigma_accel_mm_s2":180.0,"sigma_alpha_deg_s2":90.0},
-        "desired_lateral_offset_mm": 0.0,
-        "desired_standoff_m": 0.35,
-        "dls": {
-          "lambda_max": 0.08,
-          "lambda_min": 0.001,
-          "manipulability_threshold": 0.015,
-          "max_angular_speed_rad_s": 1.6,
-          "max_linear_speed_m_s": 0.25,
-          "velocity_scale": 0.5
-        },
-        "gain_lateral": 5.0,
-        "gain_standoff": 3.0,
-        "gain_yaw": 6.5,
-        "nominal_speed_m_s": 0.04,
-        "safety": {"max_dropout_s":0.5,"max_stale_s":0.25,"min_hold_s":0.03,"stale_clear_margin_s":0.02},
-        "use_delay_filter": false
-      },
-      "contour_offset_mm": 0.0,
-      "controller": "contour_closed_loop",
       "dt_s": 0.01,
       "duration_s": 4.5,
-      "external_prior_mode": {"mode":"otsu"},
-      "false_proposal_times_s": [0.9,1.8,2.7],
-      "fidelity": "synthetic_image",
       "gate": {
         "max_cross_track_rms_mm": 1.0,
         "max_final_pos_mm": null,
@@ -92,46 +57,8 @@ export default {
         "max_yaw_rms_deg": 3.5,
         "min_progress_frac": 0.15
       },
-      "global_reloc_delay_s": 0.08,
-      "global_reloc_fps": 0.0,
-      "ibvs": {
-        "assumed_depth_m": 0.35,
-        "converge_pixel_rms": 0.5,
-        "dls": {
-          "lambda_max": 0.08,
-          "lambda_min": 0.001,
-          "manipulability_threshold": 0.015,
-          "max_angular_speed_rad_s": 1.6,
-          "max_linear_speed_m_s": 0.25,
-          "velocity_scale": 0.5
-        },
-        "gain": 2.2,
-        "interaction_damping": 0.06,
-        "safety": {"max_dropout_s":0.5,"max_stale_s":0.25,"min_hold_s":0.03,"stale_clear_margin_s":0.02}
-      },
       "id": "e4_eye_in_hand_contour_follow",
-      "initial_object_pose": {"x_m":0.006,"y_m":-0.005,"yaw_rad":0.20943951023931956},
-      "initial_offset_mm_deg": [0.0,0.0,0.0,0.0],
-      "inject_false_proposals": false,
       "object_motion": {"at_s":2.0,"delta_x_mm":0.0,"delta_y_mm":4.5,"delta_yaw_deg":2.0,"type":"step_shift"},
-      "part_elevation_mm": 0.0,
-      "part_tilt_deg": [0.0,0.0],
-      "pbvs": {
-        "converge_pos_mm": 0.2,
-        "converge_rot_deg": 0.2,
-        "dls": {
-          "lambda_max": 0.08,
-          "lambda_min": 0.001,
-          "manipulability_threshold": 0.015,
-          "max_angular_speed_rad_s": 1.6,
-          "max_linear_speed_m_s": 0.25,
-          "velocity_scale": 0.5
-        },
-        "gain_pos": 2.5,
-        "gain_rot": 2.5,
-        "safety": {"max_dropout_s":0.5,"max_stale_s":0.25,"min_hold_s":0.03,"stale_clear_margin_s":0.02}
-      },
-      "reject_glare_stations": true,
       "render": {
         "bg_dn": 42.0,
         "bg_texture_amp_dn": 0.0,
@@ -163,7 +90,6 @@ export default {
       },
       "render_occlusion_window": null,
       "seed": 9007199254740993,
-      "shape_preset": "kidney",
       "stereo_mismatch": {
         "eih_baseline_mm": 0.0,
         "eih_pitch_deg": 0.0,
@@ -175,7 +101,53 @@ export default {
         "ext_vergence_deg": 0.0
       },
       "stereo_rig": "mono",
-      "task": {"kind":"planar_contour"},
+      "task": {
+        "contour": {
+          "bound_mpc": {
+            "corridor_lat_mm": 1.2,
+            "corridor_yaw_deg": 5.0,
+            "enabled": false,
+            "horizon_s": 0.2,
+            "integral_clamp_mm": 1.5,
+            "integral_gain": 0.5,
+            "lat_damping_weight": 1.0,
+            "min_speed_scale": 0.35
+          },
+          "curvature_slowdown_mm": 35.0,
+          "delay_filter": {"chi2_gate":36.0,"max_predict_s":0.25,"sigma_accel_mm_s2":180.0,"sigma_alpha_deg_s2":90.0},
+          "desired_lateral_offset_mm": 0.0,
+          "desired_standoff_m": 0.35,
+          "dls": {
+            "lambda_max": 0.08,
+            "lambda_min": 0.001,
+            "manipulability_threshold": 0.015,
+            "max_angular_speed_rad_s": 1.6,
+            "max_linear_speed_m_s": 0.25,
+            "velocity_scale": 0.5
+          },
+          "gain_lateral": 5.0,
+          "gain_standoff": 3.0,
+          "gain_yaw": 6.5,
+          "nominal_speed_m_s": 0.04,
+          "safety": {"max_dropout_s":0.5,"max_stale_s":0.25,"min_hold_s":0.03,"stale_clear_margin_s":0.02},
+          "use_delay_filter": false
+        },
+        "contour_offset_mm": 0.0,
+        "controller": "contour_closed_loop",
+        "external_prior_mode": {"mode":"otsu"},
+        "false_proposal_times_s": [0.9,1.8,2.7],
+        "fidelity": "synthetic_image",
+        "global_reloc_delay_s": 0.08,
+        "global_reloc_fps": 0.0,
+        "initial_object_pose": {"x_m":0.006,"y_m":-0.005,"yaw_rad":0.20943951023931956},
+        "initial_offset_mm_deg": [0.0,0.0,0.0,0.0],
+        "inject_false_proposals": false,
+        "kind": "planar_contour",
+        "part_elevation_mm": 0.0,
+        "part_tilt_deg": [0.0,0.0],
+        "reject_glare_stations": true,
+        "shape_preset": "kidney"
+      },
       "timing": {
         "camera_fps": 20.0,
         "clock_drift_ppm": 0.0,

@@ -1,6 +1,6 @@
-import { configFamily, familyFlags, taskOf, withTask, withTaskOfController } from "../../lib/runFamily";
+import { configFamily, familyFlags, controllerOf, taskOf, withChoice, withTask } from "../../lib/runFamily";
 import { Field, Section, Switch } from "@vitavision/ui";
-import type { ControllerMode, ExternalPriorMode, Surface3dControlConfig } from "../../types/api";
+import type { ControllerMode, ExternalPriorMode, PlanarContourSpec, Surface3dControlConfig } from "../../types/api";
 import { runnerReads } from "../../lib/runnerReads";
 import { ChoiceGroup } from "../ChoiceGroup";
 import { NumberField, RangeField, laserOf, type SectionProps } from "./shared";
@@ -117,99 +117,95 @@ function PoseReachControl({ draft, update }: SectionProps) {
 }
 
 function ContourControl({ draft, update }: SectionProps) {
+  const run = taskOf(draft, "planar_contour");
+  const set = (patch: Partial<PlanarContourSpec["contour"]>) =>
+    update((c) => withTask(c, { contour: { ...taskOf(c, "planar_contour")?.contour, ...patch } }));
   return (
     <>
       <ChoiceGroup<ControllerMode>
         ariaLabel="Controller mode"
-        value={draft.controller}
+        value={controllerOf(draft) ?? "contour_closed_loop"}
         options={CONTROLLER_CHOICES.filter(
-          ({ value }) => runnerReads(draft).controllers.includes(value) || value === draft.controller,
+          ({ value }) => runnerReads(draft).controllers.includes(value) || value === controllerOf(draft),
         )}
-        onValueChange={(v) => update((c) => withTaskOfController({ ...c, controller: v }))}
+        onValueChange={(v) => update((c) => withChoice(c, { controller: v }))}
         columns={2}
       />
+      {run?.contour && (<>
       <div className="grid grid-cols-2 gap-2">
         <RangeField
           label="Speed"
-          value={draft.contour.nominal_speed_m_s}
+          value={run.contour.nominal_speed_m_s}
           scale={1000}
           min={15}
           max={100}
           step={5}
           unit="mm/s"
           onChange={(v) =>
-            update((c) => ({
-              ...c,
-              contour: { ...c.contour, nominal_speed_m_s: v },
-            }))
+            set({ nominal_speed_m_s: v })
           }
         />
-        {draft.contour.desired_standoff_m !== undefined && (
+        {run.contour.desired_standoff_m !== undefined && (
           <RangeField
             label="Stand-off"
-            value={draft.contour.desired_standoff_m}
+            value={run.contour.desired_standoff_m}
             scale={1000}
             min={180}
             max={550}
             step={10}
             unit="mm"
             onChange={(v) =>
-              update((c) => ({
-                ...c,
-                contour: { ...c.contour, desired_standoff_m: v },
-              }))
+              set({ desired_standoff_m: v })
             }
           />
         )}
-        {draft.tool_gap_mm !== undefined && (
+        {run.tool_gap_mm !== undefined && (
           <RangeField
             label="Tool gap"
-            value={draft.tool_gap_mm}
+            value={run.tool_gap_mm}
             min={1}
             max={50}
             step={0.5}
             unit="mm"
-            onChange={(v) => update((c) => ({ ...c, tool_gap_mm: v }))}
+            onChange={(v) => update((c) => withTask(c, { tool_gap_mm: v }))}
           />
         )}
         <RangeField
           label="Lateral gain"
-          value={draft.contour.gain_lateral}
+          value={run.contour.gain_lateral}
           min={0.5}
           max={10}
           step={0.5}
           unit="/s"
           onChange={(v) =>
-            update((c) => ({ ...c, contour: { ...c.contour, gain_lateral: v } }))
+            set({ gain_lateral: v })
           }
         />
         <RangeField
           label="Yaw gain"
-          value={draft.contour.gain_yaw}
+          value={run.contour.gain_yaw}
           min={0.5}
           max={10}
           step={0.5}
           unit="/s"
           onChange={(v) =>
-            update((c) => ({ ...c, contour: { ...c.contour, gain_yaw: v } }))
+            set({ gain_yaw: v })
           }
         />
       </div>
       <Switch
-        checked={draft.contour.use_delay_filter}
+        checked={run.contour.use_delay_filter}
         onCheckedChange={(v) =>
-          update((c) => ({
-            ...c,
-            contour: { ...c.contour, use_delay_filter: v },
-          }))
+          set({ use_delay_filter: v })
         }
         label="Delay-compensating edge filter"
       />
-      {runnerReads(draft).externalPrior && (
+      </>)}
+      {runnerReads(draft).externalPrior && run?.external_prior_mode && (
         <Field as="group" label="External prior mode">
           <ChoiceGroup<ExternalPriorMode["mode"]>
             ariaLabel="External prior mode"
-            value={draft.external_prior_mode.mode}
+            value={run.external_prior_mode.mode}
             options={[
               { value: "otsu", label: "Classical Otsu" },
               { value: "coarse_mask_only", label: "Coarse prior" },
@@ -225,7 +221,7 @@ function ContourControl({ draft, update }: SectionProps) {
                     : m === "straight_line"
                       ? { mode: "straight_line" }
                       : { mode: "otsu" };
-              update((c) => ({ ...c, external_prior_mode: modeObj }));
+              update((c) => withTask(c, { external_prior_mode: modeObj }));
             }}
             columns={2}
           />

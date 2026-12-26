@@ -10,6 +10,8 @@ import type { ScenarioConfig } from "../../types/api";
 
 /** The blocks that the task of `cfg` cannot do without and that are missing. */
 function missingBlocks(cfg: ScenarioConfig): ("task" | "object_motion")[] {
+  if (cfg.task.kind === "planar_contour" && cfg.task.contour == null) return ["task"];
+  if (cfg.task.kind === "set_point" && cfg.task.pbvs == null) return ["task"];
   if (cfg.task.kind === "pose_reach" && cfg.task.law == null) return ["task"];
   if (cfg.task.kind === "part_following") {
     const missing = cfg.task.asset == null ? (["task"] as const) : [];
@@ -33,8 +35,10 @@ export function MissingBlock({ draft }: { draft: ScenarioConfig }) {
     setProblem([]);
     try {
       const preset = await api.scenarioConfig(from.slug, useCellStore.getState().selected);
-      // The user may have gone on editing.
-      takeSettings((c) => Object.fromEntries(missingBlocks(c).map((key) => [key, preset[key]])));
+      // The user may have gone on editing, and what the new task has already stays.
+      takeSettings((c) =>
+        Object.fromEntries(missingBlocks(c).map((key) => [key, key === "task" ? { ...preset.task, ...c.task } : preset[key]])),
+      );
     } catch (err) {
       setProblem(errorMessages(err));
     }

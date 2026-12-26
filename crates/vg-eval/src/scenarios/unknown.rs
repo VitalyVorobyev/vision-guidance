@@ -381,7 +381,8 @@ mod refuse {
     }
 
     /// The setting with the most similar name that the block of the unknown field at `pointer`
-    /// can have. It may have it already: an exported file states nearly every setting.
+    /// can have, or that the task has, if the field stands beside it. The block may have it already:
+    /// an exported file states nearly every setting.
     fn similar_setting(schema: &Value, config: &Value, pointer: &str) -> Option<String> {
         let mut keys: Vec<String> = pointer
             .split('/')
@@ -413,14 +414,21 @@ mod refuse {
             let inner = inner.into_iter();
             shapes = inner.flat_map(|s| shapes_of(schema, s, block)).collect();
         }
-        let known: BTreeSet<&String> = shapes
-            .iter()
-            .filter_map(|shape| shape["properties"].as_object())
-            .flat_map(serde_json::Map::keys)
-            .collect();
-        let known = known.into_iter();
-        let near = known.filter_map(|key| Some((distance(&name, key)?, key)));
-        near.min().map(|(_, key)| key.clone())
+        let nearest = |shapes: &[&Value]| {
+            let known: BTreeSet<&String> = shapes
+                .iter()
+                .filter_map(|shape| shape["properties"].as_object())
+                .flat_map(serde_json::Map::keys)
+                .collect();
+            let known = known.into_iter();
+            let near = known.filter_map(|key| Some((distance(&name, key)?, key)));
+            near.min().map(|(_, key)| key.clone())
+        };
+        nearest(&shapes).or_else(|| {
+            let task = config.get("task").filter(|_| keys.is_empty())?;
+            let shapes = shapes_of(schema, &schema["properties"]["task"], task);
+            nearest(&shapes).map(|key| format!("task.{key}"))
+        })
     }
 
     /// How many letters differ, if the names are similar: at most a third of them, or `written` is

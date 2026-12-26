@@ -13,17 +13,13 @@ pub(super) mod g1;
 pub(super) mod g7;
 pub(super) mod g8;
 
-use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig};
-use vg_core::{FidelityTier, Pose2D, StereoRigMode};
+use vg_core::StereoRigMode;
 use vg_sim::{
     ActuatorLimits, CalibrationMismatch, ObjectMotion, RenderConfig, StereoCalibrationMismatch,
     TimingPerturbations,
 };
 
-use super::config::{
-    AcceptanceGate, ControllerMode, ExternalPriorMode, ScenarioConfig, ShapePreset,
-    default_false_proposal_times_s,
-};
+use super::config::{AcceptanceGate, PlanarContourSpec, ScenarioConfig};
 use super::id::ScenarioId;
 use super::task::Task;
 
@@ -31,56 +27,35 @@ use super::task::Task;
 /// their run time. It is there to fail a run that stands still, not one that is a little slow.
 const MIN_CONTOUR_PROGRESS: f64 = 0.15;
 
-/// The analytical (tier A) base every preset family starts from: a straight edge, static
-/// part, default timing, actuator and control parameters, and a `[35, -25, 40] mm, 12 deg`
-/// start offset.
+/// The base every preset family starts from: a static part, default timing, actuator and images.
 fn base(
     id: ScenarioId,
     seed: u64,
     duration_s: f64,
-    controller: ControllerMode,
+    task: Task,
     gate: AcceptanceGate,
 ) -> ScenarioConfig {
     ScenarioConfig {
         id,
-        task: if controller.guidance_law().is_some() {
-            Task::SetPoint
-        } else {
-            Task::PlanarContour
-        },
-        fidelity: FidelityTier::Analytical,
+        task,
         seed,
         dt_s: 0.01,
         duration_s,
-        controller,
-        initial_offset_mm_deg: [35.0, -25.0, 40.0, 12.0],
-        initial_object_pose: Pose2D::identity(),
         object_motion: ObjectMotion::Static,
         timing: TimingPerturbations::default(),
         calibration_mismatch: CalibrationMismatch::default(),
         actuator: ActuatorLimits::default(),
-        pbvs: PbvsConfig::default(),
-        ibvs: IbvsConfig::default(),
-        contour: ContourControlConfig::default(),
-        shape_preset: ShapePreset::StraightEdge,
-        contour_offset_mm: 0.0,
         render_occlusion_window: None,
         render: RenderConfig::default(),
-        global_reloc_fps: 0.0,
-        global_reloc_delay_s: 0.08,
-        inject_false_proposals: false,
-        false_proposal_times_s: default_false_proposal_times_s(),
-        external_prior_mode: ExternalPriorMode::default(),
         stereo_rig: StereoRigMode::default(),
         stereo_mismatch: StereoCalibrationMismatch::default(),
-        part_elevation_mm: 0.0,
-        part_tilt_deg: [0.0, 0.0],
-        reject_glare_stations: true,
         custom_title: None,
-        custom_scene: None,
-        set_point_height_m: None,
-        tool_gap_mm: None,
-        tool_error_mm_deg: None,
         gate,
     }
+}
+
+/// The settings of the task in a preset that is derived from a contour preset.
+fn planar(cfg: &mut ScenarioConfig) -> &mut PlanarContourSpec {
+    cfg.planar_mut()
+        .expect("the preset is made from a contour preset")
 }

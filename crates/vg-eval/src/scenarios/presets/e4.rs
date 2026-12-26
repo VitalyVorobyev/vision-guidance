@@ -9,14 +9,28 @@ use vg_sim::{
     RenderConfig, Shading, TimingPerturbations,
 };
 
-use super::{MIN_CONTOUR_PROGRESS, base};
-use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId, ShapePreset};
+use super::{MIN_CONTOUR_PROGRESS, base, planar};
+use crate::scenarios::{
+    AcceptanceGate, ControllerMode, PlanarContourSpec, ScenarioConfig, ScenarioId, ShapePreset,
+    Task,
+};
 
 pub(crate) fn eye_in_hand_contour_follow() -> ScenarioConfig {
-    ScenarioConfig {
+    let task = PlanarContourSpec {
         fidelity: FidelityTier::SyntheticImage,
         initial_offset_mm_deg: [0.0; 4],
         initial_object_pose: Pose2D::from_mm_deg(6.0, -5.0, 12.0),
+        shape_preset: ShapePreset::Kidney,
+        contour: ContourControlConfig {
+            nominal_speed_m_s: 0.04,
+            gain_lateral: 5.0,
+            gain_yaw: 6.5,
+            curvature_slowdown_mm: 35.0,
+            ..ContourControlConfig::default()
+        },
+        ..PlanarContourSpec::straight_line()
+    };
+    ScenarioConfig {
         object_motion: ObjectMotion::StepShift {
             at_s: 2.0,
             delta_x_mm: 0.0,
@@ -28,19 +42,11 @@ pub(crate) fn eye_in_hand_contour_follow() -> ScenarioConfig {
             delay_s: 0.015,
             ..TimingPerturbations::default()
         },
-        shape_preset: ShapePreset::Kidney,
-        contour: ContourControlConfig {
-            nominal_speed_m_s: 0.04,
-            gain_lateral: 5.0,
-            gain_yaw: 6.5,
-            curvature_slowdown_mm: 35.0,
-            ..ContourControlConfig::default()
-        },
         ..base(
             ScenarioId::E4EyeInHandContourFollow,
             401,
             4.5,
-            ControllerMode::ContourClosedLoop,
+            Task::PlanarContour(Box::new(task)),
             AcceptanceGate {
                 max_cross_track_rms_mm: Some(1.0),
                 // 3.0 until ADR 0012: the flat model averaged 2.96 deg over 10 seeds (max 2.98),
@@ -55,12 +61,13 @@ pub(crate) fn eye_in_hand_contour_follow() -> ScenarioConfig {
 }
 
 pub(crate) fn open_loop_baseline() -> ScenarioConfig {
-    ScenarioConfig {
+    let mut cfg = ScenarioConfig {
         id: ScenarioId::E4OpenLoopBaseline,
-        controller: ControllerMode::OpenLoopBaseline,
         gate: AcceptanceGate::NONE,
         ..eye_in_hand_contour_follow()
-    }
+    };
+    planar(&mut cfg).controller = ControllerMode::OpenLoopBaseline;
+    cfg
 }
 
 pub(crate) fn occlusion_hold_stop() -> ScenarioConfig {

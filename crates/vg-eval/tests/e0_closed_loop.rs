@@ -64,7 +64,7 @@ fn e0_pbvs_and_ibvs_converge_below_half_mm_and_half_deg() {
 fn e0_closed_loop_beats_open_loop_under_step_disturbance() {
     let closed_cfg = ScenarioConfig::preset(ScenarioId::E0LineFollowDisturbance);
     let mut open_cfg = closed_cfg.clone();
-    open_cfg.controller = ControllerMode::OpenLoopBaseline;
+    open_cfg.planar_mut().unwrap().controller = ControllerMode::OpenLoopBaseline;
 
     let closed_log = run_scenario(&closed_cfg).unwrap();
     let open_log = run_scenario(&open_cfg).unwrap();
@@ -145,7 +145,7 @@ fn e0_dropout_triggers_hold_and_prolonged_loss_latches_stop() {
 #[test]
 fn a_robot_that_stands_still_does_not_pass_as_one_that_lost_the_line() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::E0LostObservationStop);
-    cfg.contour.nominal_speed_m_s = 0.0001;
+    cfg.planar_mut().unwrap().contour.nominal_speed_m_s = 0.0001;
     let summary = run_scenario(&cfg).unwrap().summary;
     assert!(!summary.success);
     assert!(summary.failure_reasons[0].starts_with("final_progress_frac"));
@@ -189,7 +189,7 @@ fn e0_calibration_mismatch_produces_measurable_bias() {
 #[test]
 fn e0_the_way_to_the_start_of_the_line_is_no_progress() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::E0CalibrationMismatch);
-    cfg.initial_offset_mm_deg[0] = -130.0;
+    cfg.planar_mut().unwrap().initial_offset_mm_deg[0] = -130.0;
     let log = run_scenario(&cfg).expect("line run");
     for s in &log.steps {
         let covered = ((s.error.along_track_mm + 80.0) / 160.0).clamp(0.0, 1.0);

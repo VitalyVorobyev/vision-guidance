@@ -60,20 +60,65 @@ fn a_valid_cell_that_the_simulator_can_run() {
     );
 }
 
+/// The built-in cell with a straight tool of 300 mm, `x_m` beside the axis of the tool link.
+fn with_tool(name: &str, x_m: f64) -> PathBuf {
+    edited(name, |d| {
+        d["tools"] = json!([{
+            "id": "torch",
+            "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [x_m, 0.0, 0.3]},
+        }]);
+        d["uncertainty"]["tools"] = json!({"torch": null});
+    })
+}
+
+/// The controller decides whether a run without images brings the tool to an edge. A user who
+/// changes only the controller does not have to know which settings belong to the tool.
+#[test]
+fn a_changed_controller_runs_in_a_cell_with_a_tool() {
+    let cell = with_tool("tool-controller", 0.0);
+    let bench = Path::new(CELLS).join("ur5e-bench.json");
+    let log = cell.with_file_name("controller.log.json");
+    let run = |cell: &Path, args: &[&str]| -> Value {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vg-cli"));
+        command.arg("run").args(args);
+        command.arg("--out").arg(&log).arg("--cell").arg(cell);
+        let output = command.output().expect("runs");
+        let text = String::from_utf8(output.stderr).expect("text");
+        assert!(output.status.success(), "{args:?}: {text}");
+        let log = std::fs::read_to_string(&log).expect("log");
+        serde_json::from_str(&log).expect("JSON")
+    };
+    let line = "e0_line_follow_disturbance";
+    let point = "e0_pbvs_converge";
+    for (scenario, controller, task, gap_mm) in [
+        (line, "pbvs", "set_point", Value::Null),
+        (point, "contour_closed_loop", "planar_contour", json!(5.0)),
+    ] {
+        // The scenario by its name, and the configurations of its runs in both cells.
+        let of_cell = run(&cell, &[scenario])["config"].take();
+        let of_bench = run(&bench, &[scenario])["config"].take();
+        let mut sources = vec![vec![scenario.to_owned()]];
+        for (name, config) in [("of-cell", of_cell), ("of-bench", of_bench)] {
+            let file = cell.with_file_name(format!("{scenario}-{name}.json"));
+            std::fs::write(&file, config.to_string()).expect("written");
+            sources.push(vec!["--config".to_owned(), file.display().to_string()]);
+        }
+        for source in &sources {
+            let mut args: Vec<&str> = source.iter().map(String::as_str).collect();
+            args.extend(["--controller", controller]);
+            let log = run(&cell, &args);
+            assert_eq!(log["tool"], "torch");
+            assert_eq!(log["config"]["task"]["kind"], task, "{args:?}");
+            assert_eq!(log["config"]["task"]["tool_gap_mm"], gap_mm, "{args:?}");
+        }
+    }
+}
+
 /// The tool is printed for comparison with the robot controller, and the text says which tasks it
 /// stops and what to do.
 #[test]
 fn a_cell_with_a_tool() {
-    let with = |name: &str, x_m: f64| {
-        edited(name, |d| {
-            d["tools"] = json!([{
-                "id": "torch",
-                "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [x_m, 0.0, 0.3]},
-            }]);
-            d["uncertainty"]["tools"] = json!({"torch": null});
-        })
-    };
-    let (code, text) = check(&with("tool", 0.0));
+    let (code, text) = check(&with_tool("tool", 0.0));
     assert_eq!(code, 0, "{text}");
     for part in [
         "z 300.000 mm; rotation about the fixed axes x 0.000, then y 0.000, then z 0.000 deg",
@@ -85,7 +130,7 @@ fn a_cell_with_a_tool() {
         assert!(text.contains(part), "{part}: {text}");
     }
     // Inside the image, but less than the search window from its border.
-    let (_, text) = check(&with("tool-border", 0.075));
+    let (_, text) = check(&with_tool("tool-border", 0.075));
     assert!(text.contains("less 22 px on each side"), "{text}");
 }
 

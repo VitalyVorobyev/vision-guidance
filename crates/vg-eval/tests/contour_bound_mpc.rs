@@ -7,9 +7,9 @@ use vg_eval::{ScenarioConfig, ScenarioId, ShapePreset, run_scenario};
 fn bound_mpc_improves_corner_tracking_and_passes_gate() {
     let mut nom = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
     nom.object_motion = vg_sim::ObjectMotion::Static;
-    nom.contour.nominal_speed_m_s = 0.065;
+    nom.planar_mut().unwrap().contour.nominal_speed_m_s = 0.065;
     let mut mpc = nom.clone();
-    mpc.contour.bound_mpc = BoundMpcConfig {
+    mpc.planar_mut().unwrap().contour.bound_mpc = BoundMpcConfig {
         enabled: true,
         ..BoundMpcConfig::default()
     };
@@ -42,9 +42,9 @@ fn bound_mpc_improves_corner_tracking_and_passes_gate() {
     );
 
     let mut bracket_nom = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
-    bracket_nom.shape_preset = ShapePreset::BracketL;
+    bracket_nom.planar_mut().unwrap().shape_preset = ShapePreset::BracketL;
     let mut bracket_mpc = bracket_nom.clone();
-    bracket_mpc.contour.bound_mpc = BoundMpcConfig {
+    bracket_mpc.planar_mut().unwrap().contour.bound_mpc = BoundMpcConfig {
         enabled: true,
         ..BoundMpcConfig::default()
     };

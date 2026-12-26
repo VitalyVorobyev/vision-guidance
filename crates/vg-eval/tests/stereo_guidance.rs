@@ -12,10 +12,10 @@ use vg_sim::{CalibrationMismatch, StereoCalibrationMismatch, Surface3D, Workcell
 fn g1_stereo_converges_on_elevated_tilted_part_where_mono_fails() {
     let mut base = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
     base.seed = 702;
-    base.fidelity = FidelityTier::SyntheticImage;
-    *base.part_plane_mut().0 = 60.0;
-    *base.part_plane_mut().1 = [6.0, -4.0];
     if let Some(pr) = base.pose_reach_mut() {
+        pr.fidelity = FidelityTier::SyntheticImage;
+        pr.part_elevation_mm = 60.0;
+        pr.part_tilt_deg = [6.0, -4.0];
         pr.law = GuidanceLawKind::Pbvs;
     }
 
@@ -68,7 +68,7 @@ fn g2_dual_stereo_tracks_elevated_contour_without_table_assumption() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
     cfg.seed = 404;
     cfg.stereo_rig = StereoRigMode::DualStereo;
-    *cfg.part_plane_mut().0 = 50.0;
+    *cfg.part_plane_mut().unwrap().0 = 50.0;
 
     let log = run_scenario(&cfg).expect("dual stereo elevated contour follow");
     assert!(
@@ -231,7 +231,7 @@ fn g2_a_raised_part_passes_once_the_tool_is_at_height() {
     let run = |rig: StereoRigMode, elevation_mm: f64| {
         let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
         cfg.stereo_rig = rig;
-        *cfg.part_plane_mut().0 = elevation_mm;
+        *cfg.part_plane_mut().unwrap().0 = elevation_mm;
         run_scenario(&cfg).expect("raised part").summary
     };
     for elevation_mm in [5.0, 10.0, 40.0] {
@@ -253,7 +253,7 @@ fn g2_a_run_that_has_to_stop_needs_no_height_it_cannot_reach() {
     for (elevation_mm, at_height) in [(0.0, true), (10.0, false)] {
         let mut cfg = ScenarioConfig::preset(ScenarioId::E4OcclusionHoldStop);
         cfg.stereo_rig = StereoRigMode::WristStereo;
-        *cfg.part_plane_mut().0 = elevation_mm;
+        *cfg.part_plane_mut().unwrap().0 = elevation_mm;
         let s = run_scenario(&cfg).expect("blocked view").summary;
         assert!(s.success, "{elevation_mm} mm: {:?}", s.failure_reasons);
         assert_eq!(

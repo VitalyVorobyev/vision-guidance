@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withChoice, withTask } from "./runFamily";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
 import type { ScenarioConfig, TaskKind } from "../types/api";
@@ -82,12 +83,12 @@ describe("what the server did not take as written", () => {
 
 describe("a valid configuration", () => {
   it("has a note for each setting of an image that a contour run without images does not use", () => {
-    const line = { ...(e4.log.config as unknown as ScenarioConfig), external_prior_mode: { mode: "straight_line" as const }, custom_scene: {} };
+    const line = withTask(e4.log.config as unknown as ScenarioConfig, { external_prior_mode: { mode: "straight_line" }, custom_scene: {} });
     const starts = (cfg: ScenarioConfig) => configNotes(cfg).map((n) => n.split(" has no effect")[0]);
-    expect(starts({ ...line, fidelity: "analytical" })).toEqual(["custom_scene", "external_prior_mode straight_line"]);
-    expect(starts({ ...line, controller: "open_loop_baseline" })).toEqual([]);
-    expect(starts({ ...line, fidelity: "analytical", custom_scene: null, external_prior_mode: { mode: "otsu" } })).toEqual([]);
-    expect(starts({ ...line, fidelity: "analytical", task: { kind: "set_point" }, controller: "pbvs" })).toEqual([]);
+    expect(starts(withTask(line, { fidelity: "analytical" }))).toEqual(["custom_scene", "external_prior_mode straight_line"]);
+    expect(starts(withTask(line, { controller: "open_loop_baseline" }))).toEqual([]);
+    expect(starts(withTask(line, { fidelity: "analytical", custom_scene: null, external_prior_mode: { mode: "otsu" } }))).toEqual([]);
+    expect(starts(withChoice(line, { fidelity: "analytical", controller: "pbvs" }))).toEqual([]);
   });
 
   it("has a note when a laser run limits the rotation and not the normal error", () => {

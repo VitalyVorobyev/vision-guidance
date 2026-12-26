@@ -4,12 +4,12 @@
 //! model, the robot arm and a held plate at 1920 × 1200 from a camera 0.85 m from the part.
 
 use vg_control::{ObjectFollowConfig, Se3FilterConfig};
-use vg_core::{FidelityTier, Pose2D, WorkpieceAssetId};
+use vg_core::{Pose2D, WorkpieceAssetId};
 use vg_sim::{Motion6Dof, ObjectMotion, PlatformSpec};
 
 use super::base;
 use crate::object_follow::{ObjectFollowGates, ObjectFollowSpec};
-use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId, Task};
+use crate::scenarios::{AcceptanceGate, ScenarioConfig, ScenarioId, Task};
 use crate::static_camera::{HeldToolSpec, PoseMmDeg, StaticCameraSpec, StaticGates};
 
 /// Height of the part's underside above the table's work plane (mm): a 12 mm fixture plate
@@ -69,19 +69,15 @@ fn base_g8(id: ScenarioId, seed: u64, duration_s: f64, camera: StaticCameraSpec)
         ..ObjectFollowSpec::default()
     };
     let mut cfg = ScenarioConfig {
-        fidelity: FidelityTier::SyntheticImage,
-        initial_offset_mm_deg: [0.0; 4],
         object_motion: ObjectMotion::Rigid6Dof(Motion6Dof {
             base_height_mm: G8_SUPPORT_MM,
             ..Motion6Dof::default()
         }),
-        gate: AcceptanceGate::NONE,
-        task: Task::PartFollowing(Box::new(spec)),
         ..base(
             id,
             seed,
             duration_s,
-            ControllerMode::Pbvs,
+            Task::PartFollowing(Box::new(spec)),
             AcceptanceGate::NONE,
         )
     };

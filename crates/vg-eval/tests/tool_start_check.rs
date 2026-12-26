@@ -2,8 +2,9 @@
 
 use vg_core::StereoRigMode;
 use vg_eval::{
-    ControllerMode, RunOptions, ScenarioConfig, ScenarioId, cell_notes, describe_tool, preset_in,
-    run_replay_dataset, run_scenario_with, scenario_workcell,
+    ControllerMode, RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, cell_notes,
+    describe_tool, fit_to_tool, preset_in, run_replay_dataset, run_scenario_with,
+    scenario_workcell,
 };
 use vg_sim::{Cell, SimError};
 
@@ -66,7 +67,9 @@ fn a_preset_is_made_for_the_tool_of_its_cell() {
     let cell = with_tool("tool-fits", 0.0, 0.3);
     for id in [CONTOUR, SEAM] {
         let cfg = preset_in(&cell, id);
-        assert_eq!(cfg.tool_gap_mm, Some(5.0));
+        if let Some(run) = cfg.planar() {
+            assert_eq!(run.tool_gap_mm, Some(5.0));
+        }
         assert!(cfg.validate().is_ok());
         assert_eq!(misfit(&cell, &cfg), None);
 
@@ -78,7 +81,6 @@ fn a_preset_is_made_for_the_tool_of_its_cell() {
     }
     // The goal of this task is a pose of the camera.
     let reach = preset_in(&cell, ScenarioId::G1PoseReachNominal);
-    assert_eq!(reach.tool_gap_mm, None);
     let unused = cell_notes(&cell, &reach).unused;
     for field in ["tools", "uncertainty.tools"] {
         assert!(unused.iter().any(|f| f == field), "{field}: {unused:?}");
@@ -91,13 +93,13 @@ fn a_preset_is_made_for_the_tool_of_its_cell() {
 fn a_distance_that_the_tool_gives_is_refused_by_name() {
     let cell = with_tool("tool-stated", 0.0, 0.3);
     let mut contour = preset_in(&cell, CONTOUR);
-    contour.contour.desired_standoff_m = Some(0.35);
+    contour.planar_mut().unwrap().contour.desired_standoff_m = Some(0.35);
     let mut height = preset_in(&cell, SEAM);
     height.seam_mut().unwrap().laser.control.desired_standoff_m = Some(0.35);
     let mut ahead = preset_in(&cell, SEAM);
     ahead.seam_mut().unwrap().laser.control.tool_lookahead_m = Some(0.0);
     let mut no_gap = preset_in(&cell, CONTOUR);
-    no_gap.tool_gap_mm = None;
+    no_gap.planar_mut().unwrap().tool_gap_mm = None;
     for (cfg, field) in [
         (contour, "contour.desired_standoff_m:"),
         (height, "laser.control.desired_standoff_m:"),
@@ -111,27 +113,43 @@ fn a_distance_that_the_tool_gives_is_refused_by_name() {
 
 /// The fields of a tool belong to a run that uses one.
 #[test]
-fn a_gap_or_an_error_of_a_tool_that_the_run_does_not_have_is_refused() {
-    let cell = with_tool("tool-unused", 0.0, 0.3);
-    let gap = |mut cfg: ScenarioConfig| {
-        cfg.tool_gap_mm = Some(5.0);
-        cfg
-    };
+fn a_gap_or_an_error_of_a_tool_that_the_cell_does_not_have_is_refused() {
     let bench = Cell::built_in();
-    let why = refusal(bench, &gap(ScenarioConfig::preset(CONTOUR)));
-    assert!(
-        why.starts_with("tool_gap_mm: the cell states no tool"),
-        "{why}"
-    );
-    let why = refusal(
-        &cell,
-        &gap(preset_in(&cell, ScenarioId::G1PoseReachNominal)),
-    );
-    assert!(why.starts_with("tool_gap_mm: this run does not"), "{why}");
-    let mut error = ScenarioConfig::preset(SEAM);
-    error.tool_error_mm_deg = Some([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let mut gap = ScenarioConfig::preset(CONTOUR);
+    gap.planar_mut().unwrap().tool_gap_mm = Some(5.0);
+    let why = refusal(bench, &gap);
+    let start = "task.tool_gap_mm: the cell states no tool";
+    assert!(why.starts_with(start), "{why}");
+    let mut error = ScenarioConfig::preset(CONTOUR);
+    error.planar_mut().unwrap().tool_error_mm_deg = Some([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     let why = refusal(bench, &error);
-    assert!(why.starts_with("tool_error_mm_deg: the cell"), "{why}");
+    assert!(why.starts_with("task.tool_error_mm_deg: the cell"), "{why}");
+}
+
+/// Without images the controller decides whether the run brings the tool to an edge. The settings
+/// that belong to the tool come and go with it.
+#[test]
+fn a_changed_controller_fits_to_the_tool_in_both_directions() {
+    let cell = with_tool("tool-other-task", 0.0, 0.3);
+    let line = ScenarioId::E0LineFollowDisturbance;
+    let point = ScenarioId::E0PbvsConverge;
+    for (id, controller, gap_mm) in [
+        (line, ControllerMode::Ibvs, None),
+        (point, ControllerMode::ContourClosedLoop, Some(5.0)),
+        (point, ControllerMode::OpenLoopBaseline, Some(5.0)),
+    ] {
+        let mut cfg = preset_in(&cell, id);
+        cfg.duration_s = 0.2;
+        let request = ScenarioOverrides {
+            controller: Some(controller),
+            ..ScenarioOverrides::default()
+        };
+        request.apply(&mut cfg).expect("a valid run");
+        let cfg = fit_to_tool(&cell, cfg);
+        assert_ne!(cfg.task.kind(), ScenarioConfig::preset(id).task.kind());
+        assert_eq!(cfg.planar().and_then(|run| run.tool_gap_mm), gap_mm);
+        run_scenario_with(&cell, &cfg, RunOptions::default()).expect("the run starts");
+    }
 }
 
 /// The run says which pixel it would need. The built-in camera looks along the tool axis from
@@ -224,14 +242,8 @@ fn another_controller_does_not_lead_around_the_tool() {
     let cell = with_tool("tool-law", 0.0, 0.3);
     for law in [ControllerMode::Pbvs, ControllerMode::Ibvs] {
         let mut cfg = preset_in(&cell, CONTOUR);
-        cfg.controller = law;
+        cfg.planar_mut().unwrap().controller = law;
         assert_eq!(misfit(&cell, &cfg), None);
-        cfg.set_point_height_m = Some(0.4);
-        let errors = cfg.validate().expect_err("no set point");
-        assert!(
-            errors[0].text.starts_with("set_point_height_m"),
-            "{errors:?}"
-        );
     }
     let no_file = std::path::Path::new("no-such-dataset.json");
     let error = run_replay_dataset(&cell, no_file).unwrap_err();
@@ -310,10 +322,10 @@ fn a_small_gap_and_another_image_scale_are_named() {
     // 520 px / 345 mm = 1.51 px/mm.
     assert_eq!(cell_notes(&cell, &cfg).mismatch, Vec::<String>::new());
     // Three sigma of the table height are 0.6 mm.
-    cfg.tool_gap_mm = Some(0.59);
+    cfg.planar_mut().unwrap().tool_gap_mm = Some(0.59);
     let notes = cell_notes(&cell, &cfg).mismatch;
     assert!(
-        notes.len() == 1 && notes[0].starts_with("tool_gap_mm: 0.59 mm"),
+        notes.len() == 1 && notes[0].starts_with("task.tool_gap_mm: 0.59 mm"),
         "{notes:?}"
     );
 
@@ -353,7 +365,7 @@ fn the_log_names_the_tool() {
     assert!(run(Cell::built_in()).get("tool").is_none());
 }
 
-/// The goal of a set-point run is a height of the camera, with a field of its own.
+/// The goal of a set-point run is a height of the camera.
 #[test]
 fn a_set_point_run_has_its_own_height() {
     let bench = Cell::built_in();
@@ -366,15 +378,6 @@ fn a_set_point_run_has_its_own_height() {
     };
     let mut cfg = preset_in(bench, ScenarioId::E0PbvsConverge);
     let preset = end_height(&cfg);
-    cfg.contour.desired_standoff_m = Some(0.5);
-    cfg.set_point_height_m = Some(0.40);
+    cfg.set_point_mut().unwrap().height_m = 0.40;
     assert!((end_height(&cfg) - preset - 0.05).abs() < 1e-3);
-
-    let mut contour = preset_in(bench, CONTOUR);
-    contour.set_point_height_m = Some(0.30);
-    let errors = contour.validate().expect_err("no set point");
-    assert!(
-        errors[0].text.starts_with("set_point_height_m is only"),
-        "{errors:?}"
-    );
 }

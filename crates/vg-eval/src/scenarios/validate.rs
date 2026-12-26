@@ -7,8 +7,7 @@ use vg_sim::{
     TimingPerturbations,
 };
 
-use super::config::{AcceptanceGate, ControllerMode, ScenarioConfig, SeamKind};
-use super::task::TaskKind;
+use super::config::{AcceptanceGate, PlanarContourSpec, ScenarioConfig, SeamKind};
 use crate::runner::{RunnerKind, runner_kind};
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +55,70 @@ impl ConfigError {
     }
 }
 
+/// The refusal of a height (`raised`) or a tilt of the plane under the part in a run of `cfg`, which
+/// has no such plane. `block` is the place of the two settings.
+pub(super) fn part_plane_without_effect(
+    cfg: &ScenarioConfig,
+    block: &str,
+    raised: bool,
+) -> ConfigError {
+    let why = match runner_kind(cfg) {
+        RunnerKind::Laser => "a laser run, where task.surface_3d places the panel",
+        RunnerKind::ObjectFollow => "a run with a 3D part, where object_motion and task place it",
+        _ => "an analytical run, whose part lies flat on the table",
+    };
+    let text = format!(
+        "part_elevation_mm and part_tilt_deg have no effect in {why}: contour runs with fidelity \
+         synthetic_image and pose reach use them"
+    );
+    // At the setting that a form has to show, so that it can be put back.
+    let setting = if raised {
+        "part_elevation_mm"
+    } else {
+        "part_tilt_deg"
+    };
+    ConfigError::new(format!("{block}{setting}"), text)
+}
+
+/// The bounds of the settings that only a contour run has.
+fn check_planar(run: &PlanarContourSpec, errors: &mut Vec<ConfigError>) {
+    // A user interface may send the same number to both, and one of them has single precision.
+    let held_mm = run.contour.desired_lateral_offset_mm;
+    if !held_mm.is_finite() || run.contour_offset_mm != held_mm as f32 {
+        errors.push(ConfigError::new(
+            "",
+            "task.contour_offset_mm and task.contour.desired_lateral_offset_mm must be finite and \
+             equal: the path is planned with the first one and the arm holds the second one, so set \
+             both",
+        ));
+    }
+    let standoff = run.contour.desired_standoff_m;
+    if standoff.is_some_and(|m| !(0.10..=1.0).contains(&m)) {
+        errors.push(ConfigError::at(
+            "task.contour.desired_standoff_m",
+            "must be within [0.10, 1.0] m",
+        ));
+    }
+    if run
+        .tool_gap_mm
+        .is_some_and(|mm| !(0.0..=100.0).contains(&mm) || mm == 0.0)
+    {
+        errors.push(ConfigError::at(
+            "task.tool_gap_mm",
+            "must be above 0 and at most 100 mm",
+        ));
+    }
+    if let Some([x, y, z, roll, pitch, yaw]) = run.tool_error_mm_deg {
+        let within = |values: [f64; 3], max: f64| values.iter().all(|v| v.abs() <= max);
+        if !within([x, y, z], 50.0) || !within([roll, pitch, yaw], 20.0) {
+            errors.push(ConfigError::at(
+                "task.tool_error_mm_deg",
+                "must be within [-50, 50] mm and [-20, 20] deg",
+            ));
+        }
+    }
+}
+
 impl ScenarioConfig {
     /// What a reader of a valid configuration may take for something else, one sentence each.
     #[must_use]
@@ -72,28 +135,28 @@ impl ScenarioConfig {
             );
         }
         // Accepted, because older files have it and their runs must stay what they are.
-        if runner_kind(self) == RunnerKind::Image {
+        let Some(run) = self.planar() else {
+            return notes;
+        };
+        if run.fidelity == FidelityTier::SyntheticImage {
             let holds = "so the arm holds at the start until the controller stops";
-            if self.controller.guidance_law().is_some() {
+            if run.controller.to_set_point().is_some() {
                 notes.push(format!(
                     "controller pbvs and ibvs take no picture in a contour run on images, {holds}. \
                      Choose contour_closed_loop or open_loop_baseline."
                 ));
-            } else if self.traces_a_line() && self.controller == ControllerMode::ContourClosedLoop {
+            } else if run.traces_a_line() && run.is_closed_loop() {
                 notes.push(format!(
                     "external_prior_mode straight_line finds no contour that the wrist camera could \
                      follow, {holds}. Choose controller open_loop_baseline, or another \
                      external_prior_mode."
                 ));
             }
-        }
-        // Accepted for the same reason.
-        if runner_kind(self) == RunnerKind::Analytical
-            && self.task.kind() == TaskKind::PlanarContour
-        {
+        } else {
+            // Accepted for the same reason.
             let ignored = [
-                ("custom_scene", self.custom_scene.is_some()),
-                ("external_prior_mode straight_line", self.traces_a_line()),
+                ("custom_scene", run.custom_scene.is_some()),
+                ("external_prior_mode straight_line", run.traces_a_line()),
             ];
             for (setting, _) in ignored.into_iter().filter(|(_, is_set)| *is_set) {
                 notes.push(format!(
@@ -105,30 +168,9 @@ impl ScenarioConfig {
         notes
     }
 
-    /// Settings that contradict `task`, or that it needs and that are missing.
+    /// Settings of the task that contradict each other, or that it needs and that are missing.
     fn task_errors(&self) -> Vec<ConfigError> {
-        let task = self.task.kind();
         let mut errors = Vec::new();
-        let blocks = [(
-            "custom_scene",
-            self.custom_scene.is_some(),
-            TaskKind::PlanarContour,
-        )];
-        let is_foreign = |(_, is_given, of): &(_, bool, _)| *is_given && *of != task;
-        for (block, ..) in blocks.into_iter().filter(is_foreign) {
-            let rule = format!("does not belong to task {}: leave it out", task.slug());
-            errors.push(ConfigError::at(block, rule));
-        }
-        if self.traces_a_line() && task != TaskKind::PlanarContour {
-            errors.push(ConfigError::new(
-                "external_prior_mode",
-                format!(
-                    "external_prior_mode straight_line does not belong to task {}: only a \
-                     planar_contour run traces a line",
-                    task.slug()
-                ),
-            ));
-        }
         match self.seam().map(|seam| (seam.seam_kind, &seam.surface_3d)) {
             Some((None, None)) => errors.push(ConfigError::at(
                 "task",
@@ -142,26 +184,14 @@ impl ScenarioConfig {
             }
             _ => {}
         }
-        let has_law = self.controller.guidance_law().is_some();
-        let without_images = runner_kind(self) == RunnerKind::Analytical;
-        if task == TaskKind::SetPoint && !has_law {
+        if let Some(run) = self.planar()
+            && run.controller.to_set_point().is_some()
+            && run.fidelity != FidelityTier::SyntheticImage
+        {
             errors.push(ConfigError::at(
-                "controller",
-                "must be pbvs or ibvs in task set_point; to follow a contour, set task to \
-                 planar_contour",
-            ));
-        }
-        if task == TaskKind::SetPoint && self.fidelity == FidelityTier::SyntheticImage {
-            errors.push(ConfigError::at(
-                "fidelity",
-                "must be analytical in task set_point, whose four target points are in no image",
-            ));
-        }
-        if task == TaskKind::PlanarContour && has_law && without_images {
-            errors.push(ConfigError::at(
-                "controller",
-                "must be contour_closed_loop or open_loop_baseline in task planar_contour; for \
-                 pbvs and ibvs, set task to set_point",
+                "task.controller",
+                "must be contour_closed_loop or open_loop_baseline in a planar_contour run without \
+                 images; pbvs and ibvs are controllers of the task set_point",
             ));
         }
         errors
@@ -172,29 +202,12 @@ impl ScenarioConfig {
     #[must_use]
     pub fn ignored_settings(&self) -> Vec<ConfigError> {
         let kind = runner_kind(self);
-        let renders = kind == RunnerKind::Laser || self.fidelity == FidelityTier::SyntheticImage;
+        let renders = self.fidelity() == FidelityTier::SyntheticImage;
         let mut ignored = Vec::new();
-        if self.ignores_part_plane()
-            && (self.part_elevation_mm != 0.0 || self.part_tilt_deg != [0.0; 2])
-        {
-            let why = match kind {
-                RunnerKind::Laser => "a laser run, where task.surface_3d places the panel",
-                RunnerKind::ObjectFollow => {
-                    "a run with a 3D part, where object_motion and task place it"
-                }
-                _ => "an analytical run, whose part lies flat on the table",
-            };
-            let text = format!(
-                "part_elevation_mm and part_tilt_deg have no effect in {why}: contour runs with \
-                 fidelity synthetic_image and pose reach use them"
-            );
-            // At the setting that a form has to show, so that it can be put back.
-            let path = if self.part_elevation_mm != 0.0 {
-                "part_elevation_mm"
-            } else {
-                "part_tilt_deg"
-            };
-            ignored.push(ConfigError::new(path, text));
+        let (elevation_mm, tilt_deg) = self.part_plane();
+        let raised = elevation_mm != 0.0;
+        if !self.uses_part_plane() && (raised || tilt_deg != [0.0; 2]) {
+            ignored.push(part_plane_without_effect(self, "task.", raised));
         }
         let pixel_noise_px = TimingPerturbations::default().pixel_noise_std_px;
         if renders && self.timing.pixel_noise_std_px != pixel_noise_px {
@@ -246,17 +259,11 @@ impl ScenarioConfig {
     fn check(&self, ignored_settings: Vec<ConfigError>) -> Result<(), Vec<ConfigError>> {
         let mut errors = self.task_errors();
         // The log copies the tier, so it must be the one the runner produces.
-        match self.fidelity {
-            FidelityTier::Analytical if self.task.kind() == TaskKind::Seam => {
-                errors.push(ConfigError::new(
-                    "fidelity",
-                    "fidelity: laser runs (task seam) are made on tier B (synthetic_image) only",
-                ))
-            }
+        match self.fidelity() {
             FidelityTier::Analytical | FidelityTier::SyntheticImage => {}
             _ => errors.push(ConfigError::new(
-                "fidelity",
-                "fidelity: a simulated run is tier A (analytical) or B (synthetic_image)",
+                "task.fidelity",
+                "task.fidelity: a simulated run is tier A (analytical) or B (synthetic_image)",
             )),
         }
         if !self.dt_s.is_finite() || !(0.001..=0.1).contains(&self.dt_s) {
@@ -271,9 +278,14 @@ impl ScenarioConfig {
                 "must be finite and within [0.2, 30.0] s",
             ));
         }
-        if !self.initial_offset_mm_deg.iter().all(|v| v.is_finite()) {
+        let planar = self.planar();
+        let set_point = self.set_point();
+        let offset = planar
+            .map(|run| run.initial_offset_mm_deg)
+            .or(set_point.map(|run| run.initial_offset_mm_deg));
+        if offset.is_some_and(|offset| !offset.iter().all(|v| v.is_finite())) {
             errors.push(ConfigError::at(
-                "initial_offset_mm_deg",
+                "task.initial_offset_mm_deg",
                 "entries must be finite",
             ));
         }
@@ -293,31 +305,25 @@ impl ScenarioConfig {
             ));
         }
         let pose_reach = self.pose_reach();
-        let set_point = pose_reach.is_none().then_some(self);
+        let laws = set_point
+            .map(|run| (&run.pbvs, &run.ibvs))
+            .or(pose_reach.map(|run| (&run.pbvs, &run.ibvs)));
         for (path, max_dropout_s) in [
             (
-                "contour.safety.max_dropout_s",
-                Some(self.contour.safety.max_dropout_s),
+                "task.contour.safety.max_dropout_s",
+                planar.map(|p| p.contour.safety.max_dropout_s),
             ),
             (
                 "task.laser.control.safety.max_dropout_s",
                 self.seam().map(|s| s.laser.control.safety.max_dropout_s),
             ),
             (
-                "pbvs.safety.max_dropout_s",
-                set_point.map(|c| c.pbvs.safety.max_dropout_s),
-            ),
-            (
-                "ibvs.safety.max_dropout_s",
-                set_point.map(|c| c.ibvs.safety.max_dropout_s),
-            ),
-            (
                 "task.pbvs.safety.max_dropout_s",
-                pose_reach.map(|p| p.pbvs.safety.max_dropout_s),
+                laws.map(|(pbvs, _)| pbvs.safety.max_dropout_s),
             ),
             (
                 "task.ibvs.safety.max_dropout_s",
-                pose_reach.map(|p| p.ibvs.safety.max_dropout_s),
+                laws.map(|(_, ibvs)| ibvs.safety.max_dropout_s),
             ),
             (
                 "task.hybrid.safety.max_dropout_s",
@@ -488,67 +494,25 @@ impl ScenarioConfig {
                 "must be within [0.01, 2.0]",
             ));
         }
-        // A user interface may send the same number to both, and one of them has single precision.
-        let held_mm = self.contour.desired_lateral_offset_mm;
-        if !held_mm.is_finite() || self.contour_offset_mm != held_mm as f32 {
-            errors.push(ConfigError::new(
-                "",
-                "contour_offset_mm and contour.desired_lateral_offset_mm must be finite and equal: \
-                 the path is planned with the first one and the arm holds the second one, so set \
-                 both",
-            ));
+        if let Some(run) = planar {
+            check_planar(run, &mut errors);
         }
-        let standoff = self.contour.desired_standoff_m;
-        if standoff.is_some_and(|m| !(0.10..=1.0).contains(&m)) {
+        if set_point.is_some_and(|run| !(0.10..=1.0).contains(&run.height_m)) {
             errors.push(ConfigError::at(
-                "contour.desired_standoff_m",
+                "task.height_m",
                 "must be within [0.10, 1.0] m",
             ));
-        }
-        if self
-            .set_point_height_m
-            .is_some_and(|m| !(0.10..=1.0).contains(&m))
-        {
-            errors.push(ConfigError::at(
-                "set_point_height_m",
-                "must be within [0.10, 1.0] m",
-            ));
-        }
-        if self.set_point_height_m.is_some() && self.task.kind() != TaskKind::SetPoint {
-            errors.push(ConfigError::at(
-                "set_point_height_m",
-                "is only for task set_point",
-            ));
-        }
-        if self
-            .tool_gap_mm
-            .is_some_and(|mm| !(0.0..=100.0).contains(&mm) || mm == 0.0)
-        {
-            errors.push(ConfigError::at(
-                "tool_gap_mm",
-                "must be above 0 and at most 100 mm",
-            ));
-        }
-        if let Some([x, y, z, roll, pitch, yaw]) = self.tool_error_mm_deg {
-            let within = |values: [f64; 3], max: f64| values.iter().all(|v| v.abs() <= max);
-            if !within([x, y, z], 50.0) || !within([roll, pitch, yaw], 20.0) {
-                errors.push(ConfigError::at(
-                    "tool_error_mm_deg",
-                    "must be within [-50, 50] mm and [-20, 20] deg",
-                ));
-            }
         }
         let (elevation_mm, tilt_deg) = self.part_plane();
-        let block = if pose_reach.is_some() { "task." } else { "" };
         if !(-150.0..=150.0).contains(&elevation_mm) {
             errors.push(ConfigError::at(
-                format!("{block}part_elevation_mm"),
+                "task.part_elevation_mm",
                 "must be finite and within [-150, 150] mm",
             ));
         }
         if !tilt_deg.iter().all(|v| v.abs() <= 35.0) {
             errors.push(ConfigError::at(
-                format!("{block}part_tilt_deg"),
+                "task.part_tilt_deg",
                 "angles must be finite and within [-35, 35] deg",
             ));
         }
@@ -576,12 +540,6 @@ impl ScenarioConfig {
             }
         }
         if let Some(of) = self.object_follow() {
-            if self.fidelity != FidelityTier::SyntheticImage {
-                errors.push(ConfigError::new(
-                    "fidelity",
-                    "a part_following run is made on tier B (synthetic_image) only",
-                ));
-            }
             if self.render.shading == vg_sim::Shading::Flat {
                 errors.push(ConfigError::new(
                     "render.shading",
@@ -1040,11 +998,21 @@ mod tests {
     #[test]
     fn the_time_to_a_stop_is_positive() {
         type Limit = fn(&mut ScenarioConfig) -> &mut f64;
-        let limits: [(&str, ScenarioId, Limit); 6] = [
+        let limits: [(&str, ScenarioId, Limit); 8] = [
             (
-                "contour.safety.max_dropout_s",
+                "task.contour.safety.max_dropout_s",
                 ScenarioId::E4EyeInHandContourFollow,
-                |c| &mut c.contour.safety.max_dropout_s,
+                |c| &mut c.planar_mut().unwrap().contour.safety.max_dropout_s,
+            ),
+            (
+                "task.pbvs.safety.max_dropout_s",
+                ScenarioId::E0PbvsConverge,
+                |c| &mut c.set_point_mut().unwrap().pbvs.safety.max_dropout_s,
+            ),
+            (
+                "task.ibvs.safety.max_dropout_s",
+                ScenarioId::E0PbvsConverge,
+                |c| &mut c.set_point_mut().unwrap().ibvs.safety.max_dropout_s,
             ),
             (
                 "task.pbvs.safety.max_dropout_s",

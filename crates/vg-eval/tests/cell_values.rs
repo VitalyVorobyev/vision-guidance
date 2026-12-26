@@ -810,11 +810,15 @@ fn one_run_of_each_kind() -> Vec<(ScenarioConfig, &'static str)> {
     ]
     .into_iter()
     .map(|(id, fidelity, stereo_rig)| {
-        let cfg = ScenarioConfig {
-            fidelity,
-            stereo_rig,
-            ..short(id, seconds(id, fidelity))
-        };
+        let mut cfg = short(id, seconds(id, fidelity));
+        cfg.stereo_rig = stereo_rig;
+        if let Some(run) = cfg.planar_mut() {
+            run.fidelity = fidelity;
+        }
+        if let Some(run) = cfg.pose_reach_mut() {
+            run.fidelity = fidelity;
+        }
+        assert_eq!(cfg.fidelity(), fidelity, "{id:?}");
         (cfg, id.slug())
     })
     .collect();
@@ -822,8 +826,8 @@ fn one_run_of_each_kind() -> Vec<(ScenarioConfig, &'static str)> {
         for fidelity in [Analytical, SyntheticImage] {
             let id = ScenarioId::G1PoseReachNominal;
             let mut cfg = short(id, seconds(id, fidelity));
-            cfg.fidelity = fidelity;
-            cfg.pose_reach_mut().expect("G1").law = law;
+            let run = cfg.pose_reach_mut().expect("G1");
+            (run.fidelity, run.law) = (fidelity, law);
             runs.insert(0, (cfg, law.slug()));
         }
     }
@@ -1127,7 +1131,7 @@ fn check_every_number(folder: &str, runs: Vec<(ScenarioConfig, &str)>) {
                 _ => return,
             };
             let field = c.names.last().expect("a name");
-            let title = format!("{name} {:?} {:?}", cfg.fidelity, cfg.stereo_rig);
+            let title = format!("{name} {:?} {:?}", cfg.fidelity(), cfg.stereo_rig);
             found
                 .lock()
                 .unwrap()
@@ -1144,7 +1148,7 @@ fn check_every_number(folder: &str, runs: Vec<(ScenarioConfig, &str)>) {
 fn every_number_of_a_cell_changes_a_quick_run_or_is_named() {
     let quick = |cfg: &ScenarioConfig| {
         let laser = cfg.id == ScenarioId::E5TiltedPlaneLaser;
-        laser || cfg.fidelity == FidelityTier::Analytical
+        laser || cfg.fidelity() == FidelityTier::Analytical
     };
     let mut runs = one_run_of_each_kind();
     runs.retain(|(cfg, _)| quick(cfg));

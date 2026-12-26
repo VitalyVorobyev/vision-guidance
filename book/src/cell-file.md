@@ -165,12 +165,12 @@ The four numbers must have length 1 to within 1e-6. If yours have fewer decimals
 
 `vg-cli cell` prints the tool for comparison with the controller: millimetres, the three angles, the quaternion in the order of ABB, and in words where the tool points. With a `pitch` of 90° many pairs of `roll` and `yaw` mean the same rotation; the one with `roll` 0 is printed. The tool link of the URDF may be turned against the flange of the controller, so compare one displayed pose of the robot as well.
 
-In a cell with a tool, a contour or seam scenario needs `tool_gap_mm`, the distance from the tip to the part. The stand-off and the look-ahead then come from the tool, so a scenario that states them is refused. The start check also refuses a run whose camera does not see its point, or whose laser line is not ahead of the tip.
+In a cell with a tool, a contour scenario needs `task.tool_gap_mm`, the distance from the tip to the part. The stand-off then comes from the tool, so a scenario that states it (`task.contour.desired_standoff_m`) is refused. The start check also refuses a run whose camera does not see its point, or, for a seam, whose laser line is not ahead of the tip.
 
 What a contour run with a tool does:
 
-- It holds the tip `tool_gap_mm` above the edge, `+Z` straight down and `+X` along the edge. The feed is the speed of the tip. The camera measures the edge point nearest to the tip.
-- The score is that of the *true* tip. `tool_error_mm_deg` in the scenario puts it beside the stated one, to see what a badly measured tool does: `x, y, z` in millimetres and `roll, pitch, yaw` in degrees, along and about the axes of the stated tip. The robot does not know this error.
+- It holds the tip `task.tool_gap_mm` above the edge, `+Z` straight down and `+X` along the edge. The feed is the speed of the tip. The camera measures the edge point nearest to the tip.
+- The score is that of the *true* tip. `task.tool_error_mm_deg` in the scenario puts it beside the stated one, to see what a badly measured tool does: `x, y, z` in millimetres and `roll, pitch, yaw` in degrees, along and about the axes of the stated tip. The robot does not know this error.
 - The tilt in the result is that of the tip: the angle between its true axis and the normal of the part. The run fails if its RMS exceeds the limit (`gate.max_tilt_rms_deg`).
 - Each step has `tip_sigma_lat_mm` and `tip_sigma_yaw_deg`, the uncertainty of the measured edge together with that of the tool. They are missing if the uncertainty of the tool is not known.
 - The run fails if the true tip touches the part. The gap rests on the assumed height of the table, so a run warns if the gap is below three sigma of that height.

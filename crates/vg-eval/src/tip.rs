@@ -2,7 +2,7 @@
 //! robot program knows of the tip, and where the tip really is.
 
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
-use vg_control::GuidedPoint;
+use vg_control::{DEFAULT_STANDOFF_M, GuidedPoint};
 use vg_core::{
     AssumedCalibration, CalibrationSet, CameraCalibration, ControllerStatus, ObservationSummary,
     RobotCommand, RunSummary, StepRecord, StereoRigMode, m_to_mm, mm_to_m,
@@ -12,7 +12,7 @@ use vg_sim::{Cell, SimError, TipView, ToolSpec, ToolUncertainty, pixel_in_view};
 
 use crate::calibration_fault::fail_on;
 use crate::runner::{RunnerKind, runner_kind};
-use crate::scenarios::{ControllerMode, ScenarioConfig, ScenarioId};
+use crate::scenarios::{ControllerMode, PlanarContourSpec, ScenarioConfig, ScenarioId};
 
 /// The refusal of a run whose scenario does not fit its cell. The type says that the input is at
 /// fault and not the program.
@@ -37,12 +37,14 @@ pub fn preset_in(cell: &Cell, id: ScenarioId) -> ScenarioConfig {
 #[must_use]
 pub fn fit_to_tool(cell: &Cell, mut cfg: ScenarioConfig) -> ScenarioConfig {
     if cell.tool().is_some() && follows_edge(&cfg) {
-        cfg.contour.desired_standoff_m = None;
+        if let Some(run) = cfg.planar_mut() {
+            run.contour.desired_standoff_m = None;
+            run.tool_gap_mm = Some(PRESET_TOOL_GAP_MM);
+        }
         if let Some(seam) = cfg.seam_mut() {
             seam.laser.control.desired_standoff_m = None;
             seam.laser.control.tool_lookahead_m = None;
         }
-        cfg.tool_gap_mm = Some(PRESET_TOOL_GAP_MM);
     }
     cfg
 }
@@ -50,17 +52,7 @@ pub fn fit_to_tool(cell: &Cell, mut cfg: ScenarioConfig) -> ScenarioConfig {
 /// Whether the run brings a tool to an edge or a seam. The other tasks have a goal for the camera
 /// or a tool of their own.
 pub(crate) fn follows_edge(cfg: &ScenarioConfig) -> bool {
-    match runner_kind(cfg) {
-        RunnerKind::Laser | RunnerKind::Image => true,
-        // With a guidance law this runner goes to a set point.
-        RunnerKind::Analytical => cfg.controller.guidance_law().is_none(),
-        RunnerKind::ObjectFollow | RunnerKind::PoseReach => false,
-    }
-}
-
-/// Whether `cfg` follows an edge of a part, and not a seam with the laser.
-pub(crate) fn follows_contour(cfg: &ScenarioConfig) -> bool {
-    follows_edge(cfg) && runner_kind(cfg) != RunnerKind::Laser
+    cfg.planar().is_some() || cfg.seam().is_some()
 }
 
 /// The tool of a run that brings its tip to the edge.
@@ -78,8 +70,8 @@ pub(crate) struct Tip {
 impl Tip {
     /// `None` if the cell has no tool or the run does not use it.
     pub(crate) fn of(cell: &Cell, cfg: &ScenarioConfig) -> Option<Self> {
-        let tool = cell.tool().filter(|_| follows_edge(cfg))?;
-        let error = cfg.tool_error_mm_deg.map_or_else(
+        let (tool, run) = cell.tool().zip(cfg.planar())?;
+        let error = run.tool_error_mm_deg.map_or_else(
             Isometry3::identity,
             |[x, y, z, roll, pitch, yaw]| {
                 let [roll, pitch, yaw] = [roll, pitch, yaw].map(f64::to_radians);
@@ -93,7 +85,7 @@ impl Tip {
         Some(Self {
             stated: tool.parent_se3_self,
             real: tool.parent_se3_self * error,
-            gap_mm: cfg.tool_gap_mm?,
+            gap_mm: run.tool_gap_mm?,
             sigma: sigma.copied().flatten(),
         })
     }
@@ -159,14 +151,22 @@ impl Tip {
     }
 }
 
-/// The point that a contour run of `cfg` in `cell` brings over the edge.
+/// The point that a run of `cfg` in `cell` brings over the edge, or over the target of a set point.
 pub(crate) fn guided_point(cell: &Cell, cfg: &ScenarioConfig) -> GuidedPoint {
     Tip::of(cell, cfg).map_or(
         GuidedPoint::Camera {
-            standoff_m: cfg.contour_standoff_m(),
+            standoff_m: camera_height_m(cfg),
         },
         |tip| tip.guided(),
     )
+}
+
+/// Height of the wrist camera above the part at the goal of a contour or a set-point run without a
+/// tool (m).
+pub(crate) fn camera_height_m(cfg: &ScenarioConfig) -> f64 {
+    let contour = cfg.planar().map(PlanarContourSpec::standoff_m);
+    let set_point = cfg.set_point().map(|run| run.height_m);
+    contour.or(set_point).unwrap_or(DEFAULT_STANDOFF_M)
 }
 
 /// Where a run with a tool expected the edge when it lost it, for the reason of a hold or a stop.
@@ -264,11 +264,12 @@ impl Goal {
             laser_ahead_mm = ahead;
         }
         let pair = [StereoRigMode::WristStereo, StereoRigMode::DualStereo];
+        let on_a_given_path = cfg.planar().is_some_and(|run| {
+            run.controller == ControllerMode::OpenLoopBaseline || run.traces_a_line()
+        });
         let cameras: Vec<(&str, &CameraCalibration)> = match &set.stereo_eih {
             // A run on a given path does not look at the edge.
-            _ if cfg.controller == ControllerMode::OpenLoopBaseline || cfg.traces_a_line() => {
-                Vec::new()
-            }
+            _ if on_a_given_path => Vec::new(),
             Some(rig) if !laser && pair.contains(&cfg.stereo_rig) => vec![
                 ("roles.wrist_stereo.left", &rig.left),
                 ("roles.wrist_stereo.right", &rig.right),
@@ -357,26 +358,28 @@ fn fixed_axis_angles(rotation: &UnitQuaternion<f64>) -> [f64; 3] {
 /// Refuse a run whose tool, scenario and cameras do not fit together.
 ///
 /// # Errors
-/// - the scenario has a field for the tool, but the cell has no tool or the run does not use it;
+/// - the scenario has a field for the tool, but the cell has no tool;
 /// - a seam run would have to steer the tip, which its controller does not do yet. The text also
 ///   names the first thing that [`check_fit`] finds;
 /// - what [`check_fit`] finds.
 pub(crate) fn check_tool(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), SimError> {
-    let given = [
-        ("tool_gap_mm", cfg.tool_gap_mm.is_some()),
-        ("tool_error_mm_deg", cfg.tool_error_mm_deg.is_some()),
-    ];
-    let given = given.iter().find(|(_, stated)| *stated);
-    let Some(tool) = cell.tool().filter(|_| follows_edge(cfg)) else {
-        if let Some((field, _)) = given {
-            let why = match cell.tool() {
-                None => "the cell states no tool",
-                Some(_) => "this run does not bring the tool to an edge or a seam",
-            };
-            return Err(refusal(format!("{field}: {why}; remove the field")));
-        }
-        return Ok(());
+    let Some(tool) = cell.tool() else {
+        let given = cfg.planar().into_iter().flat_map(|run| {
+            [
+                ("task.tool_gap_mm", run.tool_gap_mm.is_some()),
+                ("task.tool_error_mm_deg", run.tool_error_mm_deg.is_some()),
+            ]
+        });
+        return match given.into_iter().find(|(_, stated)| *stated) {
+            Some((field, _)) => Err(refusal(format!(
+                "{field}: the cell states no tool; remove the field"
+            ))),
+            None => Ok(()),
+        };
     };
+    if !follows_edge(cfg) {
+        return Ok(());
+    }
     let fit = check_fit(tool, &cell.assumed_calibration()?, cfg);
     if runner_kind(cfg) != RunnerKind::Laser {
         return fit;
@@ -419,8 +422,9 @@ fn check_fit(tool: &ToolSpec, set: &CalibrationSet, cfg: &ScenarioConfig) -> Res
             control.is_some_and(|c| c.tool_lookahead_m.is_some()),
         ),
         (
-            "contour.desired_standoff_m",
-            control.is_none() && cfg.contour.desired_standoff_m.is_some(),
+            "task.contour.desired_standoff_m",
+            cfg.planar()
+                .is_some_and(|run| run.contour.desired_standoff_m.is_some()),
         ),
     ];
     for (field, stated) in stated {
@@ -431,9 +435,14 @@ fn check_fit(tool: &ToolSpec, set: &CalibrationSet, cfg: &ScenarioConfig) -> Res
             )));
         }
     }
-    let Some(gap_mm) = cfg.tool_gap_mm else {
+    // A seam run has no such setting yet, so its cameras are checked at the gap of the presets.
+    let gap_mm = match cfg.planar() {
+        Some(run) => run.tool_gap_mm,
+        None => Some(PRESET_TOOL_GAP_MM),
+    };
+    let Some(gap_mm) = gap_mm else {
         return Err(refusal(format!(
-            "tool_gap_mm: missing; it is the distance from the tip of tool `{}` to the part",
+            "task.tool_gap_mm: missing; it is the distance from the tip of tool `{}` to the part",
             tool.id
         )));
     };
@@ -444,8 +453,8 @@ fn check_fit(tool: &ToolSpec, set: &CalibrationSet, cfg: &ScenarioConfig) -> Res
 /// `cfg`. Empty for a run that is refused; the run itself says why.
 pub(crate) fn tool_notes(cell: &Cell, cfg: &ScenarioConfig) -> Vec<String> {
     let mut notes = Vec::new();
-    let tool = cell.tool().filter(|_| follows_edge(cfg));
-    let (Some(tool), Some(gap_mm), Ok(set)) = (tool, cfg.tool_gap_mm, cell.assumed_calibration())
+    let gap_mm = cfg.planar().and_then(|run| run.tool_gap_mm);
+    let (Some(tool), Some(gap_mm), Ok(set)) = (cell.tool(), gap_mm, cell.assumed_calibration())
     else {
         return notes;
     };
@@ -455,7 +464,7 @@ pub(crate) fn tool_notes(cell: &Cell, cfg: &ScenarioConfig) -> Vec<String> {
     let sigma_mm = set.uncertainty.table_z_sigma_mm;
     if gap_mm < 3.0 * sigma_mm {
         notes.push(format!(
-            "tool_gap_mm: {gap_mm} mm is less than three sigma of the table height ({sigma_mm} \
+            "task.tool_gap_mm: {gap_mm} mm is less than three sigma of the table height ({sigma_mm} \
              mm), so the tool may touch the part"
         ));
     }
@@ -475,7 +484,7 @@ pub(crate) fn tool_notes(cell: &Cell, cfg: &ScenarioConfig) -> Vec<String> {
 
 /// What a run of `cfg` does without, if the uncertainty of its tool is not known.
 pub(crate) fn unknown_tool_note(cell: &Cell, cfg: &ScenarioConfig) -> Option<String> {
-    let tool = cell.tool().filter(|_| follows_contour(cfg))?;
+    let tool = cell.tool().filter(|_| cfg.planar().is_some())?;
     let sigma = cell.spec().uncertainty.tools.get(&tool.id);
     sigma.copied().flatten().is_none().then(|| {
         format!(

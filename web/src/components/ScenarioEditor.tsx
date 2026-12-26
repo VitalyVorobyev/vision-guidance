@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { generalProblem } from "../lib/apiError";
 import { configNotes } from "../lib/readNotes";
-import { withheldNames, withheldTexts } from "../lib/runFamily";
+import { fidelityOf, withheldNames, withheldTexts } from "../lib/runFamily";
 import { useEditorStore, type ConfigCheck, type EditorSection, buildCliCommand, slugifyTitle } from "../store/useEditorStore";
 import { useCellStore } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
@@ -533,7 +533,7 @@ export function ScenarioEditor() {
                   />
                 ) : (
                   <span className="text-[11px] text-fg-muted">
-                    {draft?.fidelity === "analytical" ? "Tier A (no image rendered)" : "No preview image"}
+                    {draft && fidelityOf(draft) === "analytical" ? "Tier A (no image rendered)" : "No preview image"}
                   </span>
                 )}
               </div>
@@ -552,7 +552,7 @@ export function ScenarioEditor() {
                   />
                 ) : (
                   <span className="text-[11px] text-fg-muted">
-                    {draft?.fidelity === "analytical" ? "Tier A (no image rendered)" : "No preview image"}
+                    {draft && fidelityOf(draft) === "analytical" ? "Tier A (no image rendered)" : "No preview image"}
                   </span>
                 )}
               </div>

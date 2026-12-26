@@ -5,7 +5,7 @@ use vg_eval::{ScenarioConfig, ScenarioId, run_scenario, summarize_run};
 fn ekf_reduces_dynamic_tracking_error_and_handles_sinusoidal_motion() {
     let ekf_cfg = ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity);
     let mut no_filter_cfg = ekf_cfg.clone();
-    no_filter_cfg.contour.use_delay_filter = false;
+    no_filter_cfg.planar_mut().unwrap().contour.use_delay_filter = false;
 
     let with_ekf = run_scenario(&ekf_cfg).unwrap();
     let without_ekf = run_scenario(&no_filter_cfg).unwrap();

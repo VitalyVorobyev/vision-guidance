@@ -79,6 +79,176 @@ pub struct SeamSpec {
     pub laser_mismatch: LaserCalibrationMismatch,
 }
 
+/// Settings of the task `planar_contour`.
+///
+/// It has no `Default`: a contour run starts from [`Self::straight_line`] or from another
+/// configuration, and the serde default of a field is only what a file without it means.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PlanarContourSpec {
+    /// How the measurements are made: computed points on a straight line (`analytical`) or rendered
+    /// images (`synthetic_image`). The other values are refused.
+    pub fidelity: FidelityTier,
+    /// How the arm is guided: `contour_closed_loop` or `open_loop_baseline`. On images also `pbvs`
+    /// and `ibvs`, with which the arm holds at the start.
+    pub controller: ControllerMode,
+    /// Offset of the camera or the tool from the start of the line: `[x, y, z, yaw]` along and about
+    /// the axes of the part (mm, deg). Only with fidelity `analytical`.
+    pub initial_offset_mm_deg: [f64; 4],
+    /// Pose of the part on the table at the start (m, rad).
+    pub initial_object_pose: Pose2D,
+    /// Settings of the controller.
+    pub contour: ContourControlConfig,
+    /// Workpiece of a run on rendered images.
+    #[serde(default)]
+    pub shape_preset: ShapePreset,
+    /// Distance of the planned path from the contour that is found at the start (mm). Positive: to
+    /// the left of the travel, seen from above. The arm goes clockwise around a closed part, so
+    /// that is outside the part, and a negative value is inside. `desired_lateral_offset_mm` of
+    /// `contour` is the distance that the arm holds, so give both the same value.
+    #[serde(default)]
+    pub contour_offset_mm: f32,
+    /// Rate of the slow search in the overhead image that finds the workpiece again (Hz, 0 = off).
+    #[serde(default)]
+    pub global_reloc_fps: f64,
+    /// Delay of the results of the slow search in the overhead image, see `global_reloc_fps` (s).
+    #[serde(default)]
+    pub global_reloc_delay_s: f64,
+    /// Feed in wrong results of the slow search in the overhead image, which the run has to reject.
+    #[serde(default)]
+    pub inject_false_proposals: bool,
+    /// Times of the wrong results of `inject_false_proposals`, in increasing order (s).
+    #[serde(default = "default_false_proposal_times_s")]
+    pub false_proposal_times_s: Vec<f64>,
+    /// How the path is found in the overhead image at the start of a run on images. With overhead
+    /// stereo only `straight_line` is used.
+    #[serde(default)]
+    pub external_prior_mode: ExternalPriorMode,
+    /// Height of the plane of the workpiece above the table (mm). Only with fidelity
+    /// `synthetic_image`.
+    #[serde(default)]
+    pub part_elevation_mm: f64,
+    /// Tilt `[roll, pitch]` of the plane of the workpiece about the X and Y axes of the table
+    /// (deg). Only with fidelity `synthetic_image`.
+    #[serde(default)]
+    pub part_tilt_deg: [f64; 2],
+    /// Leave out the edge points that lie in saturated glare. On by default.
+    #[serde(default = "default_true")]
+    pub reject_glare_stations: bool,
+    /// Workpiece and distractors of a run on images. It replaces `shape_preset`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_scene: Option<vg_sim::SceneShapeSpec>,
+    /// Distance from the tip of the cell's tool to the part (mm). A run in a cell with a tool needs
+    /// it, and every other run refuses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_gap_mm: Option<f64>,
+    /// How the true tip lies in the tip that the cell states: `[x, y, z, roll, pitch, yaw]` (mm,
+    /// deg), along and about the axes of the stated tip: `true = stated * error`. Only for a run
+    /// with `tool_gap_mm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_error_mm_deg: Option<[f64; 6]>,
+}
+
+/// Start offset of the analytical runs: `[x, y, z, yaw]` (mm, deg).
+const START_OFFSET_MM_DEG: [f64; 4] = [35.0, -25.0, 40.0, 12.0];
+
+impl PlanarContourSpec {
+    /// The analytical run along a straight line that the other contour runs are derived from.
+    #[must_use]
+    pub fn straight_line() -> Self {
+        Self {
+            fidelity: FidelityTier::Analytical,
+            controller: ControllerMode::ContourClosedLoop,
+            initial_offset_mm_deg: START_OFFSET_MM_DEG,
+            initial_object_pose: Pose2D::identity(),
+            contour: ContourControlConfig {
+                desired_standoff_m: Some(DEFAULT_STANDOFF_M),
+                ..ContourControlConfig::default()
+            },
+            shape_preset: ShapePreset::StraightEdge,
+            contour_offset_mm: 0.0,
+            global_reloc_fps: 0.0,
+            global_reloc_delay_s: 0.08,
+            inject_false_proposals: false,
+            false_proposal_times_s: default_false_proposal_times_s(),
+            external_prior_mode: ExternalPriorMode::default(),
+            part_elevation_mm: 0.0,
+            part_tilt_deg: [0.0; 2],
+            reject_glare_stations: true,
+            custom_scene: None,
+            tool_gap_mm: None,
+            tool_error_mm_deg: None,
+        }
+    }
+
+    /// Height of the camera above the edge in a run without a tool (m).
+    #[must_use]
+    pub fn standoff_m(&self) -> f64 {
+        self.contour
+            .desired_standoff_m
+            .unwrap_or(DEFAULT_STANDOFF_M)
+    }
+
+    /// Whether the controller steers by what the wrist camera sees.
+    #[must_use]
+    pub fn is_closed_loop(&self) -> bool {
+        self.controller == ControllerMode::ContourClosedLoop
+    }
+
+    /// Whether the path starts as a straight line that is found in the overhead image.
+    #[must_use]
+    pub const fn traces_a_line(&self) -> bool {
+        matches!(
+            self.external_prior_mode,
+            ExternalPriorMode::StraightLine { .. }
+        )
+    }
+}
+
+/// How the camera is guided in a run of the task `set_point`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SetPointController {
+    /// Position-based visual servoing: by the pose that the points give.
+    #[default]
+    Pbvs,
+    /// Image-based visual servoing: by the points in the image.
+    Ibvs,
+}
+
+/// Settings of the task `set_point`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SetPointSpec {
+    /// How the camera is guided.
+    pub controller: SetPointController,
+    /// Offset of the camera from its goal at the start: `[x, y, z, yaw]` along and about the axes
+    /// of the part (mm, deg).
+    pub initial_offset_mm_deg: [f64; 4],
+    /// Pose of the target points on the table at the start (m, rad).
+    pub initial_object_pose: Pose2D,
+    /// Height of the camera above the target in the goal (m).
+    pub height_m: f64,
+    /// Settings of position-based visual servoing.
+    pub pbvs: PbvsConfig,
+    /// Settings of image-based visual servoing.
+    pub ibvs: IbvsConfig,
+}
+
+impl Default for SetPointSpec {
+    fn default() -> Self {
+        Self {
+            controller: SetPointController::default(),
+            initial_offset_mm_deg: START_OFFSET_MM_DEG,
+            initial_object_pose: Pose2D::identity(),
+            height_m: DEFAULT_STANDOFF_M,
+            pbvs: PbvsConfig::default(),
+            ibvs: IbvsConfig::default(),
+        }
+    }
+}
+
 /// Procedural workpiece shape preset for tier B (synthetic image) experiments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -176,20 +346,16 @@ pub enum ExternalPriorMode {
     },
 }
 
-/// Visual controller mode selected for a run (the JSON `controller` field).
-///
-/// The planar modes are [`ContourClosedLoop`](Self::ContourClosedLoop) and
-/// [`OpenLoopBaseline`](Self::OpenLoopBaseline). `Pbvs` and `Ibvs` stay in this enum only so
-/// the wire format of the E0 set-point presets (`"controller": "pbvs"`) is unchanged: the
-/// runner maps them to a [`GuidanceLawKind`] with [`Self::guidance_law`] and builds the law
-/// through [`vg_control::build_guidance_law`], the same path G1 uses.
+/// How a contour run is guided. A run request has the same words for a set point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ControllerMode {
-    /// Position-based visual servoing to a point target.
+    /// Position-based visual servoing to a point target. A contour run on images has no such target,
+    /// so its arm holds at the start.
     Pbvs,
-    /// Image-based visual servoing to a point target.
+    /// Image-based visual servoing to a point target. A contour run on images has no such target, so
+    /// its arm holds at the start.
     Ibvs,
     /// Closed-loop planar contour following.
     ContourClosedLoop,
@@ -198,13 +364,31 @@ pub enum ControllerMode {
 }
 
 impl ControllerMode {
-    /// The guidance law of an E0 set-point mode, `None` for the planar modes.
+    /// The controller of the task `set_point` with this word, `None` for those of a contour.
     #[must_use]
-    pub const fn guidance_law(self) -> Option<GuidanceLawKind> {
+    pub const fn to_set_point(self) -> Option<SetPointController> {
         match self {
-            Self::Pbvs => Some(GuidanceLawKind::Pbvs),
-            Self::Ibvs => Some(GuidanceLawKind::Ibvs),
+            Self::Pbvs => Some(SetPointController::Pbvs),
+            Self::Ibvs => Some(SetPointController::Ibvs),
             Self::ContourClosedLoop | Self::OpenLoopBaseline => None,
+        }
+    }
+}
+
+impl From<SetPointController> for ControllerMode {
+    fn from(controller: SetPointController) -> Self {
+        match controller {
+            SetPointController::Pbvs => Self::Pbvs,
+            SetPointController::Ibvs => Self::Ibvs,
+        }
+    }
+}
+
+impl From<SetPointController> for GuidanceLawKind {
+    fn from(controller: SetPointController) -> Self {
+        match controller {
+            SetPointController::Pbvs => Self::Pbvs,
+            SetPointController::Ibvs => Self::Ibvs,
         }
     }
 }
@@ -461,24 +645,12 @@ pub struct ScenarioConfig {
     pub id: ScenarioId,
     /// What the run does, with the settings that only this task has.
     pub task: Task,
-    /// How the measurements are made: computed points (`analytical`) or rendered images
-    /// (`synthetic_image`). The other values are refused.
-    pub fidelity: FidelityTier,
     /// Deterministic RNG seed.
     pub seed: u64,
     /// Simulation step period (seconds).
     pub dt_s: f64,
     /// Total simulated duration (seconds).
     pub duration_s: f64,
-    /// How the arm is guided. With task `planar_contour`: `contour_closed_loop` or
-    /// `open_loop_baseline`; with task `set_point`: `pbvs` or `ibvs`. The other tasks do not use it.
-    pub controller: ControllerMode,
-    /// Offset of the camera from its goal at the start: `[x, y, z, yaw]` along and about the axes
-    /// of the object (mm, deg). Only analytical runs use it.
-    pub initial_offset_mm_deg: [f64; 4],
-    /// Pose of the part on the table at the start (m, rad). Only contour and set-point runs
-    /// use it.
-    pub initial_object_pose: Pose2D,
     /// Motion of the part in the frame of the table; in a laser run along the axes of the panel.
     pub object_motion: ObjectMotion,
     /// Timing / delay / dropout / noise perturbations.
@@ -487,21 +659,6 @@ pub struct ScenarioConfig {
     pub calibration_mismatch: CalibrationMismatch,
     /// Limits and errors of the arm.
     pub actuator: ActuatorLimits,
-    /// Settings of position-based visual servoing.
-    pub pbvs: PbvsConfig,
-    /// Settings of image-based visual servoing.
-    pub ibvs: IbvsConfig,
-    /// Settings of contour following.
-    pub contour: ContourControlConfig,
-    /// Workpiece of a contour run on rendered images.
-    #[serde(default)]
-    pub shape_preset: ShapePreset,
-    /// Distance of the planned path from the contour that is found at the start (mm). Positive: to
-    /// the left of the travel, seen from above. The arm goes clockwise around a closed part, so
-    /// that is outside the part, and a negative value is inside. `desired_lateral_offset_mm` of
-    /// `contour` is the distance that the arm holds, so give both the same value.
-    #[serde(default)]
-    pub contour_offset_mm: f32,
     /// Time `[start, end]` in which the image that measures the part is hidden (s). In a pose-reach
     /// run with overhead stereo only a part of the image is. Runs without images ignore it; they
     /// have `dropout_windows`.
@@ -511,22 +668,6 @@ pub struct ScenarioConfig {
     /// textures, glare, the hidden rectangle and motion blur.
     #[serde(default)]
     pub render: RenderConfig,
-    /// Rate of the slow search in the overhead image that finds the workpiece again (Hz, 0 = off).
-    #[serde(default)]
-    pub global_reloc_fps: f64,
-    /// Delay of the results of the slow search in the overhead image, see `global_reloc_fps` (s).
-    #[serde(default)]
-    pub global_reloc_delay_s: f64,
-    /// Feed in wrong results of the slow search in the overhead image, which the run has to reject.
-    #[serde(default)]
-    pub inject_false_proposals: bool,
-    /// Times of the wrong results of `inject_false_proposals`, in increasing order (s).
-    #[serde(default = "default_false_proposal_times_s")]
-    pub false_proposal_times_s: Vec<f64>,
-    /// How the path is found in the overhead image at the start of a contour run on images. With
-    /// overhead stereo only `straight_line` is used.
-    #[serde(default)]
-    pub external_prior_mode: ExternalPriorMode,
     /// Which cameras are stereo pairs. Only for runs on images, not for object-follow runs. A laser
     /// run uses only the overhead pair, and only when the overhead view guides the arm.
     #[serde(default)]
@@ -534,36 +675,9 @@ pub struct ScenarioConfig {
     /// Errors of the stereo calibration that the controller does not know.
     #[serde(default)]
     pub stereo_mismatch: StereoCalibrationMismatch,
-    /// Height of the plane of the workpiece above the table (mm). Only for contour and pose-reach
-    /// runs.
-    #[serde(default)]
-    pub part_elevation_mm: f64,
-    /// Tilt `[roll, pitch]` of the plane of the workpiece about the X and Y axes of the table
-    /// (deg). Only for contour and pose-reach runs.
-    #[serde(default)]
-    pub part_tilt_deg: [f64; 2],
-    /// Leave out the edge points that lie in saturated glare. On by default.
-    #[serde(default = "default_true")]
-    pub reject_glare_stations: bool,
     /// Title of the scenario from the Editor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_title: Option<String>,
-    /// Workpiece and distractors of a contour run on images. It replaces `shape_preset`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom_scene: Option<vg_sim::SceneShapeSpec>,
-    /// Height of the camera above the target in the goal of an analytical run with controller
-    /// `pbvs` or `ibvs` (m). Absent: the stand-off of `contour`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub set_point_height_m: Option<f64>,
-    /// Distance from the tip of the cell's tool to the part (mm). A contour run in a cell with a
-    /// tool needs it. Seam runs are refused in such a cell, and every other run refuses this field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_gap_mm: Option<f64>,
-    /// How the true tip lies in the tip that the cell states: `[x, y, z, roll, pitch, yaw]` (mm,
-    /// deg), along and about the axes of the stated tip: `true = stated * error`. Only for a run
-    /// with `tool_gap_mm`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_error_mm_deg: Option<[f64; 6]>,
     /// Limits that the run has to meet. A limit on something that the run does not measure fails
     /// it.
     pub gate: AcceptanceGate,
@@ -595,16 +709,17 @@ impl ScenarioConfig {
     /// Whether the workpiece of the run is the one of `shape_preset`.
     #[must_use]
     pub fn draws_shape_preset(&self) -> bool {
-        self.custom_scene.is_none() && runner_kind(self) == RunnerKind::Image
+        runner_kind(self) == RunnerKind::Image
+            && self.planar().is_some_and(|run| run.custom_scene.is_none())
     }
 
-    /// Whether the run places its part without [`Self::part_elevation_mm`] and
-    /// [`Self::part_tilt_deg`], so that these are refused.
+    /// Whether the run uses the height and the tilt of the plane under the part, see
+    /// [`Self::part_plane`].
     #[must_use]
-    pub fn ignores_part_plane(&self) -> bool {
+    pub fn uses_part_plane(&self) -> bool {
         match runner_kind(self) {
-            RunnerKind::Analytical | RunnerKind::Laser | RunnerKind::ObjectFollow => true,
-            RunnerKind::Image | RunnerKind::PoseReach => false,
+            RunnerKind::Image | RunnerKind::PoseReach => true,
+            RunnerKind::Analytical | RunnerKind::Laser | RunnerKind::ObjectFollow => false,
         }
     }
 
@@ -621,33 +736,21 @@ impl ScenarioConfig {
     /// Whether [`Self::HEIGHT_IS_DECLARED`] applies.
     #[must_use]
     pub fn height_is_declared(&self) -> bool {
-        self.controller.guidance_law().is_none()
-            && match runner_kind(self) {
-                // Without images a stereo pair is not used.
-                RunnerKind::Analytical => true,
-                // The ceiling pair measures the height once, before the start.
-                RunnerKind::Image => !self.stereo_rig.has_wrist_stereo(),
-                RunnerKind::Laser | RunnerKind::PoseReach | RunnerKind::ObjectFollow => false,
-            }
-    }
-
-    /// Whether the path starts as a straight line that is found in the overhead image.
-    #[must_use]
-    pub const fn traces_a_line(&self) -> bool {
-        matches!(
-            self.external_prior_mode,
-            ExternalPriorMode::StraightLine { .. }
-        )
+        let Some(run) = self.planar() else {
+            return false;
+        };
+        // A run that never moves has no height to follow. Without images a stereo pair is not used,
+        // and the ceiling pair measures the height once, before the start.
+        run.controller.to_set_point().is_none()
+            && !(run.fidelity == FidelityTier::SyntheticImage && self.stereo_rig.has_wrist_stereo())
     }
 
     /// Whether the run guides to a pose and follows no contour. Its error is the one to the pose.
     #[must_use]
     pub fn guides_to_pose(&self) -> bool {
-        match runner_kind(self) {
-            RunnerKind::PoseReach | RunnerKind::ObjectFollow => true,
-            RunnerKind::Analytical => self.controller.guidance_law().is_some(),
-            // These follow a contour with every controller.
-            RunnerKind::Image | RunnerKind::Laser => false,
+        match self.task {
+            Task::PoseReach(_) | Task::PartFollowing(_) | Task::SetPoint(_) => true,
+            Task::PlanarContour(_) | Task::Seam(_) => false,
         }
     }
 
@@ -655,27 +758,15 @@ impl ScenarioConfig {
     #[must_use]
     pub fn preset(id: ScenarioId) -> Self {
         let mut cfg = (id.spec().preset)();
-        cfg.contour.desired_standoff_m = Some(cfg.contour_standoff_m());
+        if let Some(run) = cfg.planar_mut() {
+            run.contour.desired_standoff_m = Some(run.standoff_m());
+        }
         if let Some(seam) = cfg.seam_mut() {
             let control = &mut seam.laser.control;
             control.desired_standoff_m = Some(control.camera_standoff_m());
             control.tool_lookahead_m = Some(control.lookahead_m());
         }
         cfg
-    }
-
-    /// Height of the camera above the edge in a contour run without a tool (m).
-    #[must_use]
-    pub fn contour_standoff_m(&self) -> f64 {
-        self.contour
-            .desired_standoff_m
-            .unwrap_or(DEFAULT_STANDOFF_M)
-    }
-
-    /// Height of the camera above the target of a set-point run (m).
-    pub(crate) fn set_point_height_m(&self) -> f64 {
-        self.set_point_height_m
-            .unwrap_or_else(|| self.contour_standoff_m())
     }
 
     /// Physical transform from nominal `table` frame into the workpiece's elevated/tilted supporting plane.

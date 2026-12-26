@@ -165,7 +165,7 @@ fn progress_is_the_true_travel_along_the_contour() {
     ] {
         let mut cfg = ScenarioConfig::preset(id);
         cfg.duration_s = 1.0;
-        cfg.contour.nominal_speed_m_s = 0.0;
+        cfg.planar_mut().unwrap().contour.nominal_speed_m_s = 0.0;
         for seed in 0..4 {
             cfg.seed = seed;
             let still = run_scenario(&cfg)
@@ -195,7 +195,7 @@ fn progress_is_the_true_travel_along_the_contour() {
         .windows(2)
         .map(|w| 1000.0 * (w[1].xy() - w[0].xy()).norm())
         .sum();
-    let outline = vg_eval::scene_shape_for_config(&cfg)
+    let outline = vg_eval::scene_shape_for_config(cfg.planar().unwrap())
         .primary
         .outline_mm(0.1)
         .outer;
@@ -247,7 +247,7 @@ fn a_tool_that_leans_on_a_tilted_part_fails() {
     cfg.gate.min_progress_frac = None;
     let level = run_scenario(&cfg).unwrap().summary;
     assert!(level.success, "{:?}", level.failure_reasons);
-    *cfg.part_plane_mut().1 = [5.0, 0.0];
+    *cfg.part_plane_mut().unwrap().1 = [5.0, 0.0];
     let s = run_scenario(&cfg).unwrap().summary;
     let tilt = s.tilt_rms_deg.unwrap();
     assert!((tilt - 5.0).abs() < 0.5, "{tilt}");
@@ -290,10 +290,10 @@ fn a_positive_offset_lies_to_the_left_of_the_travel_and_outside_the_part() {
             let mut cfg = ScenarioConfig::preset(id);
             cfg.stereo_rig = rig;
             cfg.object_motion = ObjectMotion::Static;
-            cfg.contour_offset_mm = offset_mm;
-            cfg.contour.desired_lateral_offset_mm = f64::from(offset_mm);
+            cfg.planar_mut().unwrap().contour_offset_mm = offset_mm;
+            cfg.planar_mut().unwrap().contour.desired_lateral_offset_mm = f64::from(offset_mm);
             let log = run_scenario(&cfg).unwrap();
-            let part = vg_eval::scene_shape_for_config(&cfg).primary;
+            let part = vg_eval::scene_shape_for_config(cfg.planar().unwrap()).primary;
             let tool_mm: Vec<_> = log
                 .steps
                 .iter()
@@ -339,8 +339,8 @@ fn a_positive_offset_lies_to_the_left_of_the_travel_without_images() {
     for offset_mm in [3.0_f32, -3.0] {
         let mut cfg = ScenarioConfig::preset(ScenarioId::E0LineFollowDisturbance);
         cfg.object_motion = ObjectMotion::Static;
-        cfg.contour_offset_mm = offset_mm;
-        cfg.contour.desired_lateral_offset_mm = f64::from(offset_mm);
+        cfg.planar_mut().unwrap().contour_offset_mm = offset_mm;
+        cfg.planar_mut().unwrap().contour.desired_lateral_offset_mm = f64::from(offset_mm);
         let log = run_scenario(&cfg).unwrap();
         let at_mm = |step: &vg_core::StepRecord| {
             let tool = step.true_world_se3_object.inverse() * step.true_world_se3_tcp;

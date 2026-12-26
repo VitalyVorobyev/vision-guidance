@@ -63,7 +63,7 @@ fn the_analytical_runner_gives_the_same_run_or_refuses_the_tier() {
         format!(
             "scenario `{}` is tier {}; this runner has only analytical observations (tier A)",
             cfg.id.slug(),
-            cfg.fidelity.code()
+            cfg.fidelity().code()
         )
     };
     let (mut same, mut refused) = (0, 0);
@@ -73,7 +73,7 @@ fn the_analytical_runner_gives_the_same_run_or_refuses_the_tier() {
             continue;
         }
         let run = run_pose_reach_analytical(&cfg);
-        if cfg.fidelity == FidelityTier::Analytical {
+        if cfg.fidelity() == FidelityTier::Analytical {
             // The hash covers the whole log and the report, without the wall-clock times.
             assert_eq!(hash(run.unwrap()), hash(run_pose_reach(&cfg).unwrap()));
             same += 1;
@@ -87,7 +87,7 @@ fn the_analytical_runner_gives_the_same_run_or_refuses_the_tier() {
             FidelityTier::ReplayedReal,
             FidelityTier::LivePhysical,
         ] {
-            cfg.fidelity = tier;
+            cfg.pose_reach_mut().unwrap().fidelity = tier;
             let error = run_pose_reach_analytical(&cfg).unwrap_err().to_string();
             assert_eq!(error, refusal(&cfg));
         }

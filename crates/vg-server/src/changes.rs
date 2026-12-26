@@ -18,8 +18,8 @@ const NAMES: &[(&str, &str)] = &[
     ("task", "Task"),
     ("seed", "Seed"),
     ("duration_s", "Duration (s)"),
-    ("shape_preset", "Target geometry"),
-    ("controller", "Controller mode"),
+    ("task.shape_preset", "Target geometry"),
+    ("task.controller", "Controller mode"),
     ("object_motion", "Motion of the part"),
     ("object_motion.delta_y_mm", "Step shift ΔY (mm)"),
     ("object_motion.delta_yaw_deg", "Step shift Δψ (deg)"),
@@ -31,10 +31,8 @@ const NAMES: &[(&str, &str)] = &[
     ("calibration_mismatch.eih_dy_mm", "Hand-eye ΔY (mm)"),
     ("calibration_mismatch.eih_dz_mm", "Hand-eye ΔZ (mm)"),
     ("calibration_mismatch.eih_dyaw_deg", "Hand-eye Δψ (deg)"),
-    ("contour.bound_mpc.enabled", "BoundMPC speed governor"),
+    ("task.contour.bound_mpc.enabled", "BoundMPC speed governor"),
     ("stereo_rig", "Stereo camera rig"),
-    ("part_elevation_mm", "Part elevation (mm)"),
-    ("part_tilt_deg", "Part roll and pitch (deg)"),
     ("task.part_elevation_mm", "Part elevation (mm)"),
     ("task.part_tilt_deg", "Part roll and pitch (deg)"),
     ("task.law", "Guidance law"),
@@ -58,7 +56,9 @@ pub(crate) fn changes(cell: Option<&Cell>, cfg: &ScenarioConfig) -> Vec<String> 
     let mut run = cfg.clone();
     // A name that the user gave changes nothing, and neither does a shape that nothing draws.
     run.custom_title = None;
-    if !run.draws_shape_preset() {
+    if !run.draws_shape_preset()
+        && let (Some(run), Some(preset)) = (run.planar_mut(), preset.planar())
+    {
         run.shape_preset = preset.shape_preset;
     }
     // Geometry that one of them leaves to the program is the same as when it is written out. A
@@ -89,8 +89,10 @@ pub(crate) fn changes(cell: Option<&Cell>, cfg: &ScenarioConfig) -> Vec<String> 
 /// `preset` with the values of `cfg` that depend on the cell: those of the tool, and the panel,
 /// whose place a scenario leaves to the program.
 fn with_values_of_cell(mut preset: ScenarioConfig, cfg: &ScenarioConfig) -> ScenarioConfig {
-    preset.contour.desired_standoff_m = cfg.contour.desired_standoff_m;
-    preset.tool_gap_mm = cfg.tool_gap_mm;
+    if let (Some(preset), Some(run)) = (preset.planar_mut(), cfg.planar()) {
+        preset.contour.desired_standoff_m = run.contour.desired_standoff_m;
+        preset.tool_gap_mm = run.tool_gap_mm;
+    }
     if let (Some(preset), Some(seam)) = (preset.seam_mut(), cfg.seam()) {
         let (control, given) = (&mut preset.laser.control, &seam.laser.control);
         control.desired_standoff_m = given.desired_standoff_m;
@@ -202,19 +204,18 @@ mod tests {
 
     #[test]
     fn a_run_from_a_cell_that_is_not_here_is_not_blamed_for_the_tool_of_that_cell() {
-        let mut cfg = ScenarioConfig::preset(ScenarioId::E5LapJointLaser);
-        cfg.seam_mut().unwrap().laser.control.desired_standoff_m = None;
-        cfg.tool_gap_mm = Some(5.0);
-        // The built-in cell has no tool, so this run does not fit it and its panel is not known.
-        assert!(with_editable_fields(Cell::built_in(), cfg.clone()).is_err());
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        let run = cfg.planar_mut().unwrap();
+        run.contour.desired_standoff_m = None;
+        run.tool_gap_mm = Some(5.0);
         let texts = of(&cfg);
         assert_eq!(texts.len(), 2, "{texts:?}");
-        assert!(!texts.iter().any(|t| t.contains("surface_3d")), "{texts:?}");
         assert_eq!(changes(None, &cfg), Vec::<String>::new());
         assert!(depends_on_cell(&cfg));
 
-        // Also with the panel written out, as the editor does it.
-        cfg = with_editable_fields(Cell::built_in(), ScenarioConfig::preset(cfg.id)).unwrap();
+        // Also with the panel of a seam written out, as the editor does it.
+        let seam = ScenarioConfig::preset(ScenarioId::E5LapJointLaser);
+        cfg = with_editable_fields(Cell::built_in(), seam).unwrap();
         assert!(cfg.seam().unwrap().surface_3d.is_some());
         assert_eq!(changes(None, &cfg), Vec::<String>::new());
         assert!(depends_on_cell(&cfg));
@@ -227,12 +228,12 @@ mod tests {
     fn a_shape_is_named_only_where_it_is_drawn() {
         for (id, expected) in [
             (ScenarioId::E4EyeInHandContourFollow, 1),
-            (ScenarioId::E5TiltedPlaneLaser, 0),
-            (ScenarioId::E0PbvsConverge, 0),
+            (ScenarioId::E0LineFollowDisturbance, 0),
         ] {
             let mut cfg = ScenarioConfig::preset(id);
-            cfg.shape_preset = ShapePreset::BracketL;
-            assert_ne!(cfg.shape_preset, ScenarioConfig::preset(id).shape_preset);
+            let shape = &mut cfg.planar_mut().unwrap().shape_preset;
+            assert_ne!(*shape, ShapePreset::BracketL);
+            *shape = ShapePreset::BracketL;
             assert_eq!(of(&cfg).len(), expected, "{id:?}");
         }
     }
@@ -254,8 +255,8 @@ mod tests {
             "{text}"
         );
         let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
-        cfg.false_proposal_times_s = vec![1.5; 20];
-        let times = ["false_proposal_times_s: list of 20 (scenario: [0.9,1.8,2.7])"];
+        cfg.planar_mut().unwrap().false_proposal_times_s = vec![1.5; 20];
+        let times = ["task.false_proposal_times_s: list of 20 (scenario: [0.9,1.8,2.7])"];
         assert_eq!(of(&cfg), times);
     }
 
@@ -266,15 +267,19 @@ mod tests {
             disturbance_mm: Some(0.0),
             ..ScenarioOverrides::default()
         }
-        .build(ScenarioId::E5SpatterAndMovingSeam)
+        .build(ScenarioId::E3DynamicConstantVelocity)
         .unwrap();
-        cfg.contour.nominal_speed_m_s = 0.5;
+        cfg.planar_mut().unwrap().contour.nominal_speed_m_s = 0.5;
         cfg.custom_title = Some("Mine".to_owned());
-        let speed = ScenarioConfig::preset(cfg.id).contour.nominal_speed_m_s;
+        let speed = ScenarioConfig::preset(cfg.id)
+            .planar()
+            .unwrap()
+            .contour
+            .nominal_speed_m_s;
         let mut expected = vec![
-            "Seed: 504 (scenario: 512)".to_owned(),
+            "Seed: 504 (scenario: 301)".to_owned(),
             "Motion of the part: static (scenario: constant velocity)".to_owned(),
-            format!("contour.nominal_speed_m_s: 0.5 (scenario: {speed})"),
+            format!("task.contour.nominal_speed_m_s: 0.5 (scenario: {speed})"),
         ];
         let mut texts = of(&cfg);
         expected.sort();

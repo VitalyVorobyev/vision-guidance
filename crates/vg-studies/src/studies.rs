@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use vg_control::{BoundMpcConfig, FovGovernorConfig, GuidanceLawKind};
+use vg_control::{BoundMpcConfig, ContourControlConfig, FovGovernorConfig, GuidanceLawKind};
 use vg_core::StereoRigMode;
 use vg_sim::{ObjectMotion, PhotometricPolarization, PlanarShape, Shading};
 
@@ -355,6 +355,11 @@ impl TrialAgg {
     }
 }
 
+/// The controller settings of a contour preset.
+fn contour(cfg: &mut ScenarioConfig) -> &mut ContourControlConfig {
+    &mut cfg.planar_mut().expect("a contour preset").contour
+}
+
 /// One contour trial on the scene of `scenes`. On a drawn scene a run that latched a stop or
 /// covered less than [`MIN_SCORED_PROGRESS`] of the contour has no error to score: it would
 /// otherwise win with the short stretch it managed.
@@ -364,7 +369,9 @@ fn eval_contour_trial(mut cfg: ScenarioConfig, scenes: SceneSampling) -> Result<
     }
     draw_planar_scene(&mut cfg);
     let mut t = eval_trial(&cfg)?;
-    t.part = cfg.custom_scene.map(|s| s.primary);
+    t.part = cfg
+        .planar()
+        .and_then(|run| Some(run.custom_scene.as_ref()?.primary.clone()));
     if t.stopped || t.progress.is_none_or(|p| p < MIN_SCORED_PROGRESS) {
         t.ct_rms = f64::INFINITY;
         t.yaw_rms = f64::INFINITY;
@@ -631,13 +638,13 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                         ..ScenarioConfig::preset(id)
                     };
                     off.render.shading = cfg.shading;
-                    off.contour.use_delay_filter = false;
+                    contour(&mut off).use_delay_filter = false;
                     let mut on = ScenarioConfig {
                         seed,
                         ..ScenarioConfig::preset(id)
                     };
                     on.render.shading = cfg.shading;
-                    on.contour.use_delay_filter = true;
+                    contour(&mut on).use_delay_filter = true;
                     off_trials.push(eval_contour_trial(off, cfg.scenes)?);
                     on_trials.push(eval_contour_trial(on, cfg.scenes)?);
                 }
@@ -674,9 +681,9 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     };
                     c.render.shading = cfg.shading;
                     c.stereo_rig = rig;
-                    *c.part_plane_mut().0 = 60.0;
-                    *c.part_plane_mut().1 = [6.0, -4.0];
                     if let Some(pr) = c.pose_reach_mut() {
+                        pr.part_elevation_mm = 60.0;
+                        pr.part_tilt_deg = [6.0, -4.0];
                         pr.law = GuidanceLawKind::Pbvs;
                     }
                     c
@@ -784,9 +791,9 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     };
                     c.render.shading = cfg.shading;
                     c.object_motion = ObjectMotion::Static;
-                    c.contour.nominal_speed_m_s = 0.065;
+                    contour(&mut c).nominal_speed_m_s = 0.065;
                     if bound_mpc_on {
-                        c.contour.bound_mpc = BoundMpcConfig {
+                        contour(&mut c).bound_mpc = BoundMpcConfig {
                             enabled: true,
                             ..BoundMpcConfig::default()
                         };

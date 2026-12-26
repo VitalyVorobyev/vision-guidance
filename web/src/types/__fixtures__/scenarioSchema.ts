@@ -917,6 +917,36 @@ export default {
       },
       "type": "object"
     },
+    "PlanarContourSpec": {
+      "properties": {
+        "contour": {"$ref":"#/$defs/ContourControlConfig"},
+        "contour_offset_mm": {"default":0.0,"format":"float","title":"Contour offset","type":"number","x-unit":"mm"},
+        "controller": {"$ref":"#/$defs/ControllerMode"},
+        "custom_scene": {"anyOf":[{"$ref":"#/$defs/SceneShapeSpec"},{"type":"null"}]},
+        "external_prior_mode": {"$ref":"#/$defs/ExternalPriorMode","default":{"mode":"otsu"}},
+        "false_proposal_times_s": {"default":[0.9,1.8,2.7],"items":{"format":"double","type":"number"},"type":"array"},
+        "fidelity": {"$ref":"#/$defs/FidelityTier"},
+        "global_reloc_delay_s": {"default":0.0,"format":"double","title":"Global reloc delay","type":"number","x-unit":"s"},
+        "global_reloc_fps": {"default":0.0,"format":"double","type":"number"},
+        "initial_object_pose": {"$ref":"#/$defs/Pose2D"},
+        "initial_offset_mm_deg": {"items":{"format":"double","type":"number"},"maxItems":4,"minItems":4,"type":"array"},
+        "inject_false_proposals": {"default":false,"type":"boolean"},
+        "part_elevation_mm": {"default":0.0,"format":"double","title":"Part elevation","type":"number","x-unit":"mm"},
+        "part_tilt_deg": {
+          "default": [0.0,0.0],
+          "items": {"format":"double","type":"number"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "reject_glare_stations": {"default":true,"type":"boolean"},
+        "shape_preset": {"$ref":"#/$defs/ShapePreset","default":"kidney"},
+        "tool_error_mm_deg": {"items":{"format":"double","type":"number"},"maxItems":6,"minItems":6,"type":["array","null"]},
+        "tool_gap_mm": {"format":"double","title":"Tool gap","type":["number","null"],"x-unit":"mm"}
+      },
+      "required": ["fidelity","controller","initial_offset_mm_deg","initial_object_pose","contour"],
+      "type": "object"
+    },
     "PlanarShape": {
       "oneOf": [
         {
@@ -1012,6 +1042,7 @@ export default {
     },
     "PoseReachSpec": {
       "properties": {
+        "fidelity": {"$ref":"#/$defs/FidelityTier","default":"analytical"},
         "filter": {"$ref":"#/$defs/TargetFilterConfig"},
         "fov_governor": {
           "$ref": "#/$defs/FovGovernorConfig",
@@ -1388,6 +1419,19 @@ export default {
       },
       "type": "object"
     },
+    "SetPointController": {"oneOf":[{"const":"pbvs","type":"string"},{"const":"ibvs","type":"string"}]},
+    "SetPointSpec": {
+      "properties": {
+        "controller": {"$ref":"#/$defs/SetPointController"},
+        "height_m": {"format":"double","title":"Height","type":"number","x-unit":"m"},
+        "ibvs": {"$ref":"#/$defs/IbvsConfig"},
+        "initial_object_pose": {"$ref":"#/$defs/Pose2D"},
+        "initial_offset_mm_deg": {"items":{"format":"double","type":"number"},"maxItems":4,"minItems":4,"type":"array"},
+        "pbvs": {"$ref":"#/$defs/PbvsConfig"}
+      },
+      "required": ["controller","initial_offset_mm_deg","initial_object_pose","height_m","pbvs","ibvs"],
+      "type": "object"
+    },
     "Shading": {
       "oneOf": [
         {"const":"lit","type":"string"},
@@ -1729,6 +1773,7 @@ export default {
     "Task": {
       "oneOf": [
         {
+          "$ref": "#/$defs/PlanarContourSpec",
           "properties": {"kind":{"const":"planar_contour","type":"string"}},
           "required": ["kind"],
           "type": "object"
@@ -1752,6 +1797,7 @@ export default {
           "type": "object"
         },
         {
+          "$ref": "#/$defs/SetPointSpec",
           "properties": {"kind":{"const":"set_point","type":"string"}},
           "required": ["kind"],
           "type": "object"
@@ -1794,35 +1840,12 @@ export default {
   "properties": {
     "actuator": {"$ref":"#/$defs/ActuatorLimits"},
     "calibration_mismatch": {"$ref":"#/$defs/CalibrationMismatch"},
-    "contour": {"$ref":"#/$defs/ContourControlConfig"},
-    "contour_offset_mm": {"default":0.0,"format":"float","title":"Contour offset","type":"number","x-unit":"mm"},
-    "controller": {"$ref":"#/$defs/ControllerMode"},
-    "custom_scene": {"anyOf":[{"$ref":"#/$defs/SceneShapeSpec"},{"type":"null"}]},
     "custom_title": {"type":["string","null"]},
     "dt_s": {"format":"double","title":"Dt","type":"number","x-unit":"s"},
     "duration_s": {"format":"double","title":"Duration","type":"number","x-unit":"s"},
-    "external_prior_mode": {"$ref":"#/$defs/ExternalPriorMode","default":{"mode":"otsu"}},
-    "false_proposal_times_s": {"default":[0.9,1.8,2.7],"items":{"format":"double","type":"number"},"type":"array"},
-    "fidelity": {"$ref":"#/$defs/FidelityTier"},
     "gate": {"$ref":"#/$defs/AcceptanceGate"},
-    "global_reloc_delay_s": {"default":0.0,"format":"double","title":"Global reloc delay","type":"number","x-unit":"s"},
-    "global_reloc_fps": {"default":0.0,"format":"double","type":"number"},
-    "ibvs": {"$ref":"#/$defs/IbvsConfig"},
     "id": {"$ref":"#/$defs/ScenarioId"},
-    "initial_object_pose": {"$ref":"#/$defs/Pose2D"},
-    "initial_offset_mm_deg": {"items":{"format":"double","type":"number"},"maxItems":4,"minItems":4,"type":"array"},
-    "inject_false_proposals": {"default":false,"type":"boolean"},
     "object_motion": {"$ref":"#/$defs/ObjectMotion"},
-    "part_elevation_mm": {"default":0.0,"format":"double","title":"Part elevation","type":"number","x-unit":"mm"},
-    "part_tilt_deg": {
-      "default": [0.0,0.0],
-      "items": {"format":"double","type":"number"},
-      "maxItems": 2,
-      "minItems": 2,
-      "type": "array"
-    },
-    "pbvs": {"$ref":"#/$defs/PbvsConfig"},
-    "reject_glare_stations": {"default":true,"type":"boolean"},
     "render": {
       "$ref": "#/$defs/RenderConfig",
       "default": {
@@ -1863,8 +1886,6 @@ export default {
       "type": ["array","null"]
     },
     "seed": {"format":"uint64","minimum":0,"type":"integer"},
-    "set_point_height_m": {"format":"double","title":"Set point height","type":["number","null"],"x-unit":"m"},
-    "shape_preset": {"$ref":"#/$defs/ShapePreset","default":"kidney"},
     "stereo_mismatch": {
       "$ref": "#/$defs/StereoCalibrationMismatch",
       "default": {
@@ -1880,27 +1901,18 @@ export default {
     },
     "stereo_rig": {"$ref":"#/$defs/StereoRigMode","default":"mono"},
     "task": {"$ref":"#/$defs/Task"},
-    "timing": {"$ref":"#/$defs/TimingPerturbations"},
-    "tool_error_mm_deg": {"items":{"format":"double","type":"number"},"maxItems":6,"minItems":6,"type":["array","null"]},
-    "tool_gap_mm": {"format":"double","title":"Tool gap","type":["number","null"],"x-unit":"mm"}
+    "timing": {"$ref":"#/$defs/TimingPerturbations"}
   },
   "required": [
     "id",
     "task",
-    "fidelity",
     "seed",
     "dt_s",
     "duration_s",
-    "controller",
-    "initial_offset_mm_deg",
-    "initial_object_pose",
     "object_motion",
     "timing",
     "calibration_mismatch",
     "actuator",
-    "pbvs",
-    "ibvs",
-    "contour",
     "gate"
   ],
   "title": "ScenarioConfig",

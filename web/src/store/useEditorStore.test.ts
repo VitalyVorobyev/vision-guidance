@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
+import { partPlane, withTask } from "../lib/runFamily";
 import type { PreviewSceneResponse, ScenarioConfig, Task } from "../types/api";
 
 /** Check requests the test answers by hand, in any order. */
@@ -32,15 +33,11 @@ const { CHECK_DELAY_MS, buildCliCommand, slugifyTitle, useEditorStore } = await 
 
 function sampleConfig(): ScenarioConfig {
   return {
-    id: "e5_tilted_plane_laser",
-    task: { kind: "seam" } as Task,
-    fidelity: "synthetic_image",
+    id: "e4_eye_in_hand_contour_follow",
+    task: { kind: "planar_contour", fidelity: "synthetic_image" } as Task,
     seed: 501,
     dt_s: 0.01,
     duration_s: 3.2,
-    controller: "contour_closed_loop",
-    initial_offset_mm_deg: [0, 0, 0, 0],
-    initial_object_pose: { x_m: 0, y_m: 0, yaw_rad: 0 },
     object_motion: { type: "static" },
     timing: {
       camera_fps: 20,
@@ -65,30 +62,6 @@ function sampleConfig(): ScenarioConfig {
       repeatability_std_rad: 0,
       joint_bias_rad: [],
     },
-    pbvs: { gain_pos: 2.5, gain_rot: 2.5, converge_pos_mm: 0.2, converge_rot_deg: 0.2, safety: {}, dls: {} },
-    ibvs: {
-      gain: 2.2,
-      assumed_depth_m: 0.35,
-      interaction_damping: 0.06,
-      converge_pixel_rms: 0.5,
-      safety: {},
-      dls: {},
-    },
-    contour: {
-      nominal_speed_m_s: 0.045,
-      desired_lateral_offset_mm: 0,
-      desired_standoff_m: 0.35,
-      gain_lateral: 4,
-      gain_standoff: 3,
-      gain_yaw: 3.5,
-      curvature_slowdown_mm: 20,
-      use_delay_filter: false,
-      delay_filter: {},
-      safety: {},
-      dls: {},
-    },
-    shape_preset: "kidney",
-    contour_offset_mm: 0,
     render_occlusion_window: null,
     render: {
       bg_dn: 42,
@@ -104,10 +77,6 @@ function sampleConfig(): ScenarioConfig {
       motion_blur_samples: 1,
       shading: "lit",
     },
-    global_reloc_fps: 0,
-    global_reloc_delay_s: 0.08,
-    inject_false_proposals: false,
-    external_prior_mode: { mode: "otsu" },
     custom_title: "Steep V-Groove Test",
     gate: {
       max_cross_track_rms_mm: 0.6,
@@ -124,10 +93,7 @@ describe("useEditorStore helpers", () => {
     expect(buildCliCommand(sampleConfig())).toBe(
       "cargo run --release -p vg-cli -- run --config steep_v_groove_test.json",
     );
-    const stereo = sampleConfig();
-    stereo.stereo_rig = "wrist_stereo";
-    stereo.part_elevation_mm = 60;
-    stereo.part_tilt_deg = [6, -4];
+    const stereo = withTask({ ...sampleConfig(), stereo_rig: "wrist_stereo" }, { part_elevation_mm: 60, part_tilt_deg: [6, -4] });
     expect(buildCliCommand(stereo)).toBe(
       "cargo run --release -p vg-cli -- run --config steep_v_groove_test.json --stereo wrist --elevation-mm 60 --tilt-deg 6,-4",
     );
@@ -162,7 +128,7 @@ describe("the server decides whether the draft is valid", () => {
   it("reports the server's messages for a refused configuration and keeps the last preview", async () => {
     pending[0]!.resolve(accepted);
     await flush();
-    store().updateDraft((c) => ({ ...c, part_elevation_mm: 200 }));
+    store().updateDraft((c) => withTask(c, { part_elevation_mm: 200 }));
     await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
     pending[1]!.reject(new ApiRequestError(400, [{ path: "part_elevation_mm", text: "part_elevation_mm is out of range" }, "b"]));
     await flush();
@@ -186,11 +152,11 @@ describe("the server decides whether the draft is valid", () => {
   it("sends one request for a burst of edits and is not valid meanwhile", async () => {
     pending[0]!.resolve(accepted);
     await flush();
-    for (const mm of [10, 20, 30]) store().updateDraft((c) => ({ ...c, part_elevation_mm: mm }));
+    for (const mm of [10, 20, 30]) store().updateDraft((c) => withTask(c, { part_elevation_mm: mm }));
     expect(store().check).toEqual({ state: "checking" });
     await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
     expect(pending).toHaveLength(2);
-    expect(pending[1]!.config.part_elevation_mm).toBe(30);
+    expect(partPlane(pending[1]!.config).part_elevation_mm).toBe(30);
   });
 
   it("ignores an answer about an older draft, even before the new one is sent", async () => {

@@ -667,7 +667,7 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
         id["content_hash"].as_str().unwrap()
     );
     let made = ok(&app, &format!("/api/scenarios/{contour}/{of_cell}"), None).await;
-    assert_eq!(made["tool_gap_mm"], 5.0);
+    assert_eq!(made["task"]["tool_gap_mm"], 5.0);
     // Reading a seam scenario without a panel puts one on the table of the cell, as its run does.
     let mut panel = ok(&app, &format!("/api/scenarios/{seam}/config"), None).await;
     let of_config = json!({ "config": panel, "cell": id });

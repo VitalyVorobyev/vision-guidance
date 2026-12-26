@@ -4,6 +4,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { Toaster, TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
+import { withChoice, withTask } from "../lib/runFamily";
 import scenarioList from "../types/__fixtures__/scenarioList";
 import type { ControllerMode, PreviewSceneResponse, ReadConfigResponse, RunResponse, ScenarioConfig, ScenarioDescriptor, SeamSpec, Surface3D, Task, TaskKind } from "../types/api";
 import { laserOf } from "./editor/shared";
@@ -604,23 +605,21 @@ describe("a configuration from elsewhere is read by the server first", () => {
 
 describe("after a change of the task", () => {
   it("by the tier and the controller, no hidden setting of the old task stays", async () => {
-    const line: ScenarioConfig = { ...planar, controller: "open_loop_baseline", external_prior_mode: { mode: "straight_line" }, custom_scene: { shape: "x" } };
+    const line = withTask(planar, { controller: "open_loop_baseline", external_prior_mode: { mode: "straight_line" }, custom_scene: { shape: "x" } });
+    const analytical = withTask(line, { fidelity: "analytical" });
     await openEditor(line);
     const choose = (name: string) =>
       act(async () => [...page.querySelectorAll<HTMLElement>('[role="radio"]')].find((r) => r.textContent!.includes(name))!.click());
     await choose("Tier A");
-    expect(useEditorStore.getState().draft).toEqual({ ...line, fidelity: "analytical" });
+    expect(useEditorStore.getState().draft).toEqual(analytical);
     await act(async () => useEditorStore.setState({ activeSection: "control" }));
     await choose("PBVS");
-    const { custom_scene: _, ...rest } = line;
-    const changed = { fidelity: "analytical", controller: "pbvs", task: { kind: "set_point" }, external_prior_mode: { mode: "otsu" } };
-    expect(useEditorStore.getState().draft).toEqual({ ...rest, ...changed });
+    expect(useEditorStore.getState().draft).toEqual(withChoice(analytical, { controller: "pbvs" }));
+    expect(useEditorStore.getState().draft!.task).not.toHaveProperty("custom_scene");
     expect(page.textContent).toContain("Held back while the task is set_point");
-    expect(page.textContent).toContain("custom_scene was taken out");
-    expect(page.textContent).toContain("instead of straight_line");
+    expect(page.textContent).toContain("The settings of task planar_contour were taken out");
     await choose("Open loop");
-    expect(useEditorStore.getState().draft).toEqual({ ...line, fidelity: "analytical" });
-    expect(page.textContent).not.toContain("Held back");
+    expect(useEditorStore.getState().draft).toEqual(analytical);
   });
 
   /** The form of all settings of `draft`, whose scenario is `planar`. */
@@ -630,12 +629,12 @@ describe("after a change of the task", () => {
   }
   const toSetPoint = () =>
     act(async () =>
-      useEditorStore.getState().updateDraft((c) => ({ ...c, fidelity: "analytical", controller: "pbvs", task: { kind: "set_point" } })),
+      useEditorStore.getState().updateDraft((c) => withChoice(c, { fidelity: "analytical", controller: "pbvs" })),
     );
-  const own: Partial<ScenarioConfig> = { external_prior_mode: { mode: "straight_line" }, custom_scene: { shape: "x" } };
+  const own = withTask(planar, { external_prior_mode: { mode: "straight_line" }, custom_scene: { shape: "x" } });
 
   it("a reset of all settings gives the scenario and not what was held back", async () => {
-    await openAll({ ...planar, ...own });
+    await openAll(own);
     await toSetPoint();
     expect(page.textContent).toContain("Held back while the task is set_point");
     await act(async () => button("Reset all").click());
@@ -643,27 +642,27 @@ describe("after a change of the task", () => {
     expect(page.textContent).not.toContain("Held back");
     // Nor does it come back later.
     await toSetPoint();
-    await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: { kind: "planar_contour" } })));
-    expect(useEditorStore.getState().draft).not.toHaveProperty("custom_scene");
+    await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: { kind: "planar_contour" } as Task })));
+    expect(useEditorStore.getState().draft!.task).not.toHaveProperty("custom_scene");
   });
 
   it("a reset clears what is held back also when nothing else differs", async () => {
     await openAll(planar);
-    await act(async () => useEditorStore.setState({ withheld: { custom_scene: { shape: "x" } } }));
+    await act(async () => useEditorStore.setState({ withheld: { tasks: { set_point: { kind: "set_point" } as Task } } }));
     await act(async () => button("Reset all").click());
     expect(useEditorStore.getState().withheld).toEqual({});
     expect(button("Reset all").disabled).toBe(true);
   });
 
   it("a reset of the task alone gives back the user's own settings", async () => {
-    await openAll({ ...planar, ...own });
-    await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: { kind: "set_point" } })));
+    await openAll(own);
+    await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: { kind: "set_point" } as Task })));
     await act(async () => page.querySelector<HTMLElement>('button[aria-label^="Reset Task"]')!.click());
-    expect(useEditorStore.getState().draft).toEqual({ ...planar, ...own });
+    expect(useEditorStore.getState().draft).toEqual(own);
   });
 
   it("saving says which settings are not in the saved scenario", async () => {
-    await openEditor({ ...planar, ...own });
+    await openEditor(own);
     await show(<><ScenarioEditor /><Toaster /></>);
     const text = "is not in it";
     await act(async () => button("Save").click());
@@ -671,7 +670,7 @@ describe("after a change of the task", () => {
     await toSetPoint();
     await act(async () => button("Save").click());
     expect(document.body.textContent).toContain(
-      `What is held back while the task is set_point ${text}: custom_scene, external_prior_mode.`,
+      `What is held back while the task is set_point ${text}: the settings of task planar_contour.`,
     );
   });
 
@@ -698,7 +697,7 @@ describe("after a change of the task", () => {
     expect(page.textContent).toContain(`object_motion ${planar.object_motion.type} was taken out: task part_following needs rigid6_dof`);
     const to = (kind: TaskKind) => act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: { kind } as Task })));
     await to("planar_contour");
-    expect(useEditorStore.getState().draft).toEqual({ ...planar, seed: 5 });
+    expect(useEditorStore.getState().draft).toEqual({ ...planar, task: { kind: "planar_contour" }, seed: 5 });
     await to("set_point");
     await to("part_following");
     expect(useEditorStore.getState().draft).toEqual({ ...planar, task, seed: 5, object_motion });
@@ -762,7 +761,7 @@ describe("the comparison", () => {
   const run = (summary: object, controller: ControllerMode = "contour_closed_loop") => ({
     log: {
       scenario_id: "x",
-      config: { id: "x", controller },
+      config: { id: "x", task: { kind: "planar_contour", controller } },
       steps: [],
       summary: {
         cross_track_rms_mm: 0,

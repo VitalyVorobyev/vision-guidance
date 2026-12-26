@@ -3,7 +3,7 @@
 use vg_core::Pose2D;
 use vg_sim::ObjectMotion;
 
-use super::{MIN_CONTOUR_PROGRESS, e4};
+use super::{MIN_CONTOUR_PROGRESS, e4, planar};
 use crate::scenarios::{
     AcceptanceGate, ExternalPriorMode, ScenarioConfig, ScenarioId, ShapePreset,
 };
@@ -21,12 +21,13 @@ fn offset_path_on(
     cfg.id = id;
     cfg.seed = seed;
     cfg.duration_s = 3.5;
-    cfg.shape_preset = shape_preset;
-    cfg.initial_object_pose = initial_object_pose;
     cfg.object_motion = ObjectMotion::Static;
-    cfg.contour_offset_mm = -2.5;
-    cfg.contour.desired_lateral_offset_mm = -2.5;
-    cfg.external_prior_mode = external_prior_mode;
+    let task = planar(&mut cfg);
+    task.shape_preset = shape_preset;
+    task.initial_object_pose = initial_object_pose;
+    task.contour_offset_mm = -2.5;
+    task.contour.desired_lateral_offset_mm = -2.5;
+    task.external_prior_mode = external_prior_mode;
     cfg.gate = AcceptanceGate {
         max_cross_track_rms_mm: Some(max_cross_track_rms_mm),
         max_yaw_rms_deg: Some(4.0),

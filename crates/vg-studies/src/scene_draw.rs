@@ -66,12 +66,14 @@ pub fn draw_planar_scene(cfg: &mut ScenarioConfig) {
             fillet_mm: u(3.0, 10.0),
         }
     };
-    let p0 = cfg.initial_object_pose;
-    cfg.initial_object_pose = Pose2D {
-        x_m: p0.x_m + u(-0.015, 0.015),
-        y_m: p0.y_m + u(-0.015, 0.015),
-        yaw_rad: p0.yaw_rad + u(-30.0, 30.0).to_radians(),
-    };
+    if let Some(run) = cfg.planar_mut() {
+        let p0 = run.initial_object_pose;
+        run.initial_object_pose = Pose2D {
+            x_m: p0.x_m + u(-0.015, 0.015),
+            y_m: p0.y_m + u(-0.015, 0.015),
+            yaw_rad: p0.yaw_rad + u(-30.0, 30.0).to_radians(),
+        };
+    }
     match &mut cfg.object_motion {
         ObjectMotion::ConstantVelocity {
             vx_mm_s,
@@ -111,10 +113,12 @@ pub fn draw_planar_scene(cfg: &mut ScenarioConfig) {
             })
             .collect();
     }
-    cfg.custom_scene = Some(SceneShapeSpec {
-        primary: shape,
-        ..scene_shape_for_config(cfg)
-    });
+    if let Some(run) = cfg.planar_mut() {
+        run.custom_scene = Some(SceneShapeSpec {
+            primary: shape,
+            ..scene_shape_for_config(run)
+        });
+    }
 }
 
 /// Move the part of an object-follow scenario within ±20 mm and ±30° of its preset place. The
@@ -234,8 +238,9 @@ mod tests {
             let text = |seed| serde_json::to_string(&draw(seed)).unwrap();
             assert_eq!(text(1), text(1));
             let (a, b) = (draw(1), draw(2));
-            assert_ne!(a.custom_scene, b.custom_scene);
-            assert_ne!(a.initial_object_pose, b.initial_object_pose);
+            let (one, other) = (a.planar().unwrap(), b.planar().unwrap());
+            assert_ne!(one.custom_scene, other.custom_scene);
+            assert_ne!(one.initial_object_pose, other.initial_object_pose);
             if id != ScenarioId::E4SpecularGlare {
                 assert_ne!(a.object_motion, b.object_motion);
             }
@@ -249,7 +254,14 @@ mod tests {
             let mut c = preset(ScenarioId::E4SpecularGlare, seed);
             draw_planar_scene(&mut c);
             c.validate().expect("valid");
-            let shape = c.custom_scene.as_ref().unwrap().primary.clone();
+            let shape = c
+                .planar()
+                .unwrap()
+                .custom_scene
+                .as_ref()
+                .unwrap()
+                .primary
+                .clone();
             kinds[match shape {
                 PlanarShape::Kidney { .. } => 0,
                 PlanarShape::Plate { .. } => 1,

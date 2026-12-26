@@ -59,7 +59,7 @@ pub fn run_memory(cell: &Cell, cfg: &ScenarioConfig) -> Result<RunMemory> {
 
     let kind = runner_kind(cfg);
     let analytical = kind == RunnerKind::Analytical
-        || kind == RunnerKind::PoseReach && cfg.fidelity != FidelityTier::SyntheticImage;
+        || kind == RunnerKind::PoseReach && cfg.fidelity() != FidelityTier::SyntheticImage;
     let stereo = [StereoRigMode::WristStereo, StereoRigMode::DualStereo].contains(&cfg.stereo_rig);
     // A frame sink gets the images of the wrist, with a wrist pair those of its left camera.
     let kept = if analytical || static_camera.is_some() {

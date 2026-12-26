@@ -1,7 +1,7 @@
 //! G7: detecting, tracking and following a moving 3D workpiece (run by
 //! `crate::object_follow`). Tier B: mesh renders of the simplified CAD model at 640 × 480.
 
-use vg_core::{FidelityTier, Pose2D, WorkpieceAssetId};
+use vg_core::{Pose2D, WorkpieceAssetId};
 use vg_sim::{
     Motion6Dof, ObjectMotion, PhotometricConfig, PhotometricMaterialPreset, PlatformSpec, Shading,
 };
@@ -9,7 +9,7 @@ use vg_sim::{
 use super::base;
 use crate::object_follow::{FollowGoal, FollowOccluder, ObjectFollowGates, ObjectFollowSpec};
 use crate::object_scene::{DistractorSpec, ProposalSource, SceneSpec, SimulatedProposals};
-use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId, Task};
+use crate::scenarios::{AcceptanceGate, ScenarioConfig, ScenarioId, Task};
 
 /// The object-follow base: tier B, 30 fps wrist camera, no planar gate (the G7 gates are in
 /// the spec).
@@ -27,16 +27,12 @@ fn base_g7(
         ..spec
     };
     let mut cfg = ScenarioConfig {
-        fidelity: FidelityTier::SyntheticImage,
-        initial_offset_mm_deg: [0.0; 4],
         object_motion: ObjectMotion::Rigid6Dof(motion),
-        gate: AcceptanceGate::NONE,
-        task: Task::PartFollowing(Box::new(spec)),
         ..base(
             id,
             seed,
             duration_s,
-            ControllerMode::Pbvs,
+            Task::PartFollowing(Box::new(spec)),
             AcceptanceGate::NONE,
         )
     };

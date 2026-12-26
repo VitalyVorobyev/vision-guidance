@@ -4,14 +4,33 @@ use vg_core::StopCause;
 use vg_sim::{CalibrationMismatch, ObjectMotion, TimingPerturbations};
 
 use super::base;
-use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId};
+use crate::scenarios::{
+    AcceptanceGate, PlanarContourSpec, ScenarioConfig, ScenarioId, SetPointController,
+    SetPointSpec, Task,
+};
+
+/// A run to the set point with this controller.
+fn set_point(controller: SetPointController) -> Task {
+    Task::SetPoint(Box::new(SetPointSpec {
+        controller,
+        ..SetPointSpec::default()
+    }))
+}
+
+/// A run along the straight line that starts with this offset.
+fn line(initial_offset_mm_deg: [f64; 4]) -> Task {
+    Task::PlanarContour(Box::new(PlanarContourSpec {
+        initial_offset_mm_deg,
+        ..PlanarContourSpec::straight_line()
+    }))
+}
 
 pub(crate) fn pbvs_converge() -> ScenarioConfig {
     base(
         ScenarioId::E0PbvsConverge,
         101,
         3.0,
-        ControllerMode::Pbvs,
+        set_point(SetPointController::Pbvs),
         AcceptanceGate {
             max_final_pos_mm: Some(0.5),
             ..AcceptanceGate::NONE
@@ -24,7 +43,7 @@ pub(crate) fn ibvs_converge() -> ScenarioConfig {
         ScenarioId::E0IbvsConverge,
         102,
         4.2,
-        ControllerMode::Ibvs,
+        set_point(SetPointController::Ibvs),
         AcceptanceGate {
             max_final_pos_mm: Some(0.8),
             ..AcceptanceGate::NONE
@@ -34,7 +53,6 @@ pub(crate) fn ibvs_converge() -> ScenarioConfig {
 
 pub(crate) fn line_follow_disturbance() -> ScenarioConfig {
     ScenarioConfig {
-        initial_offset_mm_deg: [-80.0, 4.0, 0.0, 2.0],
         object_motion: ObjectMotion::StepShift {
             at_s: 1.4,
             delta_x_mm: 0.0,
@@ -49,7 +67,7 @@ pub(crate) fn line_follow_disturbance() -> ScenarioConfig {
             ScenarioId::E0LineFollowDisturbance,
             103,
             3.6,
-            ControllerMode::ContourClosedLoop,
+            line([-80.0, 4.0, 0.0, 2.0]),
             AcceptanceGate {
                 max_cross_track_rms_mm: Some(1.6),
                 max_yaw_rms_deg: Some(1.5),
@@ -63,7 +81,6 @@ pub(crate) fn line_follow_disturbance() -> ScenarioConfig {
 
 pub(crate) fn calibration_mismatch() -> ScenarioConfig {
     ScenarioConfig {
-        initial_offset_mm_deg: [-70.0, 0.0, 0.0, 0.0],
         calibration_mismatch: CalibrationMismatch {
             eih_dx_mm: 0.0,
             eih_dy_mm: 3.0,
@@ -75,7 +92,7 @@ pub(crate) fn calibration_mismatch() -> ScenarioConfig {
             ScenarioId::E0CalibrationMismatch,
             104,
             3.0,
-            ControllerMode::ContourClosedLoop,
+            line([-70.0, 0.0, 0.0, 0.0]),
             AcceptanceGate {
                 max_cross_track_rms_mm: Some(5.0),
                 max_yaw_rms_deg: Some(3.0),
@@ -89,7 +106,6 @@ pub(crate) fn calibration_mismatch() -> ScenarioConfig {
 
 pub(crate) fn lost_observation_stop() -> ScenarioConfig {
     ScenarioConfig {
-        initial_offset_mm_deg: [-60.0, 0.0, 0.0, 0.0],
         timing: TimingPerturbations {
             dropout_windows: vec![(0.8, 2.5)],
             ..TimingPerturbations::default()
@@ -98,7 +114,7 @@ pub(crate) fn lost_observation_stop() -> ScenarioConfig {
             ScenarioId::E0LostObservationStop,
             105,
             2.5,
-            ControllerMode::ContourClosedLoop,
+            line([-60.0, 0.0, 0.0, 0.0]),
             AcceptanceGate {
                 expect_stopped: Some(StopCause::ObservationLost),
                 // As `line_follow_disturbance`, the same task without the event.
