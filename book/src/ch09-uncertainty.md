@@ -305,7 +305,8 @@ A noisy measurement ($\sigma_m \gg \sigma_0$) deserves a small correction.
 - The **object filter** of chapter 13 weights and gates each pose measurement by its reported
   $6 \times 6$ covariance.
 - The **seam controller** holds when the reported position uncertainty exceeds
-  `max_pos_sigma_mm` (5 mm).
+  `max_pos_sigma_mm` (5 mm). While it searches for the seam, such a measurement neither pulls the
+  camera nor counts towards the lock.
 - The planar contour law itself uses every usable observation at full gain and speed.
 
 ## What an experiment with a covariance-aware law taught

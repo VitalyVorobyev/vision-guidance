@@ -863,4 +863,25 @@ mod tests {
             }
         }
     }
+
+    /// 0.45 s of frames without the edge, then good frames for 0.05 s, again and again. The delay
+    /// filter bridges the first 0.25 s of each gap, and that is motion, so its robot holds less than
+    /// it moves. Without it 0.40 s of the first gap are left when the second begins at 0.55 s.
+    #[test]
+    fn an_intermittent_view_ends_in_a_stop() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        for (filter, stop) in [(false, Some(65)), (true, None)] {
+            let mut ctrl = follower(filter, false);
+            let stopped = (0..1000_u32).find(|&i| {
+                let t = f64::from(i) * 0.01;
+                let env = match i % 50 {
+                    0..5 => edge_envelope(u64::from(i), t),
+                    _ => lost_envelope(u64::from(i), t),
+                };
+                let cmd = ctrl.step(t, &robot, &Q, &assumed, Some(&env)).unwrap();
+                cmd.status == ControllerStatus::Stopped
+            });
+            assert_eq!(stopped, stop, "filter {filter}");
+        }
+    }
 }

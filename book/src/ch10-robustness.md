@@ -104,10 +104,9 @@ step (the follower of 3D parts has a copy of it with its own limit), and only th
 clock run:
 
 ```rust
-let holds = command.status == ControllerStatus::Hold;
-let bad_s = self.timer.advance(t_sim, holds);
-if holds && bad_s >= self.cfg.max_dropout_s - STALE_EPS {
-    // ... the reason names the hold
+let bad_s = self.timer.advance(t_sim, &command, self.refused_for);
+if bad_s >= self.cfg.max_dropout_s - STALE_EPS {
+    // ... the reason names the last hold
     self.latch_stop(cause, reason);
 }
 ```
@@ -116,7 +115,14 @@ So the clock does not ask why the robot holds. An image can be fresh and valid a
 motion: too few points were found, the points do not fix a pose, or the joint velocities cannot
 be computed. Such a hold ends in a stop like a lost image does.
 
-![State diagram with three boxes. Tracking has an arrow to Hold labelled observation unusable or older than 0.25 seconds, and Hold has an arrow back labelled usable observation again, at most 0.23 seconds old if it was stale, after at least 0.03 seconds. Hold has an arrow to Stopped labelled 0.50 seconds without a usable observation. Stopped has no outgoing arrow and stays until the caller resets it.](figures/safety.svg)
+The clock follows one rule: **the time on hold adds up, the time in motion takes it away again at
+the same rate, never below zero, and the robot stops when the sum reaches `max_dropout_s`**. One
+continuous loss therefore stops the robot 0.50 s after the hold began, however long everything
+was well before. A single good image between two long losses does not help much: after 0.45 s
+without a view and one image that is good for 0.04 s, 0.41 s are left, and the next loss ends in a
+stop after 0.09 s. If the robot holds for no longer than it moves, it never stops.
+
+![State diagram with three boxes. Tracking has an arrow to Hold labelled observation unusable or older than 0.25 seconds, and Hold has an arrow back labelled usable observation again, at most 0.23 seconds old if it was stale, after at least 0.03 seconds. Hold has an arrow to Stopped labelled bad time reaches the dropout limit of 0.50 seconds. Stopped has no outgoing arrow and stays until the caller resets it.](figures/safety.svg)
 
 *Figure 10.1 — The safety state machine with the default thresholds of
 `SafetyConfig`.*
@@ -124,9 +130,9 @@ be computed. Such a hold ends in a stop like a lost image does.
 - **Tracking.** The latest observation is usable and at most `max_stale_s` (0.25 s)
   old.
 - **Hold.** It is not, or no motion follows from it. The command is zero joint velocity. A clock
-  starts at the first step on hold. A hold lasts at least `min_hold_s` (0.03 s), and one caused by a stale
+  runs from the first step on hold. A hold lasts at least `min_hold_s` (0.03 s), and one caused by a stale
   observation ends only when the age is 0.23 s or less (chapter 8). Then the controller
-  tracks again and the clock is cleared.
+  tracks again and the clock runs down.
 - **Stopped.** The clock reached `max_dropout_s` (0.50 s). The stop is *latched*: once
   set, `check` returns `Stopped` at every later call, whatever arrives. The command
   carries the kind of the reason (`StopCause`): lost observations, a calibration fault,

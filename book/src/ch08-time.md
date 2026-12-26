@@ -229,7 +229,7 @@ age (shortened):
 
 An observation older than `max_stale_s` (0.25 s by default) is not used; the command is
 zero velocity (`Hold`). If this lasts `max_dropout_s` (0.5 s), the controller stops for
-good.
+good. The time on hold adds up, and the time in motion takes it away again (chapter 10).
 
 Leaving a hold is harder than entering it. After a stale observation the law resumes only
 when the age has fallen to `max_stale_s − stale_clear_margin_s` (0.23 s) or less, and any
@@ -243,17 +243,18 @@ the default limits, the rule gives:
 | Delay $\tau$ | Behaviour |
 |---|---|
 | up to 220 ms | every step tracks |
-| 230 ms | the age reaches 260 ms and the law holds; a new frame is just young enough to release it, so tracking and holding alternate in blocks of 30 ms and 50 ms |
-| 240 and 250 ms | the law holds at the first stale step; no later frame is young enough to release it; latched stop after `max_dropout_s` |
+| 230 ms | the age reaches 260 ms and the law holds; a new frame is just young enough to release it, so tracking and holding alternate in blocks of 30 ms and 50 ms; each block of holding leaves 20 ms, and a latched stop comes at 1.34 s |
+| 240 and 250 ms | the law holds at the first stale step; no later frame is young enough to release it; latched stop when the time on hold, with the wait for the first frame, reaches `max_dropout_s` |
 | above 250 ms | the law never tracks; latched stop |
 
-![Sawtooth chart of observation age against time. From 0.24 seconds the age steps through 240, 250, 260 and 270 milliseconds in each camera period. The first two steps track. Every step after that holds, although the age returns to 240 milliseconds with each new frame, because the hold ends only at 230 milliseconds. At 0.76 seconds the controller stops.](figures/age240.svg)
+![Sawtooth chart of observation age against time. From 0.24 seconds the age steps through 240, 250, 260 and 270 milliseconds in each camera period. The first two steps track. Every step after that holds, although the age returns to 240 milliseconds with each new frame, because the hold ends only at 230 milliseconds. At 0.54 seconds the controller stops.](figures/age240.svg)
 
 *Figure 8.1 — The staleness rule at a delay of 240 ms, camera period 40 ms, control step
-10 ms. Calculated from the rule, not taken from a run.*
+10 ms. Calculated from the rule, not taken from a run. The robot has already held for 0.24 s
+when the first frame arrives; two steps of motion take 0.02 s away, so 0.28 s are left at 0.26 s.*
 
 A run shows the same. `g1_pose_reach_nominal` with 240 ms of delay (tier B, seed 702, one
-run) holds, stops after half a second and ends 63.8 mm from the goal. This is the delay
+run) holds from 0.26 s, stops at 0.54 s and ends 63.8 mm from the goal. This is the delay
 limit chapter 5 reports. The loop is not unstable in the sense of (8.2). The failure is
 the staleness limit meeting the frame period.
 
@@ -594,7 +595,8 @@ The per-stage tables are in `docs/dev/results/tooling.md`.
 - **No prediction along the curve.** On curved contours, delay degrades tracking
   through the stale local description of the edge.
 - **A band of alternation remains.** At a delay of 230 ms, just inside the release limit,
-  tracking and hold still alternate, in blocks instead of single steps.
+  tracking and hold still alternate, in blocks instead of single steps, until the time on hold
+  has added up to a stop.
 - **The target pose filter assumes a static part** and inherits every calibration
   error (chapter 5).
 

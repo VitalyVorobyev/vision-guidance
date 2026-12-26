@@ -304,20 +304,23 @@ def fig_triangulation():
 
 # --------------------------------------------------------------------------------------
 # Figure 8.1 - observation age against the staleness limit at 240 ms delay (calculated).
-# The rule of SafetyMonitor::check (crates/vg-control/src/safety.rs) with its defaults, a
+# The rule of SafetyMonitor (crates/vg-control/src/safety.rs) with its defaults, a
 # 40 ms camera period and a 10 ms control step. Not taken from a run.
 # --------------------------------------------------------------------------------------
 def staleness_rule(delay=24, period=4, stale=25, clear=23, min_hold=3, dropout=50, end=81):
     """(step, age, state) per 10 ms step; all times in units of 10 ms."""
-    out, hold_from = [], None
+    # The robot has held since step 0 for the first frame. The bad time counts up to each step.
+    out, hold_from, bad, held = [], None, delay, None
     for i in range(delay, end):
         age = delay + (i - delay) % period
-        if age <= stale if hold_from is None else (age <= clear and i - hold_from >= min_hold):
-            hold_from = None
-            out.append((i, age, "track"))
-            continue
-        hold_from = i if hold_from is None else hold_from
-        out.append((i, age, "stop" if i - hold_from >= dropout else "hold"))
+        if held is not None:
+            bad = bad + 1 if held else max(bad - 1, 0)
+        held = not (age <= stale if hold_from is None else (age <= clear and i - hold_from >= min_hold))
+        hold_from = (i if hold_from is None else hold_from) if held else None
+        if bad >= dropout or (out and out[-1][2] == "stop"):
+            out.append((i, age, "stop"))
+        else:
+            out.append((i, age, "hold" if held else "track"))
     return out
 
 
@@ -390,12 +393,12 @@ def fig_safety():
     p.append(text(229, 160, "age &lt;= 0.23 s if it was stale,", 11, INK, "middle"))
     p.append(text(229, 174, "after at least 0.03 s", 11, INK, "middle"))
     p.append(line(420, 101, 498, 101, INK, 1.6, marker="ak"))
-    p.append(text(459, 36, "unhealthy for", 11, INK, "middle"))
+    p.append(text(459, 36, "bad time reaches", 11, INK, "middle"))
     p.append(text(459, 50, "max_dropout_s", 11, INK, "middle"))
     p.append(text(575, 160, "stays stopped until the", 11, INK2, "middle"))
     p.append(text(575, 174, "caller resets it", 11, INK2, "middle"))
     p.append(text(40, 226, "Defaults: max_stale_s = 0.25 s, max_dropout_s = 0.50 s (SafetyConfig). "
-                           "The dropout clock starts at the first unhealthy step.", 11, INK2))
+                           "Bad time: on hold, less in motion since.", 11, INK2))
     write("safety.svg", p)
 
 

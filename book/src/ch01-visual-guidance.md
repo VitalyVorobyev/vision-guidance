@@ -153,7 +153,7 @@ controller status (`vg_core::ControllerStatus`):
 | `Tracking` | normal operation, error not yet within tolerance |
 | `Converged` | error within the controller's own convergence threshold |
 | `Hold` | zero velocity because the latest observation is unusable or older than 0.25 s |
-| `Stopped` | latched stop after 0.5 s without a usable observation; needs an explicit reset |
+| `Stopped` | latched stop after 0.5 s on hold (chapter 10 gives the rule for a hold that comes back); needs an explicit reset |
 | `LimitSaturated` | the robot follows, but the command was scaled down to respect a joint or Cartesian speed limit |
 | `SingularityGuard` | the arm is close to a singular configuration and extra damping is active |
 

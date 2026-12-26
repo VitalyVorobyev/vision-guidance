@@ -80,6 +80,37 @@ struct Watch {
     bridges_s: Option<f64>,
 }
 
+/// Time on hold that later motion has not taken away yet, from the least to the most that jitter
+/// allows (control steps). The rule is that of [`SafetyConfig`].
+struct Kept {
+    steps: [f64; 2],
+    /// When the robot moved on after its last hold, from the earliest to the latest control step.
+    moves_since: [f64; 2],
+}
+
+/// Steps on hold and in motion for each frame of a camera so slow that the robot holds before the
+/// next frame comes. No hold for a faster camera.
+struct SlowCamera {
+    hold: f64,
+    motion: f64,
+}
+
+impl Kept {
+    /// What is left when the next hold begins in one of the steps `begins`.
+    fn at(&self, begins: [f64; 2], camera: &SlowCamera) -> [f64; 2] {
+        let [least, most] = self.steps;
+        let longest = (begins[1] - self.moves_since[0]).max(0.0);
+        let shortest = (begins[0] - self.moves_since[1]).max(0.0);
+        let taken = if camera.hold > 0.0 {
+            // Every frame takes away the difference, and a part of a frame is not counted.
+            (shortest / (camera.hold + camera.motion)).floor() * (camera.motion - camera.hold)
+        } else {
+            shortest
+        };
+        [(least - longest).max(0.0), (most - taken).max(0.0)]
+    }
+}
+
 /// First control step at or after `t_s`.
 fn step_at(t_s: f64, dt_s: f64) -> f64 {
     (t_s / dt_s - 1e-6).ceil().max(0.0)
@@ -92,8 +123,8 @@ fn step_after(t_s: f64, dt_s: f64) -> f64 {
 
 impl Watch {
     /// Control step in which the controller first has no usable observation, when frames arrive
-    /// `delay_s` after their exposure and the last good one was exposed at `seen_s`. The monitor
-    /// counts `max_dropout_s` from there.
+    /// `delay_s` after their exposure and the last good one was exposed at `seen_s`. The hold
+    /// begins there.
     fn first_unusable_step(
         &self,
         loss: &Loss,
@@ -177,6 +208,25 @@ impl ScenarioConfig {
 
         let wait = step_at(safety.max_dropout_s, dt_s);
         let min_hold = step_at(safety.min_hold_s, dt_s);
+        let too_old_s = oldest_s + delays_s[1] - delays_s[0] - safety.max_stale_s;
+        let camera = if too_old_s > 1e-9 {
+            let hold = step_after(too_old_s, dt_s).max(min_hold);
+            let motion = (period_s / dt_s).floor() - hold;
+            SlowCamera { hold, motion }
+        } else {
+            let (hold, motion) = (0.0, f64::INFINITY);
+            SlowCamera { hold, motion }
+        };
+        if camera.hold >= camera.motion {
+            return Err(
+                "Neither the time of the stop nor the path before it is judged: the \
+                        camera is so slow that the robot holds for longer than it moves.",
+            );
+        }
+        let mut kept = Kept {
+            steps: [0.0; 2],
+            moves_since: [0.0; 2],
+        };
         let arrives = |t_s: f64| delays_s.map(|d| step_at(t_s + d, dt_s));
         let mut losses = self.losses().into_iter().peekable();
         while let Some(mut loss) = losses.next() {
@@ -206,12 +256,27 @@ impl ScenarioConfig {
                 loss.seen_again_s = next.seen_again_s;
                 losses.next();
             }
+            if camera.hold > 0.0 && kept.steps[1] + camera.hold >= wait {
+                return Err(
+                    "Neither the time of the stop nor the path before it is judged: the robot \
+                            holds so often that it can stop before the view is lost.",
+                );
+            }
+            let [least, most] = kept.at([first, last], &camera);
+            let stops = [first + wait - most, last + wait - least];
             if let Some(again_s) = loss.seen_again_s {
                 let goes_on = arrives(again_s).map(|t| t.max(last + dwell));
-                if goes_on[1] < first + wait {
+                if goes_on[1] < stops[0] {
+                    // With jitter the view can be back before the robot held at all.
+                    let held = arrives(again_s)[0] > last;
+                    let shortest = if held { least + goes_on[0] - last } else { 0.0 };
+                    kept = Kept {
+                        steps: [shortest, most + goes_on[1] - first],
+                        moves_since: goes_on,
+                    };
                     continue;
                 }
-                if goes_on[0] <= last + wait + 1.0 {
+                if goes_on[0] <= stops[1] + 1.0 {
                     return Err(
                         "Neither the time of the stop nor the path before it is judged: \
                                 the view returns when the robot is about to stop.",
@@ -224,7 +289,7 @@ impl ScenarioConfig {
                 lost_s: loss.first_lost_s,
                 // The controller compares sums of times with its limits, and rounding decides
                 // whether it acts in the step of the limit or in one beside it.
-                stop_window_s: Ok([first + wait - 1.0, last + wait + 1.0].map(|n| n * dt_s)),
+                stop_window_s: Ok([stops[0] - 1.0, stops[1] + 1.0].map(|n| n * dt_s)),
                 travel: self
                     .commanded_speed_m_s()
                     .map(|nominal_speed_m_s| TravelLimit {
@@ -526,6 +591,33 @@ mod tests {
         assert!(n > 450, "only {n} of 600 cases are judged");
     }
 
+    /// The time on hold that the first gap leaves is known only within the jitter of the frames.
+    #[test]
+    fn a_correct_run_with_two_gaps_and_jitter_passes_or_is_not_judged() {
+        let mut rng = DeterministicRng::new(98);
+        let mut n = 0;
+        for i in 0..300 {
+            let a_s = rng.uniform_range(0.3, 0.6);
+            let b_s = a_s + rng.uniform_range(0.1, 0.5);
+            let c_s = b_s + rng.uniform_range(0.05, 0.5);
+            let mut cfg = lost_view(&[(a_s, b_s), (c_s, 4.0)]);
+            cfg.seed = i;
+            cfg.timing.camera_fps = [25.0, 40.0, 5.0][i as usize % 3];
+            cfg.timing.delay_s = 0.05;
+            cfg.timing.jitter_s = [0.002, 0.011][i as usize / 3 % 2];
+            let s = run_scenario(&cfg).unwrap().summary;
+            assert!(
+                s.success,
+                "case {i}: {:?} {:?} {:?}",
+                s.failure_reasons,
+                judged(&cfg),
+                cfg.timing
+            );
+            n += u32::from(s.stop_not_judged.is_none());
+        }
+        assert!(n > 200, "only {n} of 300 cases are judged");
+    }
+
     /// With jitter the last good frame and the first lost one can arrive in one control step. Then
     /// the good one is never used, and the delay filter counts from the frame before it.
     #[test]
@@ -671,12 +763,13 @@ mod tests {
     #[test]
     fn an_unknown_time_is_not_a_failure() {
         type Change = fn(&mut TimingPerturbations);
-        let changes: [(&str, Change); 7] = [
+        let changes: [(&str, Change); 8] = [
             ("at random", |t| t.random_dropout_prob = 0.1),
             ("clock", |t| t.clock_offset_s = -0.02),
             ("too late", |t| t.delay_s = 0.24),
             ("too late", |t| t.delay_s = 0.225),
             ("so slow", |t| t.camera_fps = 1.2),
+            ("longer than it moves", |t| t.camera_fps = 2.0),
             ("so slow", |t| (t.camera_fps, t.delay_s) = (1.5, 0.1)),
             ("long enough", |t| t.dropout_windows = vec![(0.8, 1.0)]),
         ];

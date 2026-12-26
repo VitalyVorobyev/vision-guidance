@@ -140,7 +140,7 @@ pub struct Surface3dControlConfig {
     #[serde(default = "default_watchdog_fault_frames")]
     pub watchdog_fault_frames: usize,
     /// Largest uncertainty (1σ, three axes together) of the seam position at which the arm still
-    /// moves (mm). Checked only while it follows the seam.
+    /// moves (mm). A seam that is less certain counts as not seen, also in the search and the approach.
     #[serde(default = "default_max_pos_sigma_mm")]
     pub max_pos_sigma_mm: f64,
 }
@@ -366,6 +366,7 @@ impl Surface3dController {
         if self.phase != LaserGuidancePhase::Tracking {
             if let Some(env) = latest_obs {
                 if env.status.is_usable()
+                    && self.too_uncertain(env).is_none()
                     && self.safety.is_fresh(t_sim, env)
                     && let Some(ref obs) = env.payload
                 {
@@ -522,6 +523,21 @@ impl Surface3dController {
             .resolve(robot, q, tcp_twist, ControllerStatus::Searching, limited)
     }
 
+    /// Why the seam position in `env` is too uncertain to move by (`max_pos_sigma_mm`).
+    fn too_uncertain(
+        &self,
+        env: &ObservationEnvelope<LocalSurfaceSeamObservation>,
+    ) -> Option<String> {
+        let [x, y, z] = env.payload.as_ref()?.pos_sigma_mm;
+        let sigma_mm = x.hypot(y).hypot(z);
+        let max_sigma_mm = self.cfg.max_pos_sigma_mm;
+        (sigma_mm.is_nan() || sigma_mm > max_sigma_mm).then(|| {
+            format!(
+                "laser 3D position uncertainty exceeds safety bound ({sigma_mm:.2} mm > {max_sigma_mm:.2} mm)"
+            )
+        })
+    }
+
     /// Slow the camera down to this controller's own speed limits, keeping both directions.
     /// Returns the reason to report when a limit acted.
     fn limit_speed(&self, v_world: &mut Vector3<f64>, w_cam: &mut Vector3<f64>) -> Option<String> {
@@ -577,17 +593,8 @@ impl Surface3dController {
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> RobotCommand {
         let dof = robot.dof();
-        let max_sigma_mm = self.cfg.max_pos_sigma_mm;
-        let too_uncertain = |env: &ObservationEnvelope<LocalSurfaceSeamObservation>| {
-            let [x, y, z] = env.payload.as_ref()?.pos_sigma_mm;
-            let sigma_mm = x.hypot(y).hypot(z);
-            (sigma_mm.is_nan() || sigma_mm > max_sigma_mm).then(|| {
-                format!(
-                    "laser 3D position uncertainty exceeds safety bound ({sigma_mm:.2} mm > {max_sigma_mm:.2} mm)"
-                )
-            })
-        };
-        if let Err(halt) = self.safety.check_with(t_sim, latest_obs, too_uncertain) {
+        let too_uncertain = latest_obs.and_then(|env| self.too_uncertain(env));
+        if let Err(halt) = self.safety.check_with(t_sim, latest_obs, |_| too_uncertain) {
             return halt.into_command(dof);
         }
         let env = latest_obs.expect("safety verified payload exists");
@@ -1302,5 +1309,72 @@ mod tests {
             }
             assert!(feeds_m_s.iter().all(|v| *v == 0.0), "{feeds_m_s:?}");
         }
+    }
+
+    /// Images every 10 ms from the lock goal or 30 mm beside it, during a search or an approach.
+    /// The position of the seam is uncertain by 7.8 mm (three axes together) against a limit of
+    /// 5 mm, or its uncertainty is not a number. The robot then moves as if there were no image.
+    #[test]
+    fn an_uncertain_seam_neither_pulls_in_nor_locks() {
+        let (robot, assumed, env) = seam_setup();
+        let obs = env.payload.as_ref().unwrap();
+        let on_goal = Isometry3::from_parts(
+            Vector3::from(obs.seam_point_world_m).into(),
+            desired_surface_camera_rotation(Vector3::x(), Vector3::z()),
+        ) * Isometry3::translation(0.0, 0.0, -0.35);
+        let beside = Isometry3::translation(0.0, 0.03, 0.0) * on_goal;
+        for (approach, pose) in [
+            (false, on_goal),
+            (true, on_goal),
+            (false, beside),
+            (true, beside),
+        ] {
+            // The twists of six steps; no uncertainty means no image.
+            let run = |sigma_mm: Option<f64>| {
+                let mut ctrl = searching(10.0);
+                if approach {
+                    ctrl.set_approach_target(Isometry3::translation(0.1, 0.0, 0.0) * pose);
+                }
+                [0, 1, 2, 3, 4, 5_u32].map(|i| {
+                    let t = f64::from(i) * 0.01;
+                    let env = sigma_mm.map(|sigma_mm| {
+                        let mut env = env.clone();
+                        (env.seq, env.capture_time_s) = (u64::from(i), t);
+                        env.payload.as_mut().unwrap().pos_sigma_mm = [sigma_mm; 3];
+                        env
+                    });
+                    let cmd = ctrl.step(t, &robot, &Q, &assumed, &pose, env.as_ref());
+                    (cmd.unwrap().tcp_twist_base, ctrl.phase())
+                })
+            };
+            let what = format!("approach {approach}, camera at {}", pose.translation);
+            assert_ne!(run(Some(0.1)), run(None), "{what}: a good seam");
+            for sigma_mm in [4.5, f64::NAN] {
+                assert_eq!(run(Some(sigma_mm)), run(None), "{what}: {sigma_mm} mm");
+            }
+        }
+    }
+
+    /// Two good images count towards the lock of three. An uncertain one starts the count again.
+    #[test]
+    fn an_uncertain_seam_starts_the_lock_count_again() {
+        let (robot, assumed, env) = seam_setup();
+        let obs = env.payload.as_ref().unwrap();
+        let on_goal = Isometry3::from_parts(
+            Vector3::from(obs.seam_point_world_m).into(),
+            desired_surface_camera_rotation(Vector3::x(), Vector3::z()),
+        ) * Isometry3::translation(0.0, 0.0, -0.35);
+        let mut ctrl = searching(10.0);
+        let mut counts = Vec::new();
+        for (i, sigma_mm) in [0.1, 0.1, 4.5, 0.1, 0.1].into_iter().enumerate() {
+            let t = i as f64 * 0.01;
+            let mut env = env.clone();
+            (env.seq, env.capture_time_s) = (i as u64, t);
+            env.payload.as_mut().unwrap().pos_sigma_mm = [sigma_mm; 3];
+            let cmd = ctrl.step(t, &robot, &Q, &assumed, &on_goal, Some(&env));
+            assert_eq!(cmd.unwrap().status, ControllerStatus::Searching);
+            counts.push(ctrl.consecutive_lock_frames);
+        }
+        assert_eq!(counts, [1, 2, 0, 1, 2]);
     }
 }

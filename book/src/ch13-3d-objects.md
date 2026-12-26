@@ -499,7 +499,8 @@ The pose observation reaches the controller like any other (chapters 8 and 9). B
   [chapter 5](ch05-visual-servoing.md).
 - On a missing measurement the controller **coasts** on the prediction for at most
   `max_coast_s` (0.30 s by default), then **holds**, and latches `Stopped` after
-  `max_dropout_s` (1 s). After 3 lost frames the perception goes back to detecting,
+  `max_dropout_s` (1 s). Holds add up as in chapter 10, so a track that is lost again and again
+  ends in a stop as well. After 3 lost frames the perception goes back to detecting,
   locally. In a cluttered scene this re-detection does not use the appearance check, so a
   lookalike close by can be taken for the part.
 - The error is scored **at the workpiece**, not at the camera: a camera-position error
