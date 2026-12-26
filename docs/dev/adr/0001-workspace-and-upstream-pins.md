@@ -62,3 +62,7 @@
 
 - `vision-metrology` is pinned at exactly `0.5.0`, and with it `corrmatch` 0.3.1.
 - The laser extractor gets two settings of its own, because the defaults of 0.5 follow a reflection beside the stripe: `max_jump_px` is the search window (32 px), and `min_lead` is 3. The comparison is in [`laser-seam.md`](../results/laser-seam.md).
+- **The same settings mean something else now:**
+  - The score of a laser stripe is twice the strength of its weaker edge. It was the sum of both edges. `min_score` stays 6, so a stripe with one weak edge is rejected sooner.
+  - `prior_weight` is a fraction per pixel of distance (0.02: a stripe 50 px away counts half). It was a number of grey levels per pixel (0.2).
+  - The tracker uses the shift between two images to find a lost edge again. It uses only a shift with the status `Accepted`. With 0.4.2 only a low score was refused. Now a match at the limit of the search (`SearchBoundary`) or at the edge of the image (`ImageEdge`) is dropped too, and one that the texture does not fix in every direction (`NotFixed`), as on a straight edge.

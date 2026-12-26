@@ -663,7 +663,7 @@ vg-cli learned-eval --priors assets/priors/learned/l1_clutter_lit --shading lit 
 The spot fades out over the background, and there its grey levels are those of the part.
 
 **Matching the taught outline solves all scenes.** The shape matcher of chapter 10, taught
-from the single teach image, fails on 0 of 36 scenes with a mean RMS of 0.135 mm. It looks at
+from the single teach image, fails on 0 of 36 scenes with a mean RMS of 0.137 mm. It looks at
 edge directions, and a spot disturbs only a few of them.
 
 **On overlapping parts the picture is the same.** The second command uses the lit cell model and

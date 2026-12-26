@@ -494,14 +494,14 @@ This rule was written after the values above were known. It comes from the task 
 
 The global proposal and the outline prior use the shape matcher of `vision-metrology`. Runs with the same seed, 0.4.2 → 0.5.0:
 
-| Runs | Pass | Median cross-track RMS (mm) | Mean change of the RMS (mm) |
+| Runs | Pass | Median cross-track RMS (mm) | Mean change of the RMS ± its standard error (mm) |
 |---|---:|---:|---:|
 | `e6_prior_guided_acquisition_moved`, one camera, 200 seeds | 67 → 67 | 0.2071 → 0.2062 | −0.002 ± 0.021 |
 | The same with wrist stereo, 1,000 seeds (110000 to 110999) | 652 → 657 | 0.1176 → 0.1168 | −0.001 ± 0.005 |
 
 - **Both versions are equally good here.** With stereo 47 runs fail only after and 52 only before (sign test p = 0.69). An earlier set of 200 seeds had 136 → 126 passes (p = 0.09); the 1,000 new seeds were run to decide it.
 - **Single runs change.** The preset with wrist stereo (seed 601) no longer ends 3.77 mm too low, but at −0.04 mm. It now fails because of its rotation: 4.11° RMS, the limit is 4°. The late loss of height itself is not repaired: it ends more than 3 mm off in 37 → 35 of the 1,000 runs. The test `g2_a_late_height_error_fails_the_run` therefore uses seed 741: the first one from 601 upwards whose run ends more than 3 mm off (−4.21 mm) and has no other failure.
-- **The outline prior** (`classical_outline_match:refined`, `vg-cli learned-eval --q1a`) has no failure in either version. The mean RMS is 0.195 → 0.193 mm on the 65 lit scenes and 0.131 → 0.132 mm on the 49 flat ones. One flat scene, `l1_glare_06`, gets worse from 0.377 to 0.438 mm. Without the refinement the mean of the lit scenes falls from 0.382 to 0.336 mm. This is more than the replay test allows (0.02 mm), so the recorded results in `assets/priors/learned/l1_clutter_lit/` were written again by `vg-cli learned-eval`. No other method moves by more than 0.0001 mm, and every count of failures and every gate stays.
+- **The outline prior** (`classical_outline_match:refined`, `vg-cli learned-eval --q1a`) has no failure in either version. The mean RMS is 0.195 → 0.193 mm on the 65 lit scenes and 0.131 → 0.132 mm on the 49 flat ones. One flat scene, `l1_glare_06`, gets worse from 0.377 to 0.438 mm. Without the refinement the mean of the 65 lit scenes falls from 0.382 to 0.336 mm. Nearly all of this comes from three scenes with overlapping parts: `l1_overlap_01` (1.853 → 0.317 mm), `l1_overlap_15` (1.492 → 0.332 mm) and `l1_overlap_03` (0.855 → 0.391 mm). The 36 held-out scenes without overlap get slightly worse: the mean rises from 0.335 to 0.342 mm and the largest p95 from 0.928 to 1.247 mm. The change of the mean is more than the replay test allows (0.02 mm), so the recorded results in `assets/priors/learned/l1_clutter_lit/` were written again by `vg-cli learned-eval`. No other method moves by more than 0.0001 mm, and every count of failures and every gate stays.
 - **Presets of the regression set, one run each.** All pass as before. No other E0 to E4 or E6 preset moves by more than 0.002 mm or 0.004°.
 
   | Preset | Seed | Cross-track RMS (mm) | p95 (mm) | Yaw RMS (deg) | Mean NEES | Recoveries |

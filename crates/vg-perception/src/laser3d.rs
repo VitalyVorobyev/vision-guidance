@@ -648,7 +648,8 @@ impl LaserSeamTracker {
                 // The search window. With the default of 8 px the extractor follows a reflection
                 // beside the stripe and does not come back.
                 max_jump_px: LaserExtractTuning::default().roi_half_width as f32,
-                // Rows without a stripe stay empty, although noise has pairs of edges there.
+                // Keeps rows without a stripe empty in a dark image, where noise makes many pairs of
+                // edges of similar strength. Against spatter it does nothing.
                 min_lead: 3.0,
                 ..LaserExtractTuning::default()
             },

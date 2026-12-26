@@ -179,7 +179,9 @@ is absorbed this way.
 `track_hierarchical_edge` runs tier 1 first. If that fails and a previous frame is
 available, it estimates the displacement of the image content between the two frames
 (the upstream `displacement` function, on the central half of the image, searching
-±24 px, accepting a match score of at least 0.45). The displacement is converted to a
+±24 px, accepting a match score of at least 0.45). It does not use a match at the limit of
+the search or at the edge of the image, or one that the texture does not fix in both
+directions, as on a straight edge. The displacement is converted to a
 shift on the table and applied to the prior. The tracker then runs with a longer
 window (×1.35), a wider search (×1.8) and a slightly lower support requirement
 (×0.85).
