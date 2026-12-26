@@ -59,3 +59,24 @@ fn a_hold_of_the_governor_ends_in_a_stop() {
         assert!(reason.contains("non-finite"), "{law:?}: {reason}");
     }
 }
+
+/// One image in 13 shows the part (25 images/s), and the pose filter bridges 0.25 s of each gap. A
+/// law behind the filter gets an observation that looks good in every step, but only motion on an
+/// image that shows the part takes away time on hold.
+#[test]
+fn the_pose_filter_does_not_hide_an_intermittent_view() {
+    for law in [GuidanceLawKind::Pbvs, GuidanceLawKind::Ibvs] {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
+        cfg.duration_s = 4.5;
+        let gap = |k: u32| (f64::from(k) * 0.52 + 0.02, f64::from(k) * 0.52 + 0.51);
+        cfg.timing.dropout_windows = (0..9).map(gap).collect();
+        let pr = cfg.pose_reach.as_mut().unwrap();
+        (pr.law, pr.use_estimator) = (law, true);
+        let steps = run_pose_reach(&cfg).unwrap().log.steps;
+        let stop = steps
+            .iter()
+            .find(|s| s.command.status == ControllerStatus::Stopped);
+        let stop_s = stop.map(|s| s.sim_time_s);
+        assert!(stop_s.is_some_and(|t| t < 1.6), "{law:?}: {stop_s:?}");
+    }
+}

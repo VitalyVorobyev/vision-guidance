@@ -42,6 +42,15 @@ Under the flat model (before ADR 0012) the same rows were: E1 0.044 / 0.179 mm; 
 
 From 80 ms on the run fails its **yaw** gate (3.5°; at 40 ms it passes by 0.06°) while cross-track stays inside 1.0 mm up to 200 ms. At 240 ms (`H15` staleness hysteresis enabled) once the observation age reaches `max_stale_s = 0.25 s`, `SafetyMonitor` holds without Track/Hold chatter (previously `yaw = 15.681°`) and latches `Stopped` identically to 280 ms (the small yaw value belongs to a stopped robot). Under the flat model (before `H15`) the yaw RMS was 2.317° at 0 ms and 3.346° at 40 ms.
 
+**Stop of E4 at the staleness limit** (2026-12-26; `vg-cli run e4_eye_in_hand_contour_follow --delay-ms D`; tier B, seed 401, N = 1 per delay, no estimator). The time on hold adds up since then, with the wait for the first image, and motion on a current image takes it away ([ADR 0003](../adr/0003-visual-control-and-safety-policy.md)). No run passes its gate, before or after.
+
+| Delay (ms) | 220 | 230 | 240 | 320 |
+|---|---:|---:|---:|---:|
+| Stop before the change (s) | none in 4.5 s | none in 4.5 s | 0.76 | 0.50 |
+| Stop now (s) | 1.70 | 0.92 | 0.54 | 0.50 |
+
+The table of errors above does not change: measured again at 200, 240 and 280 ms.
+
 ## PR #5 Perturbation Baselines (`vg-cli bench --tier all --seeds 3 --base-seed 500`, release build, 3 seeds per row)
 
 Three seeds are enough for regression tracking, not for a success-rate claim. "Bench tier" is the perturbation set of the benchmark, unrelated to the evidence tier.

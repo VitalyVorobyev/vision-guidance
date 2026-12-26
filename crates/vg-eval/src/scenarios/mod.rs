@@ -43,7 +43,7 @@ pub use overrides::{OverrideError, ScenarioOverrides};
 pub use registry::{SCENARIOS, ScenarioSpec};
 #[cfg(feature = "schema")]
 pub use schema::scenario_schema;
-pub use stop_event::{StopEvent, TravelLimit};
+pub use stop_event::{StopEvent, TravelLimit, UnknownStop};
 #[cfg(feature = "schema")]
 pub use unknown::refuse_unknown_fields;
 pub use unknown::{UnknownField, UnknownFields, unknown_fields};

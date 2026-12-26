@@ -12,7 +12,7 @@ use vg_core::{
 };
 
 use crate::joint_limits::{joint_limit_failure, joint_limits};
-use crate::scenarios::{AcceptanceGate, BEFORE_EVENT_S, ScenarioConfig, StopEvent};
+use crate::scenarios::{AcceptanceGate, BEFORE_EVENT_S, ScenarioConfig, StopEvent, UnknownStop};
 
 /// Normalized 2-DOF estimation error squared (`0.5 * e^T P^-1 e`) using full 2×2
 /// task covariance `[var_lat_mm2, cov_lat_yaw; cov_lat_yaw, var_yaw_deg2]`.
@@ -157,12 +157,12 @@ fn summarize(
     total_wall_time_ms: f64,
     gate: &AcceptanceGate,
     observed: bool,
-    event: Option<Result<StopEvent, &'static str>>,
+    event: Option<Result<StopEvent, UnknownStop>>,
     link_se3_tip: Option<&Isometry3<f64>>,
 ) -> RunSummary {
     let no_event = event.and_then(Result::err);
     let event = event.and_then(Result::ok);
-    let not_judged = no_event.or_else(|| event?.stop_window_s.err());
+    let unknown = no_event.or_else(|| event?.stop_window_s.err());
     let total_steps = steps.len();
     let total_sim_time_s = steps.last().map_or(0.0, |s| s.sim_time_s);
 
@@ -626,7 +626,7 @@ fn summarize(
             None => failure_reasons.push("the tool was never at height".to_owned()),
         }
     }
-    failure_reasons.extend(stop_failure(stop, gate.expect_stopped, event));
+    failure_reasons.extend(stop_failure(stop, gate.expect_stopped, event, unknown));
     if gate.expect_calibration_fault
         && !steps.iter().any(|s| {
             s.recovery_event.as_ref().is_some_and(|e| {
@@ -705,7 +705,7 @@ fn summarize(
         cross_track_before_event_mm,
         yaw_before_event_deg,
         stop_travel_mm,
-        stop_not_judged: not_judged.map(str::to_owned),
+        stop_not_judged: unknown.map(|u| u.why.to_owned()),
         tool_miss_if_goal_from_part_mm: None,
         tool_miss_if_goal_from_part_deg: None,
         settling_time_s,
@@ -816,11 +816,20 @@ fn stop_failure(
     stop: Option<&StepRecord>,
     expected: Option<StopCause>,
     event: Option<StopEvent>,
+    unknown: Option<UnknownStop>,
 ) -> Option<String> {
     let window = event.and_then(|e| e.stop_window_s.ok());
-    let in_window = |t: f64| window.is_none_or(|[a, b]| t > a - TIME_EPS_S && t < b + TIME_EPS_S);
+    let not_before_s = unknown.and_then(|u| u.not_before_s);
+    let in_window = |t: f64| {
+        window.is_none_or(|[a, b]| t > a - TIME_EPS_S && t < b + TIME_EPS_S)
+            && not_before_s.is_none_or(|a| t > a - TIME_EPS_S)
+    };
     let expected_text = expected.map(|cause| {
-        let when = window.map_or_else(String::new, |[a, b]| format!(" at {a:.2} to {b:.2} s"));
+        let when = match (window, not_before_s) {
+            (Some([a, b]), _) => format!(" at {a:.2} to {b:.2} s"),
+            (None, Some(a)) => format!(" not before {a:.2} s"),
+            (None, None) => String::new(),
+        };
         format!("a stop because of {}{when}", cause.label())
     });
     let Some(s) = stop else {

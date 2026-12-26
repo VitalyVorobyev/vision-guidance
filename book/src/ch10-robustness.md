@@ -96,6 +96,7 @@ if let Some(reason) = unhealthy_reason {
 }
 self.has_seen_healthy = true;
 self.in_stale_hold = false;
+self.note_view(t_sim, true); // sets `view_used_at_s`
 Ok(status)
 ```
 
@@ -104,9 +105,10 @@ step (the follower of 3D parts has a copy of it with its own limit), and only th
 clock run:
 
 ```rust
-let bad_s = self.timer.advance(t_sim, &command, self.refused_for);
-if bad_s >= self.cfg.max_dropout_s - STALE_EPS {
-    // ... the reason names the last hold
+let on_view = self.view_used_at_s == Some(t_sim);
+let bad_s = self.timer.advance(t_sim, &command, self.refused_for, on_view);
+if command.status == ControllerStatus::Hold && bad_s >= self.cfg.max_dropout_s - STALE_EPS {
+    // ... the reason names the hold
     self.latch_stop(cause, reason);
 }
 ```
@@ -115,12 +117,24 @@ So the clock does not ask why the robot holds. An image can be fresh and valid a
 motion: too few points were found, the points do not fix a pose, or the joint velocities cannot
 be computed. Such a hold ends in a stop like a lost image does.
 
-The clock follows one rule: **the time on hold adds up, the time in motion takes it away again at
-the same rate, never below zero, and the robot stops when the sum reaches `max_dropout_s`**. One
-continuous loss therefore stops the robot 0.50 s after the hold began, however long everything
-was well before. A single good image between two long losses does not help much: after 0.45 s
-without a view and one image that is good for 0.04 s, 0.41 s are left, and the next loss ends in a
-stop after 0.09 s. As long as at least as much motion follows every hold, nothing adds up.
+The clock knows three kinds of time:
+
+| What the robot does | Effect on the clock |
+|---|---|
+| It holds, for any reason | runs up |
+| It moves, and the newest image shows the target and is used | runs down at the same rate, never below zero |
+| It moves on a prediction, because the newest image does not show the target or was rejected, or towards a goal seen earlier (look-then-move) | stands still |
+
+**A robot that holds stops when the clock reaches `max_dropout_s`.** One continuous loss therefore
+stops it at most 0.50 s after the hold began, however long everything was well before. A single
+good image between two long losses does not help much. After 0.45 s on hold and one image that is
+used for 0.04 s, 0.41 s are left, and the next hold ends in a stop after 0.09 s.
+
+Two kinds of loss do not end in a stop by this rule. If the view is current for at least as long as
+the robot holds, nothing adds up. Without the estimator of chapter 8 a view that is there half of
+the time is enough, and with it less, because the time that it bridges is no hold. And motion on
+predictions that never comes to a hold is limited only by the horizon of the prediction. An
+example is one good image every 0.20 s, which the estimator bridges.
 
 ![State diagram with three boxes. Tracking has an arrow to Hold labelled observation unusable or older than 0.25 seconds, and Hold has an arrow back labelled usable observation again, at most 0.23 seconds old if it was stale, after at least 0.03 seconds. Hold has an arrow to Stopped labelled bad time reaches the dropout limit of 0.50 seconds. Stopped has no outgoing arrow and stays until the caller resets it.](figures/safety.svg)
 
@@ -165,15 +179,16 @@ behaviour of a real drive on loss of command.
 ### How the estimator changes the picture
 
 With the estimator of chapter 8 enabled, a contour follower in motion consults the safety
-monitor only when the latest observation is usable. When a frame is reported as lost, it first
-asks the estimator for a prediction, and moves on that for up to `max_predict_s` (0.25 s) after
-the last good capture. Then it holds, and the dropout clock starts at that moment. The stop
-therefore comes later than without the estimator, by the time that the prediction bridges.
+monitor only when the latest observation is usable. When a frame is reported as lost, or the
+estimator rejects it as a jump, the follower moves on the prediction for up to `max_predict_s`
+(0.25 s) after the last accepted capture. The dropout clock stands still meanwhile. Then the
+follower holds, and the clock runs. The stop therefore comes later than without the estimator, by
+the time that the prediction bridges.
 
-A robot that holds is not moved by a prediction. Only an image that shows the edge ends the hold,
-so the stop comes at most 0.50 s after the hold began, however far the estimator may predict. This
-matters with a slow camera: the last good image grows too old and the robot holds, and only then a
-frame without the edge arrives.
+A robot that holds is not moved by a prediction. Only an image whose edge the estimator accepts
+ends the hold. Without one the stop comes at most 0.50 s after the hold began, however far the
+estimator may predict. This matters with a slow camera: the last good image grows too old and the
+robot holds, and only then a frame without the edge arrives, or one with an edge at another place.
 
 ## Recovery in three tiers
 

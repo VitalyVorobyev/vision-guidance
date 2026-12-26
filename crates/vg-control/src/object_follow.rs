@@ -29,7 +29,7 @@ use vg_core::{
 use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::pbvs::cartesian_pose_error_frame;
-use crate::safety::{Halt, HoldTimer, STALE_EPS, TimeGuard};
+use crate::safety::{DEFAULT_MAX_STALE_S, Halt, HoldTimer, STALE_EPS, TimeGuard};
 use crate::se3_filter::{
     Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
     covariance_camera_to_world,
@@ -52,7 +52,7 @@ pub struct ObjectFollowConfig {
     pub max_coast_s: f64,
     /// Time without a fused measurement after which the controller latches `Stopped` (s). The
     /// first measurement must arrive within the same time, counted from the first step. The time on
-    /// hold, less the time in motion since, may not pass this limit either.
+    /// hold, less the time in motion on a current view since, may not pass this limit either.
     pub max_dropout_s: f64,
     /// Factor on the covariance of a measurement from a `Degraded` track (no unit).
     pub degraded_cov_inflation: f64,
@@ -128,6 +128,8 @@ pub struct ObjectFollowController {
     resolver: DlsVelocityResolver,
     fov: FovReferenceGovernor,
     last_seq: Option<u64>,
+    /// Whether the filter took the measurement of the newest image.
+    newest_is_used: bool,
     goal_symmetry: Option<usize>,
     /// Time of the first step while no measurement has started the track.
     acquiring_since_s: Option<f64>,
@@ -152,12 +154,13 @@ impl ObjectFollowController {
             cfg,
             task,
             last_seq: None,
+            newest_is_used: false,
             goal_symmetry: None,
             acquiring_since_s: None,
             search_refusal: None,
             stopped: None,
             time: TimeGuard::new(),
-            timer: HoldTimer::new(cfg.max_coast_s),
+            timer: HoldTimer::new(DEFAULT_MAX_STALE_S),
             info: ObjectFollowStepInfo::default(),
         }
     }
@@ -166,12 +169,13 @@ impl ObjectFollowController {
     pub fn reset(&mut self) {
         self.filter.reset();
         self.last_seq = None;
+        self.newest_is_used = false;
         self.goal_symmetry = None;
         self.acquiring_since_s = None;
         self.search_refusal = None;
         self.stopped = None;
         self.time.restart();
-        self.timer = HoldTimer::new(self.cfg.max_coast_s);
+        self.timer = HoldTimer::new(DEFAULT_MAX_STALE_S);
         self.info = ObjectFollowStepInfo::default();
     }
 
@@ -203,6 +207,7 @@ impl ObjectFollowController {
             return None;
         }
         self.last_seq = Some(env.seq);
+        self.newest_is_used = false;
         if !env.status.is_usable() {
             return None;
         }
@@ -218,14 +223,21 @@ impl ObjectFollowController {
         if obs.track_state == ObjectTrackState::Degraded {
             cov *= self.cfg.degraded_cov_inflation;
         }
-        Some(self.filter.update(
+        let outcome = self.filter.update(
             t_sim,
             &Se3Measurement {
                 capture_time_s: env.capture_time_s,
                 world_se3_object: world_se3_cam * obs.camera_se3_object,
                 covariance: cov,
             },
-        ))
+        );
+        self.newest_is_used = matches!(
+            outcome,
+            Se3UpdateOutcome::Initialized
+                | Se3UpdateOutcome::Accepted { .. }
+                | Se3UpdateOutcome::Reinitialized { .. }
+        );
+        Some(outcome)
     }
 
     fn choose_symmetry(&self, est: &Isometry3<f64>, cam_now: &Isometry3<f64>) -> usize {
@@ -265,8 +277,10 @@ impl ObjectFollowController {
         let clock = self.time.has_fault()
             || latest.is_some_and(|env| self.time.refusal(t_sim, env).is_some());
         let cause = clock.then_some(StopCause::ClockFault);
-        let bad_s = self.timer.advance(t_sim, &command, cause);
-        if self.stopped.is_some() || bad_s <= self.cfg.max_dropout_s + STALE_EPS {
+        // The age of the newest image too, because a camera can fall silent while the robot coasts.
+        let on_view = self.newest_is_used && self.info.coast_s <= DEFAULT_MAX_STALE_S + STALE_EPS;
+        let bad_s = self.timer.advance(t_sim, &command, cause, on_view);
+        if command.status != ControllerStatus::Hold || bad_s <= self.cfg.max_dropout_s + STALE_EPS {
             return command;
         }
         let (cause, why) = self.timer.last_hold();
@@ -985,25 +999,35 @@ mod tests {
         }
     }
 
-    /// One measurement every 0.9 s. The follower coasts for 0.31 s after each one (the limit is set
-    /// between two steps, so that rounding does not decide) and holds for the other 0.59 s, so
-    /// 0.28 s stay each time. The third hold begins at 2.11 s with 0.56 s and passes 1 s after
-    /// another 0.45 s. With a measurement every 0.6 s it holds for less than it moves.
+    /// A measurement every 0.9 s or 0.6 s, and between two of them either nothing or images without
+    /// the object, one every 0.04 s. The follower coasts for 0.31 s after each measurement (the limit
+    /// is set between two steps, so that rounding does not decide) and then holds. Only motion on a
+    /// current view takes bad time away: 0.26 s while the last image is the measurement, or 0.04 s if
+    /// the next image shows nothing. So 0.33 s, 0.03 s and 0.25 s stay each time.
     #[test]
     fn an_intermittent_measurement_ends_in_a_stop() {
         let (robot, assumed) = (robot(), assumed());
         let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
         let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
-        for (period, stop) in [(90, Some(256)), (60, None), (4, None)] {
+        for (period, images, stop) in [
+            (90, false, Some(246)),
+            (60, false, Some(1557)),
+            (60, true, Some(237)),
+            (4, true, None),
+        ] {
             let mut ctl = follower();
             ctl.cfg.max_coast_s = 0.305;
             let stopped = (0..2000_u32).find(|&i| {
                 let seen = i / period * period;
-                let env = wrist_env(u64::from(seen), f64::from(seen) * 0.01, cam);
+                let newest = if images { i / 4 * 4 } else { seen };
+                let mut env = wrist_env(u64::from(newest), f64::from(newest) * 0.01, cam);
+                if newest != seen {
+                    (env.status, env.payload) = (ObservationStatus::Lost, None);
+                }
                 let cmd = ctl.step(f64::from(i) * 0.01, &robot, &q, &assumed, Some(&env));
                 cmd.status == ControllerStatus::Stopped
             });
-            assert_eq!(stopped, stop, "a measurement every {period} steps");
+            assert_eq!(stopped, stop, "every {period} steps, others {images}");
         }
     }
 }

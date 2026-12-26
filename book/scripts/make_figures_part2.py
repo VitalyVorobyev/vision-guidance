@@ -317,7 +317,7 @@ def staleness_rule(delay=24, period=4, stale=25, clear=23, min_hold=3, dropout=5
             bad = bad + 1 if held else max(bad - 1, 0)
         held = not (age <= stale if hold_from is None else (age <= clear and i - hold_from >= min_hold))
         hold_from = (i if hold_from is None else hold_from) if held else None
-        if bad >= dropout or (out and out[-1][2] == "stop"):
+        if (held and bad >= dropout) or (out and out[-1][2] == "stop"):
             out.append((i, age, "stop"))
         else:
             out.append((i, age, "hold" if held else "track"))
@@ -398,7 +398,7 @@ def fig_safety():
     p.append(text(575, 160, "stays stopped until the", 11, INK2, "middle"))
     p.append(text(575, 174, "caller resets it", 11, INK2, "middle"))
     p.append(text(40, 226, "Defaults: max_stale_s = 0.25 s, max_dropout_s = 0.50 s (SafetyConfig). "
-                           "Bad time: on hold, less in motion since.", 11, INK2))
+                           "Bad time: on hold, less motion on current images.", 11, INK2))
     write("safety.svg", p)
 
 
