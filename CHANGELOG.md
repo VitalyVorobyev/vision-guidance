@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **The README says what this is:** a workspace for robots that are guided by cameras, developed in simulation. It lists the implemented guidance laws, tasks, perception and evaluation with their methods, and says which of them steer the simulated robot, which are options and which run offline. It describes each crate and how to use one in another program.
+- **The book is corrected:** results repeat exactly on the same platform, not on every machine, and the Studio needs one process, not two.
+- **The roadmap describes the next phase:** the robot stops when it should, and each task gets a configuration of its own.
 - **Dependencies updated** in `Cargo.lock`, `ml/uv.lock` and `web/bun.lock`, within the versions that the manifests allow, with TypeScript 7.1.2, Playwright 1.66.1 and wasm-bindgen 0.2.131.
 - **etendue 0.5.0, calib-light 0.4.0 and vision-calibration-core 1.6.1.** Every preset runs as before. `etendue` now knows a polarising film on a camera; a cell file with one is refused, because the simulator does not use it.
 
