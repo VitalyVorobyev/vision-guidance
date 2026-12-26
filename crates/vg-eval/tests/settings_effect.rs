@@ -94,6 +94,8 @@ const LATER: &[(&[&str], &[&str])] = &[
         &[
             "task.filter",
             "task.ibvs",
+            "task.pbvs.converge_pos_mm",
+            "task.pbvs.converge_rot_deg",
             "task.pbvs.dls.lambda_max",
             "task.pbvs.dls.manipulability_threshold",
             "task.pbvs.safety.min_hold_s",
@@ -264,6 +266,12 @@ fn starts() -> Vec<Start> {
         contour,
         &[("stereo_rig", json!("dual_stereo"))],
     );
+    add(
+        CONTOUR,
+        false,
+        contour,
+        &[("stereo_rig", json!("ceiling_stereo"))],
+    );
     add(CONTOUR, false, contour, &slow);
     let filtered = [long_hidden.clone(), governed[2].clone()];
     add(CONTOUR, false, S::E4OcclusionHoldStop, &filtered);
@@ -290,11 +298,15 @@ fn starts() -> Vec<Start> {
         ("render.fg_dn", json!(150.0)),
     ];
     add(CONTOUR, false, S::E1ExternalLineOpenLoop, &look);
+    add(CONTOUR, false, S::E1ExternalLineOpenLoop, &[]);
 
     for id in [S::E0PbvsConverge, S::E0IbvsConverge] {
         add(POINT, true, id, std::slice::from_ref(&late));
         add(POINT, true, id, &slow);
         add(POINT, true, id, std::slice::from_ref(&long));
+        // Near the goal, so that it gets there.
+        let near = ("task.initial_offset_mm_deg", json!([0.3, 0.3, 0.0, 0.0]));
+        add(POINT, true, id, &[near]);
     }
     for (kind, tier) in [(REACH, "analytical"), (REACH_IMAGES, "synthetic_image")] {
         let images = kind == REACH_IMAGES;
@@ -309,6 +321,9 @@ fn starts() -> Vec<Start> {
                 late.clone(),
             ];
             let reach = S::G1PoseReachWideStart;
+            let near = json!({ "xy_mm": 0.0, "z_mm": [0.0, 0.0], "yaw_deg": 0.0, "tilt_deg": 0.0 });
+            let near = [start[0].clone(), start[1].clone(), ("task.start_box", near)];
+            add(kind, !images, reach, &near);
             let mut more = start.to_vec();
             if images {
                 more.extend(textures.clone());
@@ -659,11 +674,33 @@ enum Effect {
     Refused,
     /// The same run, without a word.
     None,
-    /// A note names the setting.
+    /// The same run, and a note says that the setting has no effect.
     Named,
     /// Another run.
     Changes,
+    /// Another run, although a note says that the setting has no effect.
+    FalseNote,
 }
+
+/// Whether one of `notes` says that the setting `at` has no effect.
+fn is_named(notes: &[String], at: &str) -> bool {
+    let sentences = notes.iter().filter_map(|note| {
+        note.split_once(" has no effect")
+            .or(note.split_once(" have no effect"))
+    });
+    let names = sentences.flat_map(|(names, _)| names.split(", ").flat_map(|n| n.split(" and ")));
+    names.into_iter().any(|name| {
+        // `external_prior_mode straight_line` is a setting with its value.
+        let name = name.split(' ').next().unwrap();
+        let below = |at: &str| {
+            at.strip_prefix(name)
+                .is_some_and(|p| p.is_empty() || p.starts_with('.'))
+        };
+        below(at) || at.strip_prefix("task.").is_some_and(below)
+    })
+}
+
+type Notes = fn(&ScenarioConfig) -> Vec<String>;
 
 /// The hash of the run of `config`, or why there is none.
 fn hash(config: &ScenarioConfig) -> Result<String, String> {
@@ -671,38 +708,80 @@ fn hash(config: &ScenarioConfig) -> Result<String, String> {
     Ok(format!("{:?}", run.golden_hashes().unwrap()))
 }
 
-/// The effect of the first `most` values of the setting `at` that the run accepts.
-fn effect(config: &Value, before: &str, at: &str, values: &[Value], most: usize) -> Effect {
-    let notes = serde_json::from_value::<ScenarioConfig>(config.clone());
-    let notes = notes.unwrap().notes();
-    let (mut refused, mut silent) = (0, 0);
+/// The effect of the first `most` values of the setting `at` that the run accepts. A value that a
+/// note calls without effect is run, too.
+fn effect(
+    (config, before): (&Value, &str),
+    at: &str,
+    values: &[Value],
+    most: usize,
+    notes: Notes,
+) -> Effect {
+    let mut strongest = Effect::Unread;
+    let mut same = 0;
     for value in values {
         let changed = with(config.clone(), &[(at, value.clone())]);
         // A value of another type, or outside its range.
         let Ok(changed) = serde_json::from_value::<ScenarioConfig>(changed) else {
             continue;
         };
-        if changed.validate().is_err() {
-            refused += 1;
-            continue;
-        }
-        if changed.notes().iter().any(|note| !notes.contains(note)) {
-            return Effect::Named;
-        }
-        match hash(&changed) {
-            Err(_) => refused += 1,
-            Ok(after) if after != before => return Effect::Changes,
-            Ok(_) => silent += 1,
-        }
-        if silent == most {
+        let is_named = is_named(&notes(&changed), at);
+        let after = changed.validate().ok().and_then(|()| hash(&changed).ok());
+        let effect = match after {
+            None => Effect::Refused,
+            Some(after) if after != before && is_named => return Effect::FalseNote,
+            Some(after) if after != before => return Effect::Changes,
+            Some(_) if is_named => Effect::Named,
+            Some(_) => Effect::None,
+        };
+        strongest = strongest.max(effect);
+        same += usize::from([Effect::None, Effect::Named].contains(&effect));
+        if same == most {
             break;
         }
     }
-    match (refused, silent) {
-        (0, 0) => Effect::Unread,
-        (_, 0) => Effect::Refused,
-        _ => Effect::None,
+    strongest
+}
+
+/// The settings that a note calls without effect in this run, although they change it. All are
+/// changed at once, and one by one only if that gives another run.
+fn false_notes(
+    (config, before): (&Value, &str),
+    settings: &[(&str, &[Value])],
+    notes: Notes,
+) -> Vec<String> {
+    let mut all = config.clone();
+    let mut named: Vec<(&str, Value)> = Vec::new();
+    for (at, values) in settings {
+        let next = values.iter().find_map(|value| {
+            let next = with(all.clone(), &[(at, value.clone())]);
+            let changed = serde_json::from_value::<ScenarioConfig>(next.clone()).ok()?;
+            changed.validate().ok()?;
+            let notes = notes(&changed);
+            let ats = named.iter().map(|(at, _)| *at).chain([*at]);
+            (next != all && ats.into_iter().all(|at| is_named(&notes, at))).then_some((next, value))
+        });
+        if let Some((next, value)) = next {
+            all = next;
+            named.push((at, value.clone()));
+        }
     }
+    let differs = |changed: Value| {
+        let changed = serde_json::from_value(changed).unwrap();
+        hash(&changed).ok().as_deref() != Some(before)
+    };
+    if named.is_empty() || !differs(all) {
+        return Vec::new();
+    }
+    let alone =
+        |change: &&(&str, Value)| differs(with(config.clone(), std::slice::from_ref(change)));
+    let found: Vec<_> = named
+        .iter()
+        .filter(alone)
+        .map(|(at, _)| (*at).to_owned())
+        .collect();
+    assert!(!found.is_empty(), "together they change the run: {named:?}");
+    found
 }
 
 /// The settings of each kind of run with their strongest effect in any of its runs.
@@ -746,6 +825,33 @@ fn effects(short: bool) -> BTreeMap<(&'static str, String), Effect> {
             hash(&cfg).unwrap_or_else(|why| panic!("{}, start {i}: {why}", start.kind))
         })
         .collect();
+    // A note must be true in every run.
+    let in_start = |i: usize| jobs.iter().filter(move |job| job.2 == i);
+    let changes: Vec<Vec<(&str, &[Value])>> = (0..starts.len())
+        .map(|i| {
+            in_start(i)
+                .map(|(_, at, _, values)| (at.as_str(), values.as_slice()))
+                .collect()
+        })
+        .collect();
+    let next = AtomicUsize::new(0);
+    let wrong = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(start) = starts.get(i) else { break };
+                    let run = (&start.config, bases[i].as_str());
+                    let found = false_notes(run, &changes[i], ScenarioConfig::notes);
+                    wrong
+                        .lock()
+                        .unwrap()
+                        .extend(found.into_iter().map(|at| (start.kind, at)));
+                }
+            });
+        }
+    });
     // Every run of one setting after the other: the first in which it has an effect is enough.
     jobs.sort_by(|a, b| (a.0, &a.1, a.2).cmp(&(b.0, &b.1, b.2)));
     let groups: Vec<_> = jobs.chunk_by(|a, b| (a.0, &a.1) == (b.0, &b.1)).collect();
@@ -759,7 +865,8 @@ fn effects(short: bool) -> BTreeMap<(&'static str, String), Effect> {
                     for (_, at, i, values) in *group {
                         let start = &starts[*i];
                         let most = 2 - usize::from(short || silent(start.kind, at));
-                        let found = effect(&start.config, &bases[*i], at, values, most);
+                        let run = (&start.config, bases[*i].as_str());
+                        let found = effect(run, at, values, most, ScenarioConfig::notes);
                         strongest = strongest.max(found);
                         if strongest >= Effect::Named {
                             break;
@@ -771,7 +878,10 @@ fn effects(short: bool) -> BTreeMap<(&'static str, String), Effect> {
             });
         }
     });
-    out.into_inner().unwrap()
+    let mut out = out.into_inner().unwrap();
+    let wrong = wrong.into_inner().unwrap();
+    out.extend(wrong.into_iter().map(|key| (key, Effect::FalseNote)));
+    out
 }
 
 /// Whether the setting `at` of this kind of run is in an entry for `kinds` and `paths`.
@@ -801,6 +911,9 @@ fn faults(found: &BTreeMap<(&'static str, String), Effect>) -> Vec<String> {
         (Effect::Changes, true) => {
             Some(format!("{kind}: {at} changes the run, so it is not silent"))
         }
+        (Effect::FalseNote, _) => Some(format!(
+            "{kind}: a note says that {at} has no effect, but it changes the run"
+        )),
         (Effect::Unread, _) => Some(format!("{kind}: no value for {at} has its type")),
         _ => None,
     };
@@ -822,7 +935,9 @@ fn a_silent_setting_is_found_and_so_is_a_wrong_reason() {
         &[("duration_s", json!(0.2))],
     );
     let before = hash(&serde_json::from_value(config.clone()).unwrap()).unwrap();
-    let effect = |at: &str, value| effect(&config, &before, at, &[value], 1);
+    let run = (&config, before.as_str());
+    let effect_with = |notes, at: &str, value| effect(run, at, &[value], 1, notes);
+    let effect = |at: &str, value| effect_with(ScenarioConfig::notes, at, value);
     let [never, seed, look, step] = [
         // The value that it has.
         effect("task.ibvs.gain", json!(2.2)),
@@ -839,8 +954,28 @@ fn a_silent_setting_is_found_and_so_is_a_wrong_reason() {
             Effect::Refused
         ]
     );
+    let false_note: Notes =
+        |_| vec!["seed and task.pbvs.gain_pos have no effect: a mistake.".to_owned()];
+    let (seed, gain) = ([json!(7)], [json!(1.1)]);
+    assert_eq!(effect_with(false_note, "seed", json!(7)), Effect::FalseNote);
+    // One of them has no effect in this run.
+    let settings: [(&str, &[Value]); 3] = [
+        ("seed", &seed),
+        ("task.pbvs.gain_pos", &gain),
+        ("task.ibvs.gain", &gain),
+    ];
+    let mistakes: Notes = |_| {
+        let names = "seed, task.pbvs.gain_pos and task.ibvs.gain";
+        vec![format!("{names} have no effect: a mistake.")]
+    };
+    assert_eq!(
+        false_notes(run, &settings, mistakes),
+        ["seed", "task.pbvs.gain_pos"]
+    );
+    assert!(false_notes(run, &settings, ScenarioConfig::notes).is_empty());
     let found = |at: &str, effect| faults(&BTreeMap::from([((WRIST, at.to_owned()), effect)]));
     assert_eq!(found("task.new_setting", Effect::None).len(), 1);
+    assert_eq!(found("task.new_setting", Effect::FalseNote).len(), 1);
     assert_eq!(found("task.render_threads", Effect::None).len(), 0);
     assert_eq!(found("task.render_threads", Effect::Changes).len(), 1);
 }

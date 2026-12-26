@@ -83,17 +83,19 @@ pub struct E2SuiteReport {
 /// re-renders the external view with the same settings, so it shows the image perception saw.
 #[must_use]
 pub fn external_render_config(cfg: &ScenarioConfig) -> RenderConfig {
-    let uses_render = cfg.planar().is_some_and(|run| {
-        !matches!(
-            run.external_prior_mode,
-            ExternalPriorMode::Otsu | ExternalPriorMode::StraightLine { use_render: false }
-        )
-    });
-    if uses_render {
+    if cfg.planar().is_some_and(overhead_uses_render) {
         cfg.render.clone()
     } else {
         RenderConfig::default()
     }
+}
+
+/// Whether the overhead image of the contour run `run` has the look of `render`.
+pub(crate) const fn overhead_uses_render(run: &PlanarContourSpec) -> bool {
+    !matches!(
+        run.external_prior_mode,
+        ExternalPriorMode::Otsu | ExternalPriorMode::StraightLine { use_render: false }
+    )
 }
 
 /// Half length of [`ShapePreset::StraightEdge`] (mm).
