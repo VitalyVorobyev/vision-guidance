@@ -82,7 +82,7 @@ pub(crate) fn exceeds(value: f64, max: f64) -> bool {
 const MIN_SAMPLES_BEFORE_EVENT: usize = 5;
 
 /// Smaller than a control step: keeps a rounded time on its side of a limit (s).
-const TIME_EPS_S: f64 = 1e-6;
+pub(crate) const TIME_EPS_S: f64 = 1e-6;
 
 /// RMS of the values; `None` without a sample.
 fn measured_rms(values: &[f64]) -> Option<f64> {
@@ -136,7 +136,7 @@ pub(crate) fn summarize_contour(
         total_wall_time_ms,
         &cfg.gate,
         cfg.uses_observations(),
-        cfg.stop_event(),
+        cfg.stop_events(),
         link_se3_tip,
     )
 }
@@ -150,18 +150,25 @@ fn scored_point(step: &StepRecord, link_se3_tip: Option<&Isometry3<f64>>) -> Vec
     })
 }
 
-/// `observed`: [`ScenarioConfig::uses_observations`]. `event`: [`ScenarioConfig::stop_event`].
+/// `observed`: [`ScenarioConfig::uses_observations`]. `events`: [`ScenarioConfig::stop_events`].
 /// `link_se3_tip`: as in [`summarize_contour`].
 fn summarize(
     steps: &[StepRecord],
     total_wall_time_ms: f64,
     gate: &AcceptanceGate,
     observed: bool,
-    event: Option<Result<StopEvent, UnknownStop>>,
+    events: Option<Result<Vec<StopEvent>, UnknownStop>>,
     link_se3_tip: Option<&Isometry3<f64>>,
 ) -> RunSummary {
-    let no_event = event.and_then(Result::err);
-    let event = event.and_then(Result::ok);
+    let (events, no_event) = match events {
+        Some(Ok(events)) => (events, None),
+        Some(Err(unknown)) => (Vec::new(), Some(unknown)),
+        None => (Vec::new(), None),
+    };
+    let stop = steps
+        .iter()
+        .find(|s| s.command.status == ControllerStatus::Stopped);
+    let event = StopEvent::for_stop(&events, stop.map(|s| s.sim_time_s));
     let unknown = no_event.or_else(|| event?.stop_window_s.err());
     let total_steps = steps.len();
     let total_sim_time_s = steps.last().map_or(0.0, |s| s.sim_time_s);
@@ -528,9 +535,6 @@ fn summarize(
     if is_acquisition_run && lock_idx.is_none() && gate.expect_stopped.is_none() {
         failure_reasons.push("never locked onto seam (remained in acquisition)".to_owned());
     }
-    let stop = steps
-        .iter()
-        .find(|s| s.command.status == ControllerStatus::Stopped);
     let before_event = |error: fn(&TaskError) -> Option<f64>| {
         let start_s = event?.lost_s;
         let window = start_s - BEFORE_EVENT_S - TIME_EPS_S..start_s - TIME_EPS_S;
@@ -626,7 +630,7 @@ fn summarize(
             None => failure_reasons.push("the tool was never at height".to_owned()),
         }
     }
-    failure_reasons.extend(stop_failure(stop, gate.expect_stopped, event, unknown));
+    failure_reasons.extend(stop_failure(stop, gate.expect_stopped, &events, unknown));
     if gate.expect_calibration_fault
         && !steps.iter().any(|s| {
             s.recovery_event.as_ref().is_some_and(|e| {
@@ -815,20 +819,23 @@ fn held_for_its_view(before: &[StepRecord], event: &StopEvent) -> bool {
 fn stop_failure(
     stop: Option<&StepRecord>,
     expected: Option<StopCause>,
-    event: Option<StopEvent>,
+    events: &[StopEvent],
     unknown: Option<UnknownStop>,
 ) -> Option<String> {
-    let window = event.and_then(|e| e.stop_window_s.ok());
     let not_before_s = unknown.and_then(|u| u.not_before_s);
     let in_window = |t: f64| {
-        window.is_none_or(|[a, b]| t > a - TIME_EPS_S && t < b + TIME_EPS_S)
+        (events.is_empty() || events.iter().any(|e| e.contains(t) != Some(false)))
             && not_before_s.is_none_or(|a| t > a - TIME_EPS_S)
     };
     let expected_text = expected.map(|cause| {
-        let when = match (window, not_before_s) {
-            (Some([a, b]), _) => format!(" at {a:.2} to {b:.2} s"),
-            (None, Some(a)) => format!(" not before {a:.2} s"),
-            (None, None) => String::new(),
+        let windows: Vec<String> = events
+            .iter()
+            .filter_map(|e| e.stop_window_s.ok())
+            .map(|[a, b]| format!(" at {a:.2} to {b:.2} s"))
+            .collect();
+        let when = match not_before_s {
+            Some(a) => format!(" not before {a:.2} s"),
+            None => windows.join(" or"),
         };
         format!("a stop because of {}{when}", cause.label())
     });
@@ -1426,7 +1433,7 @@ mod tests {
         cross_track_mm: fn(f64) -> f64,
     ) -> RunSummary {
         let cfg = ScenarioConfig::preset(crate::ScenarioId::E4OcclusionHoldStop);
-        assert_eq!(cfg.stop_event().unwrap().unwrap().lost_s, 0.8);
+        assert_eq!(cfg.stop_events().unwrap().unwrap()[0].lost_s, 0.8);
         let mut steps = tracking_steps(200);
         for (i, s) in steps.iter_mut().enumerate() {
             let t = i as f64 * 0.01;
@@ -1539,7 +1546,7 @@ mod tests {
         let passes = |filter: bool, bad: Bad, bad_s: [f64; 2], hold_s: [f64; 2]| {
             let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E4OcclusionHoldStop);
             cfg.contour.use_delay_filter = filter;
-            let event = cfg.stop_event().unwrap().unwrap();
+            let event = cfg.stop_events().unwrap().unwrap()[0];
             assert!((event.lost_s - 0.8).abs() < 1e-9);
             let stop_s = event.stop_window_s.unwrap()[1];
             let limit_mm = event.travel.unwrap().max_mm(SPEED_M_S);
@@ -1620,7 +1627,7 @@ mod tests {
             let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E0LostObservationStop);
             cfg.contour.use_delay_filter = filter;
             cfg.timing.dropout_windows.insert(0, (0.54, 0.57));
-            let event = cfg.stop_event().unwrap().unwrap();
+            let event = cfg.stop_events().unwrap().unwrap()[0];
             assert!((event.lost_s - 0.8).abs() < 1e-9);
             let mut steps = crate::run_scenario(&cfg).unwrap().steps;
             let lost = steps
@@ -1643,7 +1650,7 @@ mod tests {
         let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E0LostObservationStop);
         cfg.contour.use_delay_filter = true;
         cfg.contour.delay_filter.max_predict_s = 1.0;
-        let event = cfg.stop_event().unwrap().unwrap();
+        let event = cfg.stop_events().unwrap().unwrap()[0];
         assert!((event.lost_s - 0.8).abs() < 1e-9);
         for (hold_from_s, explained) in [(0.46, true), (0.52, false)] {
             let mut steps = tracking_steps(80);
