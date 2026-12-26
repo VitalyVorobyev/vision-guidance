@@ -750,10 +750,13 @@ fn one_run_of_each_kind() -> Vec<(ScenarioConfig, &'static str)> {
     use FidelityTier::{Analytical, SyntheticImage};
     use StereoRigMode::{CeilingStereo, Mono, WristStereo};
     // Rendering is slow, so these runs end soon after every value has had its effect.
-    let seconds = |id, fidelity| match (id, fidelity) {
-        (ScenarioId::E4EyeInHandContourFollow, _) => 0.3,
-        (ScenarioId::E5TiltedPlaneLaser | ScenarioId::E5OverheadGuidedLaserLock, _) => 0.3,
-        (_, SyntheticImage) => 0.12,
+    let seconds = |id, fidelity, stereo_rig| match (id, fidelity, stereo_rig) {
+        (ScenarioId::E4EyeInHandContourFollow, _, _) => 0.3,
+        (ScenarioId::E5TiltedPlaneLaser | ScenarioId::E5OverheadGuidedLaserLock, _, _) => 0.3,
+        // The number of steps that remove the lens distortion of the wrist camera first changes
+        // the command at 0.12 s here.
+        (ScenarioId::G1PoseReachNominal, SyntheticImage, CeilingStereo) => 0.2,
+        (_, SyntheticImage, _) => 0.12,
         _ => 0.3,
     };
     let mut runs: Vec<_> = [
@@ -800,7 +803,7 @@ fn one_run_of_each_kind() -> Vec<(ScenarioConfig, &'static str)> {
         let cfg = ScenarioConfig {
             fidelity,
             stereo_rig,
-            ..short(id, seconds(id, fidelity))
+            ..short(id, seconds(id, fidelity, stereo_rig))
         };
         (cfg, id.slug())
     })
@@ -808,7 +811,7 @@ fn one_run_of_each_kind() -> Vec<(ScenarioConfig, &'static str)> {
     for law in GuidanceLawKind::ALL {
         for fidelity in [Analytical, SyntheticImage] {
             let id = ScenarioId::G1PoseReachNominal;
-            let mut cfg = short(id, seconds(id, fidelity));
+            let mut cfg = short(id, seconds(id, fidelity, Mono));
             cfg.fidelity = fidelity;
             cfg.pose_reach.as_mut().expect("G1").law = law;
             runs.insert(0, (cfg, law.slug()));
