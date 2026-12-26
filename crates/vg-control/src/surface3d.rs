@@ -328,10 +328,36 @@ impl Surface3dController {
         assumed_world_se3_cam_now: &Isometry3<f64>,
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
+        let command = self.command(
+            t_sim,
+            robot,
+            q,
+            assumed,
+            assumed_world_se3_cam_now,
+            latest_obs,
+        );
+        let command = self.safety.judge(t_sim, command);
+        if matches!(
+            command.status,
+            ControllerStatus::Hold | ControllerStatus::Stopped
+        ) {
+            self.last_commanded_speed_m_s = 0.0;
+        }
+        Ok(command)
+    }
+
+    fn command(
+        &mut self,
+        t_sim: f64,
+        robot: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        assumed_world_se3_cam_now: &Isometry3<f64>,
+        latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
+    ) -> RobotCommand {
         let dof = robot.dof();
         if let Err(halt) = self.safety.check_clock(t_sim, latest_obs) {
-            self.last_commanded_speed_m_s = 0.0;
-            return Ok(halt.into_command(dof));
+            return halt.into_command(dof);
         }
 
         // Handle acquisition phase transitions (`Approaching` / `Searching` -> `Tracking`).
@@ -387,8 +413,7 @@ impl Surface3dController {
                 );
                 let cause = StopCause::AcquisitionTimeout;
                 self.safety.latch_stop(cause, msg.clone());
-                self.last_commanded_speed_m_s = 0.0;
-                return Ok(Halt::stop(cause, msg).into_command(dof));
+                return Halt::stop(cause, msg).into_command(dof);
             }
         }
 
@@ -428,13 +453,13 @@ impl Surface3dController {
                             &assumed_tool0_se3_cam,
                             &twist_cam,
                         );
-                        return Ok(self.resolver.resolve(
+                        return self.resolver.resolve(
                             robot,
                             q,
                             tcp_twist,
                             ControllerStatus::Approaching,
                             limited,
-                        ));
+                        );
                     }
                 } else {
                     self.phase = LaserGuidancePhase::Searching;
@@ -493,9 +518,8 @@ impl Surface3dController {
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
 
-        Ok(self
-            .resolver
-            .resolve(robot, q, tcp_twist, ControllerStatus::Searching, limited))
+        self.resolver
+            .resolve(robot, q, tcp_twist, ControllerStatus::Searching, limited)
     }
 
     /// Slow the camera down to this controller's own speed limits, keeping both directions.
@@ -520,7 +544,7 @@ impl Surface3dController {
         assumed_world_se3_cam_now: &Isometry3<f64>,
         obs: &LocalSurfaceSeamObservation,
         status: ControllerStatus,
-    ) -> Result<RobotCommand> {
+    ) -> RobotCommand {
         let obs_pt = Vector3::from_row_slice(&obs.seam_point_world_m);
         let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
         let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
@@ -540,7 +564,7 @@ impl Surface3dController {
         let base_se3_tool0 = assumed_world_se3_cam_now * assumed_tool0_se3_cam.inverse();
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
-        Ok(self.resolver.resolve(robot, q, tcp_twist, status, limited))
+        self.resolver.resolve(robot, q, tcp_twist, status, limited)
     }
 
     fn step_tracking(
@@ -551,7 +575,7 @@ impl Surface3dController {
         assumed: &AssumedCalibration,
         assumed_world_se3_cam_now: &Isometry3<f64>,
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
-    ) -> Result<RobotCommand> {
+    ) -> RobotCommand {
         let dof = robot.dof();
         let max_sigma_mm = self.cfg.max_pos_sigma_mm;
         let too_uncertain = |env: &ObservationEnvelope<LocalSurfaceSeamObservation>| {
@@ -564,8 +588,7 @@ impl Surface3dController {
             })
         };
         if let Err(halt) = self.safety.check_with(t_sim, latest_obs, too_uncertain) {
-            self.last_commanded_speed_m_s = 0.0;
-            return Ok(halt.into_command(dof));
+            return halt.into_command(dof);
         }
         let env = latest_obs.expect("safety verified payload exists");
         let obs = env
@@ -644,7 +667,7 @@ impl Surface3dController {
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
 
-        Ok(self.resolver.resolve(robot, q, tcp_twist, status, limited))
+        self.resolver.resolve(robot, q, tcp_twist, status, limited)
     }
 
     fn query_nearest_seam_frame(
@@ -1244,5 +1267,40 @@ mod tests {
         let (_, t, n, _) = ctrl.query_nearest_seam_frame(Vector3::new(0.001, 0.0, 0.0));
         assert!((t.y.atan2(t.x).to_degrees() - 5.0).abs() < 1e-9, "{t:?}");
         assert!((n - Vector3::z()).norm() < 1e-12);
+    }
+
+    /// Good images of the seam arrive every 10 ms, but one joint angle is not a number, so there is
+    /// no command to give. The robot stops after 0.5 s, also in a search that may take 10 s.
+    #[test]
+    fn a_hold_without_a_finite_command_ends_in_a_stop() {
+        let (robot, assumed, env) = seam_setup();
+        let mut q = Q;
+        q[0] = f64::NAN;
+        for mut ctrl in [
+            Surface3dController::new(Surface3dControlConfig::default()),
+            searching(10.0),
+        ] {
+            let mut feeds_m_s = Vec::new();
+            for i in 0..=50_u32 {
+                let t = f64::from(i) * 0.01;
+                let env = ObservationEnvelope {
+                    seq: u64::from(i),
+                    capture_time_s: t,
+                    ..env.clone()
+                };
+                let cmd = ctrl
+                    .step(t, &robot, &q, &assumed, &Isometry3::identity(), Some(&env))
+                    .unwrap();
+                let what = format!("{:?}, t = {t} s: {:?}", ctrl.phase(), cmd.reason);
+                let stopped = cmd.status == ControllerStatus::Stopped;
+                assert!(stopped || cmd.status == ControllerStatus::Hold, "{what}");
+                assert_eq!(stopped, i == 50, "{what}");
+                if stopped {
+                    assert!(cmd.reason.unwrap().contains("non-finite"), "{what}");
+                }
+                feeds_m_s.push(ctrl.last_commanded_speed_m_s());
+            }
+            assert!(feeds_m_s.iter().all(|v| *v == 0.0), "{feeds_m_s:?}");
+        }
     }
 }

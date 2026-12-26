@@ -57,7 +57,7 @@ pub struct PbvsController {
     cfg: PbvsConfig,
     object_se3_cam_goal: Isometry3<f64>,
     resolver: DlsVelocityResolver,
-    safety: SafetyMonitor,
+    pub(crate) safety: SafetyMonitor,
 }
 
 impl PbvsController {
@@ -83,23 +83,32 @@ impl PbvsController {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
+        let command = self.command(t_sim, model, q, assumed, latest_obs)?;
+        Ok(self.safety.judge(t_sim, command))
+    }
+
+    fn command(
+        &mut self,
+        t_sim: f64,
+        model: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
+    ) -> Result<RobotCommand> {
         let dof = model.dof();
-        if let Err(halt) = self
-            .safety
-            .check_with(t_sim, latest_obs, not_the_wrist_camera)
-        {
+        let unusable = |env: &ObservationEnvelope<PointSetObservation>| {
+            let obs = env.payload.as_ref()?;
+            let n = obs.object_points_m.len();
+            not_the_wrist_camera(env).or_else(|| {
+                (n < 3 || obs.observed_pixels.len() != n)
+                    .then(|| "insufficient point correspondences for PBVS".to_owned())
+            })
+        };
+        if let Err(halt) = self.safety.check_with(t_sim, latest_obs, unusable) {
             return Ok(halt.into_command(dof));
         }
         let env = latest_obs.expect("safety verified payload exists");
         let obs = env.payload.as_ref().expect("safety verified payload");
-
-        if obs.object_points_m.len() < 3 || obs.observed_pixels.len() != obs.object_points_m.len() {
-            return Ok(DlsVelocityResolver::zero_command(
-                dof,
-                ControllerStatus::Hold,
-                "insufficient point correspondences for PBVS",
-            ));
-        }
 
         let Some(est_world_se3_obj) = estimate_world_se3_object(env, obs, assumed)? else {
             return Ok(DlsVelocityResolver::zero_command(

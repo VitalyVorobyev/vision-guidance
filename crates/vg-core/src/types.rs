@@ -675,7 +675,8 @@ impl ControllerStatus {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StopCause {
-    /// No usable observation for too long: lost, too old, too uncertain or of another camera.
+    /// No usable observation for too long: lost, too old, too uncertain, of another camera, or one
+    /// that led to no motion that the robot can make.
     ObservationLost,
     /// Two sensors disagree, so a calibration must be wrong.
     CalibrationFault,

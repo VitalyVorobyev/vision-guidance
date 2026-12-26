@@ -66,8 +66,10 @@ accident.
 
 ## The safety state machine
 
-`SafetyMonitor` in `crates/vg-control/src/safety.rs` decides whether an observation may move
-the robot. Not every step asks it: look-then-move ignores the camera after its first look, the
+`SafetyMonitor` in `crates/vg-control/src/safety.rs` does two things. `check` decides whether an
+observation may move the robot, and `judge` looks at the command that the robot is given.
+
+Not every step asks `check`: look-then-move ignores the camera after its first look, the
 delay filter of the contour law may bridge a short loss, and the follower of 3D parts has its
 own times for coasting and stopping (chapter 13). Its logic, shortened (the messages, the checks of the time stamps and the
 criteria that a caller may add are left out):
@@ -81,7 +83,7 @@ let unhealthy_reason = if !has_payload || !status.is_usable() {
 } else if self.has_seen_healthy && self.in_stale_hold && age_s > clear_thresh_s + STALE_EPS {
     Some(/* "observation stale hysteresis" */)
 } else if self.has_seen_healthy
-    && let Some(start) = self.lost_since_s
+    && let Some(start) = self.timer.hold_since_s()
     && (t_sim - start) < self.cfg.min_hold_s - STALE_EPS
 {
     Some(/* "minimum hold dwell" */)
@@ -90,21 +92,29 @@ let unhealthy_reason = if !has_payload || !status.is_usable() {
 };
 
 if let Some(reason) = unhealthy_reason {
-    let start = *self.lost_since_s.get_or_insert(t_sim);
-    let lost_dur = t_sim - start;
-    if lost_dur >= self.cfg.max_dropout_s - STALE_EPS {
-        // ...
-        let halt = Halt::stop(StopCause::ObservationLost, stop_msg);
-        self.latched = Some(halt.clone());
-        return Err(halt);
-    }
     return Err(Halt::hold(reason));
 }
 self.has_seen_healthy = true;
 self.in_stale_hold = false;
-self.lost_since_s = None;
 Ok(status)
 ```
+
+Every controller that uses the camera passes its command through `judge` as the last thing in a
+step (the follower of 3D parts has a copy of it with its own limit), and only there does the
+clock run:
+
+```rust
+let holds = command.status == ControllerStatus::Hold;
+let bad_s = self.timer.advance(t_sim, holds);
+if holds && bad_s >= self.cfg.max_dropout_s - STALE_EPS {
+    // ... the reason names the hold
+    self.latch_stop(cause, reason);
+}
+```
+
+So the clock does not ask why the robot holds. An image can be fresh and valid and still give no
+motion: too few points were found, the points do not fix a pose, or the joint velocities cannot
+be computed. Such a hold ends in a stop like a lost image does.
 
 ![State diagram with three boxes. Tracking has an arrow to Hold labelled observation unusable or older than 0.25 seconds, and Hold has an arrow back labelled usable observation again, at most 0.23 seconds old if it was stale, after at least 0.03 seconds. Hold has an arrow to Stopped labelled 0.50 seconds without a usable observation. Stopped has no outgoing arrow and stays until the caller resets it.](figures/safety.svg)
 
@@ -113,8 +123,8 @@ Ok(status)
 
 - **Tracking.** The latest observation is usable and at most `max_stale_s` (0.25 s)
   old.
-- **Hold.** It is not. The command is zero joint velocity. A clock starts at the first
-  unhealthy step. A hold lasts at least `min_hold_s` (0.03 s), and one caused by a stale
+- **Hold.** It is not, or no motion follows from it. The command is zero joint velocity. A clock
+  starts at the first step on hold. A hold lasts at least `min_hold_s` (0.03 s), and one caused by a stale
   observation ends only when the age is 0.23 s or less (chapter 8). Then the controller
   tracks again and the clock is cleared.
 - **Stopped.** The clock reached `max_dropout_s` (0.50 s). The stop is *latched*: once

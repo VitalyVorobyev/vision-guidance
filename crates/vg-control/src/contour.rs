@@ -204,6 +204,18 @@ impl ContourFollowerController {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<LocalEdgeObservation>>,
     ) -> Result<RobotCommand> {
+        let command = self.command(t_sim, model, q, assumed, latest_obs);
+        Ok(self.safety.judge(t_sim, command))
+    }
+
+    fn command(
+        &mut self,
+        t_sim: f64,
+        model: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        latest_obs: Option<&ObservationEnvelope<LocalEdgeObservation>>,
+    ) -> RobotCommand {
         let dof = model.dof();
         let base_se3_tool0 = model.tcp_pose(q);
         let tool0_se3_point = self.point.tool0_se3_point(assumed);
@@ -213,7 +225,7 @@ impl ContourFollowerController {
         // A latched stop and a clock fault outrank everything, including the delay filter's
         // coasting, which skips `SafetyMonitor::check` while frames are lost.
         if let Err(halt) = self.safety.check_clock(t_sim, latest_obs) {
-            return Ok(halt.into_command(dof));
+            return halt.into_command(dof);
         }
         let dt_s = self
             .last_t_sim
@@ -236,7 +248,7 @@ impl ContourFollowerController {
                     unfiltered.then(|| "delay filter has no estimate".to_owned())
                 })
             {
-                return Ok(halt.into_command(dof));
+                return halt.into_command(dof);
             }
             let est = est.expect("the check refuses a step without an estimate");
             self.last_is_predicted = !usable && est.is_predicted;
@@ -249,7 +261,7 @@ impl ContourFollowerController {
             est.observation
         } else {
             if let Err(halt) = self.safety.check(t_sim, latest_obs) {
-                return Ok(halt.into_command(dof));
+                return halt.into_command(dof);
             }
             let env = latest_obs.expect("safety verified payload exists");
             env.payload
@@ -310,9 +322,8 @@ impl ContourFollowerController {
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &tool0_se3_point, &twist_point);
 
-        Ok(self
-            .resolver
-            .resolve(model, q, tcp_twist, ControllerStatus::Tracking, None))
+        self.resolver
+            .resolve(model, q, tcp_twist, ControllerStatus::Tracking, None)
     }
 }
 
@@ -824,6 +835,32 @@ mod tests {
                 ControllerStatus::Stopped,
                 "filter {filter}, after {after_s} s"
             );
+        }
+    }
+
+    /// A new, valid frame arrives every 10 ms, but its edge point is not a number, so the follower
+    /// has no command to give. It holds, and stops after 0.5 s.
+    #[test]
+    fn a_hold_without_a_finite_command_ends_in_a_stop() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        for filter in [false, true] {
+            let mut ctrl = follower(filter, false);
+            for i in 0..=50_u32 {
+                let t = f64::from(i) * 0.01;
+                let mut env = edge_envelope(u64::from(i), t);
+                env.payload.as_mut().unwrap().edge_point_world_m[1] = f64::NAN;
+                let cmd = ctrl.step(t, &robot, &Q, &assumed, Some(&env)).unwrap();
+                let what = format!("filter {filter}, t = {t} s: {:?}", cmd.reason);
+                let stopped = cmd.status == ControllerStatus::Stopped;
+                assert!(stopped || cmd.status == ControllerStatus::Hold, "{what}");
+                assert_eq!(stopped, i == 50, "{what}");
+                if stopped {
+                    assert_eq!(cmd.stop_cause, Some(StopCause::ObservationLost), "{what}");
+                    // The filter takes no such frame, so it gives up before the controller does.
+                    let named = if filter { "no estimate" } else { "non-finite" };
+                    assert!(cmd.reason.as_ref().unwrap().contains(named), "{what}");
+                }
+            }
         }
     }
 }

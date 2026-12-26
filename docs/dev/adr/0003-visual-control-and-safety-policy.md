@@ -28,3 +28,7 @@ Experiments E0–E4 require comparing PBVS, IBVS, open-loop path replay, and clo
 - A control clock that goes back or gives no finite time is a fault: `Hold`, then `Stopped` after `max_dropout_s`. That time is measured from the last finite time, so the robot stays in `Hold` while no finite time arrives. Good frames do not clear it, since no age or timer that spans the jump can be trusted; only a reset does. Look-then-move does not use time once its goal is fixed and is not affected.
 - `max_dropout_s` also limits how long a laser seam position may stay too uncertain and how long a followed object may stay unacquired before `Stopped` is latched.
 - The reset of a stop also drops the edge, the governor integral and the seam samples from before it, since the part may have moved.
+
+## Amendment (2026-12-26)
+
+- The dropout time counts what the robot is told to do, not what the camera delivers. Every controller with feedback passes its outgoing command through `SafetyMonitor::judge` (the object follower through the same `HoldTimer`), and a `Hold` counts whatever its reason: too few points, a failed look, a degenerate homography, no finite joint velocity. A new way to hold therefore ends in `Stopped` without further code. The open-loop baseline has no monitor.

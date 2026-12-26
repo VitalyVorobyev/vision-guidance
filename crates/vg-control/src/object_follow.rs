@@ -29,7 +29,7 @@ use vg_core::{
 use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::pbvs::cartesian_pose_error_frame;
-use crate::safety::{Halt, TimeGuard};
+use crate::safety::{Halt, HoldTimer, STALE_EPS, TimeGuard};
 use crate::se3_filter::{
     Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
     covariance_camera_to_world,
@@ -134,6 +134,8 @@ pub struct ObjectFollowController {
     search_refusal: Option<String>,
     stopped: Option<Halt>,
     time: TimeGuard,
+    /// Counts every hold, so that also one that has nothing to do with the track ends in a stop.
+    timer: HoldTimer,
     info: ObjectFollowStepInfo,
 }
 
@@ -153,6 +155,7 @@ impl ObjectFollowController {
             search_refusal: None,
             stopped: None,
             time: TimeGuard::new(),
+            timer: HoldTimer::new(),
             info: ObjectFollowStepInfo::default(),
         }
     }
@@ -166,6 +169,7 @@ impl ObjectFollowController {
         self.search_refusal = None;
         self.stopped = None;
         self.time.restart();
+        self.timer = HoldTimer::new();
         self.info = ObjectFollowStepInfo::default();
     }
 
@@ -248,6 +252,25 @@ impl ObjectFollowController {
 
     /// One control tick at `t_sim` with the latest delivered observation.
     pub fn step(
+        &mut self,
+        t_sim: f64,
+        model: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        latest: Option<&ObservationEnvelope<ObjectPoseObservation>>,
+    ) -> RobotCommand {
+        let command = self.command(t_sim, model, q, assumed, latest);
+        let holds = command.status == ControllerStatus::Hold;
+        let bad_s = self.timer.advance(t_sim, holds);
+        if !holds || bad_s <= self.cfg.max_dropout_s + STALE_EPS {
+            return command;
+        }
+        let why = command.reason.as_deref().unwrap_or("no reason given");
+        let reason = format!("on hold for {:.0} ms: {why}", bad_s * 1000.0);
+        self.stop(model.dof(), StopCause::ObservationLost, reason)
+    }
+
+    fn command(
         &mut self,
         t_sim: f64,
         model: &RobotModel,
@@ -930,6 +953,27 @@ mod tests {
             let env = wrist_env(i as u64, if t.is_nan() { 1.0 } else { t }, cam);
             let cmd = ctl.step(t, &robot, &q, &assumed, Some(&env));
             assert_eq!(cmd.status, expected, "t = {t}");
+        }
+    }
+
+    /// The object is measured every 10 ms, but one joint angle is not a number, so there is no
+    /// command to give. The robot stops when that has lasted longer than the limit of 1 s.
+    #[test]
+    fn a_hold_without_a_finite_command_ends_in_a_stop() {
+        let (robot, assumed) = (robot(), assumed());
+        let mut q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        q[0] = f64::NAN;
+        let mut ctl = follower();
+        for i in 0..=101_u32 {
+            let t = f64::from(i) * 0.01;
+            let env = wrist_env(u64::from(i), t, cam);
+            let cmd = ctl.step(t, &robot, &q, &assumed, Some(&env));
+            let what = format!("t = {t} s: {:?}", cmd.reason);
+            let stopped = cmd.status == ControllerStatus::Stopped;
+            assert!(stopped || cmd.status == ControllerStatus::Hold, "{what}");
+            assert_eq!(stopped, i == 101, "{what}");
+            assert!(cmd.reason.unwrap().contains("non-finite"), "{what}");
         }
     }
 }
