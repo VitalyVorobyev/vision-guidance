@@ -12,8 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **A configuration states its task** in the new field `task`: `planar_contour`, `seam`, `pose_reach`, `part_following` or `set_point`. What a run does no longer depends on the name of its scenario. `seam_kind` and `external_prior_mode: straight_line` say what the names of the seam scenarios and of `e1_external_line_open_loop` meant. A block of another task is refused, and the message names it.
-- **Files and saved logs of version 0.2.0 and older give the same run as before.** A block that such a run never used is left out, and a note names it. Such a block no longer stops the run if one of its values is wrong.
+- **Each task has a block of its own settings.** `task` in a configuration is a block with the `kind` of the task, `planar_contour`, `seam`, `pose_reach`, `part_following` or `set_point`, and the settings that only this task has. Beside it stand those that several tasks share, for example `render`, `timing` and `gate`. A setting of another task is refused, and the message names its place. What a run does no longer depends on the name of its scenario: `seam_kind` and `external_prior_mode: straight_line` say what the names of the seam scenarios and of `e1_external_line_open_loop` meant.
+- **Files and saved logs of version 0.2.0 and older give the same run as before.** A setting that such a run never used is left out, and a note names it if somebody had chosen its value. Such a setting no longer stops the run if its value is wrong.
+- **`vg-cli run` names changed settings that the run does not read,** with the reason.
+- **API:** errors name a moved setting by its new place, for example `task.part_tilt_deg`. `default_controller` of a scenario is null if its task has no such setting.
+- **In a cell with a tool a run can change between contour and set point.** Before, it was refused because of the tool gap or the stand-off.
 - **`e2_unknown_contour_suite` checks only its own run.** The outlines of the four parts of the suite, one of which is the kidney of this scenario, are checked by `vg-cli e2-suite` and by the regression set, so a changed run of the scenario no longer fails because of them.
 - **`POST /api/read-config` answers `{config, left_out}`** instead of the configuration alone.
 - **The Studio shows a changed or renamed scenario as what it runs,** by its `task` and not by its name. A change of the task in the Editor takes out the blocks of the old task, says so, and gives them back with it. Saving names what is held back, because the saved scenario does not have it. A missing block can be taken from a scenario of the new task. In a cell with a tool, `tool_gap_mm` and `contour.desired_standoff_m` stay as they are, so a changed task can be refused there until they are changed by hand.
@@ -36,6 +39,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`max_dropout_s` has to be positive.** A configuration with 0, a negative value or NaN is refused, and the message names the field.
 - **A pose-reach run that fails only by a general limit of its gate** no longer shows "Pass" in the Task tab of the Studio. The tab names every limit that a run fails, also beside those of the task.
 - **The Studio compares runs "with and without feedforward" only when no other setting differs.**
+- **A tiny search step no longer keeps a run busy practically without end.** One search for a 3D part tries at most 1,000,000 positions, about ten times the largest search of a scenario. The refusal names the smallest step.
+- **A seam run with adaptive speed whose highest speed is below its lowest is refused.** Before, it ended in a crash.
 
 ## [0.2.0] - 2026-12-24
 
