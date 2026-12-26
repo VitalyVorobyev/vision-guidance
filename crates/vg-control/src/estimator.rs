@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use vg_core::frames::wrap_angle_rad;
 use vg_core::{LocalEdgeObservation, ObservationEnvelope, TaskCovariance2D};
 
-use crate::safety::TimeGuard;
+use crate::safety::{STALE_EPS, TimeGuard};
 
 const DEG2_TO_RAD2: f64 = (std::f64::consts::PI / 180.0) * (std::f64::consts::PI / 180.0);
 
@@ -19,7 +19,7 @@ fn default_max_predict_s() -> f64 {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EdgeFilterConfig {
     /// Longest time that the filter predicts without a frame before the robot holds (s). At least
-    /// `max_stale_s` of the safety limits is used.
+    /// `max_stale_s` of the safety limits is used. A robot that holds already waits for a good frame.
     #[serde(default = "default_max_predict_s")]
     pub max_predict_s: f64,
     /// Process acceleration std dev on workpiece normal velocity (mm/s^2).
@@ -159,7 +159,7 @@ impl EdgeStateEstimator {
 
         let t_cap = self.last_cap_s?;
         let dt_pred = (t_sim - t_cap).max(0.0);
-        if dt_pred > self.cfg.max_predict_s {
+        if dt_pred > self.cfg.max_predict_s + STALE_EPS {
             return None;
         }
 
@@ -408,6 +408,21 @@ mod tests {
             est.observation.edge_point_world_m[1],
             true_y_now
         );
+    }
+
+    /// The frame is from 0.3 s and the filter may predict for 0.4 s. At step 70 of 0.01 s it still
+    /// does, although the age is a little more than 0.4 s in floating point. At step 71 it does not.
+    #[test]
+    fn rounding_does_not_end_the_prediction_early() {
+        let mut filter = EdgeStateEstimator::new(EdgeFilterConfig {
+            max_predict_s: 0.4,
+            ..EdgeFilterConfig::default()
+        });
+        let cam_pose = Isometry3::identity();
+        let env = make_env(1, 0.3, [0.0, 0.0, 0.0], 0.0);
+        assert!(filter.step(0.31, Some(&env), &cam_pose).is_some());
+        assert!(filter.step(70.0 * 0.01, None, &cam_pose).is_some());
+        assert!(filter.step(71.0 * 0.01, None, &cam_pose).is_none());
     }
 
     #[test]

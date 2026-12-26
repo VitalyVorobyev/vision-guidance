@@ -406,7 +406,8 @@ feedforward (the terms `obj_ff_vel_world` and `obj_omega_z` of the excerpt in ch
 Prediction is allowed for at most `max_predict_s` beyond the last capture. The default is
 0.25 s, and the controller never uses less than `max_stale_s`. Within that horizon the
 estimator also bridges lost frames: the output is flagged `is_predicted`, and the
-controller keeps moving on the prediction. Beyond it the estimator returns nothing and the
+controller keeps moving on the prediction, but a robot that already holds waits for an image
+that shows the edge (chapter 10). Beyond it the estimator returns nothing and the
 staleness rule above takes over, so with the estimator on a lost edge stops the robot
 later, by up to the prediction horizon. The reported lateral variance is enlarged with the
 prediction time, by

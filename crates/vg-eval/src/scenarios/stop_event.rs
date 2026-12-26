@@ -31,7 +31,7 @@ pub struct StopEvent {
 }
 
 /// The view explains a hold while it is missing or too old, and for a moment after that. A lost
-/// frame that the delay filter bridges explains none.
+/// frame that the delay filter bridges explains none, unless the robot holds for its view already.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewExplainsHold {
     /// A view that is at most this old is fresh, also after a hold for an old one (s).
@@ -138,8 +138,9 @@ impl Watch {
         let lost = step_at(loss.first_lost_s + delay_s, dt_s);
         let stale = step_after(seen_s + self.safety.max_stale_s, dt_s);
         match self.bridges_s {
-            // A frame that is too old stops the robot also with the filter; one that is reported
-            // as lost does not, until the filter gives up.
+            // A frame that is too old puts the robot on hold also with the filter, and then it
+            // stays there. One that is reported as lost before that does not, until the filter
+            // gives up.
             Some(bridges_s) if lost <= stale => step_after(seen_s + bridges_s, dt_s).max(lost),
             _ => lost.min(stale),
         }
@@ -247,7 +248,7 @@ impl ScenarioConfig {
                 && loss.seen_again_s.is_some()
                 && arrives(next.first_lost_s)[0] <= last + dwell
             {
-                if watch.bridges_s.is_some() || arrives(next.first_lost_s)[1] > first + dwell {
+                if arrives(next.first_lost_s)[1] > first + dwell {
                     return Err(
                         "Neither the time of the stop nor the path before it is judged: \
                                 the view returns only for a moment.",
@@ -520,13 +521,8 @@ mod tests {
             let safety = &mut cfg.contour.safety;
             safety.max_dropout_s = rng.uniform_range(0.2, 1.0);
             safety.max_stale_s = rng.uniform_range(0.1, 0.4);
-            let oldest_s = 1.0 / cfg.timing.camera_fps + cfg.timing.delay_s + 2.0 * cfg.dt_s;
-            // A filter that bridges more than the age limit moves a robot that already holds for
-            // an old frame, and the travel limit fails that run.
-            let bridges = oldest_s < safety.max_stale_s;
             cfg.contour.use_delay_filter = i % 4 == 0;
-            cfg.contour.delay_filter.max_predict_s =
-                rng.uniform_range(0.05, if bridges { 0.5 } else { 0.1 });
+            cfg.contour.delay_filter.max_predict_s = rng.uniform_range(0.05, 1.0);
             cfg.contour.nominal_speed_m_s = rng.uniform_range(0.01, 0.08);
             cfg.actuator.accel_scale = rng.uniform_range(0.3, 1.0);
             cfg.actuator.tau_servo_s = [0.0, rng.uniform_range(0.0, 0.05)][i % 2];
@@ -578,6 +574,7 @@ mod tests {
             cfg.timing.delay_s = [0.0, 0.015, 0.06][i % 3];
             cfg.contour.safety.min_hold_s = [0.03, 0.173][i / 2 % 2];
             cfg.contour.use_delay_filter = i % 5 == 0;
+            cfg.contour.delay_filter.max_predict_s = [0.25, 0.4, 0.7][i / 5 % 3];
             let s = run_scenario(&cfg).unwrap().summary;
             assert!(
                 s.success,
@@ -726,6 +723,47 @@ mod tests {
         assert_exact(&cfg, "slow camera");
         let since_loss_s = stop_s(&run_scenario(&cfg).unwrap()) - 0.9;
         assert!((since_loss_s - 0.47).abs() < 0.011, "{since_loss_s}");
+    }
+
+    /// The robot of `cfg` holds before the first lost image arrives, because the last good one is
+    /// too old. It does not move again and stops 0.5 s after the hold began.
+    fn assert_stays_on_hold(mut cfg: ScenarioConfig, what: &str) {
+        cfg.timing.camera_fps = 3.0;
+        cfg.timing.delay_s = 0.015;
+        cfg.timing.dropout_windows = vec![(1.0, 4.0)];
+        cfg.duration_s = 2.0;
+        let steps = run_scenario(&cfg).unwrap().steps;
+        let hold_s = 0.93;
+        let status = |t: f64| steps[(t / cfg.dt_s).round() as usize].command.status;
+        assert!(status(hold_s - 0.01).is_following(), "{what}");
+        let moves: Vec<f64> = steps
+            .iter()
+            .filter(|s| s.sim_time_s > hold_s - 1e-6)
+            .filter(|s| s.command.joint_vel_rad_s.iter().any(|v| *v != 0.0))
+            .map(|s| s.sim_time_s)
+            .collect();
+        assert!(moves.is_empty(), "{what}: moves at {moves:.2?} s");
+        let stopped = |s: &&vg_core::StepRecord| s.command.status == ControllerStatus::Stopped;
+        let stop_s = steps.iter().find(stopped).unwrap().sim_time_s;
+        assert!((stop_s - hold_s - 0.5).abs() < 1e-9, "{what}: {stop_s}");
+    }
+
+    /// 3 images/s, the last good one exposed at 0.67 s and too old from 0.93 s on. The first image
+    /// without the edge arrives at 1.02 s. It must not wake the robot up, however long the filter
+    /// may predict (s).
+    #[test]
+    fn an_image_without_the_edge_does_not_end_a_hold() {
+        for max_predict_s in [None, Some(0.25), Some(0.4), Some(0.6), Some(1.0)] {
+            for mut cfg in [
+                lost_view(&[]),
+                ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity),
+            ] {
+                cfg.contour.use_delay_filter = max_predict_s.is_some();
+                cfg.contour.delay_filter.max_predict_s = max_predict_s.unwrap_or(0.25);
+                let what = format!("{:?}, {max_predict_s:?}", cfg.id);
+                assert_stays_on_hold(cfg, &what);
+            }
+        }
     }
 
     #[test]

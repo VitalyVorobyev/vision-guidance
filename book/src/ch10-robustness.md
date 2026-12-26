@@ -120,7 +120,7 @@ the same rate, never below zero, and the robot stops when the sum reaches `max_d
 continuous loss therefore stops the robot 0.50 s after the hold began, however long everything
 was well before. A single good image between two long losses does not help much: after 0.45 s
 without a view and one image that is good for 0.04 s, 0.41 s are left, and the next loss ends in a
-stop after 0.09 s. If the robot holds for no longer than it moves, it never stops.
+stop after 0.09 s. As long as at least as much motion follows every hold, nothing adds up.
 
 ![State diagram with three boxes. Tracking has an arrow to Hold labelled observation unusable or older than 0.25 seconds, and Hold has an arrow back labelled usable observation again, at most 0.23 seconds old if it was stale, after at least 0.03 seconds. Hold has an arrow to Stopped labelled bad time reaches the dropout limit of 0.50 seconds. Stopped has no outgoing arrow and stays until the caller resets it.](figures/safety.svg)
 
@@ -164,12 +164,16 @@ behaviour of a real drive on loss of command.
 
 ### How the estimator changes the picture
 
-With the estimator of chapter 8 enabled, the contour follower consults the safety
-monitor only when the latest observation is usable. Otherwise it first asks the
-estimator for a prediction, and moves on that for up to 0.25 s after the last capture.
-Only then does it fall back to the monitor, whose dropout clock starts at that moment.
-The stop therefore comes later by the prediction horizon. A stop that is already latched
-is never overridden by a prediction.
+With the estimator of chapter 8 enabled, a contour follower in motion consults the safety
+monitor only when the latest observation is usable. When a frame is reported as lost, it first
+asks the estimator for a prediction, and moves on that for up to `max_predict_s` (0.25 s) after
+the last good capture. Then it holds, and the dropout clock starts at that moment. The stop
+therefore comes later than without the estimator, by the time that the prediction bridges.
+
+A robot that holds is not moved by a prediction. Only an image that shows the edge ends the hold,
+so the stop comes at most 0.50 s after the hold began, however far the estimator may predict. This
+matters with a slow camera: the last good image grows too old and the robot holds, and only then a
+frame without the edge arrives.
 
 ## Recovery in three tiers
 
