@@ -24,6 +24,29 @@ const TAGS: [&str; 4] = ["kind", "mode", "source", "type"];
 /// a tuple, and all its items have one type.
 const MAX_TUPLE: usize = 8;
 
+/// Settings that a run of today has in its block `task`, and an older form beside the block of its
+/// task. In that block no version knew them, and the ones beside it are taken.
+const BESIDE: [(&str, &[&str]); 2] = [
+    (
+        "pose_reach",
+        &[
+            "fidelity",
+            "pbvs",
+            "ibvs",
+            "part_elevation_mm",
+            "part_tilt_deg",
+        ],
+    ),
+    ("object_follow", &["initial_object_pose"]),
+];
+
+/// Whether an older form has the setting `key` beside its block `block`, and not in it.
+fn is_beside(block: &str, key: &str) -> bool {
+    BESIDE
+        .iter()
+        .any(|(of, keys)| *of == block && keys.contains(&key))
+}
+
 /// The fields of a configuration that have no meaning in this version.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnknownFields {
@@ -209,6 +232,11 @@ impl Search {
             if self.is_over() {
                 return;
             }
+            if is_beside(&place.name, key) {
+                let Place { pointer, name, .. } = place.field(key, key, &tags);
+                self.found.push(UnknownField { name, pointer });
+                continue;
+            }
             if let Some(read) = read.get(key) {
                 if has_names(value) {
                     self.look_into(value, read, &place.field(key, key, &tags));
@@ -337,7 +365,7 @@ mod refuse {
 
     use serde_json::Value;
 
-    use super::{MAX_NAMED_FIELDS, UnknownField, UnknownFields, unknown_fields};
+    use super::{MAX_NAMED_FIELDS, UnknownField, UnknownFields, is_beside, unknown_fields};
     use crate::scenarios::{ConfigError, scenario_schema};
 
     /// Refuse a configuration that a user wrote or sent if it has fields that this version does
@@ -358,6 +386,15 @@ mod refuse {
         }
         let schema = scenario_schema();
         let refusal = |field: &UnknownField| {
+            let place = field.name.split_once('.');
+            if let Some((block, key)) = place.filter(|(block, key)| is_beside(block, key)) {
+                let text = format!(
+                    "{} is in the wrong place: a configuration of this older form has {key} beside \
+                     {block}, not in it",
+                    field.name
+                );
+                return ConfigError::new(dot_path(&field.pointer), text);
+            }
             let meant = similar_setting(&schema, config, &field.pointer);
             let meant = meant.map_or_else(String::new, |m| format!(" (did you mean {m}?)"));
             let UnknownField { name, .. } = field;

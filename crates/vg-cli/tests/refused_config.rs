@@ -140,6 +140,17 @@ fn a_setting_that_does_not_exist_is_refused_by_its_path() {
         refused("other-kind", &|c| c["object_motion"]["vx_mm_s"] = 9.into()),
         format!("object_motion.vx_mm_s {unknown}")
     );
+    // In an older form this one stood beside the block.
+    let reach = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
+    let mut old = older_form::with_word(&reach);
+    old["pose_reach"]["part_tilt_deg"] = json!([3, 0]);
+    let (ran, text) = run("old-block", &old.to_string());
+    assert!(!ran);
+    assert_eq!(
+        text,
+        "Error: invalid ScenarioConfig: pose_reach.part_tilt_deg is in the wrong place: a \
+         configuration of this older form has part_tilt_deg beside pose_reach, not in it"
+    );
     let many = refused("many", &|c| {
         let fields = c.as_object_mut().expect("fields");
         fields.extend((0..21).map(|i| (format!("zz{i:02}"), i.into())));
