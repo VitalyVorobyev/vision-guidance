@@ -184,9 +184,10 @@ impl HoldTimer {
     }
 
     /// Take note of the `command` that goes out at `t_s`; `cause` is the kind of the reason if it
-    /// is a hold, and `on_view` says whether the newest image shows the target and is used. Returns the bad time up to now (s). The time since the last step counts as that
-    /// step did; a control time that went back or is not finite adds nothing. A second call at the
-    /// same time replaces the first.
+    /// is a hold, and `on_view` says whether the newest image shows the target and is used. Returns
+    /// the bad time up to now (s). The time since the last step counts as that step did; a control
+    /// time that went back or is not finite adds nothing. A second call at the same time replaces
+    /// the first.
     pub(crate) fn advance(
         &mut self,
         t_s: f64,

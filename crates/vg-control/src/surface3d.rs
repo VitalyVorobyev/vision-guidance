@@ -1312,6 +1312,41 @@ mod tests {
         }
     }
 
+    /// In a search the robot holds for 0.3 s, because a joint angle is not a number, then lets good
+    /// images 30 mm beside the lock goal pull it in for 0.3 s, and holds again. The pull-in takes the
+    /// first hold away, so the stop comes after the full 0.5 s. A sweep without images does not.
+    #[test]
+    fn a_pull_in_takes_time_on_hold_away() {
+        let (robot, assumed, env) = seam_setup();
+        let obs = env.payload.as_ref().unwrap();
+        let beside = Isometry3::from_parts(
+            (Vector3::from(obs.seam_point_world_m) + Vector3::new(0.0, 0.03, 0.35)).into(),
+            desired_surface_camera_rotation(Vector3::x(), Vector3::z()),
+        );
+        for (sees, stop) in [(true, 60 + 50), (false, 60 + 20)] {
+            let mut ctrl = searching(10.0);
+            let stopped = (0..200_u32).find(|&i| {
+                let t = f64::from(i) * 0.01;
+                let moves = (30..60).contains(&i);
+                let mut q = Q;
+                if !moves {
+                    q[0] = f64::NAN;
+                }
+                let env = ObservationEnvelope {
+                    seq: u64::from(i),
+                    capture_time_s: t,
+                    ..env.clone()
+                };
+                let seen = sees.then_some(&env);
+                let cmd = ctrl.step(t, &robot, &q, &assumed, &beside, seen).unwrap();
+                assert_eq!(ctrl.phase(), LaserGuidancePhase::Searching);
+                assert_eq!(cmd.status == ControllerStatus::Searching, moves, "step {i}");
+                cmd.status == ControllerStatus::Stopped
+            });
+            assert_eq!(stopped, Some(stop), "sees the seam: {sees}");
+        }
+    }
+
     /// Images every 10 ms from the lock goal or 30 mm beside it, during a search or an approach.
     /// The position of the seam is uncertain by 7.8 mm (three axes together) against a limit of
     /// 5 mm, or its uncertainty is not a number. The robot then moves as if there were no image.

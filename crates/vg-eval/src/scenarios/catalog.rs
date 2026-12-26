@@ -479,22 +479,25 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
         RunnerKind::Analytical => cfg.controller.guidance_law().is_some(),
         RunnerKind::Image | RunnerKind::Laser | RunnerKind::ObjectFollow => false,
     };
-    match cfg.stop_event() {
+    match cfg.stop_events() {
         None => {}
         Some(Err(unknown)) => out.extend(unknown_stop_criteria(unknown)),
-        Some(Ok(event)) => {
-            match event.stop_window_s {
-                Ok([from_s, to_s]) => {
-                    out.push(format!("The stop comes at {from_s:.2} to {to_s:.2} s"));
+        // Every loss that can stop the robot has its own time and way.
+        Some(Ok(events)) => {
+            for event in events {
+                match event.stop_window_s {
+                    Ok([from_s, to_s]) => {
+                        out.push(format!("The stop comes at {from_s:.2} to {to_s:.2} s"));
+                    }
+                    Err(unknown) => out.extend(unknown_stop_criteria(unknown)),
                 }
-                Err(unknown) => out.extend(unknown_stop_criteria(unknown)),
-            }
-            if let Some(travel) = event.travel {
-                out.push(format!(
-                    "The tool moves at most {:.1} mm after the first image without a view, and \
-                     less if it was slower than commanded",
-                    travel.max_mm(travel.nominal_speed_m_s)
-                ));
+                if let Some(travel) = event.travel {
+                    out.push(format!(
+                        "The tool moves at most {:.1} mm after the first image without a view, and \
+                         less if it was slower than commanded",
+                        travel.max_mm(travel.nominal_speed_m_s)
+                    ));
+                }
             }
         }
     }
@@ -512,7 +515,6 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     out
 }
 
-/// The static camera of a G8 configuration (ADR 0018).
 /// What is said about a stop whose time is not judged.
 fn unknown_stop_criteria(unknown: UnknownStop) -> Vec<String> {
     let not_before = |t_s| format!("No stop before {t_s:.2} s, when the view is first lost");
@@ -522,6 +524,7 @@ fn unknown_stop_criteria(unknown: UnknownStop) -> Vec<String> {
         .collect()
 }
 
+/// The static camera of a G8 configuration (ADR 0018).
 fn static_camera(cfg: &ScenarioConfig) -> Option<&crate::static_camera::StaticCameraSpec> {
     cfg.object_follow.as_ref()?.static_camera.as_ref()
 }

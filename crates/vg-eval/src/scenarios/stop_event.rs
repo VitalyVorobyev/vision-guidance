@@ -10,6 +10,7 @@ use vg_sim::ObjectMotion;
 
 use super::catalog::ScenarioEventKind;
 use super::config::{LaserSensorMode, ScenarioConfig};
+use crate::metrics::TIME_EPS_S;
 use crate::runner::{RunnerKind, runner_kind};
 
 /// Deceleration of the tool (m/s²) when every joint brakes with its full acceleration: 5 rad/s²,
@@ -26,16 +27,21 @@ pub struct UnknownStop {
     pub not_before_s: Option<f64>,
 }
 
-/// The loss of the view that has to stop the robot.
+/// A loss of the view that can stop the robot, with the limits for a stop by it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StopEvent {
     /// Exposure time (s) of the first frame without a view. 0 when the view is bad from the start.
     pub lost_s: f64,
-    /// Earliest and latest time of the stop (s), or why it is not judged.
+    /// Earliest and latest time of the stop (s), or why it is not judged. It does not begin before
+    /// `lost_s`: a robot that stops earlier does so for an old image and not for the lost view.
+    ///
+    /// Without jitter it is three control steps wide, but not for a slow camera. With the default
+    /// limits a robot holds for every image of a camera with less than about 4 images/s, and from
+    /// 1.9 to 3 images/s these holds can add up to almost a stop. How much of them is left when the
+    /// view is lost is not computed, so there a stop that comes 0.1 to 0.4 s too early passes.
     pub stop_window_s: Result<[f64; 2], UnknownStop>,
     /// Limit of the way of the tool from the loss to standstill. Absent for a task without a
-    /// commanded speed, for a part that moves, for a stop whose time is not judged and when a later
-    /// loss can be the one that stops the robot.
+    /// commanded speed, for a part that moves and for a stop whose time is not judged.
     pub travel: Option<TravelLimit>,
     /// Which hold before the loss the view explains.
     pub view_explains_hold: ViewExplainsHold,
@@ -61,6 +67,27 @@ pub struct TravelLimit {
     /// Time until the robot can know of the loss and its joints begin to brake (s).
     reaction_s: f64,
     braking_m_s2: f64,
+}
+
+impl StopEvent {
+    /// Whether the window contains `stop_s`; `None` when the time is not judged.
+    pub(crate) fn contains(&self, stop_s: f64) -> Option<bool> {
+        let [from_s, to_s] = self.stop_window_s.ok()?;
+        Some(stop_s > from_s - TIME_EPS_S && stop_s < to_s + TIME_EPS_S)
+    }
+
+    /// The one of `events`, in order of time, whose limits hold for a run that stopped at `stop_s`:
+    /// the one whose window contains it. The later of two, because the robot holds since the earlier
+    /// one. Without any the run fails, and the last loss before the stop is the one to measure by.
+    pub(crate) fn for_stop(events: &[Self], stop_s: Option<f64>) -> Option<Self> {
+        let Some(stop_s) = stop_s else {
+            return events.last().copied();
+        };
+        let last = |fits: &dyn Fn(&&Self) -> bool| events.iter().rev().find(|e| fits(e)).copied();
+        last(&|e| e.contains(stop_s).unwrap_or(true))
+            .or_else(|| last(&|e| e.lost_s < stop_s + TIME_EPS_S))
+            .or_else(|| events.first().copied())
+    }
 }
 
 impl TravelLimit {
@@ -170,30 +197,34 @@ impl Watch {
 }
 
 impl ScenarioConfig {
-    /// The loss of the view that has to stop the robot, for a gate that expects a stop because of
-    /// lost observations. The error says why neither the time of the stop nor the path before it can
-    /// be judged.
+    /// Every loss of the view that can stop the robot, in order, for a gate that expects a stop
+    /// because of lost observations. There is at least one. Mostly it is the only one, but when the
+    /// view returns just as the robot is about to stop, a later one follows. The error says why
+    /// neither the time of the stop nor the path before it can be judged.
     #[must_use]
-    pub fn stop_event(&self) -> Option<Result<StopEvent, UnknownStop>> {
+    pub fn stop_events(&self) -> Option<Result<Vec<StopEvent>, UnknownStop>> {
         (self.gate.expect_stopped == Some(StopCause::ObservationLost)).then(|| {
             let unknown = |why| UnknownStop {
                 why,
                 not_before_s: self.first_frame_without_view_s(),
             };
-            let mut event = self.find_event().map_err(unknown)?;
+            let mut events = self.find_events().map_err(unknown)?;
             // The view is lost at the same time, but the controller reads another age.
-            if self.timing.clock_offset_s != 0.0 || self.timing.clock_drift_ppm != 0.0 {
+            if (self.timing.clock_offset_s != 0.0 || self.timing.clock_drift_ppm != 0.0)
+                && let Some(mut event) = events.pop()
+            {
                 event.travel = None;
                 event.stop_window_s = Err(unknown(
                     "Neither the time of the stop nor the way after it is judged: the clock of \
                          the camera is wrong.",
                 ));
+                events = vec![event];
             }
-            Ok(event)
+            Ok(events)
         })
     }
 
-    fn find_event(&self) -> Result<StopEvent, &'static str> {
+    fn find_events(&self) -> Result<Vec<StopEvent>, &'static str> {
         let timing = &self.timing;
         if timing.random_dropout_prob > 0.0 || timing.burst_drop.is_some() {
             return Err(
@@ -248,9 +279,35 @@ impl ScenarioConfig {
             steps: [0.0; 2],
             moves_since: [0.0; 2],
         };
-        // The first loss that can stop the robot, when a later one can do it as well: its first lost
-        // frame (s) and the earliest control step of the stop.
-        let mut may_stop: Option<(f64, f64)> = None;
+        let act = &self.actuator;
+        // The stop comes in one of the control steps `stops`, for a hold that begins in the step
+        // `last` at the latest.
+        let event = |loss: &Loss, last: f64, stops: [f64; 2]| {
+            let lost_s = loss.first_lost_s;
+            let blind_s = (last * dt_s - lost_s).max(0.0);
+            StopEvent {
+                lost_s,
+                // The controller compares sums of times with its limits, and rounding decides
+                // whether it acts in the step of the limit or in one beside it.
+                stop_window_s: Ok([stops[0] - 1.0, stops[1] + 1.0].map(|n| (n * dt_s).max(lost_s))),
+                travel: self
+                    .commanded_speed_m_s()
+                    .map(|nominal_speed_m_s| TravelLimit {
+                        nominal_speed_m_s,
+                        reaction_s: blind_s
+                            + (1.0 + act.command_delay_steps as f64) * dt_s
+                            + act.tau_servo_s,
+                        braking_m_s2: TOOL_BRAKING_M_S2 * act.accel_scale,
+                    }),
+                view_explains_hold: ViewExplainsHold {
+                    fresh_s: safety.max_stale_s - safety.stale_clear_margin_s,
+                    // One step, because rounding can decide about the last one.
+                    good_for_s: safety.min_hold_s + dt_s,
+                    bridges_s: watch.bridges_s,
+                },
+            }
+        };
+        let mut events = Vec::new();
         let arrives = |t_s: f64| delays_s.map(|d| step_at(t_s + d, dt_s));
         let mut losses = self.losses().into_iter().peekable();
         while let Some(mut loss) = losses.next() {
@@ -295,7 +352,8 @@ impl ScenarioConfig {
                 let goes_on = arrives(again_s).map(|t| t.max(last + dwell));
                 if goes_on[0] <= stops[1] + 1.0 {
                     if goes_on[1] >= stops[0] {
-                        may_stop.get_or_insert((loss.first_lost_s, stops[0]));
+                        // Only a robot on hold is stopped.
+                        events.push(event(&loss, last, [stops[0], stops[1].min(goes_on[1])]));
                     }
                     // With jitter the view can be back before the robot held at all.
                     let held = arrives(again_s)[0] > last;
@@ -307,37 +365,11 @@ impl ScenarioConfig {
                     continue;
                 }
             }
-            let act = &self.actuator;
-            let blind_s = (last * dt_s - loss.first_lost_s).max(0.0);
-            let (lost_s, earliest) = may_stop.unwrap_or((loss.first_lost_s, stops[0]));
-            return Ok(StopEvent {
-                lost_s,
-                // The controller compares sums of times with its limits, and rounding decides
-                // whether it acts in the step of the limit or in one beside it.
-                stop_window_s: Ok([earliest - 1.0, stops[1] + 1.0].map(|n| n * dt_s)),
-                travel: self
-                    .commanded_speed_m_s()
-                    .filter(|_| may_stop.is_none())
-                    .map(|nominal_speed_m_s| TravelLimit {
-                        nominal_speed_m_s,
-                        reaction_s: blind_s
-                            + (1.0 + act.command_delay_steps as f64) * dt_s
-                            + act.tau_servo_s,
-                        braking_m_s2: TOOL_BRAKING_M_S2 * act.accel_scale,
-                    }),
-                view_explains_hold: ViewExplainsHold {
-                    fresh_s: safety.max_stale_s - safety.stale_clear_margin_s,
-                    // One step, because rounding can decide about the last one.
-                    good_for_s: safety.min_hold_s + dt_s,
-                    bridges_s: watch.bridges_s,
-                },
-            });
+            events.push(event(&loss, last, stops));
+            return Ok(events);
         }
-        if may_stop.is_some() {
-            return Err(
-                "Neither the time of the stop nor the path before it is judged: the view \
-                        returns when the robot is about to stop.",
-            );
+        if !events.is_empty() {
+            return Ok(events);
         }
         Err(
             "Neither the time of the stop nor the path before it is judged: the scenario does \
@@ -505,7 +537,7 @@ impl ScenarioConfig {
 
 #[cfg(test)]
 mod tests {
-    use vg_core::{ControllerStatus, DeterministicRng, ExperimentLog};
+    use vg_core::{ControllerStatus, DeterministicRng, ExperimentLog, StepRecord};
     use vg_sim::TimingPerturbations;
 
     use super::super::{AcceptanceGate, ControllerMode, ScenarioId};
@@ -525,7 +557,7 @@ mod tests {
     }
 
     fn judged(cfg: &ScenarioConfig) -> StopEvent {
-        cfg.stop_event().unwrap().unwrap()
+        *cfg.stop_events().unwrap().unwrap().last().unwrap()
     }
 
     fn stop_s(log: &ExperimentLog) -> f64 {
@@ -575,7 +607,7 @@ mod tests {
             cfg.actuator.accel_scale = rng.uniform_range(0.3, 1.0);
             cfg.actuator.tau_servo_s = [0.0, rng.uniform_range(0.0, 0.05)][i % 2];
             cfg.actuator.command_delay_steps = i % 3;
-            if cfg.stop_event().unwrap().is_err() {
+            if cfg.stop_events().unwrap().is_err() {
                 continue;
             }
             let [from_s, to_s] = judged(&cfg).stop_window_s.unwrap();
@@ -913,6 +945,145 @@ mod tests {
                 "{fps}: {why:?}"
             );
         }
+    }
+
+    /// `cfg` with limits for the path and for the way after a loss, and the steps of its run, which
+    /// passes and stops at `stop_s`.
+    fn right_run(mut cfg: ScenarioConfig, stop_s: f64) -> (ScenarioConfig, Vec<StepRecord>) {
+        cfg.gate.max_cross_track_before_event_mm = Some(1.6);
+        cfg.duration_s = 4.5;
+        let log = run_scenario(&cfg).unwrap();
+        let why = &log.summary.failure_reasons;
+        assert!(log.summary.success, "{why:?}");
+        assert_eq!(log.summary.stop_not_judged, None);
+        assert!((self::stop_s(&log) - stop_s).abs() < 1e-9);
+        (cfg, log.steps)
+    }
+
+    /// `steps` with the stop at `stop_s` instead.
+    fn stopped_at(steps: &[StepRecord], stop_s: f64) -> Vec<StepRecord> {
+        let mut steps = steps.to_vec();
+        for s in &mut steps {
+            let stopped = s.sim_time_s > stop_s - 1e-6;
+            s.command.stop_cause = stopped.then_some(StopCause::ObservationLost);
+            if stopped {
+                s.command.status = ControllerStatus::Stopped;
+            } else if s.command.status == ControllerStatus::Stopped {
+                s.command.status = ControllerStatus::Hold;
+            }
+        }
+        steps
+    }
+
+    /// 10 images/s. The first three gaps bring the robot close to a stop, the third to the limit, and
+    /// after a second of good images the view is lost for good at 3.32 s. An earlier gap that could
+    /// have stopped the robot excuses nothing that happens at the last one.
+    #[test]
+    fn each_loss_that_can_stop_the_robot_has_its_own_limits() {
+        let mut cfg = lost_view(&[(0.62, 1.02), (1.32, 1.72), (2.02, 2.32), (3.32, 5.0)]);
+        cfg.timing.camera_fps = 10.0;
+        let (cfg, steps) = right_run(cfg, 3.9);
+        let reasons = |steps: &[StepRecord]| summarize_scenario(steps, 1.0, &cfg).failure_reasons;
+        for stop_s in [3.42, 3.62, 3.72] {
+            let why = reasons(&stopped_at(&steps, stop_s));
+            assert!(
+                why.iter().any(|w| w.contains("stopped unexpectedly")),
+                "{stop_s}: {why:?}"
+            );
+        }
+        let mut blind = steps.clone();
+        for s in &mut blind {
+            let share = ((s.sim_time_s - 3.4) / 0.4).clamp(0.0, 1.0);
+            s.true_world_se3_tcp.translation.vector.x += 0.0717 * share;
+        }
+        let why = reasons(&blind);
+        assert!(
+            why.iter().any(|w| w.starts_with("stop_travel_mm")),
+            "{why:?}"
+        );
+        let mut off = steps;
+        for s in off
+            .iter_mut()
+            .filter(|s| (3.0..3.4).contains(&s.sim_time_s))
+        {
+            s.error.cross_track_mm = Some(5.0);
+        }
+        let why = reasons(&off);
+        assert!(
+            why.iter()
+                .any(|w| w.starts_with("cross_track_before_event_mm")),
+            "{why:?}"
+        );
+    }
+
+    /// Four gaps with times on a grid of 0.1 s, where the view often returns in the step of the limit.
+    /// The run passes, and with a stop four steps earlier or later it does not.
+    #[test]
+    fn a_correct_run_with_four_gaps_passes_and_a_shifted_stop_does_not() {
+        let mut rng = DeterministicRng::new(99);
+        let (mut n, mut ties) = (0, 0);
+        for i in 0..300 {
+            let mut t_s = 0.4;
+            let gaps = [(); 4].map(|()| {
+                let mut grid = |max: f64| (rng.uniform_range(1.0, max)).round() * 0.1;
+                let from_s = t_s + grid(4.0);
+                t_s = from_s + grid(5.0);
+                (from_s - 0.005, t_s - 0.005)
+            });
+            let mut cfg = lost_view(&gaps);
+            cfg.timing.dropout_windows[3].1 = 9.0;
+            cfg.duration_s = 5.0;
+            cfg.timing.camera_fps = [50.0, 20.0, 10.0][i % 3];
+            cfg.contour.use_delay_filter = i % 4 == 0;
+            let log = run_scenario(&cfg).unwrap();
+            let why = &log.summary.failure_reasons;
+            let events = cfg.stop_events().unwrap();
+            assert!(why.is_empty(), "case {i}: {why:?} {events:?}");
+            let Ok(events) = events else { continue };
+            n += 1;
+            ties += u32::from(events.len() > 1);
+            for shift_s in [-0.04, 0.04] {
+                let steps = stopped_at(&log.steps, stop_s(&log) + shift_s);
+                let s = summarize_scenario(&steps, 1.0, &cfg);
+                assert!(!s.success, "case {i}: {shift_s} s, {events:?}");
+            }
+        }
+        assert!(
+            n > 250 && ties > 30,
+            "{n} judged, {ties} with more than one loss"
+        );
+    }
+
+    /// The robot stops for the second gap, in the step in which the view may just come back. It must
+    /// not stop at 1.81 s, while the view is good.
+    #[test]
+    fn a_stop_while_the_view_is_good_fails() {
+        let mut cfg = lost_view(&[(0.89, 1.06), (1.12, 1.52), (2.19, 5.0)]);
+        cfg.timing.camera_fps = 30.0;
+        let (cfg, steps) = right_run(cfg, 2.70);
+        let late = summarize_scenario(&stopped_at(&steps, 1.81), 1.0, &cfg);
+        assert!(!late.success);
+    }
+
+    /// Before the view is lost a slow camera can hold the robot for so long that it stops for an old
+    /// image. That is not the stop that the scenario asks for.
+    #[test]
+    fn a_stop_for_an_old_image_is_not_one_for_the_lost_view() {
+        let mut cfg = lost_view(&[(2.1, 4.0)]);
+        cfg.timing.camera_fps = 1.8;
+        cfg.timing.delay_s = 0.015;
+        let log = run_scenario(&cfg).unwrap();
+        let lost_s = judged(&cfg).lost_s;
+        assert!(stop_s(&log) < lost_s, "{} {lost_s}", stop_s(&log));
+        assert!(!log.summary.success);
+
+        let mut cfg = lost_view(&[(3.0, 5.0)]);
+        cfg.timing.camera_fps = 2.0;
+        let steps = run_scenario(&cfg).unwrap().steps;
+        let [from_s, _] = judged(&cfg).stop_window_s.unwrap();
+        assert!((from_s - 3.0).abs() < 1e-9, "{from_s}");
+        let early = summarize_scenario(&stopped_at(&steps, 2.76), 1.0, &cfg);
+        assert!(!early.success);
     }
 
     /// Also where the time of the stop is not judged, no stop comes before the first image without a

@@ -584,7 +584,7 @@ fn every_preset_that_stops_names_the_reason() {
         };
         assert_eq!(cfg.gate.expect_stopped, Some(expected), "{}", id.slug());
         assert_eq!(
-            matches!(cfg.stop_event(), Some(Ok(_))),
+            matches!(cfg.stop_events(), Some(Ok(_))),
             !calibration,
             "{}",
             id.slug()

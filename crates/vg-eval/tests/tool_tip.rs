@@ -290,7 +290,7 @@ fn the_way_after_a_stop_is_that_of_the_true_tip() {
     let cell = far_tool("tip-stop");
     let mut cfg = preset_in(&cell, ScenarioId::E0LostObservationStop);
     cfg.seed = 131;
-    let lost_s = cfg.stop_event().expect("a stop").expect("judged").lost_s;
+    let lost_s = cfg.stop_events().expect("a stop").expect("judged")[0].lost_s;
     let way_mm = |log: &ExperimentLog, point_m: [f64; 3]| {
         let places: Vec<_> = log
             .steps
@@ -327,7 +327,7 @@ fn the_way_after_a_stop_is_that_of_the_true_tip() {
 fn the_limit_of_the_way_after_a_stop_follows_from_the_speed_of_the_tip() {
     let cell = far_tool("tip-speed");
     let cfg = preset_in(&cell, ScenarioId::E4OcclusionHoldStop);
-    let event = cfg.stop_event().expect("a stop").expect("judged");
+    let event = cfg.stop_events().expect("a stop").expect("judged")[0];
     let travel = event.travel.expect("a commanded speed");
     let log = run(&cell, &cfg);
     let limit_mm = |point_m: [f64; 3]| {
