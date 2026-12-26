@@ -300,16 +300,16 @@ describe("the badge and the actions follow the text on screen", () => {
     expect(page.textContent).toContain("busy");
   });
 
-  it("names the entries the server ignored, until the text is what runs", async () => {
+  it("says what the server changed, until the text is what runs", async () => {
     await openEditor(planar, "json");
-    await edit(JSON.stringify({ ...planar, part_elevation: 60 }));
+    await edit(JSON.stringify({ ...planar, seed: 0 }).replace('"seed":0', '"seed":1e999'));
     await act(async () => reads[0]!.resolve(planar));
     await act(async () => previews[0]!.resolve(accepted));
     expect(badge()).toBe("Valid, see note");
-    expect(page.textContent).toContain("part_elevation was ignored");
+    expect(page.textContent).toContain("instead of 1e999");
     await act(async () => button("Replace the text with what runs").click());
     expect(badge()).toBe("Valid");
-    expect(page.querySelector("textarea")!.value).not.toContain('"part_elevation"');
+    expect(page.querySelector("textarea")!.value).not.toContain("1e999");
   });
 });
 
@@ -551,7 +551,7 @@ describe("a configuration from elsewhere is read by the server first", () => {
     await act(async () => previews[0]!.resolve(accepted));
     expect(useEditorStore.getState().draft).toEqual(planar);
     expect(badge()).toBe("Valid, see note");
-    expect(page.textContent).toContain("part_elevation was ignored");
+    expect(page.textContent).toContain(text);
   });
 
   it("offers no such way out for text that the server cannot read", async () => {

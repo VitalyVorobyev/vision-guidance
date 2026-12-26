@@ -1,22 +1,12 @@
 /**
- * What the server did not take from a configuration's JSON text as written. On request it ignores
- * fields it does not know, and a number can lie outside what its type or this page's numbers can
- * hold; both would otherwise go unnoticed, because the configuration that is left is valid.
+ * What the server did not take from a configuration's JSON text as written: a number can lie outside
+ * what its type or this page's numbers can hold, which would otherwise go unnoticed, because the
+ * configuration that is left is valid. Settings that the server does not know are not compared
+ * here: it names them itself.
  */
 
 import type { ScenarioConfig } from "../types/api";
 import { configFamily } from "./runFamily";
-
-/** Fields the server leaves out of its answer when they are zero, empty or false. */
-const LEFT_OUT_WHEN_EMPTY = new Set([
-  "eih_dtilt_deg",
-  "ext_d_mm",
-  "ext_drot_deg",
-  "lit_lens_psf",
-  "detect_hidden_lines",
-  "distractor_styles",
-  "yaw_deg",
-]);
 
 /** Former names of fields, which the server still accepts and answers with the new ones. */
 const RENAMED = new Map([
@@ -43,10 +33,6 @@ function parseKeepingLiterals(text: string): unknown {
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function isEmpty(v: unknown): boolean {
-  return v === 0 || v === false || (Array.isArray(v) && v.every(isEmpty));
 }
 
 function sameNumber(written: string, read: unknown): boolean {
@@ -85,10 +71,6 @@ function compare(written: unknown, read: unknown, path: string, notes: string[])
         notes.push(`${at} is the former name of ${now}; its value was used.`);
         compare(value, read[now], at, notes);
       }
-      // An optional field set to null is left out of the answer too.
-      else if (value !== null && !(LEFT_OUT_WHEN_EMPTY.has(key) && isEmpty(value))) {
-        notes.push(`${at} was ignored: the server knows no such field here.`);
-      }
     }
     return;
   }
@@ -103,7 +85,7 @@ function compare(written: unknown, read: unknown, path: string, notes: string[])
   if (!same) notes.push(`${path} was read as ${short(read)} instead of ${short(written)}.`);
 }
 
-/** One sentence per entry of `text` that `config`, the server's reading of it, ignores or changes. */
+/** One sentence per entry of `text` that `config`, the server's reading of it, changes. */
 export function readNotes(text: string, config: unknown): string[] {
   const notes: string[] = [];
   compare(parseKeepingLiterals(text), config, "", notes);

@@ -316,14 +316,21 @@ describe("the server decides whether the draft is valid", () => {
     expect(store()).toMatchObject({ draft: { id: "later" }, entry: null });
   });
 
-  it("keeps what the server ignored in the text, also after an edit in the form", async () => {
+  it("keeps what the server left out or changed in the text, also after an edit in the form", async () => {
     const config = { ...sampleConfig(), seed: 9007199254740992 };
-    void store().openText(JSON.stringify({ ...config, part_elevation: 60 }).replace("9007199254740992", "9007199254740993"));
-    reads[0]!.resolve(config);
+    // None of these can be told from a setting that the server leaves out of its answer as empty.
+    const unknown = { warp_drive: null, yaw_deg: 0, distractor_styles: [] };
+    const refusals = Object.keys(unknown).map((path) => ({ path, text: `${path} is not a setting` }));
+    void store().openText(JSON.stringify({ ...config, ...unknown }).replace("9007199254740992", "9007199254740993"));
+    reads[0]!.reject(new ApiRequestError(400, refusals));
+    await flush();
+    void store().readText(true);
+    reads[1]!.resolve(config);
     await flush();
     store().updateDraft((c) => ({ ...c, dt_s: 0.02 }));
-    expect(store().notes).toHaveLength(2);
-    expect(store().notes.join()).toContain("part_elevation was ignored");
+    expect(store().notes.slice(0, 3)).toEqual(refusals.map((r) => r.text));
+    expect(store().notes).toHaveLength(4);
+    expect(store().notes[3]).toContain("seed was read as");
     void store().openText(JSON.stringify(config));
     expect(store().notes).toEqual([]);
   });

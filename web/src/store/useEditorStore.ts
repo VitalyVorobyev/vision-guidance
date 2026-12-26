@@ -130,7 +130,7 @@ interface EditorState {
   /** Counts the configurations taken as a whole; input that a form still holds belongs to the one before. */
   loads: number;
   entry: TextEntry | null;
-  /** What the server ignored or changed in the JSON the draft came from (`readNotes`). */
+  /** What the server left out of the JSON the draft came from, in its words, or changed (`readNotes`). */
   notes: string[];
   loadingConfig: boolean;
   /** The preset that could not be loaded, and why. */
@@ -152,7 +152,7 @@ interface EditorState {
   setRawJson: (text: string) => void;
   /**
    * Have the server read the JSON text; what it returns becomes the draft. With `ignoreUnknown` it
-   * leaves out the settings that it does not know, and `notes` names them.
+   * leaves out the settings that it does not know; `notes` keeps the refusal that named them.
    */
   readText: (ignoreUnknown?: boolean) => Promise<void>;
   /** Replace the JSON text with the draft's. */
@@ -276,7 +276,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   readText: async (ignoreUnknown = false) => {
     supersedeCheck();
     const seq = checkSeq;
-    const text = get().rawJson;
+    const { rawJson: text, entry: before } = get();
+    const leftOut = ignoreUnknown && before?.state === "refused" ? before.messages : [];
     try {
       JSON.parse(text);
     } catch (err) {
@@ -287,7 +288,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     try {
       const draft = await api.readConfig(text, useCellStore.getState().selected, ignoreUnknown);
       if (seq !== checkSeq) return;
-      set({ draft, loads: get().loads + 1, entry: null, notes: readNotes(text, draft), loadError: null });
+      set({ draft, loads: get().loads + 1, entry: null, notes: [...leftOut, ...readNotes(text, draft)], loadError: null });
       await get().requestPreview();
     } catch (err) {
       if (seq !== checkSeq) return;
