@@ -32,7 +32,8 @@ export type ConfigCheck =
  */
 export type TextEntry =
   | { state: "reading" }
-  | { state: "refused"; messages: string[] }
+  /** `unknownFields`: only for settings that the server does not know; it can leave them out. */
+  | { state: "refused"; messages: string[]; unknownFields?: true }
   | { state: "unavailable"; messages: string[] };
 
 /** Quiet time after an edit before the draft is sent to the server. */
@@ -149,8 +150,11 @@ interface EditorState {
   updateDraft: (mutator: (prev: ScenarioConfig) => ScenarioConfig) => void;
   /** The JSON section's text changed; the server reads it after a pause. */
   setRawJson: (text: string) => void;
-  /** Have the server read the JSON text; what it returns becomes the draft. */
-  readText: () => Promise<void>;
+  /**
+   * Have the server read the JSON text; what it returns becomes the draft. With `ignoreUnknown` it
+   * leaves out the settings that it does not know, and `notes` names them.
+   */
+  readText: (ignoreUnknown?: boolean) => Promise<void>;
   /** Replace the JSON text with the draft's. */
   formatRawJson: () => void;
   /** Open the saved scenario with this id. */
@@ -269,7 +273,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     checkTimer = setTimeout(() => void get().readText(), CHECK_DELAY_MS);
   },
 
-  readText: async () => {
+  readText: async (ignoreUnknown = false) => {
     supersedeCheck();
     const seq = checkSeq;
     const text = get().rawJson;
@@ -281,14 +285,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     set({ entry: { state: "reading" } });
     try {
-      const draft = await api.readConfig(text, useCellStore.getState().selected);
+      const draft = await api.readConfig(text, useCellStore.getState().selected, ignoreUnknown);
       if (seq !== checkSeq) return;
       set({ draft, loads: get().loads + 1, entry: null, notes: readNotes(text, draft), loadError: null });
       await get().requestPreview();
     } catch (err) {
       if (seq !== checkSeq) return;
-      const refused = err instanceof ApiRequestError && err.refusesContent;
-      set({ entry: { state: refused ? "refused" : "unavailable", messages: errorMessages(err) } });
+      const messages = errorMessages(err);
+      if (err instanceof ApiRequestError && err.refusesContent) {
+        // Reading judges no values, so a problem of one setting is that the server does not know it.
+        const unknown = err.problems.some((p) => p.path !== "");
+        set({ entry: { state: "refused", messages, ...(unknown && { unknownFields: true as const }) } });
+      } else {
+        set({ entry: { state: "unavailable", messages } });
+      }
       checkSelectedCell();
     }
   },

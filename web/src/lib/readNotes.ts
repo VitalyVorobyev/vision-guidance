@@ -1,7 +1,7 @@
 /**
- * What the server did not take from a configuration's JSON text as written. It ignores fields it
- * does not know, and a number can lie outside what its type or this page's numbers can hold; both
- * would otherwise go unnoticed, because the configuration that is left is valid.
+ * What the server did not take from a configuration's JSON text as written. On request it ignores
+ * fields it does not know, and a number can lie outside what its type or this page's numbers can
+ * hold; both would otherwise go unnoticed, because the configuration that is left is valid.
  */
 
 import type { ScenarioConfig } from "../types/api";

@@ -531,6 +531,37 @@ describe("a configuration from elsewhere is read by the server first", () => {
     expect(useEditorStore.getState().draft).toBe(before);
   });
 
+  it("names a setting that does not exist, and opens the scenario without it when asked", async () => {
+    await openEditor(planar);
+    const saved = { ...planar, part_elevation: 60 } as ScenarioConfig;
+    store([{ id: "s1", name: "Saved one", updatedAt: "", config: saved }]);
+    await act(async () => void useEditorStore.getState().openSaved("s1"));
+    const text = "part_elevation is not a setting that this version knows (did you mean part_elevation_mm?)";
+    await act(async () => reads[0]!.reject(new ApiRequestError(400, [{ path: "part_elevation", text }])));
+    expect(badge()).toBe("Invalid");
+    expect(page.textContent).toContain(text);
+    expect(button("Run in Studio").disabled).toBe(true);
+    // It can be corrected by hand.
+    await act(async () => button("Open the JSON section").click());
+    expect(page.querySelector("textarea")!.value).toContain('"part_elevation": 60');
+
+    await act(async () => button("Open without them").click());
+    expect(reads).toHaveLength(2);
+    await act(async () => reads[1]!.resolve(planar));
+    await act(async () => previews[0]!.resolve(accepted));
+    expect(useEditorStore.getState().draft).toEqual(planar);
+    expect(badge()).toBe("Valid, see note");
+    expect(page.textContent).toContain("part_elevation was ignored");
+  });
+
+  it("offers no such way out for text that the server cannot read", async () => {
+    await openEditor(planar, "json");
+    await act(async () => void useEditorStore.getState().openText("{}"));
+    await act(async () => reads[0]!.reject(new ApiRequestError(422, ["missing field `id`"])));
+    expect(page.textContent).toContain("missing field `id`");
+    expect(button("Open without them")).toBeUndefined();
+  });
+
   it("from a run, with Edit in Scenario Editor", async () => {
     useEditorStore.setState({ draft: null, entry: null });
     useGuidanceStore.setState({

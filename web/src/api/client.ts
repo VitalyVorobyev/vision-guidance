@@ -107,12 +107,13 @@ const server = {
 
   /**
    * The configuration in `text` as the server reads it: complete, but not validated. `text` is
-   * JSON and goes out as written: parsing it here could already change a number.
+   * JSON and goes out as written: parsing it here could already change a number. A setting that the
+   * server does not know is refused, or left out with `ignoreUnknown`.
    */
-  readConfig: (text: string, cell: CellId | null) =>
+  readConfig: (text: string, cell: CellId | null, ignoreUnknown = false) =>
     requestJson<ScenarioConfig>("/api/read-config", {
       method: "POST",
-      body: `{"config":${text}${cell ? `,"cell":${JSON.stringify(cell)}` : ""}}`,
+      body: `{"config":${text}${cell ? `,"cell":${JSON.stringify(cell)}` : ""}${ignoreUnknown ? `,"ignore_unknown_fields":true` : ""}}`,
     }),
 
   previewScene: (config: ScenarioConfig, cell: CellId | null) =>
