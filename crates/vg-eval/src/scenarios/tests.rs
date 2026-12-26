@@ -637,7 +637,47 @@ fn a_changed_setting_that_the_run_does_not_read_has_a_note() {
         (
             Id::E0IbvsConverge,
             |c| c.set_point_mut().unwrap().ibvs.converge_pixel_rms = 1.0,
-            Some("task.ibvs.converge_pixel_rms has no effect: a run takes the depth from its goal"),
+            None,
+        ),
+        (
+            Id::E0IbvsConverge,
+            |c| c.set_point_mut().unwrap().ibvs.assumed_depth_m = 1.0,
+            Some("task.ibvs.assumed_depth_m has no effect: a run takes the depth from its goal"),
+        ),
+        (
+            Id::E0PbvsConverge,
+            |c| c.set_point_mut().unwrap().ibvs.converge_pixel_rms = 1.0,
+            Some("task.ibvs.converge_pixel_rms has no effect: pbvs guides the arm"),
+        ),
+        (
+            Id::E4EyeInHandContourFollow,
+            |c| {
+                c.stereo_rig = StereoRigMode::CeilingStereo;
+                c.calibration_mismatch.ext_d_mm = [1.0, 0.0, 0.0];
+            },
+            Some("calibration_mismatch.ext_d_mm has no effect: the overhead pair"),
+        ),
+        (
+            Id::E4EyeInHandContourFollow,
+            |c| {
+                c.stereo_rig = StereoRigMode::CeilingStereo;
+                c.calibration_mismatch.ext_d_mm = [1.0, 0.0, 0.0];
+                c.planar_mut().unwrap().global_reloc_fps = 5.0;
+            },
+            None,
+        ),
+        (
+            Id::E5OverheadGuidedLaserLock,
+            |c| {
+                c.stereo_rig = StereoRigMode::CeilingStereo;
+                c.calibration_mismatch.ext_drot_deg = [0.1, 0.0, 0.0];
+            },
+            Some("calibration_mismatch.ext_drot_deg has no effect: the overhead pair"),
+        ),
+        (
+            Id::E1ExternalLineOpenLoop,
+            |c| c.render.fg_dn = 100.0,
+            Some("render.fg_dn has no effect: the wrist camera takes no image in this run, and"),
         ),
         (
             Id::G8StaticGuide,

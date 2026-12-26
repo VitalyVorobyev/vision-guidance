@@ -9,8 +9,9 @@ use vg_control::{GuidanceLawKind, SafetyConfig};
 use vg_core::{FidelityTier, StereoRigMode};
 use vg_sim::{RenderConfig, Shading, StereoCalibrationMismatch};
 
-use super::config::{LaserSensorMode, ScenarioConfig};
+use super::config::{LaserSensorMode, PlanarContourSpec, ScenarioConfig};
 use super::read::{chosen_in, named};
+use crate::image_runner::overhead_uses_render;
 use crate::pose_reach::PoseReachSpec;
 use crate::runner::{RunnerKind, runner_kind};
 use crate::workcell::overhead_uses_the_pair;
@@ -59,6 +60,27 @@ fn images(cfg: &ScenarioConfig, notes: &mut Vec<String>) {
         }
         note(notes, &render, "this run takes no images");
         return;
+    }
+    // Along a line, and with the other controllers, the wrist camera takes no image.
+    if let Some(run) = cfg.planar()
+        && (run.traces_a_line() || !run.is_closed_loop())
+    {
+        if !overhead_uses_render(run) {
+            let window = cfg.render_occlusion_window;
+            render.extend(window.map(|_| "render_occlusion_window".to_owned()));
+            let why = "the wrist camera takes no image in this run, and external_prior_mode gives \
+                       the overhead image a look of its own";
+            note(notes, &render, why);
+            return;
+        }
+        if cfg.render_occlusion_window.is_some() {
+            let window = ["render_occlusion_window".to_owned()];
+            note(
+                notes,
+                &window,
+                "the wrist camera takes no image in this run",
+            );
+        }
     }
     let mut unread = |keys: &[&str], why: &str| {
         let is = |s: &String| {
@@ -155,17 +177,32 @@ fn overhead(cfg: &ScenarioConfig, notes: &mut Vec<String>) {
         RunnerKind::Laser => cfg.laser_sensor_mode() == Some(LaserSensorMode::WristOnly),
         RunnerKind::Image => false,
     };
+    // The pair finds the path. A line and the global search still need the single camera.
+    let pair = match runner_kind(cfg) {
+        RunnerKind::Laser => overhead_uses_the_pair(cfg),
+        RunnerKind::Image => {
+            let single =
+                |run: &PlanarContourSpec| run.traces_a_line() || run.global_reloc_fps > 0.0;
+            cfg.stereo_rig.has_ceiling_stereo() && !cfg.planar().is_some_and(single)
+        }
+        RunnerKind::Analytical | RunnerKind::PoseReach | RunnerKind::ObjectFollow => false,
+    };
     let unread = [
         ("ext_d_mm", mismatch.ext_d_mm),
         ("ext_drot_deg", mismatch.ext_drot_deg),
     ];
     let unread = unread
         .into_iter()
-        .filter(|(_, v)| wrist_only && *v != [0.0; 3]);
+        .filter(|(_, v)| (wrist_only || pair) && *v != [0.0; 3]);
     let unread: Vec<_> = unread
         .map(|(key, _)| format!("calibration_mismatch.{key}"))
         .collect();
-    note(notes, &unread, "this run does not use the overhead camera");
+    let why = if pair {
+        "the overhead pair of stereo_rig takes the place of the single camera"
+    } else {
+        "this run does not use the overhead camera"
+    };
+    note(notes, &unread, why);
 }
 
 /// The laws that do not guide the arm.
@@ -174,11 +211,11 @@ fn laws(cfg: &ScenarioConfig, notes: &mut Vec<String>) {
     let Some(law) = cfg.guidance_law() else {
         return;
     };
-    let (mut blocks, mut goal) = (Vec::new(), Vec::new());
+    let (mut blocks, mut depth) = (Vec::new(), Vec::new());
     let mut add = |of: Law, mut changed: Vec<String>| {
         if of == law {
-            changed.retain(|s| s.contains(".converge_") || s.ends_with(".assumed_depth_m"));
-            goal.extend(changed);
+            changed.retain(|s| s.ends_with(".assumed_depth_m"));
+            depth.extend(changed);
         } else {
             blocks.extend(changed);
         }
@@ -207,8 +244,7 @@ fn laws(cfg: &ScenarioConfig, notes: &mut Vec<String>) {
     let word = serde_json::to_value(law).unwrap_or_default();
     let word = word.as_str().unwrap_or_default();
     note(notes, &blocks, &format!("{word} guides the arm"));
-    let why = "a run takes the depth from its goal and goes on when it has reached it";
-    note(notes, &goal, why);
+    note(notes, &depth, "a run takes the depth from its goal");
 }
 
 /// What belongs to the wrist camera in a run with a fixed one.
