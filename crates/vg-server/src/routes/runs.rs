@@ -7,8 +7,8 @@ use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use vg_core::CellId;
 use vg_eval::{
-    ScenarioCategory, ScenarioConfig, ScenarioId, editable_preset, fit_to_tool, list_scenarios,
-    scenario_schema, with_editable_fields,
+    ReadConfig, ScenarioCategory, ScenarioConfig, ScenarioId, editable_preset, fit_to_tool,
+    list_scenarios, scenario_schema, with_editable_fields,
 };
 
 use crate::cells::StudioCell;
@@ -19,8 +19,8 @@ use crate::scene::build_preview_scene;
 use crate::state::{AppState, FrameCamera, check_config, check_seed, execute_and_cache};
 use crate::wire::{
     CellQuery, ConfigPayloadRequest, DrawnRun, FrameQuery, FrameResponse, LoggedRun,
-    PreviewSceneResponse, RunRequest, RunResponse, SavedRun, ScenarioEntry, ScenarioSettings,
-    StereoFrameQuery, StereoFrameResponse,
+    PreviewSceneResponse, ReadConfigResponse, RunRequest, RunResponse, SavedRun, ScenarioEntry,
+    ScenarioSettings, StereoFrameQuery, StereoFrameResponse,
 };
 
 /// The preset that the request names, with its changes. The caller fits it to the tool of the cell
@@ -101,8 +101,9 @@ pub(crate) async fn run_handler(
 async fn run(
     state: AppState,
     cell: Arc<StudioCell>,
-    cfg: ScenarioConfig,
+    cfg: impl Into<ReadConfig>,
 ) -> Result<Json<RunResponse>, ApiError> {
+    let cfg = cfg.into();
     let jobs = state.jobs.clone();
     let resp = jobs
         .run(move |cancel| execute_and_cache(&state, &cell.cell, cfg, cancel))
@@ -114,7 +115,7 @@ pub(crate) async fn run_config_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<ConfigPayloadRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
-    req.config.validate().map_err(ApiError::validation)?;
+    req.config.config.validate().map_err(ApiError::validation)?;
     let cell = state.cell(req.cell).await?;
     run(state, cell, req.config).await
 }
@@ -167,19 +168,21 @@ pub(crate) async fn saved_run_handler(
 pub(crate) async fn read_config_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<ConfigPayloadRequest>,
-) -> Result<Json<ScenarioConfig>, ApiError> {
-    check_seed("seed", req.config.seed)?;
+) -> Result<Json<ReadConfigResponse>, ApiError> {
+    let left_out = req.config.notes();
+    let cfg = req.config.config;
+    check_seed("seed", cfg.seed)?;
     let cell = state.cell(req.cell).await?;
-    let cfg = with_editable_fields(&cell.cell, req.config).map_err(|e| ApiError::from_run(&e))?;
-    Ok(Json(cfg))
+    let config = with_editable_fields(&cell.cell, cfg).map_err(|e| ApiError::from_run(&e))?;
+    Ok(Json(ReadConfigResponse { config, left_out }))
 }
 
 pub(crate) async fn preview_scene_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<ConfigPayloadRequest>,
 ) -> Result<Json<PreviewSceneResponse>, ApiError> {
-    req.config.validate().map_err(ApiError::validation)?;
-    let cfg = req.config;
+    let cfg = req.config.config;
+    cfg.validate().map_err(ApiError::validation)?;
     let cell = state.cell(req.cell).await?;
     check_config(&state, &cell.cell, &cfg)?;
     let previews = state.previews.clone();

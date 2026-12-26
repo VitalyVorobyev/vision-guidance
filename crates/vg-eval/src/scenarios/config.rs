@@ -80,6 +80,69 @@ pub enum ShapePreset {
     PlateVariant,
 }
 
+/// What a run does. It decides, with [`ScenarioConfig::fidelity`], which runner makes the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Task {
+    /// Follow the contour of a flat part.
+    PlanarContour,
+    /// Follow a seam on a panel with the laser line. Needs `seam_kind` or `surface_3d`.
+    Seam,
+    /// Reach a pose relative to a part that lies still. Needs `pose_reach`.
+    PoseReach,
+    /// Detect, track and follow a part that moves in 3D. Needs `object_follow`.
+    PartFollowing,
+    /// Move the camera to a pose above four computed points. Needs `controller` `pbvs` or `ibvs`,
+    /// and runs only without images.
+    SetPoint,
+}
+
+impl Task {
+    /// The word in a configuration.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::PlanarContour => "planar_contour",
+            Self::Seam => "seam",
+            Self::PoseReach => "pose_reach",
+            Self::PartFollowing => "part_following",
+            Self::SetPoint => "set_point",
+        }
+    }
+}
+
+/// The kinds of seam, with the words of `surface_3d.kind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SeamKind {
+    /// A V-groove in a tilted plane.
+    TiltedPlaneSeam,
+    /// A V-groove along a cylinder.
+    CylindricalFilletSeam,
+    /// The step between two overlapping sheets.
+    LapJointSeam,
+    /// The inner corner between two plates.
+    FilletCornerSeam,
+    /// A wavy V-groove whose width and depth change along the seam.
+    CurvedVariableGapSeam,
+}
+
+impl SeamKind {
+    /// The kind of `surface`.
+    #[must_use]
+    pub const fn of(surface: &Surface3D) -> Self {
+        match surface {
+            Surface3D::TiltedPlaneSeam { .. } => Self::TiltedPlaneSeam,
+            Surface3D::CylindricalFilletSeam { .. } => Self::CylindricalFilletSeam,
+            Surface3D::LapJointSeam { .. } => Self::LapJointSeam,
+            Surface3D::FilletCornerSeam { .. } => Self::FilletCornerSeam,
+            Surface3D::CurvedVariableGapSeam { .. } => Self::CurvedVariableGapSeam,
+        }
+    }
+}
+
 /// Strategy for acquiring the initial contour prior from external images (E2/E6).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -114,6 +177,15 @@ pub enum ExternalPriorMode {
     InlinePrior {
         /// Coarse pixel-space boundary proposal.
         proposal: vg_perception::PriorProposal,
+    },
+    /// Find the longest straight line instead of a contour. The arm traces the middle 76 % of it.
+    ///
+    /// Also with an overhead stereo pair, whose images are then not used.
+    StraightLine {
+        /// Give the overhead image the look of `render`. Off: it has the default look, as with
+        /// `otsu`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        use_render: bool,
     },
 }
 
@@ -391,11 +463,18 @@ pub(super) fn default_false_proposal_times_s() -> Vec<f64> {
 }
 
 /// Complete serializable configuration for one deterministic simulation run.
+///
+/// The derived functions `serialize` and `deserialize` are those of the current form, in which
+/// `task` is required. The traits are implemented in `read.rs`, which also reads older files.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(remote = "Self")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema), schemars(!remote))]
 pub struct ScenarioConfig {
-    /// Scenario preset identifier.
+    /// The scenario that this configuration comes from. It only names the run: what the run does
+    /// follows from the other settings.
     pub id: ScenarioId,
+    /// What the run does.
+    pub task: Task,
     /// How the measurements are made: computed points (`analytical`) or rendered images
     /// (`synthetic_image`). The other values are refused.
     pub fidelity: FidelityTier,
@@ -405,8 +484,8 @@ pub struct ScenarioConfig {
     pub dt_s: f64,
     /// Total simulated duration (seconds).
     pub duration_s: f64,
-    /// How the arm is guided in an analytical or contour run. On images only the two contour modes
-    /// work.
+    /// How the arm is guided. With task `planar_contour`: `contour_closed_loop` or
+    /// `open_loop_baseline`; with task `set_point`: `pbvs` or `ibvs`. The other tasks do not use it.
     pub controller: ControllerMode,
     /// Offset of the camera from its goal at the start: `[x, y, z, yaw]` along and about the axes
     /// of the object (mm, deg). Only analytical runs use it.
@@ -458,8 +537,8 @@ pub struct ScenarioConfig {
     /// Times of the wrong results of `inject_false_proposals`, in increasing order (s).
     #[serde(default = "default_false_proposal_times_s")]
     pub false_proposal_times_s: Vec<f64>,
-    /// How the contour is found in the overhead image at the start. Not used with overhead stereo
-    /// or in the straight-line scenario.
+    /// How the path is found in the overhead image at the start of a contour run on images. With
+    /// overhead stereo only `straight_line` is used.
     #[serde(default)]
     pub external_prior_mode: ExternalPriorMode,
     /// Error of the calibration of the laser plane that the controller does not know.
@@ -472,7 +551,12 @@ pub struct ScenarioConfig {
     /// Detection, tracking and following of an object. Absent in the other kinds of run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_follow: Option<crate::object_follow::ObjectFollowSpec>,
-    /// Surface and seam of a laser run. Absent: those of the scenario.
+    /// Kind of seam of a laser run, with the default sizes of that kind. The panel lies in the
+    /// middle of the table. `surface_3d` states the sizes and the place instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam_kind: Option<SeamKind>,
+    /// Surface and seam of a laser run, with all their sizes and their place. Absent: those of
+    /// `seam_kind`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface_3d: Option<Surface3D>,
     /// Sensors, control and hazards of a laser run.
@@ -499,7 +583,7 @@ pub struct ScenarioConfig {
     /// Title of the scenario from the Editor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_title: Option<String>,
-    /// Workpiece and distractors of a contour run. It replaces `shape_preset`.
+    /// Workpiece and distractors of a contour run on images. It replaces `shape_preset`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_scene: Option<vg_sim::SceneShapeSpec>,
     /// Height of the camera above the target in the goal of an analytical run with controller
@@ -580,6 +664,15 @@ impl ScenarioConfig {
                 RunnerKind::Image => !self.stereo_rig.has_wrist_stereo(),
                 RunnerKind::Laser | RunnerKind::PoseReach | RunnerKind::ObjectFollow => false,
             }
+    }
+
+    /// Whether the path starts as a straight line that is found in the overhead image.
+    #[must_use]
+    pub const fn traces_a_line(&self) -> bool {
+        matches!(
+            self.external_prior_mode,
+            ExternalPriorMode::StraightLine { .. }
+        )
     }
 
     /// Whether the run guides to a pose and follows no contour. Its error is the one to the pose.

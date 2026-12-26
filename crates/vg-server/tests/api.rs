@@ -1598,8 +1598,8 @@ async fn a_setting_that_does_not_exist_is_refused_wherever_a_configuration_is_se
         |ignore: bool| serde_json::json!({ "config": config, "ignore_unknown_fields": ignore });
     let (status, read) = post_json(&app, "/api/read-config", without(true)).await;
     assert_eq!(status, StatusCode::OK, "{read}");
-    assert!(read.get("part_elevation").is_none());
-    assert_eq!(read["render"]["glare_spots"][0]["radius_mm"], 5.0);
+    assert!(read["config"].get("part_elevation").is_none());
+    assert_eq!(read["config"]["render"]["glare_spots"][0]["radius_mm"], 5.0);
     let (status, _) = post_json(&app, "/api/read-config", without(false)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
@@ -1741,7 +1741,7 @@ async fn read_config_completes_optional_fields_and_names_a_missing_one() {
     let (status, completed) = read(partial).await;
     assert_eq!(status, StatusCode::OK);
     for key in preset.as_object().unwrap().keys() {
-        assert!(completed.get(key).is_some(), "{key} is missing");
+        assert!(completed["config"].get(key).is_some(), "{key} is missing");
     }
 
     let (status, body) = read(serde_json::json!({ "id": preset["id"] })).await;
@@ -1766,12 +1766,13 @@ async fn read_config_returns_every_preset_unchanged() {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{slug}");
-        assert_eq!(same, preset, "{slug}");
+        let unchanged = serde_json::json!({ "config": preset, "left_out": [] });
+        assert_eq!(same, unchanged, "{slug}");
     }
 }
 
-/// A run's log has no `surface_3d` when the scenario's own surface was used; the Editor opens it
-/// with the surface written out, and keeps one that is given.
+/// A run's log has only the `seam_kind` when the run chose the surface, and an older one not even
+/// that; the Editor opens it with the surface written out, and keeps one that is given.
 #[tokio::test]
 async fn read_config_writes_out_the_surface_of_a_laser_scenario() {
     let app = build_router(AppState::new(), None);
@@ -1780,13 +1781,71 @@ async fn read_config_writes_out_the_surface_of_a_laser_scenario() {
     let mut without = preset.clone();
     let fields = without.as_object_mut().unwrap();
     assert!(fields.remove("surface_3d").is_some());
+    let mut older = without.clone();
+    assert!(older.as_object_mut().unwrap().remove("task").is_some());
+    without["seam_kind"] = "lap_joint_seam".into();
     let mut tilted = preset.clone();
     tilted["surface_3d"]["tilt_x_deg"] = serde_json::json!(14.0);
-    for (sent, expected) in [(without, &preset), (tilted.clone(), &tilted)] {
+    for (sent, expected) in [
+        (without, &preset),
+        (older, &preset),
+        (tilted.clone(), &tilted),
+    ] {
         let body = serde_json::json!({ "config": sent });
         let (status, read) = post_json(&app, "/api/read-config", body).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(&read, expected);
+        assert_eq!(&read["config"], expected);
+    }
+}
+
+/// A block that an older version ignored without a word: everyone who opens the file hears of it.
+#[tokio::test]
+async fn a_block_that_is_left_out_of_an_older_configuration_is_named() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(&app, "/api/scenarios/e5_lap_joint_laser/config").await;
+    let panel: Value = serde_json::from_slice(&raw).unwrap();
+    let cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E0LineFollowDisturbance);
+    let mut config = serde_json::to_value(&cfg).unwrap();
+    config["surface_3d"] = panel["surface_3d"].clone();
+
+    // With a task it is a contradiction.
+    let body = |config: &Value| serde_json::json!({ "config": config });
+    let (status, refused) = post_json(&app, "/api/run-config", body(&config)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused["validation_errors"][0]["path"], "surface_3d");
+
+    assert!(config.as_object_mut().unwrap().remove("task").is_some());
+    let named = |left_out: &Value| {
+        let notes = left_out.as_array().expect("the block is named");
+        assert_eq!(notes.len(), 1, "{left_out}");
+        let note = notes[0].as_str().unwrap();
+        assert!(note.starts_with("surface_3d is left out"), "{note}");
+    };
+    let (status, read) = post_json(&app, "/api/read-config", body(&config)).await;
+    assert_eq!(status, StatusCode::OK);
+    named(&read["left_out"]);
+    assert_eq!(read["config"]["task"], "planar_contour");
+    assert!(read["config"].get("surface_3d").is_none());
+
+    let (status, run) = post_json(&app, "/api/run-config", body(&config)).await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    named(&run["left_out"]);
+    let uri = format!("/api/runs/{}", run["run_id"].as_str().unwrap());
+    let (_, again) = get_json(&app, &uri).await;
+    named(&serde_json::from_slice::<Value>(&again).unwrap()["left_out"]);
+    let (_, plain) = post_json(&app, "/api/run-config", body(&read["config"])).await;
+    assert!(plain.get("left_out").is_none());
+
+    // A saved log, drawn and without its cell.
+    let mut log = vg_eval::run_scenario(&cfg).unwrap();
+    log.config = config;
+    for is_drawn in [true, false] {
+        if !is_drawn {
+            log.cell.as_mut().unwrap().content_hash = "0".repeat(16);
+        }
+        let mut state = AppState::new();
+        assert_eq!(state.open_log(log.clone()).is_none(), is_drawn);
+        named(&saved_run(state).await["left_out"]);
     }
 }
 

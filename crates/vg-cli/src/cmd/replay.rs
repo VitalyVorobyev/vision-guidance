@@ -7,7 +7,7 @@ use anyhow::Result;
 use clap::Args;
 use serde::Deserialize;
 use vg_core::{ExperimentLog, WorkpieceLibrary};
-use vg_eval::{ScenarioConfig, content_hash_here, doubtful_files, file_note, program_note};
+use vg_eval::{ReadConfig, content_hash_here, doubtful_files, file_note, program_note};
 use vg_program::PROGRAM;
 
 use crate::print::print_summary;
@@ -38,10 +38,11 @@ pub fn run(args: ReplayArgs) -> Result<()> {
 fn repeat_notes(log: &ExperimentLog, workpieces: &WorkpieceLibrary) -> Vec<String> {
     let mut notes = Vec::new();
     // The log of a dataset has no scenario configuration, and its files are not in the log.
-    if let Ok(cfg) = ScenarioConfig::deserialize(&log.config) {
+    if let Ok(read) = ReadConfig::deserialize(&log.config) {
         let here = |r: &_| content_hash_here(r, workpieces).map_err(|e| format!("{e:#}"));
-        let doubts = doubtful_files(log, &cfg, here);
+        let doubts = doubtful_files(log, &read.config, here);
         notes.extend(doubts.iter().map(|(file, doubt)| file_note(file, doubt)));
+        notes.extend(read.notes());
     }
     notes.extend(program_note(log, PROGRAM));
     notes
@@ -49,7 +50,7 @@ fn repeat_notes(log: &ExperimentLog, workpieces: &WorkpieceLibrary) -> Vec<Strin
 
 #[cfg(test)]
 mod tests {
-    use vg_eval::{ScenarioId, run_scenario};
+    use vg_eval::{ScenarioConfig, ScenarioId, run_scenario};
 
     use super::*;
 
@@ -68,5 +69,18 @@ mod tests {
         let notes = repeat_notes(&log, &workpieces);
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].contains(&log.files[0].name) && notes[0].contains("another content"));
+
+        // From a version without tasks, and with a block that the run never read.
+        let config = log.config.as_object_mut().unwrap();
+        assert!(config.remove("task").is_some());
+        let block = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal).pose_reach;
+        config.insert(
+            "pose_reach".to_owned(),
+            serde_json::to_value(block).unwrap(),
+        );
+        config.insert("seam_kind".to_owned(), "lap_joint_seam".into());
+        let notes = repeat_notes(&log, &workpieces);
+        assert_eq!(notes.len(), 3, "{notes:?}");
+        assert!(notes[1].starts_with("seam_kind is left out"), "{notes:?}");
     }
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { configFamily, familyFlags } from "../../lib/runFamily";
+import { configFamily, familyFlags, withTaskOfController } from "../../lib/runFamily";
 import { Field, Section } from "@vitavision/ui";
 import type { FidelityTier, StopCause } from "../../types/api";
 import { STOP_CAUSE_TEXT } from "../../lib/runModel";
@@ -27,7 +27,7 @@ export function TaskSection({ draft, update }: SectionProps) {
                 { value: "analytical", label: "Tier A · Analytical", disabled: isLaser },
                 { value: "synthetic_image", label: "Tier B · Synthetic" },
               ]}
-              onValueChange={(v) => update((c) => ({ ...c, fidelity: v }))}
+              onValueChange={(v) => update((c) => withTaskOfController({ ...c, fidelity: v }))}
               columns={2}
             />
           </Field>

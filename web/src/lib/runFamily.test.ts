@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import scenarioList from "../types/__fixtures__/scenarioList";
-import type { RunResponse } from "../types/api";
-import { configFamily, familyFlags, runFamily, scenarioFamily, staticCameraScenario } from "./runFamily";
+import type { RunResponse, ScenarioConfig } from "../types/api";
+import { configFamily, familyFlags, runFamily, scenarioFamily, staticCameraScenario, withTaskOfController } from "./runFamily";
 
 const run = (over: Record<string, unknown>, id = "e1_x") =>
   ({ log: { scenario_id: id }, ...over }) as unknown as RunResponse;
@@ -68,5 +68,15 @@ describe("familyFlags", () => {
     expect(familyFlags("laser").laser).toBe(true);
     expect(familyFlags("pose_reach").cameraPath).toBe(true);
     expect(familyFlags("object_follow").cameraPath).toBe(true);
+  });
+});
+
+describe("withTaskOfController", () => {
+  it("moves a run between a contour and a camera pose, and leaves every other task as it is", () => {
+    const task = (over: Partial<ScenarioConfig>) => withTaskOfController(over as ScenarioConfig).task;
+    expect(task({ task: "planar_contour", fidelity: "analytical", controller: "pbvs" })).toBe("set_point");
+    expect(task({ task: "set_point", fidelity: "analytical", controller: "open_loop_baseline" })).toBe("planar_contour");
+    expect(task({ task: "set_point", fidelity: "synthetic_image", controller: "pbvs" })).toBe("planar_contour");
+    expect(task({ task: "pose_reach", fidelity: "analytical", controller: "pbvs" })).toBe("pose_reach");
   });
 });

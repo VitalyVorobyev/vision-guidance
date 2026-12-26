@@ -881,6 +881,8 @@ export interface RunResponse {
   cell_notes: CellNotes;
   /** How the run differs from the scenario that it names, one text for each value; empty if it does not. */
   changes: string[];
+  /** The blocks of an older configuration that its run never read, one sentence each. Absent if none. */
+  left_out?: string[];
   /** Active stereo rig extrinsics and baseline geometry (`F22`). Absent on older servers. */
   stereo_rig?: StereoRigWire;
   /** G7 object-follow runs only: the 3D workpiece (display mesh, tracking edges, platform, goal). */
@@ -903,13 +905,13 @@ export interface RunResponse {
   scene_note?: string;
 }
 
-type InBothRuns = "run_id" | "log" | "changes" | "events" | "no_repeat" | "program_note" | "no_scene";
+type InBothRuns = "run_id" | "log" | "changes" | "left_out" | "events" | "no_repeat" | "program_note" | "no_scene";
 
 /**
  * A saved run of which only the log can be shown (`vg_server::LoggedRun`): its cell or its
  * configuration is not to be had. The server has no images of it.
  */
-export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "changes" | "events" | "no_repeat" | "program_note"> & {
+export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "changes" | "left_out" | "events" | "no_repeat" | "program_note"> & {
   /** Why nothing is drawn, and what to do about it. */
   no_scene: string;
 } & { [K in Exclude<keyof RunResponse, InBothRuns>]?: undefined };
@@ -1718,12 +1720,25 @@ export interface Motion6Dof {
   heave_freq_hz: number;
 }
 
+/** What a run does (`vg_eval::Task`). Together with `fidelity` it selects the runner. */
+export type Task = "planar_contour" | "seam" | "pose_reach" | "part_following" | "set_point";
+
+/** The kind of seam of a `seam` run without a `surface_3d`: the run puts a panel of it on the table. */
+export type SeamKind =
+  | "tilted_plane_seam"
+  | "cylindrical_fillet_seam"
+  | "lap_joint_seam"
+  | "fillet_corner_seam"
+  | "curved_variable_gap_seam";
+
 export type ExternalPriorMode =
   | { mode: "otsu" }
   | { mode: "coarse_mask_only" }
   | { mode: "hybrid_subpixel_from_prior" }
   | { mode: "frozen_json_prior"; path: string }
-  | { mode: "inline_prior"; proposal: PriorProposalWire };
+  | { mode: "inline_prior"; proposal: PriorProposalWire }
+  /** The longest straight line instead of a contour. `use_render`: the image has the look of `render`. */
+  | { mode: "straight_line"; use_render?: boolean };
 
 export interface AcceptanceGate {
   max_cross_track_rms_mm: number | null;
@@ -1789,6 +1804,7 @@ export interface PhotometricConfig {
 
 export interface ScenarioConfig {
   id: string;
+  task: Task;
   fidelity: FidelityTier;
   seed: number;
   dt_s: number;
@@ -1908,6 +1924,8 @@ export interface ScenarioConfig {
     tolerance: PoseTolerance;
     [key: string]: unknown;
   } | null;
+  /** The server leaves it out of a configuration that it answers with, and writes `surface_3d` out. */
+  seam_kind?: SeamKind | null;
   surface_3d?: Surface3D | null;
   laser?: LaserRunConfig;
   stereo_rig?: StereoRigMode;
@@ -1924,6 +1942,13 @@ export interface ScenarioConfig {
   /** Error of the tip in the frame of the stated tip: x, y, z (mm), roll, pitch, yaw (deg). */
   tool_error_mm_deg?: [number, number, number, number, number, number];
   gate: AcceptanceGate;
+}
+
+/** `POST /api/read-config`. */
+export interface ReadConfigResponse {
+  config: ScenarioConfig;
+  /** As in `RunResponse`, but always there. */
+  left_out: string[];
 }
 
 export interface PreviewSceneResponse {

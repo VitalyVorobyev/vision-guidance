@@ -101,7 +101,7 @@ pub enum ScenarioId {
     E0LostObservationStop,
     /// E1: External camera synthetic (tier B) image -> LSD line localization -> open-loop robot execution.
     E1ExternalLineOpenLoop,
-    /// E2: Unknown planar contour extraction suite (Kidney, BracketL, PlateWithHole, Distractor).
+    /// E2: The outline of an unknown part from one overhead image, and a path inside it.
     E2UnknownContourSuite,
     /// E2: Textured ablation comparing a simulated coarse prior vs the subpixel-refined contour.
     E2HybridTexturedAblation,

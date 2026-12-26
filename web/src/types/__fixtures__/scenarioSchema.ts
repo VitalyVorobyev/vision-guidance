@@ -253,6 +253,14 @@ export default {
           "properties": {"mode":{"const":"inline_prior","type":"string"},"proposal":{"$ref":"#/$defs/PriorProposal"}},
           "required": ["mode","proposal"],
           "type": "object"
+        },
+        {
+          "properties": {
+            "mode": {"const":"straight_line","type":"string"},
+            "use_render": {"default":false,"type":"boolean"}
+          },
+          "required": ["mode"],
+          "type": "object"
         }
       ]
     },
@@ -1273,6 +1281,15 @@ export default {
       },
       "type": "object"
     },
+    "SeamKind": {
+      "oneOf": [
+        {"const":"tilted_plane_seam","type":"string"},
+        {"const":"cylindrical_fillet_seam","type":"string"},
+        {"const":"lap_joint_seam","type":"string"},
+        {"const":"fillet_corner_seam","type":"string"},
+        {"const":"curved_variable_gap_seam","type":"string"}
+      ]
+    },
     "Shading": {
       "oneOf": [
         {"const":"lit","type":"string"},
@@ -1611,6 +1628,15 @@ export default {
       "required": ["alpha","reset_pos_mm","reset_yaw_deg"],
       "type": "object"
     },
+    "Task": {
+      "oneOf": [
+        {"const":"planar_contour","type":"string"},
+        {"const":"seam","type":"string"},
+        {"const":"pose_reach","type":"string"},
+        {"const":"part_following","type":"string"},
+        {"const":"set_point","type":"string"}
+      ]
+    },
     "TimingPerturbations": {
       "properties": {
         "burst_drop": {"anyOf":[{"$ref":"#/$defs/BurstDropModel"},{"type":"null"}]},
@@ -1763,6 +1789,7 @@ export default {
       "prefixItems": [{"format":"double","type":"number"},{"format":"double","type":"number"}],
       "type": ["array","null"]
     },
+    "seam_kind": {"anyOf":[{"$ref":"#/$defs/SeamKind"},{"type":"null"}]},
     "seed": {"format":"uint64","minimum":0,"type":"integer"},
     "set_point_height_m": {"format":"double","title":"Set point height","type":["number","null"],"x-unit":"m"},
     "shape_preset": {"$ref":"#/$defs/ShapePreset","default":"kidney"},
@@ -1781,12 +1808,14 @@ export default {
     },
     "stereo_rig": {"$ref":"#/$defs/StereoRigMode","default":"mono"},
     "surface_3d": {"anyOf":[{"$ref":"#/$defs/Surface3D"},{"type":"null"}]},
+    "task": {"$ref":"#/$defs/Task"},
     "timing": {"$ref":"#/$defs/TimingPerturbations"},
     "tool_error_mm_deg": {"items":{"format":"double","type":"number"},"maxItems":6,"minItems":6,"type":["array","null"]},
     "tool_gap_mm": {"format":"double","title":"Tool gap","type":["number","null"],"x-unit":"mm"}
   },
   "required": [
     "id",
+    "task",
     "fidelity",
     "seed",
     "dt_s",

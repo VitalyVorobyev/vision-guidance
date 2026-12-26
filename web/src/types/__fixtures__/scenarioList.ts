@@ -247,7 +247,7 @@ export default [
     "category": "showcase",
     "default_controller": "open_loop_baseline",
     "default_guidance_law": null,
-    "description": "Otsu + boundaries_of_mask + two-pass EdgeTracker + Curve::offset across Kidney, BracketL, PlateWithHole, and distractors.",
+    "description": "Otsu + boundaries_of_mask + two-pass EdgeTracker + Curve::offset on the kidney shape, then an open-loop path 3 mm inside the outline.",
     "experiment": "E2",
     "experiment_title": "Finding an unknown contour",
     "fidelity": "synthetic_image",

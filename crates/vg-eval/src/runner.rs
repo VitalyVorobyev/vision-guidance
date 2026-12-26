@@ -20,11 +20,13 @@ use vg_sim::{
 
 use crate::contour_travel::{PartJump, followed};
 use crate::frame_sink::{CancelFlag, EihFrameSink, RunOptions};
-use crate::laser_runner::{initial_wrist_camera_pose, panel_base_delta_iso, surface_for_scenario};
+use crate::laser_runner::{
+    initial_wrist_camera_pose, panel_base_delta_iso, seam_surface, surface_for_scenario,
+};
 use crate::metrics::{SweepPoint, compute_2d_nees, summarize_contour};
 use crate::pose_reach::sample_draw;
 use crate::run_files::RunFiles;
-use crate::scenarios::{ControllerMode, ScenarioConfig};
+use crate::scenarios::{ControllerMode, ScenarioConfig, SeamKind, Task};
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
 };
@@ -131,24 +133,32 @@ pub struct InitialSceneState {
     pub q0: Vec<f64>,
     /// True object pose in world frame at `t = 0`.
     pub world_se3_object: Isometry3<f64>,
-    /// Active 3D surface when `cfg.id.is_e5_laser()`.
+    /// The panel with the seam of a laser run.
     pub surface_3d: Option<Surface3D>,
     /// Non-fatal warning if the start pose IK fell back to the cell's home pose.
     pub ik_warning: Option<String>,
 }
 
-/// Construct the canonical preset config for `id`, populating editable geometry fields
-/// such as `surface_3d` (E5 laser) so UI editors and CLI exports expose all tunable fields.
+/// The preset of `id` with its geometry written out ([`with_editable_fields`]), so that an editor and
+/// an exported file show every setting.
 pub fn editable_preset(cell: &Cell, id: crate::scenarios::ScenarioId) -> Result<ScenarioConfig> {
     with_editable_fields(cell, crate::tip::preset_in(cell, id))
 }
 
-/// `cfg` with the geometry its runner would otherwise choose written out: `surface_3d` of an
-/// E5 laser scenario that names none. The run in `cell` is the same with and without it.
+/// `cfg` with the geometry its runner would otherwise choose written out: the `surface_3d` of a laser
+/// run that states only a `seam_kind`, which then says nothing more and is left out. The run in
+/// `cell` is the same with and without it.
 pub fn with_editable_fields(cell: &Cell, mut cfg: ScenarioConfig) -> Result<ScenarioConfig> {
-    if cfg.id.is_e5_laser() && cfg.surface_3d.is_none() {
+    if cfg.task == Task::Seam
+        && cfg.surface_3d.is_none()
+        && let Some(kind) = cfg.seam_kind
+    {
         let cell = scenario_workcell(cell, &cfg)?;
-        cfg.surface_3d = Some(surface_for_scenario(&cfg, cell.nominal_world_se3_table()));
+        cfg.surface_3d = Some(seam_surface(kind, cell.nominal_world_se3_table()));
+    }
+    // A contradiction stays, so that `validate` can name it.
+    if cfg.surface_3d.as_ref().map(SeamKind::of) == cfg.seam_kind {
+        cfg.seam_kind = None;
     }
     Ok(cfg)
 }
@@ -164,9 +174,20 @@ pub fn resolve_initial_scene(
     let true_cal = cell.true_calibration().inner();
     let assumed_cal = cell.assumed_calibration().inner();
     let mut ik_warning = None;
+    let kind = runner_kind(cfg);
 
-    if cfg.id.is_e5_laser() {
-        let surf = surface_for_scenario(cfg, cell.nominal_world_se3_table());
+    if kind == RunnerKind::Laser {
+        let surf = match surface_for_scenario(cfg, cell.nominal_world_se3_table()) {
+            Ok(surf) => surf,
+            Err(err) => {
+                return InitialSceneState {
+                    q0: cell.home_q().to_vec(),
+                    world_se3_object: true_cal.world_se3_table,
+                    surface_3d: None,
+                    ik_warning: Some(format!("There is no panel to draw: {err}")),
+                };
+            }
+        };
         let desired_cam_start = initial_wrist_camera_pose(cfg, &surf);
         let base_se3_tool0 =
             desired_cam_start * assumed_cal.eye_in_hand.parent_se3_camera.inverse();
@@ -191,7 +212,7 @@ pub fn resolve_initial_scene(
         };
     }
 
-    if cfg.object_follow.is_some() {
+    if kind == RunnerKind::ObjectFollow {
         let world_se3_object = crate::object_follow::object_follow_true_pose(cfg, cell, 0.0)
             .unwrap_or(true_cal.world_se3_table);
         return match crate::object_follow::object_follow_start_q(cfg, cell, workpieces) {
@@ -211,7 +232,7 @@ pub fn resolve_initial_scene(
     }
 
     let part_plane = cfg.table_se3_part_plane();
-    if let Some(pr) = cfg.pose_reach.as_ref() {
+    if let (RunnerKind::PoseReach, Some(pr)) = (kind, cfg.pose_reach.as_ref()) {
         return match sample_draw(pr, cfg.seed, cell) {
             Ok(draw) => {
                 let part_pose = Pose2D::from_mm_deg(
@@ -277,19 +298,18 @@ pub enum RunnerKind {
     Analytical,
 }
 
-/// The runner [`run_scenario`] dispatches `cfg` to.
+/// The runner of `cfg`, by its task and its fidelity. Everything that depends on the kind of run
+/// asks here.
 #[must_use]
 pub fn runner_kind(cfg: &ScenarioConfig) -> RunnerKind {
-    if cfg.object_follow.is_some() {
-        RunnerKind::ObjectFollow
-    } else if cfg.id.is_e5_laser() {
-        RunnerKind::Laser
-    } else if cfg.pose_reach.is_some() {
-        RunnerKind::PoseReach
-    } else if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
-        RunnerKind::Image
-    } else {
-        RunnerKind::Analytical
+    match cfg.task {
+        Task::PartFollowing => RunnerKind::ObjectFollow,
+        Task::Seam => RunnerKind::Laser,
+        Task::PoseReach => RunnerKind::PoseReach,
+        Task::PlanarContour if cfg.fidelity == vg_core::FidelityTier::SyntheticImage => {
+            RunnerKind::Image
+        }
+        Task::PlanarContour | Task::SetPoint => RunnerKind::Analytical,
     }
 }
 

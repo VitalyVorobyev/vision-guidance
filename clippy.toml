@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "vg_eval::scenarios::config::ScenarioConfig::deserialize", reason = "it refuses files of version 0.2.0 and older: read with serde_json, or with ReadConfig::deserialize" },
+]

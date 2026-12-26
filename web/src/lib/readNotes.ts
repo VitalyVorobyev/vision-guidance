@@ -95,9 +95,24 @@ export function readNotes(text: string, config: unknown): string[] {
 /** What a reader of a valid configuration may take for something else; as `ScenarioConfig::notes`. */
 export function configNotes(config: ScenarioConfig): string[] {
   const { max_yaw_rms_deg: yaw, max_normal_rms_deg: normal } = config.gate;
-  return configFamily(config) === "laser" && yaw != null && normal == null
-    ? [
-        "gate.max_yaw_rms_deg limits the rotation about the surface normal. The normal error has no limit; gate.max_normal_rms_deg sets one.",
-      ]
-    : [];
+  const notes: string[] = [];
+  const family = configFamily(config);
+  if (family === "laser" && yaw != null && normal == null) {
+    notes.push(
+      "gate.max_yaw_rms_deg limits the rotation about the surface normal. The normal error has no limit; gate.max_normal_rms_deg sets one.",
+    );
+  }
+  if (family === "contour" && config.fidelity === "synthetic_image") {
+    const holds = "so the arm holds at the start until the controller stops";
+    if (config.controller === "pbvs" || config.controller === "ibvs") {
+      notes.push(
+        `controller pbvs and ibvs take no picture in a contour run on images, ${holds}. Choose contour_closed_loop or open_loop_baseline.`,
+      );
+    } else if (config.controller === "contour_closed_loop" && config.external_prior_mode.mode === "straight_line") {
+      notes.push(
+        `external_prior_mode straight_line finds no contour that the wrist camera could follow, ${holds}. Choose controller open_loop_baseline, or another external_prior_mode.`,
+      );
+    }
+  }
+  return notes;
 }

@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use vg_core::{ExperimentLog, OverlaySnapshot2D, RunSummary, StageWallMs, StepRecord};
 use vg_eval::golden::GoldenHashes;
-use vg_eval::{CancelFlag, RunFiles, StepSink, fit_to_tool};
+use vg_eval::{CancelFlag, ReadConfig, RunFiles, RunnerKind, StepSink, fit_to_tool, runner_kind};
 use vg_program::PROGRAM;
 use vg_sim::Cell;
 use vision_metrology::Image;
@@ -78,19 +78,19 @@ pub(crate) async fn start_live_handler(
     ApiJson(req): ApiJson<LiveRequest>,
 ) -> Result<Json<LiveStarted>, ApiError> {
     let from_preset = matches!(req, LiveRequest::Run(_));
-    let (mut cfg, cell) = match req {
+    let (mut read, cell) = match req {
         LiveRequest::Config(c) => {
-            c.config.validate().map_err(ApiError::validation)?;
+            c.config.config.validate().map_err(ApiError::validation)?;
             (c.config, c.cell)
         }
-        LiveRequest::Run(r) => (build_config_from_request(&r)?, r.cell),
+        LiveRequest::Run(r) => (build_config_from_request(&r)?.into(), r.cell),
     };
     let cell = state.cell(cell).await?;
     if from_preset {
-        cfg = fit_to_tool(&cell.cell, cfg);
+        read = fit_to_tool(&cell.cell, read.config).into();
     }
-    check_config(&state, &cell.cell, &cfg)?;
-    if cfg.pose_reach.is_some() {
+    check_config(&state, &cell.cell, &read.config)?;
+    if runner_kind(&read.config) == RunnerKind::PoseReach {
         return Err(ApiError::bad_request(
             "live mode does not support pose-reach (G1) scenarios: their scene needs the seeded \
              draw, which is only known after the run; use Run simulation",
@@ -113,7 +113,7 @@ pub(crate) async fn start_live_handler(
         lives.insert(
             id.clone(),
             LiveSlot {
-                pending: Some((cfg, cell)),
+                pending: Some((read, cell)),
                 cancel: CancelFlag::default(),
                 created: Instant::now(),
             },
@@ -202,8 +202,9 @@ fn skeleton(
     state: &AppState,
     id: &str,
     cell: &Cell,
-    cfg: &vg_eval::ScenarioConfig,
+    read: &ReadConfig,
 ) -> Result<(Arc<CachedRun>, RunResponse), ApiError> {
+    let cfg = &read.config;
     let log = ExperimentLog {
         schema_version: ExperimentLog::SCHEMA_VERSION,
         scenario_id: cfg.id.slug().to_owned(),
@@ -224,7 +225,7 @@ fn skeleton(
     let files = RunFiles::of(cfg, Some(&state.workpieces)).map_err(|e| ApiError::from_run(&e))?;
     let cached = build_cached_run(
         cell,
-        cfg.clone(),
+        read.clone(),
         log,
         &files,
         Vec::new(),
@@ -240,11 +241,12 @@ fn drive(
     state: &AppState,
     id: &str,
     cell: &Cell,
-    cfg: vg_eval::ScenarioConfig,
+    read: ReadConfig,
     cancel: CancelFlag,
     tx: &mpsc::Sender<Event>,
 ) -> Result<(), String> {
-    let (scene, response) = skeleton(state, id, cell, &cfg).map_err(|e| e.error)?;
+    let (scene, response) = skeleton(state, id, cell, &read).map_err(|e| e.error)?;
+    let cfg = &read.config;
     let dt_s = cfg.dt_s;
     let camera_period_ms = 1000.0 / cfg.timing.camera_fps.max(1.0);
     let start = serde_json::json!({
@@ -272,7 +274,7 @@ fn drive(
         over_budget_steps: 0,
         last_sim_end_ms: 0.0,
     };
-    let result = run_and_cache(state, cell, cfg, &mut sink);
+    let result = run_and_cache(state, cell, read, &mut sink);
     // A frame still encoding belongs before `done`, not after it.
     sink.finish_encoding();
     match result {

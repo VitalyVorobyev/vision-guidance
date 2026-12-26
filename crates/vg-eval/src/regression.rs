@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use vg_sim::Cell;
 
 use crate::golden::{PlatformHashes, RunHashes, ScenarioRun};
+use crate::image_runner::run_e2_contour_suite;
 use crate::pose_reach::{LawVariant, run_pose_reach_monte_carlo};
 use crate::runner::UPSTREAM_PINS;
 use crate::scenarios::{ScenarioCategory, ScenarioConfig, ScenarioId, list_scenarios};
@@ -188,6 +189,13 @@ fn insert_opt(m: &mut BTreeMap<String, f64>, key: &str, v: Option<f64>) {
     }
 }
 
+/// The second part of the case `e2_unknown_contour_suite`. Its run shows that the outline of one
+/// part is found and traced; here the same extraction has to find the outlines of the four parts of
+/// `vg-cli e2-suite`.
+fn finds_the_other_outlines(cell: &Cell, seed: u64) -> Result<bool> {
+    Ok(run_e2_contour_suite(cell, seed)?.success)
+}
+
 /// Metrics of one preset run and its golden log hashes.
 fn scenario_case(
     id: ScenarioId,
@@ -276,6 +284,9 @@ fn scenario_case(
         );
         insert_opt(&mut metrics, "lock_time_s", s.laser.lock_time_s);
         insert_opt(&mut metrics, "normal_rms_deg", s.laser.normal_rms_deg);
+    }
+    if id == ScenarioId::E2UnknownContourSuite {
+        passed &= finds_the_other_outlines(Cell::built_in(), cfg.seed)?;
     }
     let case = RegressionCase {
         id: id.slug().to_owned(),
@@ -623,6 +634,27 @@ mod tests {
         assert_eq!(compare_regression(&base, &worse, &tol, &only("a")).len(), 3);
         let none = report(vec![]);
         assert_eq!(compare_regression(&base, &none, &tol, &only("b")).len(), 1);
+    }
+
+    /// The E2 case fails if the outlines are not found well enough, here because the overhead camera
+    /// hangs so high that a pixel covers several times as much of the table.
+    #[test]
+    fn the_e2_case_needs_the_outlines_of_the_other_parts() {
+        let cell = Cell::built_in();
+        let set = cell.assumed_calibration().unwrap();
+        let camera = &set.external;
+        let raised = |factor: f64| {
+            let mut table_se3_camera = set.world_se3_table.inverse() * camera.parent_se3_camera;
+            table_se3_camera.translation.z *= factor;
+            cell.with_external_camera(&vg_sim::ExternalCameraOverride {
+                params: camera.params.clone(),
+                resolution: camera.resolution,
+                table_se3_camera,
+            })
+            .unwrap()
+        };
+        assert!(finds_the_other_outlines(&raised(1.0), 202).unwrap());
+        assert!(!finds_the_other_outlines(&raised(4.0), 202).unwrap());
     }
 
     /// Measuring a slow case again must not hide what its first run found.

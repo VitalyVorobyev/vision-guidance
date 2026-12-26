@@ -7,7 +7,7 @@ use vg_control::GuidanceLawKind;
 use vg_core::FidelityTier;
 use vg_sim::{ObjectMotion, TimingPerturbations};
 
-use super::config::{ControllerMode, ExternalPriorMode, LaserSensorMode, ScenarioConfig};
+use super::config::{ControllerMode, ExternalPriorMode, LaserSensorMode, ScenarioConfig, Task};
 use super::fmt_num;
 use super::id::{ScenarioCategory, ScenarioId};
 use super::registry::SCENARIOS;
@@ -189,7 +189,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
                 known_failure: known_failure(spec.id),
                 pipeline: pipeline_for(&cfg),
                 fidelity_note: fidelity_note_for(&cfg).to_owned(),
-                guidance_laws: if cfg.pose_reach.is_some() {
+                guidance_laws: if cfg.task == Task::PoseReach {
                     guidance_law_catalog()
                 } else {
                     Vec::new()
@@ -251,7 +251,7 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     // Same rule as the pipeline's camera stage: the image runner uses the wrist camera only
     // for closed-loop contour following; otherwise one external image drives an open-loop path.
     // Pose reach has its own runner, always servoing on the wrist camera.
-    let pose_reach = cfg.pose_reach.is_some();
+    let pose_reach = cfg.task == Task::PoseReach;
     let wrist = pose_reach || cfg.controller == ControllerMode::ContourClosedLoop;
     tags.push(
         match runner_kind(cfg) {
@@ -276,7 +276,7 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     if pose_reach {
         tags.push("choose guidance law".to_owned());
     }
-    if cfg.object_follow.is_some() {
+    if cfg.task == Task::PartFollowing {
         tags.push("3D object".to_owned());
     }
     if let Some(sc) = static_camera(cfg) {
@@ -729,7 +729,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
             robot_stage(cfg),
         ];
     }
-    if cfg.pose_reach.is_some() {
+    if cfg.task == Task::PoseReach {
         let mut out = Vec::new();
         if cfg.fidelity == FidelityTier::SyntheticImage {
             out.push(stage(
@@ -843,33 +843,28 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
                 ));
             }
 
-            if cfg.id == ScenarioId::E1ExternalLineOpenLoop {
-                out.push(stage(
-                    PipelineStageKind::Perception,
-                    "LSD-like line detector",
-                    "Finds the dominant straight segment in the external image and lifts its endpoints onto the table plane with the assumed calibration.".to_owned(),
-                ));
-            } else {
-                let acquisition = match &cfg.external_prior_mode {
-                    ExternalPriorMode::Otsu => {
-                        "Otsu threshold, mask boundary tracing and two-pass subpixel EdgeTracker on the external image".to_owned()
-                    }
-                    ExternalPriorMode::CoarseMaskOnly => {
-                        "a simulated coarse prior polygon (perturbed ground truth) lifted to the table without refinement".to_owned()
-                    }
-                    ExternalPriorMode::HybridSubpixelFromPrior => {
-                        "a simulated coarse prior polygon (perturbed ground truth standing in for a coarse segmenter; no learned model) refined by two-pass subpixel EdgeTracker".to_owned()
-                    }
-                    ExternalPriorMode::FrozenJsonPrior { .. } => {
-                        "a frozen simulated coarse prior polygon loaded from a JSON file, refined by two-pass subpixel EdgeTracker".to_owned()
-                    }
-                    ExternalPriorMode::InlinePrior { proposal } => {
-                        format!(
-                            "an inline coarse prior from `{}` ({}) refined by two-pass subpixel EdgeTracker",
-                            proposal.provider, proposal.model_version
-                        )
-                    }
-                };
+            let acquisition = match &cfg.external_prior_mode {
+                ExternalPriorMode::StraightLine { .. } => None,
+                ExternalPriorMode::Otsu => {
+                    Some("Otsu threshold, mask boundary tracing and two-pass subpixel EdgeTracker on the external image".to_owned())
+                }
+                ExternalPriorMode::CoarseMaskOnly => {
+                    Some("a simulated coarse prior polygon (perturbed ground truth) lifted to the table without refinement".to_owned())
+                }
+                ExternalPriorMode::HybridSubpixelFromPrior => {
+                    Some("a simulated coarse prior polygon (perturbed ground truth standing in for a coarse segmenter; no learned model) refined by two-pass subpixel EdgeTracker".to_owned())
+                }
+                ExternalPriorMode::FrozenJsonPrior { .. } => {
+                    Some("a frozen simulated coarse prior polygon loaded from a JSON file, refined by two-pass subpixel EdgeTracker".to_owned())
+                }
+                ExternalPriorMode::InlinePrior { proposal } => {
+                    Some(format!(
+                        "an inline coarse prior from `{}` ({}) refined by two-pass subpixel EdgeTracker",
+                        proposal.provider, proposal.model_version
+                    ))
+                }
+            };
+            if let Some(acquisition) = acquisition {
                 if closed_loop {
                     let mut detail = format!(
                         "Acquisition: {acquisition}. Live: a local EdgeTracker measures the edge near the expected contour position in every eye-in-hand frame, falling back to local re-registration against the previous frame if the edge is lost"
@@ -895,6 +890,12 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
                         format!("Acquisition: {acquisition}."),
                     ));
                 }
+            } else {
+                out.push(stage(
+                    PipelineStageKind::Perception,
+                    "LSD-like line detector",
+                    "Finds the dominant straight segment in the external image and lifts its endpoints onto the table plane with the assumed calibration.".to_owned(),
+                ));
             }
 
             if closed_loop {

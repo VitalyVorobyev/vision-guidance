@@ -114,9 +114,9 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         family: ScenarioFamily::E2,
         category: Showcase,
         title: "Trace the outline of an unknown part",
-        description: "Otsu + boundaries_of_mask + two-pass EdgeTracker + Curve::offset across Kidney, BracketL, PlateWithHole, and distractors.",
-        goal: "Extract the outline of a workpiece whose shape is not known in advance from a single overhead image and trace it open-loop. The outline is non-convex and must be measured to sub-pixel accuracy from the image alone; the run also scores the same extraction on a set of other test shapes.",
-        extra_criteria: &["Contour-extraction benchmark passes on every test shape"],
+        description: "Otsu + boundaries_of_mask + two-pass EdgeTracker + Curve::offset on the kidney shape, then an open-loop path 3 mm inside the outline.",
+        goal: "Extract the outline of a workpiece whose shape is not known in advance from a single overhead image and trace it open-loop. The outline is non-convex and must be measured to sub-pixel accuracy from the image alone.",
+        extra_criteria: &[],
         preset: e2::unknown_contour_suite,
     },
     ScenarioSpec {

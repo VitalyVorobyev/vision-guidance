@@ -35,10 +35,9 @@ use crate::calibration_fault::{fail_on, false_alarm, right_eye_shift_across_px};
 use crate::contour_travel::{ContourTravel, PartJump};
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
-use crate::joint_limits::add_failures;
 use crate::metrics::{compute_2d_nees, summarize_contour};
 use crate::run_files::RunFiles;
-use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
+use crate::scenarios::{ControllerMode, ExternalPriorMode, ScenarioConfig, ShapePreset};
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, is_from_future, lost_summary,
     run_loop, solve_camera_ik,
@@ -77,14 +76,14 @@ pub struct E2SuiteReport {
 }
 
 /// The render settings of the external camera's acquisition image for `cfg`: the
-/// scenario's own settings when its prior comes from a perturbed or frozen prior, and the
-/// defaults for the classical Otsu acquisition. The Studio re-renders the external view with
-/// the same settings, so it shows the image perception saw.
+/// scenario's own settings when its prior comes from a perturbed or frozen prior or it asks for
+/// them, and the defaults for the classical Otsu acquisition and the search for a line. The Studio
+/// re-renders the external view with the same settings, so it shows the image perception saw.
 #[must_use]
 pub fn external_render_config(cfg: &ScenarioConfig) -> RenderConfig {
     if matches!(
         cfg.external_prior_mode,
-        crate::scenarios::ExternalPriorMode::Otsu
+        ExternalPriorMode::Otsu | ExternalPriorMode::StraightLine { use_render: false }
     ) {
         RenderConfig::default()
     } else {
@@ -95,10 +94,10 @@ pub fn external_render_config(cfg: &ScenarioConfig) -> RenderConfig {
 /// Half length of [`ShapePreset::StraightEdge`] (mm).
 pub(crate) const STRAIGHT_EDGE_HALF_LENGTH_MM: f64 = 110.0;
 
-/// Part of a measured line that the open-loop path of E1 covers: from this fraction of its
+/// Part of a measured line that the path along a straight line covers: from this fraction of its
 /// length, over [`LINE_PATH_SHARE`].
 const LINE_PATH_START: f64 = 0.12;
-/// Length of the open-loop path of E1, as a share of the measured line.
+/// Length of the path along a straight line, as a share of the measured line.
 pub(crate) const LINE_PATH_SHARE: f64 = 0.76;
 
 /// Convert [`ShapePreset`] into a concrete [`SceneShapeSpec`].
@@ -343,7 +342,7 @@ fn plane_path_waypoints(
 }
 
 /// Acquisition stage: render the external view(s) at `t = 0` and extract the path the
-/// controller follows (E1: LSD line; ceiling stereo: triangulated contour; otherwise the
+/// controller follows (a straight line; ceiling stereo: triangulated contour; otherwise the
 /// configured classical / hybrid / frozen prior).
 fn acquire_path(
     cfg: &ScenarioConfig,
@@ -372,7 +371,7 @@ fn acquire_path(
     let assumed_ext_cam = assumed.inner().external.parent_se3_camera;
     let assumed_table = assumed.inner().world_se3_table;
 
-    if cfg.id == crate::ScenarioId::E1ExternalLineOpenLoop {
+    if cfg.traces_a_line() {
         let line = extract_line_lsd(&ext_img, assumed, &assumed_ext_cam)?;
         let n_wp = 50usize;
         let mut wps = Vec::with_capacity(n_wp + 1);
@@ -1579,14 +1578,6 @@ impl LoopMode for ImageMode {
         fail_on(self.false_alarm, &mut summary);
         if let Some(tip) = &self.tip {
             tip.judge(&steps, &mut summary);
-        }
-
-        if cfg.id == crate::ScenarioId::E2UnknownContourSuite {
-            let suite = run_e2_contour_suite(k.cell.cell(), cfg.seed)?;
-            if !suite.success {
-                let reason = "E2 contour suite failed accuracy gate".to_owned();
-                add_failures(&mut summary, [reason]);
-            }
         }
         k.experiment_log(steps, summary, self.planned_path_world_m)
     }

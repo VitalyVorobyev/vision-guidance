@@ -67,10 +67,12 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
         for group in [
             "calibration_mismatch",
             "controller",
+            "external_prior_mode",
             "object_follow",
             "object_motion",
             "pose_reach",
             "surface_3d",
+            "task",
         ] {
             for other in presets.iter().filter_map(|p| p.get(group)) {
                 let mut changed = preset.clone();
@@ -115,6 +117,16 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
         for (at, value) in [
             ("set_point_height_m", 5.0.into()),
             ("tool_gap_mm", (-1.0).into()),
+            ("seam_kind", "lap_joint_seam".into()),
+            (
+                "custom_scene",
+                serde_json::json!({
+                    "primary": {
+                        "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9,
+                    },
+                    "distractors": [],
+                }),
+            ),
             ("tool_error_mm_deg", vec![90.0; 6].into()),
             ("render_occlusion_window", vec![2.0, 1.0].into()),
         ] {
@@ -185,6 +197,7 @@ fn every_path_leads_to_a_setting() {
             "fidelity",
             "controller",
             "render",
+            "task",
         ];
         let known = errors.iter().any(|e| about(&e.path))
             || elsewhere.iter().any(|group| at.starts_with(group));

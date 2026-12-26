@@ -5,6 +5,7 @@
 //! | `id` | [`ScenarioId`], slugs and [`ScenarioId::LEGACY_SLUGS`], [`ScenarioFamily`], [`ScenarioCategory`] |
 //! | `registry` | [`SCENARIOS`]: one [`ScenarioSpec`] per built-in scenario (slug, family, category, texts, preset) |
 //! | `config` | [`ScenarioConfig`] and its sub-configurations |
+//! | `read` | [`ReadConfig`]: a configuration as it is read, also from files of older versions |
 //! | `presets` | preset constructors, one module per experiment family |
 //! | `validate` | [`ScenarioConfig::validate`] |
 //! | `overrides` | [`ScenarioOverrides`]: the run-request knobs shared by the server, CLI and wasm |
@@ -19,6 +20,7 @@ mod content;
 mod id;
 mod overrides;
 mod presets;
+mod read;
 mod registry;
 #[cfg(feature = "schema")]
 mod schema;
@@ -35,11 +37,12 @@ pub use catalog::{
 };
 pub use config::{
     AcceptanceGate, BEFORE_EVENT_S, ControllerMode, ExternalPriorMode, LaserRunConfig,
-    LaserSensorMode, ScenarioConfig, ShapePreset,
+    LaserSensorMode, ScenarioConfig, SeamKind, ShapePreset, Task,
 };
 pub use content::ContentRef;
 pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
 pub use overrides::{OverrideError, ScenarioOverrides};
+pub use read::ReadConfig;
 pub use registry::{SCENARIOS, ScenarioSpec};
 #[cfg(feature = "schema")]
 pub use schema::scenario_schema;

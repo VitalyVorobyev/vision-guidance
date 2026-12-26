@@ -689,11 +689,16 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
     let (status, body) = call(&app, &format!("/api/scenarios/{seam}/{of_cell}"), None).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     steers(&String::from_utf8_lossy(&body));
-    let read = json!({ "config": panel, "cell": id });
-    let why = refused(&app, "/api/read-config", read).await;
-    let why = why["error"].as_str().unwrap();
-    assert!(why.contains("laser.control.desired_standoff_m"), "{why}");
-    steers(why);
+    let mut older = panel.clone();
+    older.as_object_mut().unwrap().remove("task").unwrap();
+    panel["seam_kind"] = "tilted_plane_seam".into();
+    for config in [panel, older] {
+        let read = json!({ "config": config, "cell": id });
+        let why = refused(&app, "/api/read-config", read).await;
+        let why = why["error"].as_str().unwrap();
+        assert!(why.contains("laser.control.desired_standoff_m"), "{why}");
+        steers(why);
+    }
     // A live run has started when it is refused, so its stream says it.
     for body in [json!({ "scenario": seam, "cell": id }), of_config] {
         let events = ok(&app, "/api/live", Some(body)).await["events_url"].clone();

@@ -923,6 +923,7 @@ export default {
         "ext_vergence_deg": 0.0
       },
       "stereo_rig": "mono",
+      "task": "part_following",
       "timing": {
         "camera_fps": 30.0,
         "clock_drift_ppm": 0.0,

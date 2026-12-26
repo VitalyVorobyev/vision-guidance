@@ -7,8 +7,8 @@ use anyhow::{Result, bail};
 use clap::Args;
 use vg_control::GuidanceLawKind;
 use vg_eval::{
-    LawVariant, ScenarioConfig, ScenarioId, ScenarioOverrides, format_monte_carlo_markdown,
-    run_pose_reach_monte_carlo,
+    LawVariant, RunnerKind, ScenarioConfig, ScenarioId, ScenarioOverrides,
+    format_monte_carlo_markdown, run_pose_reach_monte_carlo, runner_kind,
 };
 
 use crate::args::{EstimatorVariants, StereoArg, parse_law, parse_scenario, parse_tilt_deg};
@@ -46,7 +46,7 @@ pub struct PoseReachMcArgs {
 
 pub fn run(args: PoseReachMcArgs) -> Result<()> {
     let mut cfg = ScenarioConfig::preset(args.scenario);
-    if cfg.pose_reach.is_none() {
+    if runner_kind(&cfg) != RunnerKind::PoseReach {
         bail!("`{}` is not a G1 pose-reach scenario", args.scenario.slug());
     }
     ScenarioOverrides {

@@ -22,7 +22,7 @@ use vg_sim::{
 
 use super::config::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, ScenarioConfig, ShapePreset,
-    default_false_proposal_times_s,
+    Task, default_false_proposal_times_s,
 };
 use super::id::ScenarioId;
 
@@ -42,6 +42,11 @@ fn base(
 ) -> ScenarioConfig {
     ScenarioConfig {
         id,
+        task: if controller.guidance_law().is_some() {
+            Task::SetPoint
+        } else {
+            Task::PlanarContour
+        },
         fidelity: FidelityTier::Analytical,
         seed,
         dt_s: 0.01,
@@ -68,6 +73,7 @@ fn base(
         laser_mismatch: LaserCalibrationMismatch::default(),
         pose_reach: None,
         object_follow: None,
+        seam_kind: None,
         surface_3d: None,
         laser: LaserRunConfig::default(),
         stereo_rig: StereoRigMode::default(),

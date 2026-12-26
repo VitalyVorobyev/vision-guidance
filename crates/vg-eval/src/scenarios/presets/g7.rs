@@ -9,7 +9,7 @@ use vg_sim::{
 use super::base;
 use crate::object_follow::{FollowGoal, FollowOccluder, ObjectFollowGates, ObjectFollowSpec};
 use crate::object_scene::{DistractorSpec, ProposalSource, SceneSpec, SimulatedProposals};
-use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId};
+use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId, Task};
 
 /// The object-follow base: tier B, 30 fps wrist camera, no planar gate (the G7 gates are in
 /// the spec).
@@ -31,6 +31,7 @@ fn base_g7(
         ),
         object_motion: ObjectMotion::Rigid6Dof(motion),
         gate: AcceptanceGate::NONE,
+        task: Task::PartFollowing,
         object_follow: Some(spec),
         ..base(
             id,
