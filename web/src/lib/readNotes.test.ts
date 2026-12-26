@@ -15,24 +15,14 @@ describe("what the server did not take as written", () => {
     expect(readNotes('{"id":"e4","seed":5.0,"dt_s":1e-2,"tilt":[0.0,-0],"title":"1e999 \\" 9007199254740993"}', { ...read, title: '1e999 " 9007199254740993' })).toEqual([]);
   });
 
-  it("names a field it does not know, at any depth, but not one it filled in", () => {
-    expect(readNotes('{"id":"e4","part_elevation":60,"gate":{"max":1}}', read)).toEqual([
-      "part_elevation was ignored: the server knows no such field here.",
-      "gate.max was ignored: the server knows no such field here.",
-    ]);
-    expect(readNotes('{"id":"e4","drop":0}', read)).toHaveLength(1);
+  it("does not judge a field that is not in the answer: the server left it out as empty, or refused it by name", () => {
+    expect(readNotes('{"id":"e4","part_elevation":60,"gate":{"max":1},"drop":null}', read)).toEqual([]);
   });
 
   it("is nothing for a laser configuration without a limit on the normal error, or with an empty one", () => {
     const answer = { gate: { max_yaw_rms_deg: 4.5 } };
     expect(readNotes('{"gate":{"max_yaw_rms_deg":4.5}}', answer)).toEqual([]);
     expect(readNotes('{"gate":{"max_yaw_rms_deg":4.5,"max_normal_rms_deg":null}}', answer)).toEqual([]);
-  });
-
-  it("does not report what the server leaves out because it is empty", () => {
-    expect(readNotes('{"custom_title":null,"calibration_mismatch":{"ext_d_mm":[0,0.0,0]},"render":{"lit_lens_psf":false}}', { calibration_mismatch: {}, render: {} })).toEqual([]);
-    expect(readNotes('{"surface_3d":{"yaw_deg":0.0}}', { surface_3d: {} })).toEqual([]);
-    expect(readNotes('{"calibration_mismatch":{"ext_d_mm":[0,1,0]}}', { calibration_mismatch: {} })).toHaveLength(1);
   });
 
   it("reports a value that changed", () => {
@@ -66,13 +56,11 @@ describe("what the server did not take as written", () => {
 
   it("says that a field has a new name, and still compares its value", () => {
     const now = { contour: { use_delay_filter: true, delay_filter: { chi2_gate: 36 } } };
-    expect(readNotes('{"contour":{"use_ekf_delay_comp":true,"ekf":{"chi2_gate":36,"typo":1}}}', now)).toEqual([
+    expect(readNotes('{"contour":{"use_ekf_delay_comp":true,"ekf":{"chi2_gate":9}}}', now)).toEqual([
       "contour.use_ekf_delay_comp is the former name of use_delay_filter; its value was used.",
       "contour.ekf is the former name of delay_filter; its value was used.",
-      "contour.ekf.typo was ignored: the server knows no such field here.",
+      "contour.ekf.chi2_gate was read as 36 instead of 9.",
     ]);
-    // Elsewhere the same key means nothing to the server.
-    expect(readNotes('{"ekf":1}', read)).toEqual(["ekf was ignored: the server knows no such field here."]);
   });
 
   it("reports numbers this page or the server cannot hold", () => {
