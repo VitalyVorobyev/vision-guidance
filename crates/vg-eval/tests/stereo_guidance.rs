@@ -281,10 +281,16 @@ fn g2_a_gate_without_a_cross_track_limit_keeps_the_height_limit() {
 
 /// Known defect: near the end the pair loses the height while both eyes agree on the edge. The RMS
 /// over the run is within its limit; the height at the end is not.
+///
+/// About 1 run in 30 ends more than 3 mm off, and which seeds do depends on small changes of the
+/// matching. The seed follows from a rule: the first one, counted up from that of the preset (601),
+/// whose run ends more than 3 mm off and has no other failure. If it no longer does, look for the
+/// next one by the same rule; remove the test only when the defect is repaired.
 #[test]
 fn g2_a_late_height_error_fails_the_run() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::E6PriorGuidedAcquisitionMoved);
     cfg.stereo_rig = StereoRigMode::WristStereo;
+    cfg.seed = 741;
     let s = run_scenario(&cfg).expect("moved part").summary;
     assert!(s.standoff_rms_mm.unwrap() < 0.55);
     assert!(s.final_standoff_mm.unwrap() < -3.0, "{s:?}");

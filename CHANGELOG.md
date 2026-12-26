@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The roadmap describes the next phase:** the robot stops when it should, and each task gets a configuration of its own.
 - **Dependencies updated** in `Cargo.lock`, `ml/uv.lock` and `web/bun.lock`, within the versions that the manifests allow, with TypeScript 7.1.2, Playwright 1.66.1 and wasm-bindgen 0.2.131.
 - **etendue 0.5.0, calib-light 0.4.0 and vision-calibration-core 1.6.1.** Every preset runs as before. `etendue` now knows a polarising film on a camera; a cell file with one is refused, because the simulator does not use it.
-- **`vision-metrology` 0.5.0** (was 0.4.2). With spatter the laser tracker reports a wrong stripe in 2.4 % of the image rows instead of 3.8 %. The seam scenes pass in the same 194 of 371 runs. A stripe with about 17 grey levels of contrast, which no scenario has, is found in 95.6 % of the rows instead of 98.3 %.
+- **`vision-metrology` 0.5.0** (was 0.4.2). With spatter the laser tracker reports a wrong stripe in 2.4 % of the image rows instead of 3.8 %. The seam scenes pass in the same 194 of 371 runs. A stripe with about 17 grey levels of contrast, which no scenario has, is found in 95.6 % of the rows instead of 98.3 %. Every preset passes or fails as before; three of them (`e4_specular_glare`, `e5_spatter_and_moving_seam`, `e6_prior_guided_acquisition_moved`) give slightly other numbers.
 
 ## [0.2.0] - 2026-12-24
 

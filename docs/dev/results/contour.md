@@ -500,5 +500,13 @@ The global proposal and the outline prior use the shape matcher of `vision-metro
 | The same with wrist stereo, 1,000 seeds (110000 to 110999) | 652 → 657 | 0.1176 → 0.1168 | −0.001 ± 0.005 |
 
 - **Both versions are equally good here.** With stereo 47 runs fail only after and 52 only before (sign test p = 0.69). An earlier set of 200 seeds had 136 → 126 passes (p = 0.09); the 1,000 new seeds were run to decide it.
-- **Single runs change.** The preset with wrist stereo (seed 601) no longer ends 3.77 mm too low, but at −0.04 mm. It now fails because of its rotation: 4.11° RMS, the limit is 4°. The late loss of height itself is not repaired: it ends more than 3 mm off in 37 → 35 of the 1,000 runs.
-- **The outline prior** (`classical_outline_match:refined`, `vg-cli learned-eval --q1a`) has no failure in either version. The mean RMS is 0.195 → 0.193 mm on the 65 lit scenes and 0.131 → 0.132 mm on the 49 flat ones. One flat scene, `l1_glare_06`, gets worse from 0.377 to 0.438 mm.
+- **Single runs change.** The preset with wrist stereo (seed 601) no longer ends 3.77 mm too low, but at −0.04 mm. It now fails because of its rotation: 4.11° RMS, the limit is 4°. The late loss of height itself is not repaired: it ends more than 3 mm off in 37 → 35 of the 1,000 runs. The test `g2_a_late_height_error_fails_the_run` therefore uses seed 741: the first one from 601 upwards whose run ends more than 3 mm off (−4.21 mm) and has no other failure.
+- **The outline prior** (`classical_outline_match:refined`, `vg-cli learned-eval --q1a`) has no failure in either version. The mean RMS is 0.195 → 0.193 mm on the 65 lit scenes and 0.131 → 0.132 mm on the 49 flat ones. One flat scene, `l1_glare_06`, gets worse from 0.377 to 0.438 mm. Without the refinement the mean of the lit scenes falls from 0.382 to 0.336 mm. This is more than the replay test allows (0.02 mm), so the recorded results in `assets/priors/learned/l1_clutter_lit/` were written again by `vg-cli learned-eval`. No other method moves by more than 0.0001 mm, and every count of failures and every gate stays.
+- **Presets of the regression set, one run each.** All pass as before. No other E0 to E4 or E6 preset moves by more than 0.002 mm or 0.004°.
+
+  | Preset | Seed | Cross-track RMS (mm) | p95 (mm) | Yaw RMS (deg) | Mean NEES | Recoveries |
+  |---|---:|---:|---:|---:|---:|---:|
+  | `e4_specular_glare` | 505 | 0.726 → 0.735 | 0.956 → 0.965 | 2.211 → 2.210 | 0.804 → 0.809 | 48 → 47 |
+  | `e6_prior_guided_acquisition_moved` | 601 | 0.180 → 0.205 | 0.296 → 0.372 | 3.681 → 3.601 | 1.032 → 0.876 | 0 → 0 |
+
+- **Runs without an image move by rounding only.** `pixel_to_plane` removes the lens distortion in `f64` since 0.5; before it did so in `f32`. The hit on the plane moves by up to 0.00003 mm. In `e0_pbvs_converge`, `e0_line_follow_disturbance`, `e0_calibration_mismatch`, `e0_lost_observation_stop` and `g1_pose_reach_reference` the tool moves by less than 0.000001 mm at any step.

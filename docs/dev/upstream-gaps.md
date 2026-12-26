@@ -54,6 +54,8 @@ Used here: `boundaries_of_mask`, `EdgeTracker` (open and closed priors), `curve`
 
 The three issues are conditional: each waits for a consumer that shows the need.
 
+**Open defect upstream:** on image rows without a stripe, the laser extractor of 0.5 can take a visible target for one ([#261](https://github.com/VitalyVorobyev/vision-metrology/issues/261)). The images here show the stripe on a dark background, and `vg-perception::laser3d` scans rows with edge thresholds 0, `max_jump_px` 32 and `min_lead` 3. No scene here has a visible target behind the stripe, so its effect is not measured.
+
 `vision-metrology` works in millimetres and `f32`; all conversions pass through `vg_core::bridge`.
 
 ## calibration-rs
