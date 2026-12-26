@@ -135,7 +135,10 @@ only:
 - the measured joint angles;
 - the **assumed** calibration.
 
-They never receive the true part pose or the true calibration. The separation is
+They never receive the true part pose or the true calibration. Four scenarios
+(`e2_hybrid_textured_ablation`, the two `e6_prior_guided_acquisition_*` and
+`g7_clutter_proposals`) give perception a disturbed copy of the true outline or position
+instead of a proposal by a model, and the log labels it `truth_perturbed_sim`. The separation is
 enforced by the type system and by the crate structure: `vg-perception` and `vg-control`
 do not depend on `vg-sim` at all. Chapter 2 explains the mechanism.
 

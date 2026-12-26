@@ -312,7 +312,8 @@ Neither crate depends on `vg-sim`, where `TrueCalibration` values are created, s
 controller that tried to use the truth would not compile. The same rule applies to the
 true part pose. This is invariant 5 of the system design ("no truth leakage"), and it
 is the reason the experiments in this book mean anything: the controller is never
-handed the answer.
+handed the answer. Four scenarios give perception a disturbed copy of it on purpose, as a
+labelled stand-in for a proposal (chapter 1).
 
 One field in the observation envelope deserves a remark. It is called
 `assumed_world_se3_camera_at_capture`: the camera pose at the instant the image was

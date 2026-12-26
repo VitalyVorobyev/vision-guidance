@@ -92,9 +92,9 @@ five *evidence tiers* (defined in `docs/dev/adr/0008-fidelity-vocabulary.md`):
 so where they are quoted.
 Learned models have run only offline, in a Python sidecar on rendered images, in the
 studies of chapters 11 and 13; the output of one is replayed from a frozen file in a
-closed-loop preset (chapter 13), where it can only name a region to search. The Studio can
-also request one proposal live, once at the start of a run. No model runs inside a
-control loop or produces a pose. The robot is a kinematic model with velocity and
+closed-loop preset (chapter 13), where it can only name a region to search. The Vision
+Lab of the Studio can also request a proposal live, for the scenes of its studies, and start
+a run from it. No model runs inside a control loop or produces a pose. The robot is a kinematic model with velocity and
 acceleration limits, without dynamics, collisions or contact. A result at tier A or B
 does not transfer to a real cell without being measured again there.
 
