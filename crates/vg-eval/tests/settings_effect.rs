@@ -628,8 +628,6 @@ fn own_values(at: &str) -> Vec<Value> {
         _ if at.ends_with("safety.stale_clear_margin_s") => vec![json!(0.24)],
         "task.static_camera.resolution" => vec![json!([1280, 800])],
         "task.follow.fov.horizon_s" => vec![json!(2.0)],
-        // A thousandth of it makes a search that does not end.
-        "task.tracker.detect_step_m" => vec![json!(0.006)],
         "task.tracker.lost_inlier_ratio" => vec![json!(0.95)],
         "task.tracker.lost_in_view_ratio" => vec![json!(0.99)],
         "task.tracker.sample_spacing_px" => vec![json!(40.0)],

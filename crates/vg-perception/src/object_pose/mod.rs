@@ -144,6 +144,18 @@ const fn is_false(b: &bool) -> bool {
 pub const REFERENCE_PX_PER_MM: f64 = 1040.0 / 320.0;
 
 impl ObjectTrackerConfig {
+    /// Places along each axis that a search `half_m` around its centre tries.
+    pub(crate) fn search_grid(&self, half_m: [f64; 2]) -> [usize; 2] {
+        half_m.map(|half| ((2.0 * half / self.detect_step_m).floor() as usize).saturating_add(1))
+    }
+
+    /// Positions (places times yaw hypotheses) that a search `half_m` around its centre tries.
+    #[must_use]
+    pub fn search_positions(&self, half_m: [f64; 2]) -> usize {
+        let [nx, ny] = self.search_grid(half_m);
+        nx.saturating_mul(ny).saturating_mul(self.detect_yaw_steps)
+    }
+
     /// This configuration with its metric-meaning thresholds moved to an image of
     /// `px_per_mm` pixels per millimetre at the object (ADR 0018). The normal-search radii
     /// stand for a prior pose error and the chamfer grid step for a placement step, both of a
