@@ -336,7 +336,7 @@ mod tests {
         let source = resolve_prior_path(cfg.content_refs()[0].name());
         let copy = std::env::temp_dir().join(format!("vg-replaced-{}.json", std::process::id()));
         std::fs::copy(source, &copy).unwrap();
-        cfg.external_prior_mode = crate::ExternalPriorMode::FrozenJsonPrior {
+        cfg.planar_mut().unwrap().external_prior_mode = crate::ExternalPriorMode::FrozenJsonPrior {
             path: copy.to_str().unwrap().to_owned(),
         };
         let files = RunFiles::of(&cfg, None).unwrap();
@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn a_missing_file_ends_the_run_before_it_begins() {
         let mut cfg = ScenarioConfig::preset(ScenarioId::E6PriorGuidedAcquisitionScaled);
-        cfg.external_prior_mode = crate::ExternalPriorMode::FrozenJsonPrior {
+        cfg.planar_mut().unwrap().external_prior_mode = crate::ExternalPriorMode::FrozenJsonPrior {
             path: "assets/priors/none.json".to_owned(),
         };
         let error = run_scenario(&cfg).unwrap_err().to_string();

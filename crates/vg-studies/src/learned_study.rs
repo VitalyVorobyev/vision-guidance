@@ -727,7 +727,9 @@ fn build_scenes_with_options(ctx: &Ctx, opts: L1StudyOptions) -> Result<Vec<L1Sc
         family: "e2".to_owned(),
         seed: e2_cfg.seed,
         target: TargetKind::Kidney,
-        table_pose_obj: e2_cfg.initial_object_pose,
+        table_pose_obj: e2_cfg
+            .initial_object_pose()
+            .context("E2 is a contour scenario")?,
         scene: e2_scene,
         render: RenderConfig {
             shading: opts.shading,
@@ -2481,18 +2483,19 @@ pub fn build_closed_loop_config_for_l1_scene(
     let mut cfg = ScenarioConfig::preset(ScenarioId::E6PriorGuidedAcquisitionMoved);
     cfg.seed = scene.seed;
     cfg.duration_s = 3.5;
-    cfg.shape_preset = match scene.target {
+    cfg.object_motion = ObjectMotion::Static;
+    cfg.render = scene.render;
+    cfg.custom_title = Some(format!("Vision Lab · {} ({})", scene.id, proposal.provider));
+    let run = cfg.planar_mut().context("E6 is a contour scenario")?;
+    run.shape_preset = match scene.target {
         TargetKind::Kidney => ShapePreset::Kidney,
         TargetKind::Bracket => ShapePreset::BracketL,
     };
-    cfg.initial_object_pose = scene.table_pose_obj;
-    cfg.object_motion = ObjectMotion::Static;
-    cfg.contour_offset_mm = OFFSET_MM;
-    cfg.contour.desired_lateral_offset_mm = f64::from(OFFSET_MM);
-    cfg.render = scene.render;
-    cfg.custom_scene = Some(scene.scene);
-    cfg.custom_title = Some(format!("Vision Lab · {} ({})", scene.id, proposal.provider));
-    cfg.external_prior_mode = vg_eval::ExternalPriorMode::InlinePrior { proposal };
+    run.initial_object_pose = scene.table_pose_obj;
+    run.contour_offset_mm = OFFSET_MM;
+    run.contour.desired_lateral_offset_mm = f64::from(OFFSET_MM);
+    run.custom_scene = Some(scene.scene);
+    run.external_prior_mode = vg_eval::ExternalPriorMode::InlinePrior { proposal };
     cfg.gate = vg_eval::AcceptanceGate {
         max_cross_track_rms_mm: None,
         max_final_pos_mm: None,

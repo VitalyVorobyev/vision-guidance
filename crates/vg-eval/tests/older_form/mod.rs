@@ -13,9 +13,10 @@ pub const TASK_AS_WORD: &str = include_str!("../golden/preset_configs_task_word.
 
 /// `config` with the word for its task, and every setting beside it.
 pub fn with_word(config: &ScenarioConfig) -> Value {
-    let line = TASK_AS_WORD
-        .lines()
-        .find(|line| line.starts_with("{\"id\":\"e0_line_follow_disturbance\""));
+    // The settings that the task does not have come from a preset of it.
+    let kind = config.task.kind().slug();
+    let word = format!("\"task\":\"{kind}\"");
+    let line = TASK_AS_WORD.lines().find(|line| line.contains(&word));
     let mut old: Map<String, Value> = serde_json::from_str(line.unwrap()).unwrap();
     let Value::Object(mut fields) = serde_json::to_value(config).unwrap() else {
         unreachable!("a configuration is a block")
@@ -41,7 +42,14 @@ pub fn with_word(config: &ScenarioConfig) -> Value {
             old["contour"][shared] = settings["laser"]["control"][shared].clone();
         }
         old.extend(settings);
+    } else {
+        if let Some(height) = settings.remove("height_m") {
+            old.insert("set_point_height_m".to_owned(), height);
+        }
+        old.extend(settings);
     }
+    let fidelity = serde_json::to_value(config.fidelity()).unwrap();
+    old.insert("fidelity".to_owned(), fidelity);
     old.insert("task".to_owned(), kind);
     old.into()
 }
@@ -52,6 +60,9 @@ pub fn without_task(config: &ScenarioConfig) -> Value {
     let fields = old.as_object_mut().unwrap();
     fields.remove("task");
     fields.remove("seam_kind");
+    if let Some(height) = fields.remove("set_point_height_m") {
+        fields["contour"]["desired_standoff_m"] = height;
+    }
     if fields["external_prior_mode"]["mode"] == "straight_line" {
         fields.insert("external_prior_mode".to_owned(), json!({ "mode": "otsu" }));
     }

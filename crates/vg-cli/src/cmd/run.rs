@@ -91,6 +91,7 @@ pub fn run(args: RunArgs) -> Result<()> {
     // delay-compensating edge filter on a contour scenario.
     let pose_reach = runner_kind(&cfg) == RunnerKind::PoseReach;
     let estimator = args.estimator.map(bool::from);
+    let task = cfg.task.kind();
     let left_out = ScenarioOverrides {
         seed: args.seed,
         delay_ms: args.delay_ms,
@@ -105,7 +106,8 @@ pub fn run(args: RunArgs) -> Result<()> {
         ..ScenarioOverrides::default()
     }
     .apply(&mut cfg)?;
-    if args.config.is_none() {
+    // A task that `--controller` has chosen starts with the values of a preset, too.
+    if args.config.is_none() || cfg.task.kind() != task {
         cfg = fit_to_tool(&cell, cfg);
     }
     for note in left_out.into_iter().chain(cfg.notes()) {

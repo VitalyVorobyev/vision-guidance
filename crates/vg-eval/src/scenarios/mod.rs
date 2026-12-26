@@ -39,7 +39,8 @@ pub use catalog::{
 };
 pub use config::{
     AcceptanceGate, BEFORE_EVENT_S, ControllerMode, ExternalPriorMode, LaserRunConfig,
-    LaserSensorMode, ScenarioConfig, SeamKind, SeamSpec, ShapePreset,
+    LaserSensorMode, PlanarContourSpec, ScenarioConfig, SeamKind, SeamSpec, SetPointController,
+    SetPointSpec, ShapePreset,
 };
 pub use content::ContentRef;
 pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};

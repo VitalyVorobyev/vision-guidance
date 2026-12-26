@@ -5,7 +5,7 @@
  */
 
 import type { ControllerMode, ScenarioConfig, StereoRigMode } from "../types/api";
-import { configFamily, taskOf } from "./runFamily";
+import { configFamily, controllerOf, fidelityOf, taskOf } from "./runFamily";
 
 export interface RunnerReads {
   /** `timing.pixel_noise_std_px`: noise on projected features, only where no image is rendered. */
@@ -64,7 +64,7 @@ export function runnerReads(cfg: ScenarioConfig): RunnerReads {
   const laser = family === "laser";
   const sensors = taskOf(cfg, "seam")?.laser?.sensor_mode;
   const object = family === "object_follow";
-  const image = laser || cfg.fidelity === "synthetic_image";
+  const image = fidelityOf(cfg) === "synthetic_image";
   const photometric = !laser && cfg.render.shading === "photometric";
   return {
     pixelNoise: !image || cfg.timing.pixel_noise_std_px !== PIXEL_NOISE_PX,
@@ -79,7 +79,7 @@ export function runnerReads(cfg: ScenarioConfig): RunnerReads {
     laserSearch: laser && sensors !== "overhead_guided",
     laserWatchdog: laser && sensors === "overhead_watchdog",
     yawGate: !object,
-    tiltGate: family === "contour" && cfg.controller !== "pbvs" && cfg.controller !== "ibvs",
+    tiltGate: family === "contour" && controllerOf(cfg) !== "pbvs" && controllerOf(cfg) !== "ibvs",
     normalGate: laser,
     stereoRigs: object || !image
       ? []

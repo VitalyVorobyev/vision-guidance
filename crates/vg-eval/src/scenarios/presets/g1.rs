@@ -7,13 +7,12 @@ use vg_sim::{CalibrationMismatch, PipelineLatencyModel, TimingPerturbations};
 
 use super::base;
 use crate::pose_reach::{PoseReachSpec, StartPoseBox};
-use crate::scenarios::{
-    AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId, ShapePreset, Task,
-};
+use crate::scenarios::{AcceptanceGate, ScenarioConfig, ScenarioId, Task};
 
 /// The pose-reach base: an L-bracket, the default task and a final-position gate.
 fn base_g1(id: ScenarioId, seed: u64, fidelity: FidelityTier) -> ScenarioConfig {
     let spec = PoseReachSpec {
+        fidelity,
         // Same gain as PBVS and the hybrid law; light damping so that the weakly
         // observable tilt/translation direction is not slowed down.
         ibvs: IbvsConfig {
@@ -23,23 +22,11 @@ fn base_g1(id: ScenarioId, seed: u64, fidelity: FidelityTier) -> ScenarioConfig 
         },
         ..PoseReachSpec::default()
     };
-    ScenarioConfig {
-        fidelity,
-        initial_offset_mm_deg: [0.0; 4],
-        shape_preset: ShapePreset::BracketL,
-        gate: AcceptanceGate {
-            max_final_pos_mm: Some(spec.tolerance.pos_mm),
-            ..AcceptanceGate::NONE
-        },
-        task: Task::PoseReach(Box::new(spec)),
-        ..base(
-            id,
-            seed,
-            5.0,
-            ControllerMode::Pbvs,
-            AcceptanceGate::default(),
-        )
-    }
+    let gate = AcceptanceGate {
+        max_final_pos_mm: Some(spec.tolerance.pos_mm),
+        ..AcceptanceGate::NONE
+    };
+    base(id, seed, 5.0, Task::PoseReach(Box::new(spec)), gate)
 }
 
 pub(crate) fn pose_reach_reference() -> ScenarioConfig {

@@ -57,24 +57,28 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
                 try_one(at, with(preset, at, value));
             }
         }
-        for tier in ["analytical", "synthetic_image", "live_physical"] {
-            try_one("fidelity", with(preset, "fidelity", &tier.into()));
+        if preset["task"].get("fidelity").is_some() {
+            for tier in ["analytical", "synthetic_image", "live_physical"] {
+                try_one("task.fidelity", with(preset, "task.fidelity", &tier.into()));
+            }
         }
         try_one(
             "render.shading",
             with(preset, "render.shading", &"flat".into()),
         );
-        for group in [
-            "calibration_mismatch",
-            "controller",
-            "external_prior_mode",
-            "object_motion",
-            "task",
-        ] {
+        for group in ["calibration_mismatch", "object_motion", "task"] {
             for other in presets.iter().filter_map(|p| p.get(group)) {
                 let mut changed = preset.clone();
                 changed[group] = other.clone();
                 try_one(group, changed);
+            }
+        }
+        for setting in ["controller", "external_prior_mode"] {
+            let others = presets.iter().filter_map(|p| p["task"].get(setting));
+            for other in others.filter(|_| preset["task"].get(setting).is_some()) {
+                let mut changed = preset.clone();
+                changed["task"][setting] = other.clone();
+                try_one(&format!("task.{setting}"), changed);
             }
         }
         if preset["task"]["kind"] == "part_following" {
@@ -111,25 +115,19 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
             changed["gate"][gate] = (-1.0).into();
             try_one(&format!("gate.{gate}"), changed);
         }
-        for (at, value) in [
-            ("set_point_height_m", 5.0.into()),
-            ("tool_gap_mm", (-1.0).into()),
-            (
-                "custom_scene",
-                serde_json::json!({
-                    "primary": {
-                        "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9,
-                    },
-                    "distractors": [],
-                }),
-            ),
-            ("tool_error_mm_deg", vec![90.0; 6].into()),
-            ("render_occlusion_window", vec![2.0, 1.0].into()),
-        ] {
-            let mut changed = preset.clone();
-            changed[at] = value;
-            try_one(at, changed);
+        if preset["task"]["kind"] == "planar_contour" {
+            for (setting, value) in [
+                ("tool_gap_mm", (-1.0).into()),
+                ("tool_error_mm_deg", vec![90.0; 6].into()),
+            ] {
+                let mut changed = preset.clone();
+                changed["task"][setting] = value;
+                try_one(&format!("task.{setting}"), changed);
+            }
         }
+        let mut changed = preset.clone();
+        changed["render_occlusion_window"] = vec![2.0, 1.0].into();
+        try_one("render_occlusion_window", changed);
         // Two settings that a preset without them does not write.
         let mut changed = preset.clone();
         changed["calibration_mismatch"]["ext_d_mm"] = vec![1.0, 0.0, 0.0].into();

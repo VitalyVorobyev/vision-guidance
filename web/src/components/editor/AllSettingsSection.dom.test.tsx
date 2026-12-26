@@ -11,15 +11,22 @@ import schema from "../../types/__fixtures__/scenarioSchema";
 import { AS_LIST, GROUPS, LEFT_OUT, fieldMessages, hiddenFields, schemaFor, settingsGroups, unreadSettings } from "../../lib/allSettings";
 import { ApiRequestError } from "../../lib/apiError";
 import type { ConfigError, RunResponse, ScenarioConfig } from "../../types/api";
+import { withChoice, withTask } from "../../lib/runFamily";
 import { laserOf } from "./shared";
 
 const configOf = (run: unknown) => structuredClone((run as RunResponse).log.config) as unknown as ScenarioConfig;
 const contour = configOf(e4);
 const platform = configOf(g7);
 const laser: ScenarioConfig = { ...contour, task: { kind: "seam", seam_kind: "tilted_plane_seam", laser: laserOf(contour) } as never };
-const target: ScenarioConfig = { ...contour, task: { kind: "set_point" }, fidelity: "analytical", controller: "ibvs" };
+const LAW = { safety: { max_dropout_s: 0.5 }, dls: { lambda_max: 0.1 } };
+const line = withTask(contour, { fidelity: "analytical" });
+const target = withTask(withChoice(line, { controller: "ibvs" }), {
+  height_m: 0.35,
+  pbvs: { gain_pos: 2, gain_rot: 2, converge_pos_mm: 1, converge_rot_deg: 1, ...LAW },
+  ibvs: { gain: 1, assumed_depth_m: 0.35, interaction_damping: 0.001, converge_pixel_rms: 1, ...LAW },
+});
 const poseReach: ScenarioConfig = { ...contour, task: { kind: "pose_reach", law: "pbvs", use_estimator: true } as never };
-const SCENARIOS = { contour, "contour, no images": { ...contour, fidelity: "analytical" as const }, target, laser, poseReach, platform };
+const SCENARIOS = { contour, "contour, no images": line, target, laser, poseReach, platform };
 
 const answers = { scenarioSchema: vi.fn(), scenarioConfig: vi.fn() };
 vi.mock("../../api/client", () => ({
@@ -113,8 +120,8 @@ describe("the layout and the schema agree", () => {
     expect(settingsGroups(schema).map((g) => g.id)).toEqual(GROUPS.map((g) => g.id));
     const placed = GROUPS.flatMap((g) => g.fields);
     expect(new Set(placed).size).toBe(placed.length);
-    // The scenario itself, and three settings that no run reads.
-    expect(LEFT_OUT).toEqual(["id", "ibvs.assumed_depth_m", "task.ibvs.assumed_depth_m"]);
+    // The scenario itself, and one setting that no run reads.
+    expect(LEFT_OUT).toEqual(["id", "task.ibvs.assumed_depth_m"]);
   });
 
   it("a setting that the layout does not know comes last", () => {
@@ -123,28 +130,29 @@ describe("the layout and the schema agree", () => {
   });
 
   it("every path of the layout leads to a setting", () => {
-    const paths = [...LEFT_OUT, ...Object.keys(AS_LIST), ...GROUPS.flatMap((g) => g.fields), ...Object.values(SCENARIOS).flatMap((c) => unreadSettings(schema, c))];
+    const paths = [...LEFT_OUT, ...Object.keys(AS_LIST), ...GROUPS.flatMap((g) => g.fields), ...Object.values(SCENARIOS).flatMap((c) => unreadSettings(c))];
     expect(paths.filter((path) => fieldAt(schema, path) === undefined)).toEqual([]);
   });
 });
 
 describe("what a run does not read is not offered", () => {
   const LAWS = ["pbvs", "ibvs"];
-  const controllers = (cfg: ScenarioConfig) => schemaFor(schema, cfg).properties!.controller!.oneOf!.map((v) => v.const);
+  const controllers = (cfg: ScenarioConfig) => schemaFor(schema, cfg).$defs!.PlanarContourSpec!.properties!.controller!.oneOf!.map((v) => v.const);
 
   it("a law for point targets on images", () => {
     expect(controllers(contour)).toEqual(["contour_closed_loop", "open_loop_baseline"]);
-    expect(controllers({ ...contour, fidelity: "analytical" })).toEqual(expect.arrayContaining(LAWS));
+    expect(controllers(line)).toEqual(expect.arrayContaining(LAWS));
     // The value in use stays, so that the field does not look empty.
-    expect(controllers({ ...contour, controller: "pbvs" })).toContain("pbvs");
+    expect(controllers(withTask(contour, { controller: "pbvs" }))).toContain("pbvs");
   });
 
   it("the settings of the other kinds of run", () => {
-    const hides = (cfg: ScenarioConfig, path: string) => path in hiddenFields(schema, cfg, []);
-    expect(["pbvs", "ibvs"].filter((p) => !hides(contour, p))).toEqual([]);
-    expect(["contour", "render"].filter((p) => hides(contour, p))).toEqual([]);
-    expect(["contour", "task.laser", "task.laser.control.search_enabled"].filter((p) => hides(laser, p))).toEqual(["contour"]);
-    expect(["contour", "controller", "stereo_rig"].filter((p) => !hides(platform, p))).toEqual([]);
+    const hides = (cfg: ScenarioConfig, path: string) => path in hiddenFields(cfg, []);
+    expect(["task.contour", "render", "task.external_prior_mode"].filter((p) => hides(contour, p))).toEqual([]);
+    expect(["task.initial_offset_mm_deg"].filter((p) => hides(line, p) || !hides(contour, p))).toEqual([]);
+    expect(["render", "task.external_prior_mode", "task.shape_preset"].filter((p) => !hides(line, p))).toEqual([]);
+    expect(["task.laser", "task.laser.control.search_enabled"].filter((p) => hides(laser, p))).toEqual([]);
+    expect(["stereo_rig"].filter((p) => !hides(platform, p))).toEqual([]);
   });
 
   it.each(Object.entries(SCENARIOS))("no control for a setting without effect: %s", async (_, cfg) => {
@@ -160,24 +168,24 @@ describe("what a run does not read is not offered", () => {
 /** What `ScenarioConfig::ignored_settings` of `vg-eval` refuses when it is not at its default. */
 const photometric = (cfg: ScenarioConfig): ScenarioConfig => ({ ...cfg, render: { ...cfg.render, shading: "photometric" } });
 const lit = (cfg: ScenarioConfig): ScenarioConfig => ({ ...cfg, render: { ...cfg.render, shading: "lit", noise_std_dn: 2 }, timing: { ...cfg.timing, pixel_noise_std_px: 0.15 } });
-const PART = ["part_elevation_mm", "part_tilt_deg"];
+const PART = ["task.part_elevation_mm", "task.part_tilt_deg"];
 it.each<[string, ScenarioConfig, string[]]>([
   ["contour", lit(contour), ["timing.pixel_noise_std_px"]],
   ["contour, photometric", photometric(lit(contour)), ["timing.pixel_noise_std_px", "render.noise_std_dn"]],
-  ["contour, no images", { ...lit(contour), fidelity: "analytical" }, PART],
-  ["laser", lit(laser), ["timing.pixel_noise_std_px", "render.shading", ...PART]],
-  ["platform", lit(platform), ["timing.pixel_noise_std_px", ...PART]],
-  ["platform, photometric", photometric(lit(platform)), ["timing.pixel_noise_std_px", "render.noise_std_dn", ...PART]],
+  ["contour, no images", lit(line), PART],
+  ["laser", lit(laser), ["timing.pixel_noise_std_px", "render.shading"]],
+  ["platform", lit(platform), ["timing.pixel_noise_std_px"]],
+  ["platform, photometric", photometric(lit(platform)), ["timing.pixel_noise_std_px", "render.noise_std_dn"]],
 ])("a setting that the server refuses because nothing reads it is not offered, but can be put back: %s", (_, cfg, refused) => {
-  const unread = unreadSettings(schema, cfg);
+  const unread = unreadSettings(cfg);
   expect(refused.filter((path) => !unread.includes(path))).toEqual([]);
-  for (const path of refused) expect(path in hiddenFields(schema, cfg, [{ path, text: `${path} has no effect` }])).toBe(false);
+  for (const path of refused) expect(path in hiddenFields(cfg, [{ path, text: `${path} has no effect` }])).toBe(false);
 });
 
 describe("a problem stands at its field", () => {
   const at = (cfg: ScenarioConfig, ...paths: string[]) => {
     const problems = paths.map((path) => ({ path, text: `<${path}>` }));
-    return fieldMessages(schema, cfg, hiddenFields(schema, cfg, problems), problems);
+    return fieldMessages(schema, cfg, hiddenFields(cfg, problems), problems);
   };
 
   it("or at the block or the list that holds it", () => {
@@ -194,7 +202,7 @@ describe("a problem stands at its field", () => {
   });
 
   it("also at one that the run does not read, and at none for a rule between settings", () => {
-    expect(at(contour, "set_point_height_m")).toEqual({ set_point_height_m: "<set_point_height_m>" });
+    expect(at(contour, "task.initial_offset_mm_deg")).toEqual({ "task.initial_offset_mm_deg": "<task.initial_offset_mm_deg>" });
     expect(at(contour, "")).toEqual({});
   });
 

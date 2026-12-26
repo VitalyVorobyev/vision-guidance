@@ -245,16 +245,24 @@ fn an_older_file_keeps_what_its_name_and_its_controller_meant() {
     for (mode, use_render) in [("otsu", false), ("coarse_mask_only", true)] {
         let read = with(line, "external_prior_mode", json!({ "mode": mode }));
         let expected = ExternalPriorMode::StraightLine { use_render };
-        assert_eq!(read.external_prior_mode, expected);
+        assert_eq!(read.planar().unwrap().external_prior_mode, expected);
     }
     // Written by hand into a file without a task, the search for a line is what it says.
     for use_render in [false, true] {
         let mode = json!({ "mode": "straight_line", "use_render": use_render });
-        let read = with(line, "external_prior_mode", mode).external_prior_mode;
+        let read = with(line, "external_prior_mode", mode)
+            .planar()
+            .unwrap()
+            .external_prior_mode
+            .clone();
         assert_eq!(read, ExternalPriorMode::StraightLine { use_render });
     }
     // The name meant nothing in another kind of run.
-    let mode = with(ScenarioId::E4OpenLoopBaseline, "seed", 1.into()).external_prior_mode;
+    let mode = with(ScenarioId::E4OpenLoopBaseline, "seed", 1.into())
+        .planar()
+        .unwrap()
+        .external_prior_mode
+        .clone();
     assert_eq!(mode, ExternalPriorMode::Otsu);
 
     let contour = ScenarioId::E0LineFollowDisturbance;
@@ -319,7 +327,11 @@ fn a_replaced_way_to_find_the_path_is_named() {
         read(config).notes()
     };
     let line = ScenarioId::E1ExternalLineOpenLoop;
-    let proposal = preset(ScenarioId::E6PriorGuidedAcquisitionScaled).external_prior_mode;
+    let proposal = preset(ScenarioId::E6PriorGuidedAcquisitionScaled)
+        .planar()
+        .unwrap()
+        .external_prior_mode
+        .clone();
     let proposal = serde_json::to_value(proposal).unwrap();
     for mode in [
         json!({ "mode": "coarse_mask_only" }),
@@ -347,38 +359,43 @@ fn a_changed_controller_takes_out_what_its_task_cannot_have() {
         "primary": { "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 },
         "distractors": [],
     });
-    let analytical = |id, field: &str, value: Value| {
+    let with = |id, field: &str, value: Value| {
         let mut config = serde_json::to_value(preset(id)).unwrap();
-        config["fidelity"] = "analytical".into();
-        config[field] = value;
+        config["task"][field] = value;
         read(config).config
     };
-    let line = ScenarioId::E1ExternalLineOpenLoop;
-    let line = analytical(
-        line,
-        "external_prior_mode",
-        json!({ "mode": "straight_line" }),
-    );
-    let scene = analytical(ScenarioId::E0LineFollowDisturbance, "custom_scene", scene);
-    let height = analytical(ScenarioId::E0PbvsConverge, "set_point_height_m", 0.4.into());
+    let line = ScenarioId::E0LineFollowDisturbance;
+    let point = ScenarioId::E0PbvsConverge;
+    let prior = json!({ "mode": "straight_line" });
+    let prior = with(line, "external_prior_mode", prior);
+    let scene = with(line, "custom_scene", scene);
+    let height = with(point, "height_m", 0.4.into());
+    let mut two = prior.clone();
+    two.planar_mut().unwrap().contour.nominal_speed_m_s = 0.01;
     for (cfg, controller, task, left_out) in [
         (
-            &line,
+            &prior,
             ControllerMode::Pbvs,
             TaskKind::SetPoint,
-            "external_prior_mode",
+            "external_prior_mode is left out: ",
         ),
         (
             &scene,
             ControllerMode::Ibvs,
             TaskKind::SetPoint,
-            "custom_scene",
+            "custom_scene is left out: ",
+        ),
+        (
+            &two,
+            ControllerMode::Ibvs,
+            TaskKind::SetPoint,
+            "contour.nominal_speed_m_s and external_prior_mode are left out: ",
         ),
         (
             &height,
             ControllerMode::ContourClosedLoop,
             TaskKind::PlanarContour,
-            "set_point_height_m",
+            "height_m is left out: ",
         ),
     ] {
         let mut changed = cfg.clone();
@@ -390,15 +407,15 @@ fn a_changed_controller_takes_out_what_its_task_cannot_have() {
             .apply(&mut changed)
             .expect("the user named only the controller");
         assert_eq!(changed.task.kind(), task);
+        assert_eq!(changed.controller(), Some(controller));
+        assert_eq!(changed.initial_object_pose(), cfg.initial_object_pose());
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].starts_with(left_out), "{notes:?}");
-        assert_eq!(changed.external_prior_mode, ExternalPriorMode::Otsu);
-        assert!(changed.custom_scene.is_none() && changed.set_point_height_m.is_none());
 
         // Nothing is taken out where the task stays, also if only the seed changes.
         for overrides in [
             ScenarioOverrides {
-                controller: Some(cfg.controller),
+                controller: cfg.controller(),
                 ..Default::default()
             },
             ScenarioOverrides {
@@ -443,12 +460,13 @@ fn every_preset_takes_every_controller_without_losing_a_setting() {
 fn a_run_without_images_says_that_it_finds_no_path_in_one() {
     let mut cfg = preset(ScenarioId::E0LineFollowDisturbance);
     assert_eq!(cfg.notes(), [""; 0]);
-    cfg.external_prior_mode = ExternalPriorMode::StraightLine { use_render: false };
+    cfg.planar_mut().unwrap().external_prior_mode =
+        ExternalPriorMode::StraightLine { use_render: false };
     let scene = json!({
         "primary": { "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 },
         "distractors": [],
     });
-    cfg.custom_scene = serde_json::from_value(scene).unwrap();
+    cfg.planar_mut().unwrap().custom_scene = serde_json::from_value(scene).unwrap();
     assert_eq!(cfg.validate(), Ok(()));
     let notes = cfg.notes();
     assert_eq!(notes.len(), 2, "{notes:?}");
@@ -463,49 +481,25 @@ fn a_run_without_images_says_that_it_finds_no_path_in_one() {
 /// Each refusal names the setting that has to change.
 #[test]
 fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
-    let contour = ScenarioId::E4EyeInHandContourFollow;
     let analytical = ScenarioId::E0LineFollowDisturbance;
-    let set_point = ScenarioId::E0PbvsConverge;
     let seam = ScenarioId::E5LapJointLaser;
-    let reach = ScenarioId::G1PoseReachNominal;
     let panel = editable_preset(Cell::built_in(), ScenarioId::E5TiltedPlaneLaser).unwrap();
     let panel = serde_json::to_value(&panel.seam().unwrap().surface_3d).unwrap();
-    let scene = json!({ "primary": { "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 }, "distractors": [] });
-    let line = json!({ "mode": "straight_line" });
     for (id, field, value, path) in [
-        (seam, "custom_scene", scene, "custom_scene"),
-        (
-            seam,
-            "external_prior_mode",
-            line.clone(),
-            "external_prior_mode",
-        ),
-        (reach, "external_prior_mode", line, "external_prior_mode"),
         // The panel of the preset of another kind.
-        (seam, "task.surface_3d", panel, "task.seam_kind"),
+        (seam, "surface_3d", panel, "task.seam_kind"),
         // What the task needs.
-        (seam, "task.seam_kind", Value::Null, "task"),
-        (seam, "fidelity", "analytical".into(), "fidelity"),
-        (set_point, "fidelity", "synthetic_image".into(), "fidelity"),
+        (seam, "seam_kind", Value::Null, "task"),
         (
-            set_point,
-            "controller",
-            "contour_closed_loop".into(),
-            "controller",
+            analytical,
+            "fidelity",
+            "live_physical".into(),
+            "task.fidelity",
         ),
-        (analytical, "controller", "ibvs".into(), "controller"),
-        (
-            contour,
-            "set_point_height_m",
-            0.3.into(),
-            "set_point_height_m",
-        ),
+        (analytical, "controller", "ibvs".into(), "task.controller"),
     ] {
         let mut config = serde_json::to_value(preset(id)).unwrap();
-        match field.strip_prefix("task.") {
-            Some(field) => config["task"][field] = value,
-            None => config[field] = value,
-        }
+        config["task"][field] = value;
         let read: ReadConfig = serde_json::from_value(config).unwrap();
         // A file with a task is not repaired.
         assert_eq!(read.left_out, [""; 0]);
@@ -514,11 +508,56 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
         let named = named.unwrap_or_else(|| panic!("{} {field}: {errors:?}", id.slug()));
         assert!(named.text.contains(path), "{named:?}");
     }
+    // This task has no other controllers.
+    let mut config = serde_json::to_value(preset(ScenarioId::E0PbvsConverge)).unwrap();
+    config["task"]["controller"] = "contour_closed_loop".into();
+    let error = serde_json::from_value::<ReadConfig>(config).unwrap_err();
+    assert!(error.to_string().contains("contour_closed_loop"), "{error}");
+}
+
+/// Values of an older file that its run was never made with.
+#[test]
+fn an_older_file_that_never_ran_is_refused() {
+    for (id, field, value) in [
+        (ScenarioId::E5LapJointLaser, "fidelity", "analytical"),
+        (ScenarioId::G7DomeConveyorWobble, "fidelity", "analytical"),
+        (ScenarioId::E0PbvsConverge, "fidelity", "synthetic_image"),
+        (
+            ScenarioId::E0PbvsConverge,
+            "controller",
+            "contour_closed_loop",
+        ),
+    ] {
+        let mut old = with_word(&preset(id));
+        assert!(serde_json::from_value::<ReadConfig>(old.clone()).is_ok());
+        old[field] = value.into();
+        let error = serde_json::from_value::<ReadConfig>(old).unwrap_err();
+        let start = format!("{field} must be ");
+        assert!(error.to_string().starts_with(&start), "{error}");
+    }
 }
 
 /// Settings that stood beside the task in an older form, with a task that has them now, their place
 /// in it, and a scenario with a value that is not the default.
-const MOVED: [(&str, TaskKind, &str, ScenarioId); 6] = [
+const MOVED: [(&str, TaskKind, &str, ScenarioId); 9] = [
+    (
+        "contour_offset_mm",
+        TaskKind::PlanarContour,
+        "task.contour_offset_mm",
+        ScenarioId::E1ExternalLineOpenLoop,
+    ),
+    (
+        "custom_scene",
+        TaskKind::PlanarContour,
+        "task.custom_scene",
+        ScenarioId::E4EyeInHandContourFollow,
+    ),
+    (
+        "set_point_height_m",
+        TaskKind::SetPoint,
+        "task.height_m",
+        ScenarioId::E0PbvsConverge,
+    ),
     (
         "seam_kind",
         TaskKind::Seam,
@@ -565,12 +604,17 @@ fn a_setting_of_a_task_does_not_stand_beside_it() {
         let error = serde_json::from_value::<ReadConfig>(config).unwrap_err();
         error.to_string()
     };
+    let scene = json!({ "primary": { "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 }, "distractors": [] });
     for (setting, task, at, id) in MOVED {
-        let mut value = with_word(&preset(id))[setting].take();
-        if value.is_null() {
-            let written_out = editable_preset(Cell::built_in(), id).unwrap();
-            value = with_word(&written_out)[setting].take();
-        }
+        let value = match setting {
+            "contour_offset_mm" => 7.0.into(),
+            "custom_scene" => scene.clone(),
+            "set_point_height_m" => 0.4.into(),
+            _ => {
+                let written_out = editable_preset(Cell::built_in(), id).unwrap();
+                with_word(&written_out)[setting].take()
+            }
+        };
         assert!(!value.is_null(), "{setting}");
         let other = match task {
             TaskKind::Seam => ScenarioId::G1PoseReachNominal,
@@ -601,7 +645,7 @@ fn a_setting_of_a_task_does_not_stand_beside_it() {
         assert!(refusal(config).ends_with(&place), "{setting}");
     }
     // The word alone does not say what to follow.
-    for (setting, .., id) in &MOVED[4..] {
+    for (setting, .., id) in &MOVED[7..] {
         let mut old = with_word(&preset(*id));
         old.as_object_mut().unwrap().remove(*setting);
         let error = refusal(old);

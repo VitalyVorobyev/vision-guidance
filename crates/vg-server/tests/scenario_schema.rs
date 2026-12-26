@@ -308,7 +308,7 @@ async fn a_number_with_a_unit_in_its_name_states_it() {
     };
     for (pointer, expected) in [
         (
-            "/properties/contour_offset_mm",
+            "/$defs/PlanarContourSpec/properties/contour_offset_mm",
             [Some("Contour offset"), Some("mm")],
         ),
         // It can be absent.
@@ -326,7 +326,10 @@ async fn a_number_with_a_unit_in_its_name_states_it() {
         ),
         ("/$defs/DlsConfig/properties/lambda_min", [None; 2]),
         // Not one number: its entries have different units.
-        ("/properties/initial_offset_mm_deg", [None; 2]),
+        (
+            "/$defs/PlanarContourSpec/properties/initial_offset_mm_deg",
+            [None; 2],
+        ),
     ] {
         assert_eq!(setting(pointer), expected, "{pointer}");
     }

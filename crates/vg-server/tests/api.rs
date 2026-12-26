@@ -690,7 +690,7 @@ async fn scenario_config_endpoint_returns_editable_preset_with_surface_3d() {
     assert_eq!(status, StatusCode::OK);
     let e4_cfg: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(e4_cfg["id"], "e4_eye_in_hand_contour_follow");
-    assert_eq!(e4_cfg["shape_preset"], "kidney");
+    assert_eq!(e4_cfg["task"]["shape_preset"], "kidney");
     assert!(e4_cfg["task"]["surface_3d"].is_null());
 
     let (status, body) = get_json(&app, "/api/scenarios/e5_tilted_plane_laser/config").await;
@@ -948,10 +948,10 @@ async fn preview_scene_honors_dual_stereo_and_part_elevation() {
     let flat_z = cfg["table_centre_world_m"].as_f64().unwrap_or(0.0);
 
     cfg["stereo_rig"] = serde_json::json!("dual_stereo");
-    cfg["part_elevation_mm"] = serde_json::json!(50.0);
+    cfg["task"]["part_elevation_mm"] = serde_json::json!(50.0);
     let (status_flat, flat_prev) = {
         let mut flat_cfg = cfg.clone();
-        flat_cfg["part_elevation_mm"] = serde_json::json!(0.0);
+        flat_cfg["task"]["part_elevation_mm"] = serde_json::json!(0.0);
         post_json(
             &app,
             "/api/preview-scene",
@@ -1189,7 +1189,7 @@ async fn governor_toggles_reach_the_config_and_are_rejected_on_the_wrong_scenari
     )
     .await;
     assert_eq!(
-        run["log"]["config"]["contour"]["bound_mpc"]["enabled"],
+        run["log"]["config"]["task"]["contour"]["bound_mpc"]["enabled"],
         true
     );
 
@@ -1458,7 +1458,7 @@ async fn a_configuration_cannot_name_a_file_outside_assets() {
     let base: Value = serde_json::from_slice(&raw).unwrap();
     for path in ["/etc/hosts", "../../Cargo.toml", "assets/../x.json"] {
         let mut config = base.clone();
-        config["external_prior_mode"] =
+        config["task"]["external_prior_mode"] =
             serde_json::json!({ "mode": "frozen_json_prior", "path": path });
         for uri in ["/api/run-config", "/api/preview-scene", "/api/live"] {
             let (status, body) =
@@ -1590,7 +1590,7 @@ async fn a_setting_that_does_not_exist_is_refused_wherever_a_configuration_is_se
         assert_eq!(paths, ["part_elevation", "render.glare_spots.0.r"], "{uri}");
         let text = errors[0]["text"].as_str().unwrap();
         assert!(
-            text.contains("did you mean part_elevation_mm?"),
+            text.contains("did you mean task.part_elevation_mm?"),
             "{uri}: {text}"
         );
         assert!(body["error"].as_str().unwrap().contains(text), "{uri}");
@@ -1776,8 +1776,10 @@ async fn read_config_completes_optional_fields_and_names_a_missing_one() {
     };
 
     let mut partial = preset.clone();
+    let task = partial["task"].as_object_mut().unwrap();
+    assert!(task.remove("external_prior_mode").is_some());
     let fields = partial.as_object_mut().unwrap();
-    for optional in ["render", "stereo_mismatch", "external_prior_mode"] {
+    for optional in ["render", "stereo_mismatch"] {
         assert!(fields.remove(optional).is_some(), "{optional}");
     }
     fields.insert("dt_s".to_owned(), serde_json::json!(-1.0));
@@ -1786,6 +1788,7 @@ async fn read_config_completes_optional_fields_and_names_a_missing_one() {
     for key in preset.as_object().unwrap().keys() {
         assert!(completed["config"].get(key).is_some(), "{key} is missing");
     }
+    assert_eq!(completed["config"]["task"], preset["task"]);
 
     let (status, body) = read(serde_json::json!({ "id": preset["id"] })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -1907,7 +1910,7 @@ async fn preview_scene_lists_every_validation_error() {
     let (_, raw) = get_json(&app, "/api/scenarios/g7_dome_conveyor_wobble/config").await;
     let mut config: Value = serde_json::from_slice(&raw).unwrap();
     config["object_motion"] = serde_json::json!({ "type": "static" });
-    config["part_elevation_mm"] = serde_json::json!(15.0);
+    config["dt_s"] = serde_json::json!(1.0);
     let (status, body) = post_json(
         &app,
         "/api/preview-scene",
@@ -1923,7 +1926,7 @@ async fn preview_scene_lists_every_validation_error() {
         .collect();
     assert_eq!(errors.len(), 2, "{errors:?}");
     assert!(errors.iter().any(|e| e.contains("rigid6_dof")));
-    assert!(errors.iter().any(|e| e.contains("part_elevation_mm")));
+    assert!(errors.iter().any(|e| e.contains("dt_s")));
 }
 
 async fn saved_run(state: AppState) -> Value {
@@ -2153,7 +2156,8 @@ async fn a_saved_log_makes_the_server_read_no_other_file() {
     let mut log = vg_eval::run_scenario(&cfg).unwrap();
     let path = secret.to_str().unwrap().to_owned();
     log.files[0].name.clone_from(&path);
-    cfg.external_prior_mode = vg_eval::ExternalPriorMode::FrozenJsonPrior { path };
+    cfg.planar_mut().unwrap().external_prior_mode =
+        vg_eval::ExternalPriorMode::FrozenJsonPrior { path };
     log.config = serde_json::to_value(&cfg).unwrap();
     let mut state = AppState::new();
     let no_scene = state.open_log(log).unwrap();

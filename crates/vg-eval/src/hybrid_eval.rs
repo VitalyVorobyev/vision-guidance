@@ -428,7 +428,9 @@ pub fn run_e2_hybrid_ablation(cell: &Cell, seed: u64) -> Result<E2HybridAblation
     let poses = cell.resolve_true_poses(cell.home_q());
     let ext_true = &cell.true_calibration().inner().external;
     let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
-    let obj_pose = base_cfg.initial_object_pose;
+    let obj_pose = base_cfg
+        .initial_object_pose()
+        .context("not a contour scenario")?;
     let table_se3_obj = obj_pose.to_isometry();
     let world_se3_obj = poses.world_se3_table * table_se3_obj;
     let (cluttered_scene, cluttered_render) = e2_cluttered_scene_and_render(&base_cfg.render);
@@ -489,19 +491,17 @@ pub fn run_e2_hybrid_ablation(cell: &Cell, seed: u64) -> Result<E2HybridAblation
     );
 
     // 2) Full trajectory comparison: CoarseMaskOnly vs HybridSubpixelFromPrior vs FrozenJsonPrior.
-    let mut coarse_cfg = base_cfg.clone();
-    coarse_cfg.external_prior_mode = ExternalPriorMode::CoarseMaskOnly;
-    let coarse_log = run(&coarse_cfg)?;
-
-    let mut hybrid_cfg = base_cfg.clone();
-    hybrid_cfg.external_prior_mode = ExternalPriorMode::HybridSubpixelFromPrior;
-    let hybrid_log = run(&hybrid_cfg)?;
-
-    let mut frozen_cfg = base_cfg;
-    frozen_cfg.external_prior_mode = ExternalPriorMode::FrozenJsonPrior {
-        path: "assets/priors/e2_textured_prior.json".to_owned(),
+    let run_with = |mode| {
+        let mut cfg = base_cfg.clone();
+        let spec = cfg.planar_mut().context("not a contour scenario")?;
+        spec.external_prior_mode = mode;
+        run(&cfg)
     };
-    let frozen_log = run(&frozen_cfg)?;
+    let coarse_log = run_with(ExternalPriorMode::CoarseMaskOnly)?;
+    let hybrid_log = run_with(ExternalPriorMode::HybridSubpixelFromPrior)?;
+    let frozen_log = run_with(ExternalPriorMode::FrozenJsonPrior {
+        path: "assets/priors/e2_textured_prior.json".to_owned(),
+    })?;
 
     let cmp = compare_logs(&coarse_log, &hybrid_log);
     let improvement = cmp.cross_track_improvement_factor.unwrap_or(0.0);
@@ -576,13 +576,14 @@ pub fn generate_frozen_prior_assets(cell: &Cell, out_dir: &Path) -> Result<()> {
 
     let write_for = |scenario: ScenarioId, filename: &str| -> Result<()> {
         let cfg = ScenarioConfig::preset(scenario);
+        let run = cfg.planar().context("not a contour scenario")?;
         let cell = scenario_workcell(cell, &cfg)?;
         let poses = cell.resolve_true_poses(cell.home_q());
         let ext_true = &cell.true_calibration().inner().external;
         let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
-        let table_se3_obj = cfg.initial_object_pose.to_isometry();
+        let table_se3_obj = run.initial_object_pose.to_isometry();
         let world_se3_obj = poses.world_se3_table * table_se3_obj;
-        let shape = crate::image_runner::scene_shape_for_preset(cfg.shape_preset);
+        let shape = crate::image_runner::scene_shape_for_preset(run.shape_preset);
         let mut rng = vg_core::DeterministicRng::new(cfg.seed);
         let ext_img = render_planar_image(
             &ext_cache,
@@ -628,13 +629,16 @@ pub fn extract_external_overlay_for_run(
     cfg: &ScenarioConfig,
     files: &RunFiles,
 ) -> Result<vg_core::OverlaySnapshot2D> {
+    let run = cfg
+        .planar()
+        .context("only a contour run looks for its path in the overhead image")?;
     let cell = scenario_workcell(cell, cfg)?;
     let poses = cell.resolve_true_poses(cell.home_q());
     let ext_true = &cell.true_calibration().inner().external;
     let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
-    let table_se3_obj = cfg.initial_object_pose.to_isometry();
+    let table_se3_obj = run.initial_object_pose.to_isometry();
     let world_se3_obj = poses.world_se3_table * table_se3_obj;
-    let scene_shape = crate::image_runner::scene_shape_for_config(cfg);
+    let scene_shape = crate::image_runner::scene_shape_for_config(run);
     let mut rng = vg_core::DeterministicRng::new(cfg.seed);
     let ext_render_cfg = crate::image_runner::external_render_config(cfg);
     let ext_img = render_planar_image(
@@ -651,7 +655,7 @@ pub fn extract_external_overlay_for_run(
         .inner()
         .external
         .parent_se3_camera;
-    if cfg.traces_a_line() {
+    if run.traces_a_line() {
         let line = vg_perception::extract_line_lsd(
             &ext_img,
             cell.assumed_calibration(),
@@ -660,7 +664,7 @@ pub fn extract_external_overlay_for_run(
         Ok(line.overlay)
     } else {
         let acq = acquire_external_contour_for_mode(
-            &cfg.external_prior_mode,
+            &run.external_prior_mode,
             files,
             &ext_img,
             cell.assumed_calibration(),
@@ -669,7 +673,7 @@ pub fn extract_external_overlay_for_run(
             &poses.world_se3_cam_ext,
             &world_se3_obj,
             &scene_shape.primary,
-            cfg.contour_offset_mm,
+            run.contour_offset_mm,
             cfg.seed,
         )?;
         Ok(acq.overlay)

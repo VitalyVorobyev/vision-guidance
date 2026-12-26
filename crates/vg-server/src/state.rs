@@ -10,8 +10,8 @@ use vg_core::{
     CameraCalibration, CellId, ExperimentLog, OverlaySnapshot2D, StepRecord, WorkpieceLibrary,
 };
 use vg_eval::{
-    CancelFlag, CapturedEihFrame, ObjectFollowReport, PoseReachReport, ReadConfig, RunFiles,
-    RunOptions, RunnerKind, ScenarioConfig, ScenarioEvent, StepSink,
+    CancelFlag, CapturedEihFrame, ObjectFollowReport, PlanarContourSpec, PoseReachReport,
+    ReadConfig, RunFiles, RunOptions, RunnerKind, ScenarioConfig, ScenarioEvent, StepSink,
     extract_external_overlay_for_run, install_root, run_memory, run_object_follow_with,
     run_pose_reach_with, run_scenario_with, runner_kind, scenario_workcell, scene_shape_for_config,
     surface_for_scenario,
@@ -436,18 +436,22 @@ pub(crate) struct RunReports {
 }
 
 pub(crate) fn scene_shape_for_cfg(cfg: &ScenarioConfig) -> SceneShapeSpec {
-    if let Some(custom) = cfg.custom_scene.clone() {
-        custom
-    } else if let Some(pr) = cfg.pose_reach() {
-        SceneShapeSpec::single(pr.part.shape())
-    } else if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
-        scene_shape_for_config(cfg)
-    } else {
-        SceneShapeSpec::single(PlanarShape::StraightEdge {
-            half_length_mm: 95.0,
-            half_width_mm: 24.0,
-        })
+    if let Some(pr) = cfg.pose_reach() {
+        return SceneShapeSpec::single(pr.part.shape());
     }
+    let drawn = |run: &&PlanarContourSpec| {
+        run.custom_scene.is_some() || run.fidelity == vg_core::FidelityTier::SyntheticImage
+    };
+    // Without images there is only the computed line or the target.
+    cfg.planar().filter(drawn).map_or_else(
+        || {
+            SceneShapeSpec::single(PlanarShape::StraightEdge {
+                half_length_mm: 95.0,
+                half_width_mm: 24.0,
+            })
+        },
+        scene_shape_for_config,
+    )
 }
 
 /// `cell` is the one of the run, without the deviations of `cfg`, and `files` are those that the run
@@ -655,7 +659,7 @@ mod tests {
         let log = ExperimentLog {
             schema_version: ExperimentLog::SCHEMA_VERSION,
             scenario_id: cfg.id.slug().to_owned(),
-            fidelity: cfg.fidelity,
+            fidelity: cfg.fidelity(),
             seed: cfg.seed,
             upstream_pins: String::new(),
             program: None,

@@ -4,38 +4,42 @@ use vg_control::ContourControlConfig;
 use vg_core::{FidelityTier, Pose2D};
 use vg_sim::{ObjectMotion, RenderConfig, Shading};
 
-use super::{base, e4};
+use super::{base, e4, planar};
 use crate::scenarios::{
-    AcceptanceGate, ControllerMode, ExternalPriorMode, ScenarioConfig, ScenarioId, ShapePreset,
+    AcceptanceGate, ControllerMode, ExternalPriorMode, PlanarContourSpec, ScenarioConfig,
+    ScenarioId, ShapePreset, Task,
 };
 
 pub(crate) fn unknown_contour_suite() -> ScenarioConfig {
-    let mut cfg = base(
+    let task = PlanarContourSpec {
+        fidelity: FidelityTier::SyntheticImage,
+        controller: ControllerMode::OpenLoopBaseline,
+        initial_offset_mm_deg: [0.0; 4],
+        initial_object_pose: Pose2D::from_mm_deg(8.0, -6.0, 14.0),
+        shape_preset: ShapePreset::Kidney,
+        contour_offset_mm: -3.0,
+        contour: ContourControlConfig {
+            nominal_speed_m_s: 0.04,
+            desired_lateral_offset_mm: -3.0,
+            gain_lateral: 5.0,
+            gain_yaw: 6.5,
+            curvature_slowdown_mm: 35.0,
+            ..ContourControlConfig::default()
+        },
+        ..PlanarContourSpec::straight_line()
+    };
+    base(
         ScenarioId::E2UnknownContourSuite,
         202,
         1.0,
-        ControllerMode::OpenLoopBaseline,
+        Task::PlanarContour(Box::new(task)),
         AcceptanceGate {
             max_cross_track_rms_mm: Some(1.0),
             max_yaw_rms_deg: Some(4.0),
             max_tilt_rms_deg: Some(3.5),
             ..AcceptanceGate::NONE
         },
-    );
-    cfg.fidelity = FidelityTier::SyntheticImage;
-    cfg.initial_offset_mm_deg = [0.0; 4];
-    cfg.initial_object_pose = Pose2D::from_mm_deg(8.0, -6.0, 14.0);
-    cfg.shape_preset = ShapePreset::Kidney;
-    cfg.contour_offset_mm = -3.0;
-    cfg.contour = ContourControlConfig {
-        nominal_speed_m_s: 0.04,
-        desired_lateral_offset_mm: -3.0,
-        gain_lateral: 5.0,
-        gain_yaw: 6.5,
-        curvature_slowdown_mm: 35.0,
-        ..ContourControlConfig::default()
-    };
-    cfg
+    )
 }
 
 pub(crate) fn hybrid_textured_ablation() -> ScenarioConfig {
@@ -43,11 +47,12 @@ pub(crate) fn hybrid_textured_ablation() -> ScenarioConfig {
     cfg.id = ScenarioId::E2HybridTexturedAblation;
     cfg.seed = 203;
     cfg.duration_s = 3.2;
-    cfg.controller = ControllerMode::OpenLoopBaseline;
     cfg.object_motion = ObjectMotion::Static;
-    cfg.initial_object_pose = Pose2D::from_mm_deg(8.0, -6.0, 14.0);
-    cfg.contour_offset_mm = 0.0;
-    cfg.external_prior_mode = ExternalPriorMode::HybridSubpixelFromPrior;
+    let task = planar(&mut cfg);
+    task.controller = ControllerMode::OpenLoopBaseline;
+    task.initial_object_pose = Pose2D::from_mm_deg(8.0, -6.0, 14.0);
+    task.contour_offset_mm = 0.0;
+    task.external_prior_mode = ExternalPriorMode::HybridSubpixelFromPrior;
     cfg.render = RenderConfig {
         bg_dn: 62.0,
         fg_dn: 162.0,

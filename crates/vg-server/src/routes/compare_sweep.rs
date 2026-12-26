@@ -5,8 +5,8 @@ use axum::extract::State;
 use vg_control::GuidanceLawKind;
 use vg_core::StereoRigMode;
 use vg_eval::{
-    ExternalPriorMode, ScenarioConfig, ScenarioId, SweepPoint, compare_logs, fit_to_tool,
-    run_sweep_with,
+    ExternalPriorMode, PlanarContourSpec, ScenarioConfig, ScenarioId, SweepPoint, compare_logs,
+    fit_to_tool, run_sweep_with,
 };
 use vg_sim::{CalibrationMismatch, ObjectMotion};
 
@@ -50,6 +50,11 @@ pub(crate) async fn compare_handler(
     Ok(Json(resp))
 }
 
+/// The settings of the task in a contour preset.
+fn contour_run(cfg: &mut ScenarioConfig) -> &mut PlanarContourSpec {
+    cfg.planar_mut().expect("a contour preset")
+}
+
 /// The baseline and the candidate, before they are fitted to their cells.
 fn compared_configs(req: &CompareRequest) -> Result<(ScenarioConfig, ScenarioConfig), ApiError> {
     Ok(match req.preset.as_deref() {
@@ -70,7 +75,7 @@ fn compared_configs(req: &CompareRequest) -> Result<(ScenarioConfig, ScenarioCon
         ),
         Some("e3_ekf_vs_no_ekf") => {
             let mut base = ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity);
-            base.contour.use_delay_filter = false;
+            contour_run(&mut base).contour.use_delay_filter = false;
             (
                 base,
                 ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity),
@@ -78,7 +83,7 @@ fn compared_configs(req: &CompareRequest) -> Result<(ScenarioConfig, ScenarioCon
         }
         Some("e2_coarse_vs_hybrid") => {
             let mut base = ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation);
-            base.external_prior_mode = ExternalPriorMode::CoarseMaskOnly;
+            contour_run(&mut base).external_prior_mode = ExternalPriorMode::CoarseMaskOnly;
             (
                 base,
                 ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation),
@@ -91,16 +96,16 @@ fn compared_configs(req: &CompareRequest) -> Result<(ScenarioConfig, ScenarioCon
         Some("contour_bound_mpc") => {
             let mut base = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
             base.object_motion = ObjectMotion::Static;
-            base.contour.nominal_speed_m_s = 0.065;
+            contour_run(&mut base).contour.nominal_speed_m_s = 0.065;
             let mut cand = base.clone();
-            cand.contour.bound_mpc.enabled = true;
+            contour_run(&mut cand).contour.bound_mpc.enabled = true;
             (base, cand)
         }
         Some("stereo_vs_mono_pose_reach") => {
             let mut base = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
-            *base.part_plane_mut().0 = 60.0;
-            *base.part_plane_mut().1 = [6.0, -4.0];
             if let Some(pr) = base.pose_reach_mut() {
+                pr.part_elevation_mm = 60.0;
+                pr.part_tilt_deg = [6.0, -4.0];
                 pr.law = GuidanceLawKind::Pbvs;
             }
             let mut cand = base.clone();

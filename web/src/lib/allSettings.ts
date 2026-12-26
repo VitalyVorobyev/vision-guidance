@@ -5,7 +5,7 @@
 
 import { type FieldUi, type JsonSchema, diffPaths, fieldAt, fieldsAt, getAtPath, resolveSchema, setAtPath } from "@vitavision/forms";
 import type { ConfigError, ScenarioConfig } from "../types/api";
-import { configFamily } from "./runFamily";
+import { configFamily, controllerOf, fidelityOf } from "./runFamily";
 import { UNMEASURED_LIMIT, runnerReads, unmeasuredLimits } from "./runnerReads";
 
 export interface SettingsGroup {
@@ -17,42 +17,27 @@ export interface SettingsGroup {
 
 /** From what a run is, over what it sees, to how it is judged. */
 export const GROUPS: readonly SettingsGroup[] = [
-  { id: "run", title: "Run", fields: ["custom_title", "task", "fidelity", "controller", "seed", "duration_s", "dt_s"] },
-  {
-    id: "part",
-    title: "Part and its motion",
-    fields: ["shape_preset", "custom_scene", "initial_object_pose", "part_elevation_mm", "part_tilt_deg", "object_motion"],
-  },
+  { id: "run", title: "Run", fields: ["custom_title", "task", "seed", "duration_s", "dt_s"] },
+  { id: "part", title: "Motion of the part", fields: ["object_motion"] },
   { id: "timing", title: "Frame rate, delay and lost frames", fields: ["timing", "render_occlusion_window"] },
-  { id: "images", title: "Images", fields: ["render", "reject_glare_stations"] },
+  { id: "images", title: "Images", fields: ["render"] },
   {
     id: "calibration",
     title: "Stereo and calibration errors",
-    fields: ["stereo_rig", "stereo_mismatch", "calibration_mismatch", "tool_error_mm_deg"],
+    fields: ["stereo_rig", "stereo_mismatch", "calibration_mismatch"],
   },
-  {
-    id: "finding",
-    title: "Finding the contour",
-    fields: ["external_prior_mode", "global_reloc_fps", "global_reloc_delay_s", "inject_false_proposals", "false_proposal_times_s"],
-  },
-  {
-    id: "contour",
-    title: "Contour following",
-    fields: ["contour_offset_mm", "tool_gap_mm", "initial_offset_mm_deg", "contour"],
-  },
-  { id: "target", title: "Point target", fields: ["set_point_height_m", "pbvs", "ibvs"] },
   { id: "arm", title: "Arm", fields: ["actuator"] },
   { id: "gate", title: "Limits for a passed run", fields: ["gate"] },
 ];
 
 /** `id` is the scenario itself, chosen above the form; a change of the others changes no run. */
-export const LEFT_OUT: readonly string[] = ["id", "ibvs.assumed_depth_m", "task.ibvs.assumed_depth_m"];
+export const LEFT_OUT: readonly string[] = ["id", "task.ibvs.assumed_depth_m"];
 
 /** Choices whose few names are too long to stand side by side in the column of the form. */
 const LONG_NAMES = [
   "task",
-  "controller",
-  "fidelity",
+  "task.controller",
+  "task.fidelity",
   "stereo_rig",
   "task.laser.sensor_mode",
   "render.shading",
@@ -69,31 +54,20 @@ export function settingsGroups(schema: JsonSchema): SettingsGroup[] {
 }
 
 /** The settings that the run of `cfg` does not read, as dot paths of settings or whole blocks. */
-export function unreadSettings(schema: JsonSchema, cfg: ScenarioConfig): string[] {
+export function unreadSettings(cfg: ScenarioConfig): string[] {
   const reads = runnerReads(cfg);
   const family = configFamily(cfg);
-  const [contour, setPoint, laser] = [family === "contour", family === "set_point", family === "laser"];
+  const [contour, laser] = [family === "contour", family === "laser"];
   const object = family === "object_follow";
-  /** Everything in `contour` but the settings named. */
-  const contourBut = (...kept: string[]) =>
-    fieldsAt(schema, "contour").map((f) => f.key).filter((key) => !kept.includes(key)).map((key) => `contour.${key}`);
+  const ofContour = (...names: string[]) => names.map((name) => `task.${name}`);
 
   const table: [read: boolean, ...paths: string[]][] = [
-    [reads.controllers.length > 0, "controller"],
-    // Both render their images whatever the tier says.
-    [!laser && !object, "fidelity"],
-    [contour || setPoint, "initial_object_pose"],
-    [contour && reads.image, "shape_preset", "custom_scene", "reject_glare_stations", "external_prior_mode"],
-    [contour && reads.image, "global_reloc_fps", "global_reloc_delay_s", "inject_false_proposals", "false_proposal_times_s"],
-    [contour && reads.image, "part_elevation_mm", "part_tilt_deg"],
+    [!contour || reads.image, ...ofContour("shape_preset", "custom_scene", "reject_glare_stations", "external_prior_mode")],
+    [!contour || reads.image, ...ofContour("global_reloc_fps", "global_reloc_delay_s", "inject_false_proposals", "false_proposal_times_s")],
+    [!contour || reads.image, ...ofContour("part_elevation_mm", "part_tilt_deg")],
+    [!contour || !reads.image, ...ofContour("initial_offset_mm_deg")],
     [!laser || reads.laserSearch, "task.laser.control.search_enabled"],
     [!laser || reads.laserWatchdog, "task.laser.control.watchdog_max_residual_px", "task.laser.control.watchdog_fault_frames"],
-    [setPoint, "pbvs", "ibvs"],
-    [setPoint, "set_point_height_m"],
-    [contour, "contour_offset_mm", "tool_gap_mm", "tool_error_mm_deg"],
-    [contour || setPoint, "contour"],
-    [!setPoint, ...contourBut("desired_standoff_m")],
-    [(contour || setPoint) && !reads.image, "initial_offset_mm_deg"],
     [reads.stereoRigs.length > 1, "stereo_rig", "stereo_mismatch"],
     [reads.stereoRigs.includes("wrist_stereo"), ...["baseline_mm", "pitch_deg", "roll_deg", "vergence_deg"].map((k) => `stereo_mismatch.eih_${k}`)],
     [reads.image, "render", "render_occlusion_window"],
@@ -168,8 +142,8 @@ const within = (path: string, at: string) => path === at || path.startsWith(`${a
  * What the form does not show: the settings left out, and those that the run does not read. One
  * with a problem is shown, so that it can be corrected where the message is.
  */
-export function hiddenFields(schema: JsonSchema, cfg: ScenarioConfig, problems: readonly ConfigError[]): Record<string, FieldUi> {
-  const unread = unreadSettings(schema, cfg).filter((at) => !problems.some((p) => p.path !== "" && (within(p.path, at) || within(at, p.path))));
+export function hiddenFields(cfg: ScenarioConfig, problems: readonly ConfigError[]): Record<string, FieldUi> {
+  const unread = unreadSettings(cfg).filter((at) => !problems.some((p) => p.path !== "" && (within(p.path, at) || within(at, p.path))));
   return Object.fromEntries([...LEFT_OUT, ...unread].map((path) => [path, { hidden: true }]));
 }
 
@@ -183,19 +157,21 @@ export function isHidden(hidden: Record<string, FieldUi>, path: string): boolean
  */
 export function schemaFor(schema: JsonSchema, cfg: ScenarioConfig): JsonSchema {
   const reads = runnerReads(cfg);
-  const properties = { ...schema.properties };
-  const only = (key: "controller" | "fidelity" | "stereo_rig", values: readonly string[]) => {
-    const node = properties[key];
-    if (!node) return;
+  const only = (block: JsonSchema, key: string, values: readonly string[], inUse: unknown): JsonSchema => {
+    const node = block.properties?.[key];
+    if (!node) return block;
     const { schema: choice } = resolveSchema(node, schema);
     const { $ref: _, ...own } = choice;
-    const usable = (v: unknown) => values.includes(v as string) || v === cfg[key];
-    properties[key] = { ...own, oneOf: (choice.oneOf ?? []).filter((v) => usable(v.const)) };
+    const usable = (v: unknown) => values.includes(v as string) || v === inUse;
+    const property = { ...own, oneOf: (choice.oneOf ?? []).filter((v) => usable(v.const)) };
+    return { ...block, properties: { ...block.properties, [key]: property } };
   };
-  only("controller", reads.controllers);
-  only("fidelity", ["analytical", "synthetic_image"]);
-  only("stereo_rig", reads.stereoRigs);
-  return { ...schema, properties };
+  const $defs = { ...schema.$defs };
+  for (const name of ["PlanarContourSpec", "PoseReachSpec"]) {
+    const spec = $defs[name];
+    if (spec) $defs[name] = only(only(spec, "controller", reads.controllers, controllerOf(cfg)), "fidelity", ["analytical", "synthetic_image"], fidelityOf(cfg));
+  }
+  return { ...only(schema, "stereo_rig", reads.stereoRigs, cfg.stereo_rig), $defs };
 }
 
 /**

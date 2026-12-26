@@ -149,7 +149,7 @@ pub fn run_benchmark_suite(
         entries.push(BenchmarkEntry {
             tier: entry_tier,
             scenario_id: id.slug().to_owned(),
-            fidelity: base_cfg.fidelity,
+            fidelity: base_cfg.fidelity(),
             seeds,
             mean_cross_track_rms_mm: mean(&ct_rms),
             worst_cross_track_max_mm: ct_max.iter().copied().reduce(f64::max),

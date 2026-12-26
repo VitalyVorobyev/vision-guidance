@@ -47,7 +47,7 @@ fn assert_reached(o: &PoseReachOutcome, max_pos_mm: f64, max_rot_deg: f64) {
 fn g1_tier_a_reference_every_law_against_its_gate() {
     let id = ScenarioId::G1PoseReachReference;
     assert_eq!(
-        ScenarioConfig::preset(id).fidelity,
+        ScenarioConfig::preset(id).fidelity(),
         FidelityTier::Analytical
     );
 
@@ -89,7 +89,7 @@ fn g1_tier_a_reference_every_law_against_its_gate() {
 fn g1_tier_b_nominal_every_law_reaches_the_pose_from_a_detected_part() {
     let id = ScenarioId::G1PoseReachNominal;
     assert_eq!(
-        ScenarioConfig::preset(id).fidelity,
+        ScenarioConfig::preset(id).fidelity(),
         FidelityTier::SyntheticImage
     );
     // Measured (seed 702): look-then-move 0.018 mm, PBVS 0.025 mm, IBVS and hybrid 0.145 mm;

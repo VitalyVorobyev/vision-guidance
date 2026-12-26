@@ -468,7 +468,7 @@ pub(crate) fn build_preview_scene(
 
     let mut eih_png_base64 = None;
     let mut ext_png_base64 = None;
-    if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
+    if cfg.fidelity() == vg_core::FidelityTier::SyntheticImage {
         let mut frame_rng = DeterministicRng::new(cfg.seed);
         if cfg.object_follow().is_some() {
             let static_cam = cfg

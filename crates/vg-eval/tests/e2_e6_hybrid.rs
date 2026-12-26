@@ -80,10 +80,10 @@ fn e6_prior_guided_acquisition_handles_moved_and_scaled_part() {
 
     // Deterministic replay check on FrozenJsonPrior mode.
     let mut cfg2 = ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation);
-    cfg2.external_prior_mode = ExternalPriorMode::FrozenJsonPrior {
+    cfg2.planar_mut().unwrap().external_prior_mode = ExternalPriorMode::FrozenJsonPrior {
         path: "assets/priors/e2_textured_prior.json".to_owned(),
     };
-    cfg2.controller = ControllerMode::OpenLoopBaseline;
+    cfg2.planar_mut().unwrap().controller = ControllerMode::OpenLoopBaseline;
     let frozen_a = run_scenario(&cfg2).expect("frozen a");
     let frozen_b = run_scenario(&cfg2).expect("frozen b");
     assert_eq!(

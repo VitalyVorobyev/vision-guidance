@@ -1,4 +1,4 @@
-import { partPlane, startPose, withPartPlane, withStartPose } from "../../lib/runFamily";
+import { partPlane, startPose, withStartPose, withTask } from "../../lib/runFamily";
 import { NumberField, type SectionProps } from "./shared";
 
 /** Where the part lies on the table at the start. */
@@ -38,19 +38,19 @@ export function PartPlaneFields({ draft, update }: SectionProps) {
         label="Elevation (mm)"
         value={partPlane(draft).part_elevation_mm ?? 0}
         step={5}
-        onChange={(v) => update((c) => withPartPlane(c, { part_elevation_mm: v }))}
+        onChange={(v) => update((c) => withTask(c, { part_elevation_mm: v }))}
       />
       <NumberField
         label="Plane roll (°)"
         value={partPlane(draft).part_tilt_deg?.[0] ?? 0}
         step={1}
-        onChange={(v) => update((c) => withPartPlane(c, { part_tilt_deg: [v, partPlane(c).part_tilt_deg?.[1] ?? 0] }))}
+        onChange={(v) => update((c) => withTask(c, { part_tilt_deg: [v, partPlane(c).part_tilt_deg?.[1] ?? 0] }))}
       />
       <NumberField
         label="Plane pitch (°)"
         value={partPlane(draft).part_tilt_deg?.[1] ?? 0}
         step={1}
-        onChange={(v) => update((c) => withPartPlane(c, { part_tilt_deg: [partPlane(c).part_tilt_deg?.[0] ?? 0, v] }))}
+        onChange={(v) => update((c) => withTask(c, { part_tilt_deg: [partPlane(c).part_tilt_deg?.[0] ?? 0, v] }))}
       />
     </div>
   );

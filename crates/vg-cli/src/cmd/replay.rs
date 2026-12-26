@@ -74,14 +74,9 @@ mod tests {
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].contains(&log.files[0].name) && notes[0].contains("another content"));
 
-        // From a version without tasks, and with a block that the run never read.
+        // From a version without tasks, and with a setting that the run never read.
         log.config = older_form::without_task(&cfg);
         let config = log.config.as_object_mut().unwrap();
-        let block = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
-        config.insert(
-            "pose_reach".to_owned(),
-            serde_json::to_value(block.pose_reach()).unwrap(),
-        );
         config.insert("seam_kind".to_owned(), "lap_joint_seam".into());
         let notes = repeat_notes(&log, &workpieces);
         assert_eq!(notes.len(), 3, "{notes:?}");

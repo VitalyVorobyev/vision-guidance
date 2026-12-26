@@ -6,7 +6,7 @@
  */
 
 import type { ScenarioConfig } from "../types/api";
-import { configFamily } from "./runFamily";
+import { configFamily, taskOf } from "./runFamily";
 
 /** Former names of fields, which the server still accepts and answers with the new ones. */
 const RENAMED = new Map([
@@ -107,22 +107,23 @@ export function configNotes(config: ScenarioConfig): string[] {
       "gate.max_yaw_rms_deg limits the rotation about the surface normal. The normal error has no limit; gate.max_normal_rms_deg sets one.",
     );
   }
-  if (family === "contour" && config.fidelity === "synthetic_image") {
+  const run = taskOf(config, "planar_contour");
+  if (run?.fidelity === "synthetic_image") {
     const holds = "so the arm holds at the start until the controller stops";
-    if (config.controller === "pbvs" || config.controller === "ibvs") {
+    if (run.controller === "pbvs" || run.controller === "ibvs") {
       notes.push(
         `controller pbvs and ibvs take no picture in a contour run on images, ${holds}. Choose contour_closed_loop or open_loop_baseline.`,
       );
-    } else if (config.controller === "contour_closed_loop" && config.external_prior_mode.mode === "straight_line") {
+    } else if (run.controller === "contour_closed_loop" && run.external_prior_mode?.mode === "straight_line") {
       notes.push(
         `external_prior_mode straight_line finds no contour that the wrist camera could follow, ${holds}. Choose controller open_loop_baseline, or another external_prior_mode.`,
       );
     }
   }
-  if (family === "contour" && config.fidelity === "analytical") {
+  if (run?.fidelity === "analytical") {
     const ignored = [
-      config.custom_scene != null && "custom_scene",
-      config.external_prior_mode.mode === "straight_line" && "external_prior_mode straight_line",
+      run.custom_scene != null && "custom_scene",
+      run.external_prior_mode?.mode === "straight_line" && "external_prior_mode straight_line",
     ];
     for (const setting of ignored) {
       if (setting) notes.push(`${setting} has no effect with fidelity analytical: that run follows a computed straight line. Choose synthetic_image to use it.`);

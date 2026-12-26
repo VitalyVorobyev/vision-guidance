@@ -208,7 +208,7 @@ fn skeleton(
     let log = ExperimentLog {
         schema_version: ExperimentLog::SCHEMA_VERSION,
         scenario_id: cfg.id.slug().to_owned(),
-        fidelity: cfg.fidelity,
+        fidelity: cfg.fidelity(),
         seed: cfg.seed,
         upstream_pins: String::new(),
         program: Some(PROGRAM.to_owned()),

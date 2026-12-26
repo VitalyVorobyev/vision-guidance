@@ -53,7 +53,7 @@ fn the_rendered_arm_uses_the_true_joint_angles() {
             cell.render_context(),
             &step.true_world_se3_cam,
             &step.true_world_se3_object,
-            &scene_shape_for_config(&cfg),
+            &scene_shape_for_config(cfg.planar().unwrap()),
             &cfg.render,
             [0.0; 3],
             0.0,

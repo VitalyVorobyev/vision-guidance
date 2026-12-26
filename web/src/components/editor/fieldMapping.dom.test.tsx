@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LaserSensorMode, ObjectMotion, RunResponse, ScenarioConfig, Surface3D } from "../../types/api";
 import e4 from "../../types/__fixtures__/runResponse.e4";
 import g7 from "../../types/__fixtures__/runResponse.g7";
-import { configFamily, taskOf } from "../../lib/runFamily";
+import { configFamily, taskOf, withTask } from "../../lib/runFamily";
 import { type SectionProps, laserOf } from "./shared";
 
 vi.mock("../../api/client", () => ({ api: { workpieces: () => new Promise(() => {}) } }));
@@ -47,21 +47,15 @@ const ROWS: readonly Row[] = [
   ["task", "Max cross-track before the loss (mm)", 1.7, "gate.max_cross_track_before_event_mm", 1.7],
   ["task", "Max yaw before the loss (°)", 1.7, "gate.max_yaw_before_event_deg", 1.7],
 
-  ["scene/object_follow", "Part X (mm)", 12.5, "task.initial_object_pose.x_m", 0.0125],
-  ["scene/object_follow", "Part Y (mm)", -12.5, "task.initial_object_pose.y_m", -0.0125],
-  ["scene/object_follow", "Part yaw (°)", 90, "task.initial_object_pose.yaw_rad", Math.PI / 2],
-  ["scene/pose_reach", "Elevation (mm)", 60, "task.part_elevation_mm", 60],
-  ["scene/pose_reach", "Plane roll (°)", 6, "task.part_tilt_deg.0", 6],
-  ["scene/pose_reach", "Plane pitch (°)", -4, "task.part_tilt_deg.1", -4],
-  ["scene", "Part X (mm)", 12.5, "initial_object_pose.x_m", 0.0125],
-  ["scene", "Part Y (mm)", -12.5, "initial_object_pose.y_m", -0.0125],
-  ["scene", "Part yaw (°)", 90, "initial_object_pose.yaw_rad", Math.PI / 2],
-  ["scene", "Elevation (mm)", 60, "part_elevation_mm", 60],
-  ["scene", "Plane roll (°)", 6, "part_tilt_deg.0", 6],
-  ["scene", "Plane pitch (°)", -4, "part_tilt_deg.1", -4],
+  ["scene", "Part X (mm)", 12.5, "task.initial_object_pose.x_m", 0.0125],
+  ["scene", "Part Y (mm)", -12.5, "task.initial_object_pose.y_m", -0.0125],
+  ["scene", "Part yaw (°)", 90, "task.initial_object_pose.yaw_rad", Math.PI / 2],
+  ["scene", "Elevation (mm)", 60, "task.part_elevation_mm", 60],
+  ["scene", "Plane roll (°)", 6, "task.part_tilt_deg.0", 6],
+  ["scene", "Plane pitch (°)", -4, "task.part_tilt_deg.1", -4],
   // The controller follows the offset contour, so both change.
-  ["scene", "Contour offset (mm)", 2.5, "contour_offset_mm", 2.5, "contour.desired_lateral_offset_mm"],
-  ["scene", "Start ΔZ (mm)", 35, "initial_offset_mm_deg.2", 35],
+  ["scene", "Contour offset (mm)", 2.5, "task.contour_offset_mm", 2.5, "task.contour.desired_lateral_offset_mm"],
+  ["scene", "Start ΔZ (mm)", 35, "task.initial_offset_mm_deg.2", 35],
 
   ["scene", "At (s)", 1.2, "object_motion.at_s", 1.2],
   ["scene", "ΔY (mm)", 3, "object_motion.delta_y_mm", 3],
@@ -125,11 +119,11 @@ const ROWS: readonly Row[] = [
   ["sensors", "Ghost stripe", 100, "task.laser.hazards.ghost_reflection_strength", 1],
   ["sensors", "Spatter sparks", 12, "task.laser.hazards.spatter_blob_count", 12],
 
-  ["control", "Speed", 100, "contour.nominal_speed_m_s", 0.1],
-  ["control", "Stand-off", 550, "contour.desired_standoff_m", 0.55],
-  ["control", "Tool gap", 50, "tool_gap_mm", 50],
-  ["control", "Lateral gain", 10, "contour.gain_lateral", 10],
-  ["control", "Yaw gain", 0.5, "contour.gain_yaw", 0.5],
+  ["control", "Speed", 100, "task.contour.nominal_speed_m_s", 0.1],
+  ["control", "Stand-off", 550, "task.contour.desired_standoff_m", 0.55],
+  ["control", "Tool gap", 50, "task.tool_gap_mm", 50],
+  ["control", "Lateral gain", 10, "task.contour.gain_lateral", 10],
+  ["control", "Yaw gain", 0.5, "task.contour.gain_yaw", 0.5],
   ["control/laser", "Speed", 100, "task.laser.control.nominal_speed_m_s", 0.1],
   ["control/laser", "Stand-off", 550, "task.laser.control.desired_standoff_m", 0.55],
   ["control", "Tool look-ahead", 40, "task.laser.control.tool_lookahead_m", 0.04],
@@ -176,9 +170,9 @@ const SCENARIOS: Record<string, ScenarioConfig> = {
       max_yaw_before_event_deg: 1,
     },
   },
-  "contour, no images": { ...contour, fidelity: "analytical" },
-  "contour, with a tool": { ...contour, tool_gap_mm: 5 },
-  "pose reach": { ...contour, task: { kind: "pose_reach", law: "pbvs", use_estimator: true, part_elevation_mm: 0, part_tilt_deg: [0, 0] } as never },
+  "contour, no images": withTask(contour, { fidelity: "analytical" }),
+  "contour, with a tool": withTask(contour, { tool_gap_mm: 5 }),
+  "pose reach": { ...contour, task: { kind: "pose_reach", fidelity: "synthetic_image", law: "pbvs", use_estimator: true, part_elevation_mm: 0, part_tilt_deg: [0, 0] } as never },
   "3D part on a platform": platform,
   "laser, V-groove": seam(
     { kind: "tilted_plane_seam", ...tilt, groove_depth_m: 0.0035, groove_half_width_m: 0.0055 },
@@ -352,9 +346,9 @@ it("the shading of a 3D part is one its renderer has", async () => {
 });
 
 it("a raised part can be put back on the table after a change to a run without images", async () => {
-  await open("scene", { ...contour, fidelity: "analytical", part_elevation_mm: 60 });
+  await open("scene", withTask(contour, { fidelity: "analytical", part_elevation_mm: 60 }));
   expect(page.textContent).toContain("Elevation (mm)");
-  await open("scene", { ...contour, fidelity: "analytical" });
+  await open("scene", withTask(contour, { fidelity: "analytical" }));
   expect(page.textContent).not.toContain("Elevation (mm)");
 });
 
@@ -381,7 +375,7 @@ it("a noise that the server refuses because nothing reads it can be put back", a
 });
 
 describe("the form offers nothing that the scenario's runner never reads", () => {
-  const CONTOUR_FOLLOWER = /^(contour\.(?!safety\.|dls\.)|controller$|external_prior_mode)/;
+  const CONTOUR_FOLLOWER = /^task\.(contour\.|controller$|external_prior_mode)/;
   const NO_IMAGE = /^(render\.|render_occlusion_window|stereo_)/;
   const PLANAR_LOOK = /^render\.(fg_dn|fg_texture_amp_dn|bg_texture_amp_dn)$/;
   const PIXELS = /^timing\.pixel_noise_std_px$/;
@@ -414,9 +408,9 @@ describe("the form offers nothing that the scenario's runner never reads", () =>
     ],
     "pose reach, images": [lit(SCENARIOS["pose reach"]!), "render.fg_dn", [CONTOUR_FOLLOWER, PIXELS]],
     "pose reach, no images": [
-      { ...SCENARIOS["pose reach"]!, fidelity: "analytical" }, "timing.pixel_noise_std_px", [CONTOUR_FOLLOWER, NO_IMAGE],
+      withTask(SCENARIOS["pose reach"]!, { fidelity: "analytical" }), "timing.pixel_noise_std_px", [CONTOUR_FOLLOWER, NO_IMAGE],
     ],
-    "contour, images": [lit(contour), "external_prior_mode.mode", [PIXELS, /^initial_offset/]],
+    "contour, images": [lit(contour), "task.external_prior_mode.mode", [PIXELS, /^task\.initial_offset/]],
     "contour, wrist pair": [
       { ...contour, stereo_rig: "wrist_stereo" }, "stereo_mismatch.eih_pitch_deg", [PIXELS, /^stereo_mismatch\.ext/],
     ],
@@ -424,7 +418,7 @@ describe("the form offers nothing that the scenario's runner never reads", () =>
       { ...contour, stereo_rig: "ceiling_stereo" }, "stereo_mismatch.ext_pitch_deg", [PIXELS, /^stereo_mismatch\.eih/],
     ],
     "contour, no images": [
-      { ...contour, fidelity: "analytical" }, "contour.nominal_speed_m_s", [/^external_prior_mode/, NO_IMAGE, /^shape_preset$|^part_(elevation|tilt)/],
+      withTask(contour, { fidelity: "analytical" }), "task.contour.nominal_speed_m_s", [/^task\.external_prior_mode/, NO_IMAGE, /^task\.(shape_preset$|part_(elevation|tilt))/],
     ],
   };
   const CONTROLS = 'input, button, select, [role="slider"], [role="combobox"]';
@@ -443,6 +437,8 @@ describe("the form offers nothing that the scenario's runner never reads", () =>
           const top = Number(el.getAttribute("aria-valuemax"));
           await enter(el, el instanceof HTMLInputElement ? shown(el) + 1 : shown(el) === top ? Number.NaN : top);
         } else await act(async () => el.click());
+        // Another task takes all settings of the old one along.
+        if (current.task.kind !== draft.task.kind) continue;
         for (const path of Object.keys(changes(draft, current))) paths.add(path);
       }
     }

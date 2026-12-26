@@ -10,10 +10,10 @@ use vg_sim::{Cell, CellDeviations, Shading, SimError, Surface3D, Workcell};
 use crate::image_runner::external_render_config;
 use crate::laser_runner::seam_surface;
 use crate::runner::{RunnerKind, runner_kind};
-use crate::scenarios::{LaserSensorMode, ScenarioConfig, SeamKind, list_scenarios};
-use crate::tip::{
-    check_tool, follows_contour, follows_edge, no_controller, tool_notes, unknown_tool_note,
+use crate::scenarios::{
+    LaserSensorMode, PlanarContourSpec, ScenarioConfig, SeamKind, list_scenarios,
 };
+use crate::tip::{check_tool, follows_edge, no_controller, tool_notes, unknown_tool_note};
 
 /// `cell` as the runners simulate it for `cfg`: with the scenario's calibration errors and, for
 /// object following, its static camera and the resolution of its wrist camera. Whoever draws or
@@ -89,7 +89,7 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
     // Runs that render the bench; the images of the laser runner show the panel only.
     let rendered = match kind {
         RunnerKind::Image | RunnerKind::ObjectFollow => true,
-        RunnerKind::PoseReach => cfg.fidelity == FidelityTier::SyntheticImage,
+        RunnerKind::PoseReach => cfg.fidelity() == FidelityTier::SyntheticImage,
         RunnerKind::Laser | RunnerKind::Analytical => false,
     };
     let flat = cfg.render.shading == Shading::Flat
@@ -108,22 +108,18 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
     };
     let ceiling_laser = overhead && overhead_uses_the_pair(cfg);
     // Along a line the wrist camera takes no image, whatever the controller is.
-    let open_loop = cfg.traces_a_line();
+    let open_loop = cfg.planar().is_some_and(PlanarContourSpec::traces_a_line);
     // The trackers of the workpiece's edge state their uncertainty from all sigmas, the laser
     // tracker from some, and nothing else does.
     let edge = kind == RunnerKind::Image && !open_loop
-        || kind == RunnerKind::Analytical && cfg.controller.guidance_law().is_none();
+        || kind == RunnerKind::Analytical && cfg.planar().is_some();
     let laser = kind == RunnerKind::Laser;
     let image = kind == RunnerKind::Image;
     let ceiling = pair(StereoRigMode::CeilingStereo);
     let any_pair = pair(StereoRigMode::WristStereo) || ceiling;
     // The wrist camera takes no image in these runs; its pose still counts.
     let blind = image && (open_loop || pair(StereoRigMode::WristStereo)) || static_camera;
-    let law = match (cfg.pose_reach(), kind) {
-        (Some(reach), RunnerKind::PoseReach) => Some(reach.law),
-        (_, RunnerKind::Analytical) => cfg.controller.guidance_law(),
-        _ => None,
-    };
+    let law = cfg.guidance_law();
     let (roles, lit) = (&spec.roles, rendered && !flat);
     [
         ("pedestal_size_m", false),
@@ -288,7 +284,7 @@ impl CameraMount {
     /// presets counts as the widest of them.
     fn findings(&self, cfg: &ScenarioConfig) -> Vec<MountEffect> {
         let steers = follows_edge(cfg);
-        let contour = follows_contour(cfg);
+        let contour = cfg.planar().is_some();
         let limit =
             |stated: Option<f64>, usual: f64, largest: f64| stated.unwrap_or(usual).min(largest);
         let from_mm = 0.1
@@ -344,7 +340,7 @@ impl CameraMount {
         cfg: &ScenarioConfig,
     ) -> Result<&'static str, &'static str> {
         match effect {
-            MountEffect::Beside if follows_contour(cfg) => Err(
+            MountEffect::Beside if cfg.planar().is_some() => Err(
                 "A contour run in a cell without a tool brings the camera over the edge, so the \
                  tool would run beside the edge by up to about that distance",
             ),
@@ -352,7 +348,7 @@ impl CameraMount {
                 "This run brings a point on the camera axis to the seam and scores that point, so \
                  its result does not hold for the tool",
             ),
-            MountEffect::Leaning if follows_contour(cfg) => Ok(
+            MountEffect::Leaning if cfg.planar().is_some() => Ok(
                 "This run points the camera straight at the part, so the tool leans by that angle, \
                  which counts as its tilt",
             ),

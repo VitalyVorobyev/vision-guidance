@@ -2,7 +2,7 @@
 
 use vg_core::WorkpieceRef;
 
-use super::{ExternalPriorMode, ScenarioConfig, Task};
+use super::{ExternalPriorMode, PlanarContourSpec, ScenarioConfig, Task};
 use crate::object_follow::ObjectFollowSpec;
 use crate::object_scene::{DistractorSpec, ProposalSource, SceneSpec};
 
@@ -34,55 +34,27 @@ impl ScenarioConfig {
     #[must_use]
     pub fn content_refs(&self) -> Vec<ContentRef<'_>> {
         let Self {
-            external_prior_mode,
             task,
             id: _,
-            fidelity: _,
             seed: _,
             dt_s: _,
             duration_s: _,
-            controller: _,
-            initial_offset_mm_deg: _,
-            initial_object_pose: _,
             object_motion: _,
             timing: _,
             calibration_mismatch: _,
             actuator: _,
-            pbvs: _,
-            ibvs: _,
-            contour: _,
-            shape_preset: _,
-            contour_offset_mm: _,
             render_occlusion_window: _,
             render: _,
-            global_reloc_fps: _,
-            global_reloc_delay_s: _,
-            inject_false_proposals: _,
-            false_proposal_times_s: _,
             stereo_rig: _,
             stereo_mismatch: _,
-            part_elevation_mm: _,
-            part_tilt_deg: _,
-            reject_glare_stations: _,
             custom_title: _,
-            custom_scene: _,
-            set_point_height_m: _,
-            tool_gap_mm: _,
-            tool_error_mm_deg: _,
             gate: _,
         } = self;
         let mut refs = Vec::new();
-        match external_prior_mode {
-            ExternalPriorMode::FrozenJsonPrior { path } => refs.push(ContentRef::File(path)),
-            ExternalPriorMode::Otsu
-            | ExternalPriorMode::CoarseMaskOnly
-            | ExternalPriorMode::HybridSubpixelFromPrior
-            | ExternalPriorMode::InlinePrior { proposal: _ }
-            | ExternalPriorMode::StraightLine { use_render: _ } => {}
-        }
         match task {
+            Task::PlanarContour(spec) => of_contour(spec, &mut refs),
             Task::PartFollowing(spec) => of_object(spec, &mut refs),
-            Task::PlanarContour | Task::Seam(_) | Task::PoseReach(_) | Task::SetPoint => {}
+            Task::Seam(_) | Task::PoseReach(_) | Task::SetPoint(_) => {}
         }
         let mut once = Vec::new();
         for r in refs {
@@ -91,6 +63,37 @@ impl ScenarioConfig {
             }
         }
         once
+    }
+}
+
+fn of_contour<'a>(spec: &'a PlanarContourSpec, refs: &mut Vec<ContentRef<'a>>) {
+    let PlanarContourSpec {
+        external_prior_mode,
+        fidelity: _,
+        controller: _,
+        initial_offset_mm_deg: _,
+        initial_object_pose: _,
+        contour: _,
+        shape_preset: _,
+        contour_offset_mm: _,
+        global_reloc_fps: _,
+        global_reloc_delay_s: _,
+        inject_false_proposals: _,
+        false_proposal_times_s: _,
+        part_elevation_mm: _,
+        part_tilt_deg: _,
+        reject_glare_stations: _,
+        custom_scene: _,
+        tool_gap_mm: _,
+        tool_error_mm_deg: _,
+    } = spec;
+    match external_prior_mode {
+        ExternalPriorMode::FrozenJsonPrior { path } => refs.push(ContentRef::File(path)),
+        ExternalPriorMode::Otsu
+        | ExternalPriorMode::CoarseMaskOnly
+        | ExternalPriorMode::HybridSubpixelFromPrior
+        | ExternalPriorMode::InlinePrior { proposal: _ }
+        | ExternalPriorMode::StraightLine { use_render: _ } => {}
     }
 }
 
@@ -177,14 +180,17 @@ mod tests {
             path: "assets/a.json".to_owned(),
             latency_s: None,
         };
-        cfg.external_prior_mode = ExternalPriorMode::FrozenJsonPrior {
-            path: "assets/a.json".to_owned(),
-        };
         let expected = [
-            ContentRef::File("assets/a.json"),
             ContentRef::Workpiece(&mypart),
             ContentRef::Workpiece(&other),
+            ContentRef::File("assets/a.json"),
         ];
         assert_eq!(cfg.content_refs(), expected);
+
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        cfg.planar_mut().unwrap().external_prior_mode = ExternalPriorMode::FrozenJsonPrior {
+            path: "assets/a.json".to_owned(),
+        };
+        assert_eq!(cfg.content_refs(), [ContentRef::File("assets/a.json")]);
     }
 }

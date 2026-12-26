@@ -202,6 +202,10 @@ pub struct PoseTolerance {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PoseReachSpec {
+    /// How the part is measured: computed points (`analytical`) or rendered images
+    /// (`synthetic_image`). The other values are refused.
+    #[serde(default = "without_images")]
+    pub fidelity: FidelityTier,
     /// Guidance law of this run.
     pub law: GuidanceLawKind,
     /// Feed the law through the target pose filter / delay compensation.
@@ -249,9 +253,14 @@ pub struct PoseReachSpec {
     pub part_tilt_deg: [f64; 2],
 }
 
+const fn without_images() -> FidelityTier {
+    FidelityTier::Analytical
+}
+
 impl Default for PoseReachSpec {
     fn default() -> Self {
         Self {
+            fidelity: without_images(),
             law: GuidanceLawKind::Pbvs,
             use_estimator: false,
             part: PartSpec::default(),
@@ -754,7 +763,7 @@ pub fn run_pose_reach_with(
     cfg: &ScenarioConfig,
     opts: RunOptions<'_>,
 ) -> Result<PoseReachOutcome> {
-    if cfg.fidelity == FidelityTier::SyntheticImage {
+    if cfg.fidelity() == FidelityTier::SyntheticImage {
         run_with_sensor::<true>(cell, cfg, opts)
     } else {
         run_with_sensor::<false>(cell, cfg, opts)
@@ -766,10 +775,10 @@ pub fn run_pose_reach_with(
 /// demos).
 pub fn run_pose_reach_analytical(cfg: &ScenarioConfig) -> Result<PoseReachOutcome> {
     ensure!(
-        cfg.fidelity == FidelityTier::Analytical,
+        cfg.fidelity() == FidelityTier::Analytical,
         "scenario `{}` is tier {}; this runner has only analytical observations (tier A)",
         cfg.id.slug(),
-        cfg.fidelity.code()
+        cfg.fidelity().code()
     );
     run_with_sensor::<false>(Cell::built_in(), cfg, RunOptions::default())
 }
@@ -1346,7 +1355,7 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
 
         let report = PoseReachReport {
             scenario: cfg.id.slug().to_owned(),
-            fidelity: cfg.fidelity,
+            fidelity: cfg.fidelity(),
             seed: cfg.seed,
             law: spec.law,
             law_label: spec.law.label().to_owned(),
@@ -1684,7 +1693,7 @@ fn describe_perturbations(cfg: &ScenarioConfig) -> String {
             cfg.timing.jitter_s * 1e3
         )
     };
-    let sensing = if cfg.fidelity == FidelityTier::SyntheticImage {
+    let sensing = if cfg.fidelity() == FidelityTier::SyntheticImage {
         format!("image noise {:.1} DN", cfg.render.noise_std_dn)
     } else {
         format!("pixel noise {:.2} px", cfg.timing.pixel_noise_std_px)
@@ -1863,7 +1872,7 @@ pub fn run_pose_reach_monte_carlo_with(
 
     Ok(MonteCarloReport {
         scenario: base_cfg.id.slug().to_owned(),
-        fidelity: base_cfg.fidelity,
+        fidelity: base_cfg.fidelity(),
         base_seed,
         trials,
         tolerance: spec.tolerance,

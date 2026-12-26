@@ -213,7 +213,7 @@ fn short_runs() -> Vec<(String, ScenarioConfig)> {
         ("ceiling stereo", StereoRigMode::CeilingStereo),
     ] {
         let mut stereo = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
-        stereo.fidelity = FidelityTier::SyntheticImage;
+        stereo.pose_reach_mut().unwrap().fidelity = FidelityTier::SyntheticImage;
         stereo.stereo_rig = rig;
         runs.push((name.to_owned(), stereo));
     }

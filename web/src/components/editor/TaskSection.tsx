@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { configFamily, familyFlags, withTaskOfController } from "../../lib/runFamily";
+import { configFamily, familyFlags, fidelityOf, withChoice } from "../../lib/runFamily";
 import { Field, Section } from "@vitavision/ui";
 import type { FidelityTier, StopCause } from "../../types/api";
 import { STOP_CAUSE_TEXT } from "../../lib/runModel";
@@ -10,7 +10,7 @@ import { NumberField, OptionalNumberField, type SectionProps } from "./shared";
 const LIMIT_NAMES = { max_yaw_rms_deg: "the yaw error", max_tilt_rms_deg: "the tilt", max_normal_rms_deg: "the normal error" };
 
 export function TaskSection({ draft, update }: SectionProps) {
-  const isLaser = familyFlags(configFamily(draft)).laser;
+  const { laser: isLaser, objectFollow } = familyFlags(configFamily(draft));
   // The seed in use when a larger one than the page can hold was typed.
   const [keptSeed, setKeptSeed] = useState<number | null>(null);
   return (
@@ -20,14 +20,13 @@ export function TaskSection({ draft, update }: SectionProps) {
           <Field as="group" label="Fidelity tier">
             <ChoiceGroup<FidelityTier>
               ariaLabel="Fidelity tier"
-              value={draft.fidelity}
+              value={fidelityOf(draft)}
               options={[
-                // The laser runner renders the stripe whatever the tier says, and copies the tier
-                // into the log: tier A would only label a rendered run as analytical.
-                { value: "analytical", label: "Tier A · Analytical", disabled: isLaser },
+                // These two tasks have images only, and no such setting.
+                { value: "analytical", label: "Tier A · Analytical", disabled: isLaser || objectFollow },
                 { value: "synthetic_image", label: "Tier B · Synthetic" },
               ]}
-              onValueChange={(v) => update((c) => withTaskOfController({ ...c, fidelity: v }))}
+              onValueChange={(v) => update((c) => withChoice(c, { fidelity: v }))}
               columns={2}
             />
           </Field>

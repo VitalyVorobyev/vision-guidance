@@ -74,7 +74,7 @@ fn the_score_is_that_of_the_true_tip() {
         ([0.0, -lean, -drop, 1.0, 0.0, 0.0], [lean, drop, 0.0, 1.0]),
     ] {
         let mut wrong = cfg.clone();
-        wrong.tool_error_mm_deg = Some(error);
+        wrong.planar_mut().unwrap().tool_error_mm_deg = Some(error);
         assert_eq!(hashes(&cell, &wrong).motion, motion, "{error:?}");
         let found = errors(&run(&cell, &wrong));
         for (i, within) in [0.05, 0.05, 0.02, 0.02].into_iter().enumerate() {
@@ -92,7 +92,7 @@ fn a_wrong_tool_does_not_change_the_motion_of_a_closed_loop() {
         let mut cfg = preset_in(&cell, id);
         cfg.duration_s = duration_s;
         let exact = hashes(&cell, &cfg);
-        cfg.tool_error_mm_deg = Some([3.0, -2.0, 1.0, 1.0, -2.0, 3.0]);
+        cfg.planar_mut().unwrap().tool_error_mm_deg = Some([3.0, -2.0, 1.0, 1.0, -2.0, 3.0]);
         let wrong = hashes(&cell, &cfg);
         assert_eq!(wrong.motion, exact.motion, "{}", id.slug());
         assert_ne!(wrong.rest, exact.rest, "{}", id.slug());
@@ -221,7 +221,7 @@ fn a_run_starts_with_the_stated_tip_at_the_edge() {
         for (error, within) in errors.into_iter().zip([0.1, 0.01, 0.5, 0.01]) {
             assert!(error.abs() < within, "{}: {errors:?}", id.slug());
         }
-        cfg.tool_error_mm_deg = Some([0.0, 2.0, 0.0, 0.0, 0.0, 0.0]);
+        cfg.planar_mut().unwrap().tool_error_mm_deg = Some([0.0, 2.0, 0.0, 0.0, 0.0, 0.0]);
         let (wrong, ..) = start(&cfg);
         let moved = wrong[0] - errors[0];
         assert!((moved + 2.0).abs() < 0.05, "{}: {moved}", id.slug());
@@ -257,8 +257,8 @@ fn a_tip_that_touches_the_part_fails_the_run() {
         texts.iter().any(|t| t.contains("touches the part")) && !summary.success
     };
     for (gap_mm, down_mm, expected) in [(5.0, 4.9, false), (5.0, 5.1, true), (8.0, 5.1, false)] {
-        cfg.tool_gap_mm = Some(gap_mm);
-        cfg.tool_error_mm_deg = Some([0.0, 0.0, down_mm, 0.0, 0.0, 0.0]);
+        cfg.planar_mut().unwrap().tool_gap_mm = Some(gap_mm);
+        cfg.planar_mut().unwrap().tool_error_mm_deg = Some([0.0, 0.0, down_mm, 0.0, 0.0, 0.0]);
         assert_eq!(touched(&cfg), expected, "{down_mm} of {gap_mm} mm");
     }
 }
@@ -313,7 +313,7 @@ fn the_way_after_a_stop_is_that_of_the_true_tip() {
     );
     // The robot does not know that its tool is shorter, but the way that counts is that of the
     // true tool.
-    cfg.tool_error_mm_deg = Some([0.0, 0.0, -300.0, 0.0, 0.0, 0.0]);
+    cfg.planar_mut().unwrap().tool_error_mm_deg = Some([0.0, 0.0, -300.0, 0.0, 0.0, 0.0]);
     let log = run(&cell, &cfg);
     let found = log.summary.stop_travel_mm.expect("a stop");
     let short = way_mm(&log, [0.150, -0.050, 0.060]);
@@ -426,9 +426,9 @@ fn the_tilt_is_that_of_the_true_tip_along_its_travel() {
         for id in [LINE, ScenarioId::E0LineFollowDisturbance, CONTOUR] {
             let mut cfg = preset_in(&cell, id);
             cfg.duration_s = cfg.duration_s.min(0.5);
-            cfg.tool_error_mm_deg = Some([0.0, 0.0, 0.0, 0.0, 4.0, 0.0]);
+            cfg.planar_mut().unwrap().tool_error_mm_deg = Some([0.0, 0.0, 0.0, 0.0, 4.0, 0.0]);
             let pitched = run(&cell, &cfg).summary;
-            cfg.tool_error_mm_deg = Some([0.0, 0.0, 0.0, 3.0, 0.0, 0.0]);
+            cfg.planar_mut().unwrap().tool_error_mm_deg = Some([0.0, 0.0, 0.0, 3.0, 0.0, 0.0]);
             let rolled = run(&cell, &cfg).summary;
             for (summary, along, across) in [(pitched, -4.0, 0.0), (rolled, 0.0, -3.0)] {
                 let found = [
@@ -457,7 +457,7 @@ fn a_tip_that_leans_fails_the_limit_of_the_tilt() {
     let cell = with_tool("tip-lean", 0.0, 0.385);
     let mut cfg = preset_in(&cell, LINE);
     assert!(run(&cell, &cfg).summary.success);
-    cfg.tool_error_mm_deg = Some([0.0, 0.0, 0.0, 3.0, 4.0, 0.0]);
+    cfg.planar_mut().unwrap().tool_error_mm_deg = Some([0.0, 0.0, 0.0, 3.0, 4.0, 0.0]);
     let summary = run(&cell, &cfg).summary;
     // cos(3 deg) cos(4 deg) = cos(4.999 deg)
     assert!((summary.tilt_rms_deg.unwrap() - 4.999).abs() < 0.02);

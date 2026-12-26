@@ -1372,7 +1372,7 @@ mod tests {
         assert_eq!(closed.lost_steps, Some(0));
         assert!(closed.success, "{:?}", closed.failure_reasons);
 
-        cfg.controller = crate::ControllerMode::OpenLoopBaseline;
+        cfg.planar_mut().unwrap().controller = crate::ControllerMode::OpenLoopBaseline;
         let open = summarize_scenario(&steps, 1.0, &cfg);
         assert_eq!((open.tracking_coverage_pct, open.lost_steps), (None, None));
         assert_eq!((open.mean_latency_ms, open.p95_latency_ms), (None, None));
@@ -1545,7 +1545,7 @@ mod tests {
         // The view is bad and the robot holds from the first to the second time (s).
         let passes = |filter: bool, bad: Bad, bad_s: [f64; 2], hold_s: [f64; 2]| {
             let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E4OcclusionHoldStop);
-            cfg.contour.use_delay_filter = filter;
+            cfg.planar_mut().unwrap().contour.use_delay_filter = filter;
             let event = cfg.stop_events().unwrap().unwrap()[0];
             assert!((event.lost_s - 0.8).abs() < 1e-9);
             let stop_s = event.stop_window_s.unwrap()[1];
@@ -1625,7 +1625,7 @@ mod tests {
     fn a_lost_frame_that_the_filter_bridged_explains_no_hold_in_a_run() {
         for filter in [false, true] {
             let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E0LostObservationStop);
-            cfg.contour.use_delay_filter = filter;
+            cfg.planar_mut().unwrap().contour.use_delay_filter = filter;
             cfg.timing.dropout_windows.insert(0, (0.54, 0.57));
             let event = cfg.stop_events().unwrap().unwrap()[0];
             assert!((event.lost_s - 0.8).abs() < 1e-9);
@@ -1648,8 +1648,8 @@ mod tests {
     #[test]
     fn a_lost_frame_after_an_old_one_explains_the_rest_of_the_hold() {
         let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E0LostObservationStop);
-        cfg.contour.use_delay_filter = true;
-        cfg.contour.delay_filter.max_predict_s = 1.0;
+        cfg.planar_mut().unwrap().contour.use_delay_filter = true;
+        cfg.planar_mut().unwrap().contour.delay_filter.max_predict_s = 1.0;
         let event = cfg.stop_events().unwrap().unwrap()[0];
         assert!((event.lost_s - 0.8).abs() < 1e-9);
         for (hold_from_s, explained) in [(0.46, true), (0.52, false)] {

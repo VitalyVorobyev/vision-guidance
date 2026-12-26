@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import type { RunResponse } from "../types/api";
+import { withTask } from "./runFamily";
 import { runPassed, trackingCoverage, verdictText } from "./runModel";
 
 test("a run whose stop is not judged does not look like one that passed in full", () => {
@@ -13,9 +14,10 @@ test("a run whose stop is not judged does not look like one that passed in full"
 test("an open-loop run has no coverage, also in a log from before", () => {
   const run = structuredClone(e4) as unknown as RunResponse;
   expect(trackingCoverage(run)).toBeCloseTo(99.56, 2);
-  run.log.config.controller = "open_loop_baseline";
+  const set = (controller: string) => (run.log.config = withTask(run.log.config, { controller }));
+  set("open_loop_baseline");
   expect(trackingCoverage(run)).toBeUndefined();
-  run.log.config.controller = "contour_closed_loop";
+  set("contour_closed_loop");
   delete run.log.summary.tracking_coverage_pct;
   expect(trackingCoverage(run)).toBeUndefined();
 });

@@ -169,7 +169,7 @@ function RunScene({ bare, runData }: { bare: boolean; runData: RunResponse | nul
       ),
     [runData],
   );
-  const plannedClosed = runData != null && runConfig(runData).external_prior_mode?.mode !== "straight_line";
+  const plannedClosed = runData != null && taskOf(runConfig(runData), "planar_contour")?.external_prior_mode?.mode !== "straight_line";
 
   const pose = runData?.pose_reach;
   const asset = runData?.object_asset;

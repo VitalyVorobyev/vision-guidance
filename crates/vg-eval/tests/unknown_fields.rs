@@ -81,22 +81,23 @@ fn a_seam_scene_has_only_known_fields() {
 #[test]
 fn a_field_that_is_written_in_another_way_is_known() {
     let mut config = exported(ScenarioId::E4EyeInHandContourFollow);
-    let contour = config["contour"].as_object_mut().expect("contour");
+    let contour = config["task"]["contour"].as_object_mut().expect("contour");
     let on = contour.remove("use_delay_filter").expect("the switch");
     let filter = contour.remove("delay_filter").expect("the filter");
     contour.insert("use_ekf_delay_comp".to_owned(), on);
     contour.insert("ekf".to_owned(), filter);
-    for block in ["pose_reach", "object_follow", "surface_3d", "custom_scene"] {
+    for block in ["pose_reach", "object_follow", "surface_3d"] {
         config[block] = Value::Null;
     }
+    config["task"]["custom_scene"] = Value::Null;
     config["timing"]["burst_drop"] = Value::Null;
     config["render_occlusion_window"] = json!([0.5, 0.7]);
     config["gate"]["expect_stopped"] = false.into();
     config["gate"]["expect_calibration_fault"] = false.into();
     config["calibration_mismatch"]["ext_d_mm"] = json!([0, 0, 0]);
     known(&config, "former names");
-    config["contour"]["ekf"]["typo"] = 1.into();
-    only(&config, "contour.ekf.typo");
+    config["task"]["contour"]["ekf"]["typo"] = 1.into();
+    only(&config, "task.contour.ekf.typo");
 }
 
 #[test]
@@ -112,17 +113,17 @@ fn a_field_in_an_added_block_or_in_a_list_is_found() {
     let mut wrong = part.clone();
     wrong["radius_m"] = 0.02.into();
     let others = json!([[part, [50, 0]], [wrong, [0, 50]]]);
-    config["custom_scene"] = json!({ "primary": part, "distractors": others });
-    only(&config, "custom_scene.distractors[1][0].radius_m");
+    config["task"]["custom_scene"] = json!({ "primary": part, "distractors": others });
+    only(&config, "task.custom_scene.distractors[1][0].radius_m");
 }
 
 /// The fields of a block can also be read from a list of its values, whose names nobody sees.
 #[test]
 fn a_block_written_as_a_list_is_not_passed_over() {
     let mut config = exported(ScenarioId::E4EyeInHandContourFollow);
-    config["initial_object_pose"] = json!([0.0, 0.0, 0.0]);
+    config["task"]["initial_object_pose"] = json!([0.0, 0.0, 0.0]);
     known(&config, "a list without names");
-    let contour = config["contour"].clone();
+    let contour = config["task"]["contour"].clone();
     let values = [
         "nominal_speed_m_s",
         "desired_lateral_offset_mm",
@@ -141,25 +142,25 @@ fn a_block_written_as_a_list_is_not_passed_over() {
         contour.as_object().map(serde_json::Map::len),
         Some(values.len())
     );
-    config["contour"] = values.map(|name| contour[name].clone()).into();
+    config["task"]["contour"] = values.map(|name| contour[name].clone()).into();
     // Known in the block before it.
-    config["contour"][11]["max_stale_s"] = 0.1.into();
+    config["task"]["contour"][11]["max_stale_s"] = 0.1.into();
     let read = serde_json::from_value::<ScenarioConfig>(config.clone());
     assert!(read.is_ok(), "{read:?}");
     let why = unknown_fields(&config).unchecked.expect("not checked");
     assert!(
-        why.starts_with("contour is written in another way"),
+        why.starts_with("task.contour is written in another way"),
         "{why}"
     );
 
     // A block again, but in another form than the word that this version writes.
     let mut config = exported(ScenarioId::E4EyeInHandContourFollow);
-    config["shape_preset"] = json!({ "plate": null });
+    config["task"]["shape_preset"] = json!({ "plate": null });
     let read = serde_json::from_value::<ScenarioConfig>(config.clone());
     assert!(read.is_ok(), "{read:?}");
     let why = unknown_fields(&config).unchecked.expect("not checked");
     assert!(
-        why.starts_with("shape_preset is written in another way"),
+        why.starts_with("task.shape_preset is written in another way"),
         "{why}"
     );
 }
@@ -178,12 +179,12 @@ fn a_name_that_looks_like_a_path_is_unknown() {
 fn a_configuration_that_cannot_be_read_again_is_not_passed_over() {
     let mut config = exported(ScenarioId::E4EyeInHandContourFollow);
     // More than its single-precision type can hold.
-    config["contour_offset_mm"] = 1e300.into();
+    config["task"]["contour_offset_mm"] = 1e300.into();
     config["warp_drive"] = 9.into();
     assert!(serde_json::from_value::<ScenarioConfig>(config.clone()).is_ok());
     let why = unknown_fields(&config).unchecked.expect("not checked");
     assert!(why.contains("too large"), "{why}");
-    config["contour_offset_mm"] = "wide".into();
+    config["task"]["contour_offset_mm"] = "wide".into();
     let why = unknown_fields(&config).unchecked.expect("not checked");
     assert!(why.contains("cannot be read"), "{why}");
 }
@@ -203,11 +204,14 @@ fn a_long_list_is_searched_once_for_each_kind_of_item() {
         "center_obj_mm": [0, 0], "radius_mm": 5, "peak_dn": 90, "specular_lobe_rad": null,
     });
     config["render"]["glare_spots"] = vec![spot; 10_000].into();
-    config["custom_scene"] = json!({ "primary": plate, "distractors": others });
+    config["task"]["custom_scene"] = json!({ "primary": plate, "distractors": others });
     known(&config, "a long list");
     // Known in the other items of the list, which have another kind.
     others[700][0] = plate.clone();
     others[700][0]["hole_radius_mm"] = 1.into();
-    config["custom_scene"]["distractors"] = others.into();
-    only(&config, "custom_scene.distractors[700][0].hole_radius_mm");
+    config["task"]["custom_scene"]["distractors"] = others.into();
+    only(
+        &config,
+        "task.custom_scene.distractors[700][0].hole_radius_mm",
+    );
 }

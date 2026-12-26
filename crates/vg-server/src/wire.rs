@@ -8,7 +8,7 @@ use vg_core::{ObjectModel, WorkpieceRef};
 use vg_eval::{
     CellNotes, ComparisonReport, ControllerMode, ObjectFollowReport, PanelPlace, PoseReachMetrics,
     PoseReachReport, PoseTolerance, ReadConfig, RunDescription, ScenarioConfig, ScenarioDescriptor,
-    ScenarioEvent, ScenarioEventKind, ScenarioOverrides, ShapePreset, Task,
+    ScenarioEvent, ScenarioEventKind, ScenarioOverrides, ShapePreset,
 };
 use vg_sim::{ObjectMotion, PlatformSpec};
 
@@ -870,12 +870,14 @@ impl ScenarioSettings {
         let (pose_reach, object_follow) = (cfg.pose_reach(), cfg.object_follow());
         // An object-follow scenario has a motion and a camera of its own.
         let table = object_follow.is_none();
-        let planar = matches!(cfg.task, Task::PlanarContour | Task::SetPoint);
-        let raised = !cfg.ignores_part_plane();
+        let planar = cfg.planar();
+        let raised = cfg.uses_part_plane();
         Self {
             seed: cfg.seed,
-            shape_preset: cfg.draws_shape_preset().then_some(cfg.shape_preset),
-            controller: table.then_some(cfg.controller),
+            shape_preset: planar
+                .filter(|_| cfg.draws_shape_preset())
+                .map(|run| run.shape_preset),
+            controller: cfg.controller(),
             disturbance_mm: step.filter(|_| table).map(|s| s.0),
             disturbance_yaw_deg: step.filter(|_| table).map(|s| s.1),
             motion: motion.map(|e| e.label),
@@ -888,7 +890,7 @@ impl ScenarioSettings {
             stereo_rig: table.then_some(cfg.stereo_rig),
             part_elevation_mm: raised.then(|| cfg.part_plane().0),
             part_tilt_deg: raised.then(|| cfg.part_plane().1),
-            bound_mpc: planar.then_some(cfg.contour.bound_mpc.enabled),
+            bound_mpc: planar.map(|run| run.contour.bound_mpc.enabled),
             guidance_law: pose_reach.map(|p| p.law),
             use_estimator: pose_reach.map(|p| p.use_estimator),
             fov_governor: pose_reach

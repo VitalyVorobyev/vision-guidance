@@ -2,7 +2,6 @@ use vg_core::{FidelityTier, StereoRigMode, StopCause};
 use vg_sim::{Shading, Surface3D};
 
 use super::*;
-use crate::runner::{RunnerKind, runner_kind};
 
 #[test]
 fn every_scenario_has_a_family_title_and_sensor_and_loop_tags() {
@@ -78,11 +77,12 @@ fn advertised_metadata_matches_the_preset_that_runs() {
     for d in list_scenarios() {
         let cfg = ScenarioConfig::preset(d.id);
         assert_eq!(
-            d.default_controller, cfg.controller,
+            d.default_controller,
+            cfg.controller(),
             "{}: advertised default controller differs from the preset",
             d.slug
         );
-        assert_eq!(d.fidelity, cfg.fidelity, "{}: fidelity", d.slug);
+        assert_eq!(d.fidelity, cfg.fidelity(), "{}: fidelity", d.slug);
     }
 }
 
@@ -190,19 +190,21 @@ fn validation_refuses_a_config_level_external_error_with_a_static_camera() {
 /// not produce.
 #[test]
 fn validation_refuses_a_tier_the_runner_does_not_produce() {
-    let mut laser = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
-    laser.fidelity = FidelityTier::Analytical;
-    let errs = laser.validate().expect_err("laser runs render images");
-    assert!(errs.iter().any(|e| e.text.contains("fidelity")), "{errs:?}");
-
-    for id in [ScenarioId::E0PbvsConverge, ScenarioId::G1PoseReachNominal] {
+    for id in [
+        ScenarioId::E0LineFollowDisturbance,
+        ScenarioId::G1PoseReachNominal,
+    ] {
         for tier in [
             FidelityTier::PhysicallyRendered,
             FidelityTier::ReplayedReal,
             FidelityTier::LivePhysical,
         ] {
             let mut cfg = ScenarioConfig::preset(id);
-            cfg.fidelity = tier;
+            match &mut cfg.task {
+                Task::PlanarContour(run) => run.fidelity = tier,
+                Task::PoseReach(run) => run.fidelity = tier,
+                _ => unreachable!("the other tasks have no such setting"),
+            }
             let errs = cfg.validate().expect_err("a simulated run is tier A or B");
             assert!(errs.iter().any(|e| e.text.contains("fidelity")), "{errs:?}");
         }
@@ -439,6 +441,8 @@ fn overrides_validate_first_then_reject_knobs_of_another_family() {
     assert!(
         mpc.build(ScenarioId::E4EyeInHandContourFollow)
             .unwrap()
+            .planar()
+            .unwrap()
             .contour
             .bound_mpc
             .enabled
@@ -458,6 +462,8 @@ fn overrides_validate_first_then_reject_knobs_of_another_family() {
     assert!(
         filter
             .build(ScenarioId::E4EyeInHandContourFollow)
+            .unwrap()
+            .planar()
             .unwrap()
             .contour
             .use_delay_filter
@@ -514,7 +520,7 @@ fn set_point_controller_modes_map_to_guidance_laws_and_keep_their_wire_names() {
     ] {
         assert_eq!(serde_json::from_str::<ControllerMode>(json).unwrap(), mode);
         assert_eq!(serde_json::to_string(&mode).unwrap(), json);
-        assert_eq!(mode.guidance_law(), law);
+        assert_eq!(mode.to_set_point().map(GuidanceLawKind::from), law);
     }
 }
 
@@ -628,10 +634,7 @@ fn every_planar_contour_preset_with_a_yaw_limit_limits_the_tilt() {
     let mut n = 0;
     for id in SCENARIOS.iter().map(|spec| spec.id) {
         let cfg = ScenarioConfig::preset(id);
-        let planar = matches!(
-            runner_kind(&cfg),
-            RunnerKind::Analytical | RunnerKind::Image
-        ) && cfg.controller.guidance_law().is_none();
+        let planar = cfg.planar().is_some();
         let yaw = cfg.gate.max_yaw_rms_deg;
         let expected = yaw
             .or(cfg.gate.max_yaw_before_event_deg)
@@ -648,17 +651,14 @@ fn every_planar_contour_preset_with_a_yaw_limit_limits_the_tilt() {
 fn a_run_that_places_its_part_itself_refuses_a_raised_or_tilted_one() {
     for (id, refused) in [
         (ScenarioId::E0LineFollowDisturbance, true),
-        (ScenarioId::E0PbvsConverge, true),
-        (ScenarioId::E5TiltedPlaneLaser, true),
-        (ScenarioId::G7HousingTurntable, true),
         (ScenarioId::E4EyeInHandContourFollow, false),
         (ScenarioId::G1PoseReachNominal, false),
     ] {
         for (elevation_mm, tilt_deg) in [(10.0, [0.0; 2]), (0.0, [5.0, 0.0]), (0.0, [0.0, 5.0])] {
             let mut cfg = ScenarioConfig::preset(id);
             assert_eq!(cfg.validate(), Ok(()));
-            *cfg.part_plane_mut().0 = elevation_mm;
-            *cfg.part_plane_mut().1 = tilt_deg;
+            let (elevation, tilt) = cfg.part_plane_mut().unwrap();
+            (*elevation, *tilt) = (elevation_mm, tilt_deg);
             let errors = cfg.validate().err().unwrap_or_default();
             assert_eq!(errors.len(), usize::from(refused), "{id:?}: {errors:?}");
             assert!(
@@ -666,6 +666,33 @@ fn a_run_that_places_its_part_itself_refuses_a_raised_or_tilted_one() {
                     .iter()
                     .all(|e| e.text.contains("pose reach use them"))
             );
+        }
+    }
+}
+
+/// The same request for a task that has no such setting. Zero is what the run has anyway.
+#[test]
+fn a_request_raises_or_tilts_only_a_part_on_a_plane() {
+    for id in [ScenarioId::E0PbvsConverge, ScenarioId::E5TiltedPlaneLaser] {
+        for (elevation_mm, tilt_deg, setting) in [
+            (10.0, [0.0; 2], Some("part_elevation_mm")),
+            (0.0, [5.0, 0.0], Some("part_tilt_deg")),
+            (0.0, [0.0; 2], None),
+        ] {
+            let request = ScenarioOverrides {
+                part_elevation_mm: Some(elevation_mm),
+                part_tilt_deg: Some(tilt_deg),
+                ..ScenarioOverrides::default()
+            };
+            let refused = match request.build(id) {
+                Ok(_) => None,
+                Err(OverrideError::Invalid(errors)) => {
+                    assert!(errors[0].text.contains("pose reach use them"));
+                    Some(errors[0].path.clone())
+                }
+                Err(other) => panic!("{other}"),
+            };
+            assert_eq!(refused.as_deref(), setting, "{id:?}");
         }
     }
 }

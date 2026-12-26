@@ -11,10 +11,11 @@ use vg_control::GuidanceLawKind;
 use vg_core::{FidelityTier, StereoRigMode, WorkpieceRef};
 use vg_sim::ObjectMotion;
 
-use super::config::{ControllerMode, ExternalPriorMode, ScenarioConfig, ShapePreset};
+use super::config::{ControllerMode, PlanarContourSpec, ScenarioConfig, SetPointSpec, ShapePreset};
 use super::id::ScenarioId;
+use super::read::{chosen_settings, named};
 use super::task::{Task, TaskKind};
-use super::validate::ConfigError;
+use super::validate::{ConfigError, part_plane_without_effect};
 use crate::pose_reach::StartPoseBox;
 
 /// Fraction of the run duration at which a requested step disturbance happens.
@@ -148,6 +149,13 @@ impl ScenarioOverrides {
             )));
         }
         let notes = self.apply_fields(cfg);
+        // A task without this plane cannot say so itself. Zero is what such a run has.
+        let raised = self.part_elevation_mm.is_some_and(|mm| mm != 0.0);
+        let tilted = self.part_tilt_deg.is_some_and(|deg| deg != [0.0; 2]);
+        if (raised || tilted) && cfg.part_plane_mut().is_none() {
+            let error = part_plane_without_effect(cfg, "", raised);
+            return Err(OverrideError::Invalid(vec![error]));
+        }
         cfg.validate().map_err(OverrideError::Invalid)?;
         self.apply_family_knobs(cfg)?;
         Ok(notes)
@@ -163,22 +171,11 @@ impl ScenarioOverrides {
         if let Some(seed) = self.seed {
             cfg.seed = seed;
         }
-        if let Some(shape) = self.shape_preset {
-            cfg.shape_preset = shape;
-        }
         if let Some(controller) = self.controller {
-            cfg.controller = controller;
-            // Without images the controller decides between these two. With images a run follows
-            // a contour with every controller.
-            if cfg.fidelity != FidelityTier::SyntheticImage
-                && matches!(cfg.task, Task::PlanarContour | Task::SetPoint)
-            {
-                let task = match controller.guidance_law() {
-                    Some(_) => TaskKind::SetPoint,
-                    None => TaskKind::PlanarContour,
-                };
-                notes = move_to(cfg, task);
-            }
+            notes.extend(change_controller(cfg, controller));
+        }
+        if let (Some(shape), Some(run)) = (self.shape_preset, cfg.planar_mut()) {
+            run.shape_preset = shape;
         }
         if let Some(delay_ms) = self.delay_ms {
             // Negative delays count as zero; a non-finite one is left for `validate`.
@@ -218,7 +215,7 @@ impl ScenarioOverrides {
         }
         match self.dropout_enabled {
             Some(true) if cfg.has_outage() => {}
-            Some(true) if cfg.fidelity == FidelityTier::SyntheticImage => {
+            Some(true) if cfg.fidelity() == FidelityTier::SyntheticImage => {
                 cfg.render_occlusion_window = Some(DROPOUT_WINDOW_S);
                 cfg.timing.dropout_windows.clear();
             }
@@ -240,18 +237,16 @@ impl ScenarioOverrides {
                 *field = v;
             }
         }
-        if let Some(offset) = self.contour_offset_mm {
-            cfg.contour_offset_mm = offset;
-            cfg.contour.desired_lateral_offset_mm = f64::from(offset);
+        if let (Some(offset), Some(run)) = (self.contour_offset_mm, cfg.planar_mut()) {
+            run.contour_offset_mm = offset;
+            run.contour.desired_lateral_offset_mm = f64::from(offset);
         }
         if let Some(stereo) = self.stereo_rig {
             cfg.stereo_rig = stereo;
         }
-        if let Some(elevation) = self.part_elevation_mm {
-            *cfg.part_plane_mut().0 = elevation;
-        }
-        if let Some(tilt) = self.part_tilt_deg {
-            *cfg.part_plane_mut().1 = tilt;
+        if let Some((elevation_mm, tilt_deg)) = cfg.part_plane_mut() {
+            *elevation_mm = self.part_elevation_mm.unwrap_or(*elevation_mm);
+            *tilt_deg = self.part_tilt_deg.unwrap_or(*tilt_deg);
         }
         if let Some(pr) = cfg.pose_reach_mut() {
             if let Some(law) = self.guidance_law {
@@ -331,53 +326,75 @@ impl ScenarioOverrides {
             )));
         }
         if let Some(on) = self.bound_mpc {
-            if cfg.task.kind() == TaskKind::Seam {
-                return Err(bound_mpc_elsewhere());
-            }
-            cfg.contour.bound_mpc.enabled = on;
+            let run = cfg.planar_mut().ok_or_else(bound_mpc_elsewhere)?;
+            run.contour.bound_mpc.enabled = on;
         }
         if let Some(on) = self.delay_filter {
-            if cfg.controller != ControllerMode::ContourClosedLoop {
-                return Err(delay_filter_elsewhere(slug));
-            }
-            cfg.contour.use_delay_filter = on;
+            let run = cfg.planar_mut().filter(|run| run.is_closed_loop());
+            let run = run.ok_or_else(|| delay_filter_elsewhere(slug))?;
+            run.contour.use_delay_filter = on;
         }
         Ok(())
     }
 }
 
-/// Give `cfg` this task and take out the settings that belong to the other one: the user has changed
-/// the controller and not them. One sentence for each. In a cell with a tool, `tool_gap_mm` and
-/// `contour.desired_standoff_m` stay, and the run is refused if they do not fit.
-fn move_to(cfg: &mut ScenarioConfig, task: TaskKind) -> Vec<String> {
-    if cfg.task.kind() == task {
-        return Vec::new();
-    }
-    cfg.task = if task == TaskKind::SetPoint {
-        Task::SetPoint
-    } else {
-        Task::PlanarContour
+/// Set the controller. Without images it decides between following a contour and moving to a set
+/// point, so `cfg` can get the other task: its settings have the values of the presets, and the
+/// start stays. The answer names what the user had chosen for the task that is gone.
+fn change_controller(cfg: &mut ScenarioConfig, controller: ControllerMode) -> Option<String> {
+    let (task, chosen) = match (&mut cfg.task, controller.to_set_point()) {
+        (Task::SetPoint(spec), Some(controller)) => {
+            spec.controller = controller;
+            return None;
+        }
+        (Task::PlanarContour(spec), Some(controller))
+            if spec.fidelity == FidelityTier::Analytical =>
+        {
+            let task = Task::SetPoint(Box::new(SetPointSpec {
+                controller,
+                initial_offset_mm_deg: spec.initial_offset_mm_deg,
+                initial_object_pose: spec.initial_object_pose,
+                ..SetPointSpec::default()
+            }));
+            (task, chosen_settings(spec))
+        }
+        // With images a run follows a contour with every controller.
+        (Task::PlanarContour(spec), _) => {
+            spec.controller = controller;
+            return None;
+        }
+        (Task::SetPoint(spec), None) => {
+            let task = Task::PlanarContour(Box::new(PlanarContourSpec {
+                controller,
+                initial_offset_mm_deg: spec.initial_offset_mm_deg,
+                initial_object_pose: spec.initial_object_pose,
+                ..PlanarContourSpec::straight_line()
+            }));
+            (task, chosen_settings(spec))
+        }
+        (Task::Seam(_) | Task::PoseReach(_) | Task::PartFollowing(_), _) => return None,
     };
-    let mut left_out = Vec::new();
-    if task == TaskKind::SetPoint {
-        if cfg.custom_scene.take().is_some() {
-            left_out.push("custom_scene");
-        }
-        if cfg.traces_a_line() {
-            cfg.external_prior_mode = ExternalPriorMode::default();
-            left_out.push("external_prior_mode straight_line");
-        }
-    } else if cfg.set_point_height_m.take().is_some() {
-        left_out.push("set_point_height_m");
-    }
-    let task = task.slug();
-    let note = |setting| {
+    cfg.task = task;
+    let kept = [
+        "controller",
+        "fidelity",
+        "initial_offset_mm_deg",
+        "initial_object_pose",
+    ];
+    let left_out: Vec<_> = chosen
+        .into_iter()
+        .filter(|name| !kept.contains(&name.split('.').next().unwrap_or_default()))
+        .collect();
+    let are = if left_out.len() == 1 { "is" } else { "are" };
+    (!left_out.is_empty()).then(|| {
         format!(
-            "{setting} is left out: the changed controller makes this a run of the task {task}, \
-             which cannot have it."
+            "{} {are} left out: the changed controller makes this a run of the task {}, which \
+             cannot have {}.",
+            named(&left_out),
+            cfg.task.kind().slug(),
+            if left_out.len() == 1 { "it" } else { "them" }
         )
-    };
-    left_out.into_iter().map(note).collect()
+    })
 }
 
 fn bound_mpc_elsewhere() -> OverrideError {

@@ -98,7 +98,8 @@ export interface ScenarioDescriptor {
   /** What its run does. */
   task: TaskKind;
   fidelity: FidelityTier;
-  default_controller: ControllerMode;
+  /** `null`: the task has no such setting. */
+  default_controller: ControllerMode | null;
   category?: ScenarioCategory;
   /** Experiment group, e.g. "E4". Absent on older servers. */
   experiment?: string;
@@ -124,9 +125,6 @@ export interface ScenarioDescriptor {
 
 /** Answer of `GET /api/scenarios`. */
 export type ScenarioList = ScenarioDescriptor[];
-
-/** The settings that not every task can have, with the tasks that can. Only in a fixture. */
-export type TaskSettings = Record<string, TaskKind[]>;
 
 /**
  * What a scenario has for the fields of a `RunRequest`, under the same names. `null`: the scenario
@@ -1761,6 +1759,7 @@ export interface SeamSpec {
 
 /** Settings of the task `pose_reach` (`vg_eval::PoseReachSpec`). */
 export interface PoseReachSpec {
+  fidelity: FidelityTier;
   law: string;
   use_estimator: boolean;
   part: Record<string, number>;
@@ -1775,13 +1774,78 @@ export interface PoseReachSpec {
   [key: string]: unknown;
 }
 
+/** Settings of the task `planar_contour` (`vg_eval::PlanarContourSpec`). */
+export interface PlanarContourSpec {
+  fidelity: FidelityTier;
+  controller: ControllerMode;
+  initial_offset_mm_deg: [number, number, number, number];
+  initial_object_pose: { x_m: number; y_m: number; yaw_rad: number };
+  contour: {
+    nominal_speed_m_s: number;
+    desired_lateral_offset_mm: number;
+    /** Absent: the value of the program, or of the tool of the cell. */
+    desired_standoff_m?: number;
+    gain_lateral: number;
+    gain_standoff: number;
+    gain_yaw: number;
+    curvature_slowdown_mm: number;
+    use_delay_filter: boolean;
+    delay_filter: Record<string, unknown>;
+    bound_mpc?: Record<string, unknown>;
+    safety: Record<string, number>;
+    dls: Record<string, number>;
+  };
+  shape_preset: ShapePreset;
+  contour_offset_mm: number;
+  global_reloc_fps: number;
+  global_reloc_delay_s: number;
+  inject_false_proposals: boolean;
+  /** Simulation times (s) of the injected false proposals, increasing. */
+  false_proposal_times_s?: number[];
+  external_prior_mode: ExternalPriorMode;
+  part_elevation_mm?: number;
+  part_tilt_deg?: [number, number];
+  reject_glare_stations?: boolean;
+  /** The outline of the part, in place of `shape_preset`. */
+  custom_scene?: Record<string, unknown> | null;
+  /** Distance from the tip of the cell's tool to the part. */
+  tool_gap_mm?: number;
+  /** Error of the tip in the frame of the stated tip: x, y, z (mm), roll, pitch, yaw (deg). */
+  tool_error_mm_deg?: [number, number, number, number, number, number];
+}
+
+/** Settings of the task `set_point` (`vg_eval::SetPointSpec`), which has no images. */
+export interface SetPointSpec {
+  controller: "pbvs" | "ibvs";
+  initial_offset_mm_deg: [number, number, number, number];
+  initial_object_pose: { x_m: number; y_m: number; yaw_rad: number };
+  /** Height of the camera at the goal. */
+  height_m: number;
+  pbvs: {
+    gain_pos: number;
+    gain_rot: number;
+    converge_pos_mm: number;
+    converge_rot_deg: number;
+    safety: Record<string, number>;
+    dls: Record<string, number>;
+  };
+  ibvs: {
+    gain: number;
+    assumed_depth_m: number;
+    interaction_damping: number;
+    converge_pixel_rms: number;
+    safety: Record<string, number>;
+    dls: Record<string, number>;
+  };
+}
+
 /** What a run does, with the settings that only this task has (`vg_eval::Task`). */
 export type Task =
-  | { kind: "planar_contour" }
+  | ({ kind: "planar_contour" } & PlanarContourSpec)
   | ({ kind: "seam" } & SeamSpec)
   | ({ kind: "pose_reach" } & PoseReachSpec)
   | ({ kind: "part_following" } & ObjectFollowSpec)
-  | { kind: "set_point" };
+  | ({ kind: "set_point" } & SetPointSpec);
 
 /** The kind of seam of a `seam` run without a `surface_3d`: the run puts a panel of it on the table. */
 export type SeamKind =
@@ -1865,13 +1929,9 @@ export interface PhotometricConfig {
 export interface ScenarioConfig {
   id: string;
   task: Task;
-  fidelity: FidelityTier;
   seed: number;
   dt_s: number;
   duration_s: number;
-  controller: ControllerMode;
-  initial_offset_mm_deg: [number, number, number, number];
-  initial_object_pose: { x_m: number; y_m: number; yaw_rad: number };
   object_motion: ObjectMotion;
   timing: {
     camera_fps: number;
@@ -1911,39 +1971,6 @@ export interface ScenarioConfig {
     repeatability_std_rad: number;
     joint_bias_rad: number[];
   };
-  pbvs: {
-    gain_pos: number;
-    gain_rot: number;
-    converge_pos_mm: number;
-    converge_rot_deg: number;
-    safety: Record<string, number>;
-    dls: Record<string, number>;
-  };
-  ibvs: {
-    gain: number;
-    assumed_depth_m: number;
-    interaction_damping: number;
-    converge_pixel_rms: number;
-    safety: Record<string, number>;
-    dls: Record<string, number>;
-  };
-  contour: {
-    nominal_speed_m_s: number;
-    desired_lateral_offset_mm: number;
-    /** Absent: the value of the program, or of the tool of the cell. */
-    desired_standoff_m?: number;
-    gain_lateral: number;
-    gain_standoff: number;
-    gain_yaw: number;
-    curvature_slowdown_mm: number;
-    use_delay_filter: boolean;
-    delay_filter: Record<string, unknown>;
-    bound_mpc?: Record<string, unknown>;
-    safety: Record<string, number>;
-    dls: Record<string, number>;
-  };
-  shape_preset: ShapePreset;
-  contour_offset_mm: number;
   render_occlusion_window: [number, number] | null;
   render: {
     bg_dn: number;
@@ -1960,26 +1987,9 @@ export interface ScenarioConfig {
     shading: "lit" | "flat" | "photometric";
     photometric?: PhotometricConfig | undefined;
   };
-  global_reloc_fps: number;
-  global_reloc_delay_s: number;
-  inject_false_proposals: boolean;
-  /** Simulation times (s) of the injected false proposals, increasing. */
-  false_proposal_times_s?: number[];
-  external_prior_mode: ExternalPriorMode;
-  reject_glare_stations?: boolean;
   stereo_rig?: StereoRigMode;
   stereo_mismatch?: StereoCalibrationMismatch;
-  part_elevation_mm?: number;
-  part_tilt_deg?: [number, number];
-  /** The outline of the part, in place of `shape_preset`. */
-  custom_scene?: Record<string, unknown> | null;
   custom_title?: string | null;
-  /** Height of the camera at the goal of an E0 set-point run. Absent: `contour.desired_standoff_m`. */
-  set_point_height_m?: number | null;
-  /** Distance from the tip of the cell's tool to the part. */
-  tool_gap_mm?: number;
-  /** Error of the tip in the frame of the stated tip: x, y, z (mm), roll, pitch, yaw (deg). */
-  tool_error_mm_deg?: [number, number, number, number, number, number];
   gate: AcceptanceGate;
 }
 

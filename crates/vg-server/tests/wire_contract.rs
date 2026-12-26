@@ -475,10 +475,10 @@ async fn the_place_of_a_panel_matches_the_typescript_fixture() {
 #[tokio::test]
 async fn a_refused_configuration_matches_the_typescript_fixture() {
     let app = build_router(AppState::new(), None);
-    let uri = "/api/scenarios/e0_pbvs_converge/config";
+    let uri = "/api/scenarios/e0_line_follow_disturbance/config";
     let mut config = request(&app, "GET", uri, None).await;
     config["dt_s"] = Value::from(1.0);
-    config["part_elevation_mm"] = Value::from(10.0);
+    config["task"]["part_elevation_mm"] = Value::from(10.0);
     let body = Some(serde_json::json!({ "config": config }));
     let refused = StatusCode::BAD_REQUEST;
     let error = answer(&app, "POST", "/api/run-config", body, refused).await;
@@ -506,27 +506,17 @@ async fn the_schema_of_a_scenario_matches_the_typescript_fixture() {
     check_typed_fixture("scenarioSchema.ts", "JsonSchema", &schema);
 }
 
-/// The settings that not every task can have, with the tasks that can. The Editor takes them out when
-/// the task changes, by a table that a web test compares with this fixture. The settings to try come
-/// from the schema, so a new one fails here until it has a value.
+/// A setting that only some tasks can have belongs into their blocks. The form would show it for
+/// every task, and nothing takes it out when the task changes. The settings to try come from the
+/// schema, so a new one fails here until it has a value.
 #[test]
-fn the_settings_that_belong_to_a_task_match_the_typescript_fixture() {
+fn every_task_can_have_the_settings_that_stand_beside_it() {
     let presets: Vec<ScenarioConfig> = list_scenarios()
         .iter()
         .map(|scenario| ScenarioConfig::preset(scenario.id))
         .collect();
-    let scene = serde_json::json!({
-        "primary": { "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 },
-        "distractors": [],
-    });
     // What no preset has.
-    let values = BTreeMap::from([
-        ("custom_scene", scene),
-        ("custom_title", "Mine".into()),
-        ("set_point_height_m", 0.4.into()),
-        ("tool_error_mm_deg", serde_json::json!([0, 0, 0, 0, 0, 0])),
-        ("tool_gap_mm", 5.0.into()),
-    ]);
+    let values = BTreeMap::from([("custom_title", Value::from("Mine"))]);
     let written: Vec<Value> = presets
         .iter()
         .map(|cfg| serde_json::to_value(cfg).unwrap())
@@ -542,7 +532,7 @@ fn the_settings_that_belong_to_a_task_match_the_typescript_fixture() {
                 .is_some_and(|of| of.iter().any(is_null))
     };
     let optional = schema["properties"].as_object().unwrap().iter();
-    let mut settings: Vec<(&str, Value)> = optional
+    let settings: Vec<(&str, Value)> = optional
         .filter(|(_, schema)| can_be_off(schema))
         .map(|(name, _)| {
             let of_preset = written.iter().map(|cfg| &cfg[name]).find(|v| !v.is_null());
@@ -551,9 +541,6 @@ fn the_settings_that_belong_to_a_task_match_the_typescript_fixture() {
             (name.as_str(), value.clone())
         })
         .collect();
-    // The one setting that is always there and has a value of one task.
-    let line = serde_json::json!({ "mode": "straight_line" });
-    settings.push(("external_prior_mode", line));
 
     let mut tasks: Vec<Value> = Vec::new();
     for cfg in &written {
@@ -562,30 +549,16 @@ fn the_settings_that_belong_to_a_task_match_the_typescript_fixture() {
         }
     }
     assert_eq!(tasks.len(), 5, "a preset of each task: {tasks:?}");
-    let mut belongs = serde_json::Map::new();
     for (name, value) in settings {
-        let can_have = |task: &&Value| {
-            let mut cfg = written
-                .iter()
-                .find(|cfg| cfg["task"]["kind"] == **task)
-                .unwrap()
-                .clone();
+        for task in &tasks {
+            let of_task = |cfg: &&Value| cfg["task"]["kind"] == *task;
+            let mut cfg = written.iter().find(of_task).unwrap().clone();
             cfg[name] = value.clone();
             let cfg: ScenarioConfig = serde_json::from_value(cfg).unwrap();
             let errors = cfg.validate().err().unwrap_or_default();
-            !errors.iter().any(|error| error.path == name)
-        };
-        let of: Vec<Value> = tasks.iter().filter(can_have).cloned().collect();
-        assert!(!of.is_empty(), "no task takes this value of `{name}`");
-        if of.len() < tasks.len() {
-            belongs.insert(name.to_owned(), of.into());
+            assert!(!errors.iter().any(|e| e.path == name), "{name}: {task}");
         }
     }
-    let belongs = Value::from(belongs);
-    check_typed_fixture("taskSettings.ts", "TaskSettings", &belongs);
-    // No floating-point result is in it, so the values count on every platform.
-    let text = std::fs::read_to_string(fixture_dir().join("taskSettings.ts")).unwrap();
-    assert_eq!(parse_module("TaskSettings", &text).1, belongs);
 }
 
 /// The built-in cell, one that can be chosen, one with errors and one that cannot be run.

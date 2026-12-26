@@ -6,6 +6,9 @@ use std::process::Command;
 use serde_json::{Value, json};
 use vg_eval::{ScenarioConfig, ScenarioId};
 
+#[path = "../../vg-eval/tests/older_form/mod.rs"]
+mod older_form;
+
 /// What `vg-cli run --config` prints on standard error for a file with this text, and whether it
 /// ran.
 fn run(name: &str, text: &str) -> (bool, String) {
@@ -31,9 +34,8 @@ fn a_changed_controller_runs_and_says_what_it_does() {
         text
     };
     // A file of version 0.2.0 whose controller is changed: it has no task and names no line.
-    let mut old = serde_json::to_value(ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop))
-        .expect("JSON");
-    assert!(old.as_object_mut().expect("a map").remove("task").is_some());
+    let mut old =
+        older_form::without_task(&ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop));
     old["external_prior_mode"] = json!({ "mode": "coarse_mask_only" });
     old["fidelity"] = "analytical".into();
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("old-line.json");
@@ -45,7 +47,7 @@ fn a_changed_controller_runs_and_says_what_it_does() {
         "{text}"
     );
     assert!(
-        text.contains("note: external_prior_mode straight_line is left out"),
+        text.contains("note: external_prior_mode is left out: the changed controller"),
         "{text}"
     );
     assert!(!text.contains("has no effect"), "{text}");
@@ -63,10 +65,10 @@ fn a_changed_controller_runs_and_says_what_it_does() {
 /// Every problem, in the words of `ScenarioConfig::validate`, in one line.
 #[test]
 fn every_problem_is_printed_with_its_setting_and_the_allowed_range() {
-    let mut config = ScenarioConfig::preset(ScenarioId::E0PbvsConverge);
+    let mut config = ScenarioConfig::preset(ScenarioId::E0LineFollowDisturbance);
     config.dt_s = 1.0;
     config.timing.jitter_s = -1.0;
-    config.part_elevation_mm = 10.0;
+    config.planar_mut().unwrap().part_elevation_mm = 10.0;
     let (ran, text) = run("refused", &serde_json::to_string(&config).expect("JSON"));
     assert!(!ran);
     let expected = "Error: invalid ScenarioConfig: \
@@ -94,7 +96,7 @@ fn a_value_that_cannot_be_checked_is_an_error_with_the_file() {
 #[test]
 fn a_setting_that_does_not_exist_is_refused_by_its_path() {
     let preset = |id| serde_json::to_value(ScenarioConfig::preset(id)).expect("JSON");
-    let start = preset(ScenarioId::E0PbvsConverge);
+    let start = preset(ScenarioId::E0LineFollowDisturbance);
     let (ran, text) = run("known", &start.to_string());
     assert!(ran, "{text}");
     let refused = |name: &str, edit: &dyn Fn(&mut Value)| {
@@ -108,7 +110,7 @@ fn a_setting_that_does_not_exist_is_refused_by_its_path() {
     let unknown = "is not a setting that this version knows";
     assert_eq!(
         refused("top-level", &|c| c["tool_gap"] = 5.0.into()),
-        format!("tool_gap {unknown} (did you mean tool_gap_mm?)")
+        format!("tool_gap {unknown} (did you mean task.tool_gap_mm?)")
     );
     assert_eq!(
         refused("nested", &|c| c["gate"]["max_tilt_rms_dg"] = 1.0.into()),

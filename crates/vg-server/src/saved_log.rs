@@ -298,7 +298,8 @@ fn scene_note(cfg: &ScenarioConfig, files: &[(ContentRef<'_>, FileDoubt)]) -> Op
             }
             // The path in the 3D view is that of the log.
             ContentRef::File(path) => {
-                let ExternalPriorMode::FrozenJsonPrior { path: prior } = &cfg.external_prior_mode
+                let ExternalPriorMode::FrozenJsonPrior { path: prior } =
+                    &cfg.planar()?.external_prior_mode
                 else {
                     return None;
                 };

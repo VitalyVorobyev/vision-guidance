@@ -116,6 +116,9 @@ pub fn export_blender_trajectory(
         "cannot export {}: with joint errors the arm is not where its encoders say, and the log holds only the encoder angles",
         cfg.id.slug()
     );
+    let run = cfg
+        .planar()
+        .context("only a contour run can be exported for Blender")?;
     std::fs::create_dir_all(out_dir)
         .with_context(|| format!("failed to create export dir {}", out_dir.display()))?;
 
@@ -124,9 +127,9 @@ pub fn export_blender_trajectory(
     let true_cal = cell.true_calibration().inner();
     let eih = &true_cal.eye_in_hand;
     let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
-    let scene_shape = scene_shape_for_config(cfg);
+    let scene_shape = scene_shape_for_config(run);
 
-    let initial_obj = cfg.initial_object_pose.to_isometry();
+    let initial_obj = run.initial_object_pose.to_isometry();
     let pts_mm = scene_shape.primary.sample_true_boundary_mm(96);
     let initial_prior_table_mm: Vec<[f32; 2]> = pts_mm
         .iter()
@@ -323,10 +326,10 @@ pub fn export_blender_trajectory(
             notes: Some("Matched Tier B Lit frames on identical Blender trajectory".to_owned()),
         }),
         assumed_calibration: cell.assumed_calibration().inner().clone(),
-        shape_preset: Some(cfg.shape_preset),
+        shape_preset: Some(run.shape_preset),
         initial_prior_table_mm: initial_prior_table_mm.clone(),
         closed: true,
-        contour_control: cfg.contour,
+        contour_control: run.contour,
         gate: base_gate,
         frames: entries.clone(),
     };
@@ -353,10 +356,10 @@ pub fn export_blender_trajectory(
             ),
         }),
         assumed_calibration: cell.assumed_calibration().inner().clone(),
-        shape_preset: Some(cfg.shape_preset),
+        shape_preset: Some(run.shape_preset),
         initial_prior_table_mm: initial_prior_table_mm.clone(),
         closed: true,
-        contour_control: cfg.contour,
+        contour_control: run.contour,
         gate: base_gate,
         frames: entries.clone(),
     };
@@ -380,10 +383,10 @@ pub fn export_blender_trajectory(
             notes: None,
         }),
         assumed_calibration: cell.assumed_calibration().inner().clone(),
-        shape_preset: Some(cfg.shape_preset),
+        shape_preset: Some(run.shape_preset),
         initial_prior_table_mm,
         closed: true,
-        contour_control: cfg.contour,
+        contour_control: run.contour,
         gate: base_gate,
         frames: entries,
     };

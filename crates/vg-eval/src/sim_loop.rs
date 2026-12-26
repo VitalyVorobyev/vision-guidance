@@ -702,7 +702,7 @@ pub(crate) fn scenario_log(
 ) -> Result<ExperimentLog> {
     let log = build_experiment_log(
         cfg.id.slug().to_owned(),
-        cfg.fidelity,
+        cfg.fidelity(),
         cfg.seed,
         cell.id().clone(),
         serde_json::to_value(cfg)?,

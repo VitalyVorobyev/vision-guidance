@@ -147,7 +147,7 @@ export function AllSettingsSection({
   }
   if (!schema.value) return <p className="text-xs text-fg-muted">Loading the list of settings…</p>;
 
-  const hidden = hiddenFields(schema.value, draft, problems);
+  const hidden = hiddenFields(draft, problems);
   const messages = fieldMessages(schema.value, draft, hidden, problems);
   if (refused) messages[refused.path] = refused.text;
   const form = schemaFor(schema.value, draft);
@@ -189,7 +189,7 @@ export function AllSettingsSection({
             : preset.errors
               ? `Changes are not marked: ${preset.errors.join(" ")}`
               : "Loading the values of the scenario…"}{" "}
-          {unreadSettings(schema.value, draft).length > 0 &&
+          {unreadSettings(draft).length > 0 &&
             "Settings that this kind of run does not read are not listed; the JSON section has them."}
         </p>
         {preset.errors ? (

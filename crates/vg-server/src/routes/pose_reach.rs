@@ -102,7 +102,7 @@ pub(crate) async fn pose_reach_monte_carlo_handler(
         ));
     }
     let (cfg, _) = pose_reach_config(&req.run)?;
-    let max_trials = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
+    let max_trials = if cfg.fidelity() == vg_core::FidelityTier::SyntheticImage {
         MAX_MC_TRIALS_TIER_B
     } else {
         MAX_MC_TRIALS_TIER_A
@@ -110,7 +110,7 @@ pub(crate) async fn pose_reach_monte_carlo_handler(
     if req.trials == 0 || req.trials > max_trials {
         return Err(ApiError::bad_request(format!(
             "`trials` must be between 1 and {max_trials} for a tier {} scenario",
-            cfg.fidelity.code()
+            cfg.fidelity().code()
         )));
     }
     let laws = req
