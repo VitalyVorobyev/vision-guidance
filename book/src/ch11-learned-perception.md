@@ -226,8 +226,9 @@ vg-cli learned-eval  ──  refinement  ──  scoring against truth   (Rust o
 
 ### Why offline
 
-- **Determinism.** The Rust evaluation reads polygons from files. It gives the same
-  tables on every machine, with no Python and no model.
+- **Determinism.** The Rust evaluation reads polygons from files, with no Python and no
+  model. A run must reproduce the recorded outcome of every scene; the errors in
+  millimetres may differ by 0.02 mm, because rounding differs between platforms.
 - **A model-free build.** The default installation and continuous integration never
   download `torch` or weights. The test `crates/vg-studies/tests/l1_learned_priors.rs`
   replays the frozen files and compares the outcome with the committed

@@ -3,9 +3,10 @@
 ## What this book is
 
 `vision-guidance` is a Rust workspace for studying camera-guided robot motion. It
-contains a simulated six-axis arm (a UR5e) with a camera on its wrist, classical image
-measurement, several visual-servoing controllers, a deterministic experiment runner and a
-web application, the Studio, for looking at runs.
+contains a simulated robot cell, with a camera on the wrist of the arm and another above
+the table, classical image measurement, several visual-servoing controllers, a
+deterministic experiment runner and a web application, the Studio, for looking at runs.
+The built-in cell has a UR5e; other cells are loaded from a [cell file](cell-file.md).
 
 This book explains that system from first principles. It is written for an engineer or
 student who is comfortable with linear algebra and some programming, and who has not
@@ -34,7 +35,8 @@ reported as measured. Chapter 11 describes the one study in which pretrained mod
 baseline. Chapter 12 states what exists towards embedded deployment, which is little, and what the
 edge tracker measured on real photographs. Chapter 13
 turns from outlines to solids: how a part known only by its mesh is detected, tracked
-and followed in six degrees of freedom, and what a learned proposer did and did not add.
+and followed in six degrees of freedom, and what learned proposers (SAM 2.1 with DINOv3
+or PE-Core) did and did not add.
 
 Read chapter 2 before anything else if you intend to read code: the naming convention
 for transforms (`a_se3_b`) is used on every page and in every source file.
@@ -63,14 +65,17 @@ vg-cli run e0_pbvs_converge
 
 which stands for `cargo run --release -p vg-cli -- run e0_pbvs_converge`.
 
-All runs are deterministic: the same scenario and seed give the same numbers on every
-machine. Only wall-clock times differ.
+All runs are deterministic: the same program, scenario and seed give the same numbers on
+the same platform, except for wall-clock times. Floating-point results differ a little
+between platforms, for example macOS on Apple silicon and Linux on x86-64, so your last
+digits can differ from those in this book.
 
-The Studio needs two processes:
+The [releases page](https://github.com/VitalyVorobyev/vision-guidance/releases) has the
+Studio ready to start. To build it, you also need [Bun](https://bun.sh):
 
 ```bash
-cargo run --release -p vg-server -- --port 8787    # terminal 1: simulation server
-cd web && bun install && bun run dev               # terminal 2: web application
+cd web && bun install && bun run build && cd ..
+cargo run --release -p vg-server -- --static-dir web/dist    # open http://127.0.0.1:8787
 ```
 
 The left rail selects a workspace:
