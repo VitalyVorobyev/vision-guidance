@@ -371,6 +371,7 @@ impl Surface3dController {
                     && let Some(ref obs) = env.payload
                 {
                     centering_obs = Some(obs);
+                    self.safety.note_view(t_sim, true);
                     let obs_pt = Vector3::from_row_slice(&obs.seam_point_world_m);
                     let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
                     let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();

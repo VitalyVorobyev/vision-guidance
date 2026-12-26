@@ -164,7 +164,8 @@ impl ContourFollowerController {
         }
     }
 
-    /// Whether the most recent control step used filter forward prediction without a fresh frame.
+    /// Whether the most recent control step moved on a prediction of the filter, because the newest
+    /// frame did not show the edge or was rejected as a jump.
     #[must_use]
     pub const fn last_step_was_predicted(&self) -> bool {
         self.last_is_predicted
@@ -243,17 +244,24 @@ impl ContourFollowerController {
             // take is not used in its place.
             let unfiltered = est.is_none();
             let usable = latest_obs.is_some_and(|e| e.status.is_usable() && e.payload.is_some());
-            // The filter bridges lost frames only while the robot moves. A robot on hold waits for a
-            // frame that shows the edge.
-            if (usable || unfiltered || self.safety.holds())
+            // The filter bridges lost and rejected frames only while the robot moves. A robot on hold
+            // waits for a frame that shows the edge where it can be.
+            let holds = self.safety.holds();
+            let rejected = usable && self.filter.last_update_was_rejected();
+            if (usable || unfiltered || holds)
                 && let Err(halt) = self.safety.check_with(t_sim, latest_obs, |_| {
-                    unfiltered.then(|| "delay filter has no estimate".to_owned())
+                    if unfiltered {
+                        Some("delay filter has no estimate".to_owned())
+                    } else {
+                        (holds && rejected).then(|| "delay filter rejects a jump".to_owned())
+                    }
                 })
             {
                 return halt.into_command(dof);
             }
             let est = est.expect("the check refuses a step without an estimate");
-            self.last_is_predicted = !usable && est.is_predicted;
+            self.last_is_predicted = est.is_predicted;
+            self.safety.note_view(t_sim, !est.is_predicted);
             obj_ff_vel_world = Vector3::new(
                 est.object_normal_vel_world_m_s[0],
                 est.object_normal_vel_world_m_s[1],
@@ -866,24 +874,26 @@ mod tests {
         }
     }
 
-    /// 0.45 s of frames without the edge, then good frames for 0.05 s, again and again. The delay
-    /// filter bridges the first 0.25 s of each gap, and that is motion, so its robot holds less than
-    /// it moves. Without it 0.40 s of the first gap are left when the second begins at 0.55 s.
+    /// Every 0.5 s good frames for 0.05 s, or a single one of 0.01 s, and otherwise frames without
+    /// the edge. Without the filter 0.40 s of the first gap are left when the second begins at
+    /// 0.55 s. The filter bridges 0.25 s of each gap. That motion neither adds nor takes away, so
+    /// 0.20 s on hold and 0.05 s of good frames follow each other, or 0.24 s and 0.01 s.
     #[test]
     fn an_intermittent_view_ends_in_a_stop() {
         let (robot, assumed) = (ur5e_model(), test_assumed());
-        for (filter, stop) in [(false, Some(65)), (true, None)] {
+        for (filter, good, stop) in [(false, 5, 65), (true, 5, 185), (true, 1, 130)] {
             let mut ctrl = follower(filter, false);
             let stopped = (0..1000_u32).find(|&i| {
                 let t = f64::from(i) * 0.01;
-                let env = match i % 50 {
-                    0..5 => edge_envelope(u64::from(i), t),
-                    _ => lost_envelope(u64::from(i), t),
+                let env = if i % 50 < good {
+                    edge_envelope(u64::from(i), t)
+                } else {
+                    lost_envelope(u64::from(i), t)
                 };
                 let cmd = ctrl.step(t, &robot, &Q, &assumed, Some(&env)).unwrap();
                 cmd.status == ControllerStatus::Stopped
             });
-            assert_eq!(stopped, stop, "filter {filter}");
+            assert_eq!(stopped, Some(stop), "filter {filter}, {good} good frames");
         }
     }
 
@@ -918,6 +928,48 @@ mod tests {
                 if seen.is_none() {
                     assert_eq!(stopped, i >= hold + 50, "{what}");
                 }
+            }
+        }
+    }
+
+    /// The filter may predict for 1 s and has a frame from 0.08 s. A valid frame shows the edge
+    /// 0.2 m away, which the filter rejects as a jump. A robot in motion goes on along the
+    /// prediction and says so. One that holds since 0.34 s, for the age of the first frame, stays on
+    /// hold until a frame agrees with the filter.
+    #[test]
+    fn a_rejected_frame_does_not_end_a_hold() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        for (jump, holds) in [(45, true), (20, false)] {
+            let mut ctrl = camera_follower(ContourControlConfig {
+                use_delay_filter: true,
+                delay_filter: EdgeFilterConfig {
+                    max_predict_s: 1.0,
+                    ..EdgeFilterConfig::default()
+                },
+                ..ContourControlConfig::default()
+            });
+            for i in 8..60_u32 {
+                let t = f64::from(i) * 0.01;
+                let env = if i >= 50 {
+                    edge_envelope(3, 0.5)
+                } else if i >= jump {
+                    let mut env = edge_envelope(2, f64::from(jump) * 0.01);
+                    let edge = env.payload.as_mut().unwrap();
+                    let n = edge.normal_world;
+                    edge.edge_point_world_m[0] += 0.2 * n[0];
+                    edge.edge_point_world_m[1] += 0.2 * n[1];
+                    env
+                } else {
+                    edge_envelope(1, 0.08)
+                };
+                let cmd = ctrl.step(t, &robot, &Q, &assumed, Some(&env)).unwrap();
+                let what = format!("jump at {jump}, step {i}: {:?}", cmd.reason);
+                let on_hold = holds && (34..50).contains(&i);
+                // The rejected frame of the robot in motion is too old from step 46 on.
+                let on_hold = on_hold || (!holds && (46..50).contains(&i));
+                assert_eq!(cmd.status == ControllerStatus::Hold, on_hold, "{what}");
+                let predicted = !on_hold && (jump..50).contains(&i);
+                assert_eq!(ctrl.last_step_was_predicted(), predicted, "{what}");
             }
         }
     }

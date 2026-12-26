@@ -51,7 +51,8 @@ pub struct EstimatedEdgeState {
     pub object_normal_vel_world_m_s: [f64; 2],
     /// Estimated workpiece yaw angular velocity in world Z (rad/s).
     pub object_omega_rad_s: f64,
-    /// Whether this output was predicted without a fresh observation at the current tick.
+    /// Whether the newest observation does not show the edge, or was rejected as a jump, so that
+    /// this output is a prediction from an older one.
     pub is_predicted: bool,
 }
 
@@ -189,7 +190,8 @@ impl EdgeStateEstimator {
             c
         });
 
-        let is_predicted = latest_obs.is_none_or(|e| !e.status.is_usable() || e.payload.is_none());
+        let is_predicted = self.last_rejected
+            || latest_obs.is_none_or(|e| !e.status.is_usable() || e.payload.is_none());
 
         let obs_out = LocalEdgeObservation {
             edge_point_world_m: p_pred_m,

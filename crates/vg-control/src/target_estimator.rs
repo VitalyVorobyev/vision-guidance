@@ -75,6 +75,13 @@ impl TargetPoseFilter {
         }
     }
 
+    /// Whether the output of the last [`Self::step`] comes from an older measurement than `newest`,
+    /// the newest observation, because that one was missing or not usable.
+    #[must_use]
+    pub fn is_predicting(&self, newest: Option<&ObservationEnvelope<PointSetObservation>>) -> bool {
+        newest.map(|env| env.seq) != self.last_usable.as_ref().map(|env| env.seq)
+    }
+
     /// Filtered part pose in the assumed world frame, if initialised.
     #[must_use]
     pub fn world_se3_part(&self, assumed: &AssumedCalibration) -> Option<Isometry3<f64>> {

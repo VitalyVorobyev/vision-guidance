@@ -52,7 +52,7 @@ Measured accuracy (tier B, no calibration error, first image of 24 seeded draws 
 pub trait GuidanceLaw: Send {
     fn kind(&self) -> GuidanceLawKind;
     fn step(&mut self, t_sim, model, q, assumed, latest_obs) -> Result<RobotCommand>;
-    fn judge(&mut self, t_sim, command) -> RobotCommand; // a command changed after `step`
+    fn judge(&mut self, t_sim, command, predicted) -> RobotCommand; // a command changed after `step`
 }
 pub fn build_guidance_law(kind, &PoseReachTask, &GuidanceConfig) -> Box<dyn GuidanceLaw>;
 ```

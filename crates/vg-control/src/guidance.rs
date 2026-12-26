@@ -301,8 +301,11 @@ pub trait GuidanceLaw: Send {
 
     /// Judge the command that the robot gets instead of the one that [`Self::step`] returned at the
     /// same time `t_sim`. Whoever changes a command of the law calls this in every step, so that a
-    /// hold which the change caused ends in a stop too ([`SafetyMonitor::judge`]).
-    fn judge(&mut self, t_sim: f64, command: RobotCommand) -> RobotCommand;
+    /// hold which the change caused ends in a stop too ([`SafetyMonitor::judge`]). `predicted` says
+    /// that the observation given to [`Self::step`] was a prediction because the newest image does not
+    /// show the target ([`crate::TargetPoseFilter::is_predicting`]); motion on it takes no bad time
+    /// away.
+    fn judge(&mut self, t_sim: f64, command: RobotCommand, predicted: bool) -> RobotCommand;
 }
 
 macro_rules! impl_guidance_law {
@@ -323,7 +326,15 @@ macro_rules! impl_guidance_law {
                 <$ty>::step(self, t_sim, model, q, assumed, latest_obs)
             }
 
-            fn judge(&mut self, t_sim: f64, command: RobotCommand) -> RobotCommand {
+            fn judge(
+                &mut self,
+                t_sim: f64,
+                command: RobotCommand,
+                predicted: bool,
+            ) -> RobotCommand {
+                if predicted {
+                    self.safety.note_view(t_sim, false);
+                }
                 self.safety.judge(t_sim, command)
             }
         }

@@ -21,6 +21,16 @@ Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers
 - **Camera retreat (tier A, `g1_pose_reach_wide_start`, seed 1004, with the filter):** IBVS backs away to a stand-off error of 134.8 mm at 0.72 s and still succeeds (path 258.6 mm); hybrid 2.5D and PBVS do not retreat (paths 43.6 mm and 30.9 mm). Seed 1109 with IBVS and the filter: part leaves the image, singularity guard (minimum manipulability 0.00004), latched stop 552.7 mm from the goal.
 - **Success by start rotation (tier A, `g1_pose_reach_wide_start`, N = 200, base seed 1000):** every failure of IBVS with the filter (30/200) has a start rotation of at least 130°; grouped counts are in book chapter 5.
 - **Cause of the 240 ms delay limit (tier B, `g1_pose_reach_nominal`, seed 702, `--delay-ms 240`):** before `H15`, observation age cycled around `max_stale_s = 250 ms` so the law chattered (233 Track / 267 Hold steps). With `H15` staleness hysteresis (`stale_clear_margin_s = 0.02 s`, `min_hold_s = 0.03 s`), once an observation goes stale near `max_stale_s`, `SafetyMonitor` holds cleanly through the 250 ms boundary, latches `Stopped` after 0.5 s without chatter, and ends 63.820 mm from the goal (`lost_steps = 262`, `wall = 1.65 s` release). At 320 ms every observation is stale and the law stops after 0.5 s. One seed only.
+- **Stop at the staleness limit since the time on hold adds up** (2026-12-26; `vg-cli run g1_pose_reach_nominal --law L --delay-ms D`; tier B, seed 702, N = 1 per row). The wait for the first image counts, so the stop comes earlier ([ADR 0003](../adr/0003-visual-control-and-safety-policy.md)).
+
+  | Delay (ms) | Law | Stop before (s) | Stop now (s) | Distance to the goal before / now (mm) |
+  |---:|---|---:|---:|---:|
+  | 220 | IBVS | none, succeeds | none, succeeds | 0.329 / 0.329 |
+  | 220 | PBVS | not measured | none, succeeds | not measured / 0.025 |
+  | 230 | IBVS | none in 5 s | 1.34 | 38.1 / 63.2 |
+  | 230 | PBVS | none in 5 s | 1.34 | 38.7 / 63.2 |
+  | 240 | IBVS, PBVS | 0.76 | 0.54 | 63.8 / 63.8 |
+  | 320 | IBVS, PBVS | 0.50 | 0.50 | 63.9 / 63.9 |
 
 Build: `mdbook build book` (`mdbook` 0.4.52, `mdbook-katex` 0.9.4; `mdbook-linkcheck` 0.7.7 for the link check). The rendered pages were checked in a browser for math, figures and tables. CI job `book` builds the book and the demos and runs the parity check; the Pages workflow publishes it at <https://vitalyvorobyev.github.io/vision-guidance/>.
 

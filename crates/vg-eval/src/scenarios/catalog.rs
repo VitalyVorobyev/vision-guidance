@@ -11,6 +11,7 @@ use super::config::{ControllerMode, ExternalPriorMode, LaserSensorMode, Scenario
 use super::fmt_num;
 use super::id::{ScenarioCategory, ScenarioId};
 use super::registry::SCENARIOS;
+use super::stop_event::UnknownStop;
 use crate::pose_reach::PoseTolerance;
 use crate::runner::{RunnerKind, runner_kind};
 
@@ -480,12 +481,14 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     };
     match cfg.stop_event() {
         None => {}
-        Some(Err(why)) => out.push(why.to_owned()),
+        Some(Err(unknown)) => out.extend(unknown_stop_criteria(unknown)),
         Some(Ok(event)) => {
-            out.push(match event.stop_window_s {
-                Ok([from_s, to_s]) => format!("The stop comes at {from_s:.2} to {to_s:.2} s"),
-                Err(why) => why.to_owned(),
-            });
+            match event.stop_window_s {
+                Ok([from_s, to_s]) => {
+                    out.push(format!("The stop comes at {from_s:.2} to {to_s:.2} s"));
+                }
+                Err(unknown) => out.extend(unknown_stop_criteria(unknown)),
+            }
             if let Some(travel) = event.travel {
                 out.push(format!(
                     "The tool moves at most {:.1} mm after the first image without a view, and \
@@ -510,6 +513,15 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
 }
 
 /// The static camera of a G8 configuration (ADR 0018).
+/// What is said about a stop whose time is not judged.
+fn unknown_stop_criteria(unknown: UnknownStop) -> Vec<String> {
+    let not_before = |t_s| format!("No stop before {t_s:.2} s, when the view is first lost");
+    let limit = unknown.not_before_s.map(not_before);
+    std::iter::once(unknown.why.to_owned())
+        .chain(limit)
+        .collect()
+}
+
 fn static_camera(cfg: &ScenarioConfig) -> Option<&crate::static_camera::StaticCameraSpec> {
     cfg.object_follow.as_ref()?.static_camera.as_ref()
 }

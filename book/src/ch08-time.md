@@ -229,7 +229,8 @@ age (shortened):
 
 An observation older than `max_stale_s` (0.25 s by default) is not used; the command is
 zero velocity (`Hold`). If this lasts `max_dropout_s` (0.5 s), the controller stops for
-good. The time on hold adds up, and the time in motion takes it away again (chapter 10).
+good. The time on hold adds up, and motion on a
+current image takes it away again (chapter 10).
 
 Leaving a hold is harder than entering it. After a stale observation the law resumes only
 when the age has fallen to `max_stale_s − stale_clear_margin_s` (0.23 s) or less, and any
@@ -407,7 +408,7 @@ Prediction is allowed for at most `max_predict_s` beyond the last capture. The d
 0.25 s, and the controller never uses less than `max_stale_s`. Within that horizon the
 estimator also bridges lost frames: the output is flagged `is_predicted`, and the
 controller keeps moving on the prediction, but a robot that already holds waits for an image
-that shows the edge (chapter 10). Beyond it the estimator returns nothing and the
+whose edge the estimator accepts (chapter 10). Beyond it the estimator returns nothing and the
 staleness rule above takes over, so with the estimator on a lost edge stops the robot
 later, by up to the prediction horizon. The reported lateral variance is enlarged with the
 prediction time, by

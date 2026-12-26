@@ -1260,8 +1260,14 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
         let command = self
             .fov_governor
             .govern(robot, &k.q, assumed, law_input, raw_command);
-        // The governor can make a hold of a motion, and the law has not seen that.
-        Ok(self.law.judge(s.t_sim, command))
+        let newest = self.channel.latest();
+        let predicted = self
+            .filter
+            .as_ref()
+            .is_some_and(|f| f.is_predicting(newest));
+        // The governor can make a hold of a motion, and the law has not seen that. Nor can it see
+        // that the filter bridges a lost image.
+        Ok(self.law.judge(s.t_sim, command, predicted))
     }
 
     fn score(
