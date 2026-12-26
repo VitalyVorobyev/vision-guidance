@@ -18,10 +18,10 @@ Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers
 | Scenario / Case | Tier | Seed | Sim / Wall (release) | Cross-track / Boundary RMS (mm) | Yaw RMS (deg) | Notes |
 |---|---|---|---|---|---|---|
 | `e1_external_line_open_loop` | B | 201 | 3.79 s / 91 ms | 0.052 / max 0.148 | 0.004 | LSD-like line -> `pixel_to_plane` -> open-loop path to its end |
-| `e2_unknown_contour_suite` (`kidney`) | B | 202 | — | 0.047 (vs 0.349 stair) | — | `max 0.135 mm`, large-offset defect detected (`offset_defect=true`) |
-| `e2_unknown_contour_suite` (`bracket_l`) | B | 202 | — | 0.053 (vs 0.371 stair) | — | `max 0.205 mm`, concave L-corner tracked, `offset_defect=true` |
-| `e2_unknown_contour_suite` (`plate_with_hole`) | B | 202 | — | 0.053 (vs 0.374 stair) | — | `max 0.169 mm`, `holes_detected = 1`, `offset_defect=true` |
-| `e2_unknown_contour_suite` (`plate_with_distractor`) | B | 202 | — | 0.056 (vs 0.366 stair) | — | `max 0.150 mm`, `distractors_ignored = 1`, inward `-40 mm` large-offset defect detected (`offset_defect=true`, required in `H8`) |
+| `vg-cli e2-suite` (`kidney`) | B | 202 | — | 0.047 (vs 0.349 stair) | — | `max 0.135 mm`, large-offset defect detected (`offset_defect=true`) |
+| `vg-cli e2-suite` (`bracket_l`) | B | 202 | — | 0.053 (vs 0.371 stair) | — | `max 0.205 mm`, concave L-corner tracked, `offset_defect=true` |
+| `vg-cli e2-suite` (`plate_with_hole`) | B | 202 | — | 0.053 (vs 0.374 stair) | — | `max 0.169 mm`, `holes_detected = 1`, `offset_defect=true` |
+| `vg-cli e2-suite` (`plate_with_distractor`) | B | 202 | — | 0.056 (vs 0.366 stair) | — | `max 0.150 mm`, `distractors_ignored = 1`, inward `-40 mm` large-offset defect detected (`offset_defect=true`, required in `H8`) |
 | `e2_unknown_contour_suite` (`vg-cli run`, offset-path follow on `kidney`) | B | 202 | 0.99 s / 74 ms | 0.391 / max 0.482 | 2.177 | **Passes** (`H1`, `H8`): `-3.0 mm` lateral offset path tracked cleanly (`success=true`) |
 | `e4_eye_in_hand_contour_follow` (Closed-Loop) | B | 401 | 4.49 s / 0.99 s | 0.476 / max 2.747 | 3.043 | Unseen `Kidney`, `20 Hz` `EdgeTracker`, `4.5 mm / 2 deg` step shift; `final 0.236 mm`, **3.05×** lower RMS than open-loop (`vg-cli compare`) |
 | `e4_open_loop_baseline` | B | 401 | 4.49 s / 75 ms | 1.449 / max 3.292 | 3.364 | Same disturbance without live feedback (`final 3.292 mm`). Uncompensated reference baseline (`H3`: `max_cross_track_rms_mm = None`, `success=true`) |

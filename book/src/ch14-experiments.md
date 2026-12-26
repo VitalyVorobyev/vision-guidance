@@ -372,7 +372,7 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Command** | `vg-cli e2-suite` |
 | **Gate** | every shape: refined RMS ≤ 0.25 mm and smaller than the staircase RMS |
 | **Result** | staircase RMS 0.349 / 0.371 / 0.374 / 0.366 mm; refined RMS 0.047 / 0.053 / 0.053 / 0.056 mm; refined maximum 0.135 / 0.205 / 0.169 / 0.150 mm. One hole found, one distractor ignored. **Tier B, seed 202, one image per shape** |
-| **Note** | `vg-cli run e2_unknown_contour_suite` follows a path 3 mm inside the kidney outline: 0.391 mm RMS, yaw 2.18°. An inward offset of 40 mm, larger than the parts allow, is reported as a defect on all four shapes |
+| **Note** | `vg-cli run e2_unknown_contour_suite` is another run: it follows a path 3 mm inside the kidney outline, 0.391 mm RMS, yaw 2.18°, and does not check the four shapes. An inward offset of 40 mm, larger than the parts allow, is reported as a defect on all four shapes |
 | **Used in** | chapter 6 |
 
 ### `e2_hybrid_textured_ablation` (command `e2-hybrid`)
