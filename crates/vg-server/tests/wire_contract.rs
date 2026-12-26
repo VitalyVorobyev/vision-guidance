@@ -485,7 +485,7 @@ async fn a_refused_configuration_matches_the_typescript_fixture() {
     check_typed_fixture("configRefused.ts", "ApiErrorBody", &error);
 }
 
-/// A configuration with a remark, and the same one with another task.
+/// A configuration with two remarks, and the same one with another task.
 #[tokio::test]
 async fn a_read_and_a_changed_configuration_match_the_typescript_fixtures() {
     let app = build_router(AppState::new(), None);
@@ -494,7 +494,7 @@ async fn a_read_and_a_changed_configuration_match_the_typescript_fixtures() {
     config["task"]["controller"] = Value::from("pbvs");
     let body = serde_json::json!({ "config": config });
     let read = request(&app, "POST", "/api/read-config", Some(body)).await;
-    assert_eq!(read["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(read["notes"].as_array().unwrap().len(), 2);
     check_typed_fixture("configRead.ts", "ReadConfigResponse", &read);
     let body = serde_json::json!({
         "config": read["config"],

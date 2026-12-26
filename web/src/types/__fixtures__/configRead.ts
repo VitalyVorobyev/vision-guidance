@@ -129,6 +129,7 @@ export default {
   },
   "left_out": [],
   "notes": [
+    "render.photometric and render.shading have no effect: the wrist camera takes no image in this run, and external_prior_mode gives the overhead image a look of its own.",
     "controller pbvs and ibvs take no picture in a contour run on images, so the arm holds at the start until the controller stops. Choose contour_closed_loop or open_loop_baseline."
   ]
 } satisfies ReadConfigResponse;
