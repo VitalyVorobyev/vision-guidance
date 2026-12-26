@@ -360,7 +360,6 @@ mod request_compat_tests {
         }
     }
 
-    /// The Studio offers the height and the tilt of the part by these values.
     /// The ends and the choices of what the Studio offers for each setting.
     fn offered() -> Vec<(&'static str, Vec<serde_json::Value>)> {
         use serde_json::json;
@@ -447,6 +446,7 @@ mod request_compat_tests {
         }
     }
 
+    /// The Studio offers the height and the tilt of the part by these values.
     #[test]
     fn a_scenario_that_refuses_a_raised_or_tilted_part_has_no_such_setting() {
         for d in list_scenarios() {

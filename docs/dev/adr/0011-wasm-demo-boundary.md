@@ -70,9 +70,9 @@ panics on that target, and the runners use it for the wall-clock fields of the l
    --profile wasm-release` into `book/src/demos/pkg/` (not committed). The profile
    (`opt-level = "s"`, LTO, one codegen unit, `panic = "abort"`) exists only for this build.
    `wasm-bindgen` is pinned exactly because `wasm-pack` downloads the command-line tool of
-   the same version. The binary has 1492 kB (557 kB with `gzip -9`), and the script fails above
-   1.7 MB. This limit guards point 3: with the renderer and the image processing the binary has
-   1791 kB, so the build fails if they come back. A large part of the rest is the reader of a whole
+   the same version. The binary has 1615 kB (610 kB with `gzip -9`), and the script fails above
+   1.7 MB. This limit guards point 3: the renderer and the image processing add about
+   300 kB, so the build fails if they come back. A large part of the rest is the reader of a whole
    `etendue` scene, which the built-in cell file needs
    ([ADR 0020](0020-cell-file-and-task-type.md)).
    Demos are plain ES modules in `book/src/demos/` with hand-written SVG; a chapter embeds
