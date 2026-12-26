@@ -306,7 +306,7 @@ pub fn wall_time_scales_with_cores(id: &str) -> bool {
     id.starts_with(MC_CASE_PREFIX)
         || ScenarioId::from_slug(id).is_some_and(|sid| {
             ScenarioConfig::preset(sid)
-                .object_follow
+                .object_follow()
                 .is_some_and(|spec| spec.render_threads == 0)
         })
 }

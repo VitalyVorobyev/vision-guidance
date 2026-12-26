@@ -44,10 +44,10 @@ fn local_copy_of_the_dome_follows_exactly_like_the_dome() {
     let cfg = overrides(Some(SLUG))
         .build(ScenarioId::G7DomeConveyorWobble)
         .unwrap();
-    let spec = cfg.object_follow.as_ref().unwrap();
+    let spec = cfg.object_follow().unwrap();
     assert_eq!(spec.asset.slug(), SLUG);
     let json = serde_json::to_value(&cfg).unwrap();
-    assert_eq!(json["object_follow"]["asset"], SLUG);
+    assert_eq!(json["task"]["asset"], SLUG);
 
     let local = run_object_follow_with(
         vg_sim::Cell::built_in(),
@@ -132,7 +132,7 @@ fn asset_override_is_object_follow_only_and_absent_by_default() {
         .build(ScenarioId::G7DomeConveyorWobble)
         .unwrap();
     assert_eq!(
-        cfg.object_follow.unwrap().asset,
+        cfg.object_follow().unwrap().asset,
         WorkpieceAssetId::BeadSnowflake
     );
 }

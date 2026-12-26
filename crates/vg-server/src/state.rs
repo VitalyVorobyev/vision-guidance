@@ -541,9 +541,9 @@ fn check_memory(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), ApiError> {
     let gb = |bytes: u64| bytes as f64 / f64::from(1 << 30);
     // Rounded up, so that a refused run never seems to be as large as the limit.
     let total = (gb(needed.total()) * 10.0).ceil() / 10.0;
-    let scale = cfg.object_follow.as_ref();
+    let scale = cfg.object_follow();
     let scale = scale.map_or_else(String::new, |f| {
-        format!(", object_follow.eih_scale (now {})", f.eih_scale)
+        format!(", task.eih_scale (now {})", f.eih_scale)
     });
     Err(ApiError::bad_request(format!(
         "this run can need {total:.1} GB of memory for camera images ({:.1} GB) and pixel rays \

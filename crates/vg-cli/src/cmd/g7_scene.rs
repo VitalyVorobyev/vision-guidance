@@ -133,7 +133,7 @@ pub struct G7SceneExportArgs {
 pub fn run_export(args: G7SceneExportArgs) -> Result<()> {
     let workpieces = WorkpieceLibrary::from_dir_or_env(args.workpiece_dir);
     let mut base = ScenarioConfig::preset(args.scenario);
-    if let Some(spec) = base.object_follow.as_mut() {
+    if let Some(spec) = base.object_follow_mut() {
         let asset = spec.asset.clone();
         if let Some(scene) = spec.scene.as_mut() {
             apply_twin_condition(scene, &asset, args.drop_twins, args.marked_twin);
@@ -155,8 +155,7 @@ pub fn run_export(args: G7SceneExportArgs) -> Result<()> {
     );
     if let Some(path) = args.simulated_proposals {
         let sim = match base
-            .object_follow
-            .as_ref()
+            .object_follow()
             .and_then(|s| s.scene.as_ref())
             .map(|s| &s.proposals)
         {

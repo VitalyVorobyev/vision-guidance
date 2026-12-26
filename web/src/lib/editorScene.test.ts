@@ -15,7 +15,7 @@ const moving = configOf(g7);
 const staticCamera = configOf(g8);
 const poseReach: ScenarioConfig = {
   ...planar,
-  task: "pose_reach",
+  task: { kind: "pose_reach" },
   object_motion: { type: "static" },
   pose_reach: {} as NonNullable<ScenarioConfig["pose_reach"]>,
 };
@@ -64,15 +64,15 @@ describe("the Editor's Scene section", () => {
   it("offers the seam for the task of a seam", () => {
     const seam = scene({
       ...planar,
-      task: "seam",
+      task: { kind: "seam" },
       surface_3d: { kind: "lap_joint_seam", origin_world_m: [0, 0, 0], tilt_x_deg: 7, tilt_y_deg: -8, seam_half_length_m: 0.14, step_height_m: 0.004 },
     });
     expect(seam).toContain("Step height");
     expect(seam).not.toContain("Workpiece shape");
-    const kindOnly = scene({ ...planar, task: "seam", seam_kind: "lap_joint_seam" });
+    const kindOnly = scene({ ...planar, task: { kind: "seam" }, seam_kind: "lap_joint_seam" });
     expect(kindOnly).toContain("only the kind of its seam, lap joint seam");
     expect(kindOnly).not.toContain("Workpiece shape");
-    expect(scene({ ...planar, task: "seam" })).toContain("states no seam");
+    expect(scene({ ...planar, task: { kind: "seam" } })).toContain("states no seam");
   });
 
   it("offers the shape for planar scenarios and only the plane for pose reach", () => {

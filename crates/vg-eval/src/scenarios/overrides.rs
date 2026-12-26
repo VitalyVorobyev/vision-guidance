@@ -11,8 +11,9 @@ use vg_control::GuidanceLawKind;
 use vg_core::{FidelityTier, StereoRigMode, WorkpieceRef};
 use vg_sim::ObjectMotion;
 
-use super::config::{ControllerMode, ExternalPriorMode, ScenarioConfig, ShapePreset, Task};
+use super::config::{ControllerMode, ExternalPriorMode, ScenarioConfig, ShapePreset};
 use super::id::ScenarioId;
+use super::task::{Task, TaskKind};
 use super::validate::ConfigError;
 use crate::pose_reach::StartPoseBox;
 
@@ -133,7 +134,7 @@ impl ScenarioOverrides {
     /// `delay_filter` on one that is not contour closed-loop. `cfg` may be partly modified on
     /// error.
     pub fn apply(&self, cfg: &mut ScenarioConfig) -> Result<Vec<String>, OverrideError> {
-        if cfg.task == Task::PartFollowing {
+        if cfg.task.kind() == TaskKind::PartFollowing {
             self.reject_outside_object_follow(cfg.id.slug())?;
         } else if self.feedforward.is_some() || self.asset.is_some() {
             let name = if self.feedforward.is_some() {
@@ -173,8 +174,8 @@ impl ScenarioOverrides {
                 && matches!(cfg.task, Task::PlanarContour | Task::SetPoint)
             {
                 let task = match controller.guidance_law() {
-                    Some(_) => Task::SetPoint,
-                    None => Task::PlanarContour,
+                    Some(_) => TaskKind::SetPoint,
+                    None => TaskKind::PlanarContour,
                 };
                 notes = move_to(cfg, task);
             }
@@ -299,7 +300,7 @@ impl ScenarioOverrides {
     /// Reject knobs of another family and apply the family knobs `validate` does not bound.
     fn apply_family_knobs(&self, cfg: &mut ScenarioConfig) -> Result<(), OverrideError> {
         let slug = cfg.id.slug();
-        if let Some(of) = cfg.object_follow.as_mut() {
+        if let Some(of) = cfg.object_follow_mut() {
             if let Some(on) = self.fov_governor {
                 of.follow.fov.enabled = on;
             }
@@ -311,7 +312,7 @@ impl ScenarioOverrides {
             }
             return Ok(());
         }
-        if cfg.task == Task::PoseReach {
+        if cfg.task.kind() == TaskKind::PoseReach {
             if self.bound_mpc.is_some() {
                 return Err(bound_mpc_elsewhere());
             }
@@ -330,7 +331,7 @@ impl ScenarioOverrides {
             )));
         }
         if let Some(on) = self.bound_mpc {
-            if cfg.task == Task::Seam {
+            if cfg.task.kind() == TaskKind::Seam {
                 return Err(bound_mpc_elsewhere());
             }
             cfg.contour.bound_mpc.enabled = on;
@@ -348,13 +349,17 @@ impl ScenarioOverrides {
 /// Give `cfg` this task and take out the settings that belong to the other one: the user has changed
 /// the controller and not them. One sentence for each. In a cell with a tool, `tool_gap_mm` and
 /// `contour.desired_standoff_m` stay, and the run is refused if they do not fit.
-fn move_to(cfg: &mut ScenarioConfig, task: Task) -> Vec<String> {
-    if cfg.task == task {
+fn move_to(cfg: &mut ScenarioConfig, task: TaskKind) -> Vec<String> {
+    if cfg.task.kind() == task {
         return Vec::new();
     }
-    cfg.task = task;
+    cfg.task = if task == TaskKind::SetPoint {
+        Task::SetPoint
+    } else {
+        Task::PlanarContour
+    };
     let mut left_out = Vec::new();
-    if task == Task::SetPoint {
+    if task == TaskKind::SetPoint {
         if cfg.custom_scene.take().is_some() {
             left_out.push("custom_scene");
         }

@@ -81,7 +81,7 @@ fn trial_config(id: ScenarioId, seed: u64, arm: &Arm) -> ScenarioConfig {
         ..ScenarioConfig::preset(id)
     };
     place_beside_station(&mut c);
-    if let Some(of) = c.object_follow.as_mut() {
+    if let Some(of) = c.object_follow_mut() {
         of.follow.feedforward = arm.feedforward;
     }
     if arm.latency {
@@ -159,15 +159,13 @@ mod tests {
     fn arms_of_one_seed_share_the_placement_and_the_robot_error() {
         let id = ScenarioId::G7DomeConveyorWobble;
         let c: Vec<ScenarioConfig> = ARMS.iter().map(|a| trial_config(id, 9, a)).collect();
-        let station = ScenarioConfig::preset(id).initial_object_pose;
+        let start = |c: &ScenarioConfig| c.object_follow().unwrap().initial_object_pose;
+        let station = start(&ScenarioConfig::preset(id));
         for (arm, c) in ARMS.iter().zip(&c) {
             c.validate().expect("valid");
-            assert_eq!(
-                c.initial_object_pose,
-                trial_config(id, 9, &IDEAL).initial_object_pose
-            );
-            assert_ne!(c.initial_object_pose, station);
-            let of = c.object_follow.as_ref().unwrap();
+            assert_eq!(start(c), start(&trial_config(id, 9, &IDEAL)));
+            assert_ne!(start(c), station);
+            let of = c.object_follow().unwrap();
             assert_eq!(of.station, Some(station));
             assert_eq!(of.follow.feedforward, arm.feedforward);
             assert_eq!(c.timing.pipeline_latency.is_some(), arm.latency);

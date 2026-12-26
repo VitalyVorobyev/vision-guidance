@@ -7,7 +7,8 @@ use vg_sim::{
     TimingPerturbations,
 };
 
-use super::config::{AcceptanceGate, ControllerMode, ScenarioConfig, SeamKind, Task};
+use super::config::{AcceptanceGate, ControllerMode, ScenarioConfig, SeamKind};
+use super::task::TaskKind;
 use crate::runner::{RunnerKind, runner_kind};
 use serde::{Deserialize, Serialize};
 
@@ -87,7 +88,9 @@ impl ScenarioConfig {
             }
         }
         // Accepted for the same reason.
-        if runner_kind(self) == RunnerKind::Analytical && self.task == Task::PlanarContour {
+        if runner_kind(self) == RunnerKind::Analytical
+            && self.task.kind() == TaskKind::PlanarContour
+        {
             let ignored = [
                 ("custom_scene", self.custom_scene.is_some()),
                 ("external_prior_mode straight_line", self.traces_a_line()),
@@ -104,13 +107,24 @@ impl ScenarioConfig {
 
     /// Settings that contradict `task`, or that it needs and that are missing.
     fn task_errors(&self) -> Vec<ConfigError> {
-        let task = self.task;
+        let task = self.task.kind();
         let mut errors = Vec::new();
-        for block in self.foreign_blocks() {
+        let blocks = [
+            ("pose_reach", self.pose_reach.is_some(), TaskKind::PoseReach),
+            ("seam_kind", self.seam_kind.is_some(), TaskKind::Seam),
+            ("surface_3d", self.surface_3d.is_some(), TaskKind::Seam),
+            (
+                "custom_scene",
+                self.custom_scene.is_some(),
+                TaskKind::PlanarContour,
+            ),
+        ];
+        let is_foreign = |(_, is_given, of): &(_, bool, _)| *is_given && *of != task;
+        for (block, ..) in blocks.into_iter().filter(is_foreign) {
             let rule = format!("does not belong to task {}: leave it out", task.slug());
             errors.push(ConfigError::at(block, rule));
         }
-        if self.traces_a_line() && task != Task::PlanarContour {
+        if self.traces_a_line() && task != TaskKind::PlanarContour {
             errors.push(ConfigError::new(
                 "external_prior_mode",
                 format!(
@@ -121,13 +135,10 @@ impl ScenarioConfig {
             ));
         }
         let missing = match task {
-            Task::PoseReach if self.pose_reach.is_none() => {
+            TaskKind::PoseReach if self.pose_reach.is_none() => {
                 Some("the block pose_reach, which is missing")
             }
-            Task::PartFollowing if self.object_follow.is_none() => {
-                Some("the block object_follow, which is missing")
-            }
-            Task::Seam if self.seam_kind.is_none() && self.surface_3d.is_none() => {
+            TaskKind::Seam if self.seam_kind.is_none() && self.surface_3d.is_none() => {
                 Some("seam_kind or surface_3d, and both are missing")
             }
             _ => None,
@@ -148,20 +159,20 @@ impl ScenarioConfig {
         }
         let has_law = self.controller.guidance_law().is_some();
         let without_images = runner_kind(self) == RunnerKind::Analytical;
-        if task == Task::SetPoint && !has_law {
+        if task == TaskKind::SetPoint && !has_law {
             errors.push(ConfigError::at(
                 "controller",
                 "must be pbvs or ibvs in task set_point; to follow a contour, set task to \
                  planar_contour",
             ));
         }
-        if task == Task::SetPoint && self.fidelity == FidelityTier::SyntheticImage {
+        if task == TaskKind::SetPoint && self.fidelity == FidelityTier::SyntheticImage {
             errors.push(ConfigError::at(
                 "fidelity",
                 "must be analytical in task set_point, whose four target points are in no image",
             ));
         }
-        if task == Task::PlanarContour && has_law && without_images {
+        if task == TaskKind::PlanarContour && has_law && without_images {
             errors.push(ConfigError::at(
                 "controller",
                 "must be contour_closed_loop or open_loop_baseline in task planar_contour; for \
@@ -184,7 +195,7 @@ impl ScenarioConfig {
             let why = match kind {
                 RunnerKind::Laser => "a laser run, where surface_3d places the panel",
                 RunnerKind::ObjectFollow => {
-                    "a run with a 3D part, where object_motion and object_follow place it"
+                    "a run with a 3D part, where object_motion and task place it"
                 }
                 _ => "an analytical run, whose part lies flat on the table",
             };
@@ -251,10 +262,12 @@ impl ScenarioConfig {
         let mut errors = self.task_errors();
         // The log copies the tier, so it must be the one the runner produces.
         match self.fidelity {
-            FidelityTier::Analytical if self.task == Task::Seam => errors.push(ConfigError::new(
-                "fidelity",
-                "fidelity: laser runs (task seam) are made on tier B (synthetic_image) only",
-            )),
+            FidelityTier::Analytical if self.task.kind() == TaskKind::Seam => {
+                errors.push(ConfigError::new(
+                    "fidelity",
+                    "fidelity: laser runs (task seam) are made on tier B (synthetic_image) only",
+                ))
+            }
             FidelityTier::Analytical | FidelityTier::SyntheticImage => {}
             _ => errors.push(ConfigError::new(
                 "fidelity",
@@ -317,8 +330,8 @@ impl ScenarioConfig {
                 pose_reach.map(|p| p.look_then_move.safety.max_dropout_s),
             ),
             (
-                "object_follow.follow.max_dropout_s",
-                self.object_follow.as_ref().map(|o| o.follow.max_dropout_s),
+                "task.follow.max_dropout_s",
+                self.object_follow().map(|o| o.follow.max_dropout_s),
             ),
         ] {
             // Without a wait the robot stops before the first image, and with NaN it never stops.
@@ -503,7 +516,7 @@ impl ScenarioConfig {
                 "must be within [0.10, 1.0] m",
             ));
         }
-        if self.set_point_height_m.is_some() && self.task != Task::SetPoint {
+        if self.set_point_height_m.is_some() && self.task.kind() != TaskKind::SetPoint {
             errors.push(ConfigError::at(
                 "set_point_height_m",
                 "is only for task set_point",
@@ -574,17 +587,17 @@ impl ScenarioConfig {
                 ));
             }
         }
-        if let Some(of) = &self.object_follow {
+        if let Some(of) = self.object_follow() {
             if self.fidelity != FidelityTier::SyntheticImage {
                 errors.push(ConfigError::new(
                     "fidelity",
-                    "object_follow runs on tier B (synthetic_image) only",
+                    "a part_following run is made on tier B (synthetic_image) only",
                 ));
             }
             if self.render.shading == vg_sim::Shading::Flat {
                 errors.push(ConfigError::new(
                     "render.shading",
-                    "object_follow renders with lit or photometric shading, not flat",
+                    "a part_following run renders with lit or photometric shading, not flat",
                 ));
             }
             match self.object_motion {
@@ -595,7 +608,7 @@ impl ScenarioConfig {
                                 ConfigError::at(format!("object_motion.{field}"), rule)
                             }
                             MotionValidationError::Platform { field, rule } => {
-                                ConfigError::at(format!("object_follow.platform.{field}"), rule)
+                                ConfigError::at(format!("task.platform.{field}"), rule)
                             }
                             MotionValidationError::PlatformPenetration { .. } => {
                                 ConfigError::new("object_motion", format!("object_motion: {e}"))
@@ -605,14 +618,11 @@ impl ScenarioConfig {
                 }
                 _ => errors.push(ConfigError::new(
                     "object_motion",
-                    "object_follow needs a rigid6_dof object_motion",
+                    "a part_following run needs a rigid6_dof object_motion",
                 )),
             }
             if !of.eih_scale.is_finite() || !(0.5..=4.0).contains(&of.eih_scale) {
-                errors.push(ConfigError::at(
-                    "object_follow.eih_scale",
-                    "must be within [0.5, 4]",
-                ));
+                errors.push(ConfigError::at("task.eih_scale", "must be within [0.5, 4]"));
             }
             let g = &of.goal;
             if !(0.15..=0.6).contains(&g.standoff_m)
@@ -620,8 +630,8 @@ impl ScenarioConfig {
                 || !g.azimuth_deg.is_finite()
             {
                 errors.push(ConfigError::new(
-                    "object_follow.goal",
-                    "object_follow.goal: standoff_m within [0.15, 0.6], elevation_deg within \
+                    "task.goal",
+                    "task.goal: standoff_m within [0.15, 0.6], elevation_deg within \
                      [30, 90]",
                 ));
             }
@@ -631,13 +641,13 @@ impl ScenarioConfig {
                     || st.y_m.abs() > 0.5
                 {
                     errors.push(ConfigError::at(
-                        "object_follow.station",
+                        "task.station",
                         "must be finite and on the table",
                     ));
                 }
                 if of.scene.is_some() || of.static_camera.is_some() {
                     errors.push(ConfigError::at(
-                        "object_follow.station",
+                        "task.station",
                         "applies to a single part under the wrist camera; scene and \
                          static_camera have their own",
                     ));
@@ -647,8 +657,8 @@ impl ScenarioConfig {
                 && !(o.start_s.is_finite() && o.end_s.is_finite() && o.start_s <= o.end_s)
             {
                 errors.push(ConfigError::new(
-                    "object_follow.occluder",
-                    "object_follow.occluder: start_s <= end_s",
+                    "task.occluder",
+                    "task.occluder: start_s <= end_s",
                 ));
             }
             if let Some(sc) = &of.static_camera {
@@ -659,20 +669,20 @@ impl ScenarioConfig {
                     errors.push(ConfigError::new(
                         "calibration_mismatch",
                         "calibration_mismatch.ext_d_mm / ext_drot_deg must be zero with \
-                         object_follow.static_camera (set static_camera.ext_mismatch_mm / \
+                         task.static_camera (set task.static_camera.ext_mismatch_mm / \
                          ext_mismatch_deg instead)",
                     ));
                 }
                 if of.scene.is_some() {
                     errors.push(ConfigError::new(
                         "",
-                        "object_follow.static_camera and object_follow.scene are exclusive",
+                        "task.static_camera and task.scene are exclusive",
                     ));
                 }
                 if of.occluder.is_some() {
                     errors.push(ConfigError::new(
-                        "object_follow.occluder",
-                        "object_follow.static_camera has no pixel occluder (the robot occludes)",
+                        "task.occluder",
+                        "task.static_camera has no pixel occluder (the robot occludes)",
                     ));
                 }
             }
@@ -954,15 +964,15 @@ impl ScenarioConfig {
             ));
         }
         errors.extend(gate_errors(&self.gate));
-        let follow = self.object_follow.as_ref().map(|of| of.gates);
+        let follow = self.object_follow().map(|of| of.gates);
         for (name, val, max) in [
             (
-                "object_follow.gates.max_lost_frame_frac",
+                "task.gates.max_lost_frame_frac",
                 follow.and_then(|g| g.max_lost_frame_frac),
                 1.0,
             ),
             (
-                "object_follow.gates.min_coverage_95_pct",
+                "task.gates.min_coverage_95_pct",
                 follow.and_then(|g| g.min_coverage_95_pct),
                 100.0,
             ),
@@ -1077,9 +1087,9 @@ mod tests {
                 },
             ),
             (
-                "object_follow.follow.max_dropout_s",
+                "task.follow.max_dropout_s",
                 ScenarioId::G7HousingTurntable,
-                |c| &mut c.object_follow.as_mut().unwrap().follow.max_dropout_s,
+                |c| &mut c.object_follow_mut().unwrap().follow.max_dropout_s,
             ),
         ];
         for (field, id, limit) in limits {

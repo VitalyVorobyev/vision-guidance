@@ -427,7 +427,7 @@ fn run_scene(
     gates: &[Option<AppearanceGate>],
 ) -> Result<Vec<SceneStudyTrial>> {
     let scfg = scene_set_config(base, cfg.base_seed, k);
-    let spec = scfg.object_follow.as_ref().context("object-follow spec")?;
+    let spec = scfg.object_follow().context("object-follow spec")?;
     let scene = spec.scene.as_ref().context("scene spec")?;
     let model = workpieces.model(&spec.asset)?;
     let cell = scenario_workcell(vg_sim::Cell::built_in(), &scfg)?;
@@ -517,10 +517,12 @@ pub fn run_scene_study(
         bail!("the scene study needs at least one scene and one arm");
     }
     let mut base = ScenarioConfig::preset(config.scenario);
-    let spec = base
-        .object_follow
-        .as_mut()
-        .with_context(|| format!("`{}` is not an object-follow scenario", base.id.slug()))?;
+    let spec = base.object_follow_mut().with_context(|| {
+        format!(
+            "`{}` is not an object-follow scenario",
+            config.scenario.slug()
+        )
+    })?;
     let asset = spec.asset.clone();
     let Some(scene) = spec.scene.as_mut() else {
         bail!("`{}` has no scene specification", config.scenario.slug());

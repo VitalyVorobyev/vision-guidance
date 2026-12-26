@@ -659,6 +659,7 @@ export default {
           "$ref": "#/$defs/FollowGoal",
           "default": {"azimuth_deg":-120.0,"elevation_deg":80.0,"standoff_m":0.32}
         },
+        "initial_object_pose": {"$ref":"#/$defs/Pose2D","default":{"x_m":0.0,"y_m":0.0,"yaw_rad":0.0}},
         "occluder": {"anyOf":[{"$ref":"#/$defs/FollowOccluder"},{"type":"null"}],"default":null},
         "platform": {
           "$ref": "#/$defs/PlatformSpec",
@@ -1630,11 +1631,28 @@ export default {
     },
     "Task": {
       "oneOf": [
-        {"const":"planar_contour","type":"string"},
-        {"const":"seam","type":"string"},
-        {"const":"pose_reach","type":"string"},
-        {"const":"part_following","type":"string"},
-        {"const":"set_point","type":"string"}
+        {
+          "properties": {"kind":{"const":"planar_contour","type":"string"}},
+          "required": ["kind"],
+          "type": "object"
+        },
+        {"properties":{"kind":{"const":"seam","type":"string"}},"required":["kind"],"type":"object"},
+        {
+          "properties": {"kind":{"const":"pose_reach","type":"string"}},
+          "required": ["kind"],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/ObjectFollowSpec",
+          "properties": {"kind":{"const":"part_following","type":"string"}},
+          "required": ["kind"],
+          "type": "object"
+        },
+        {
+          "properties": {"kind":{"const":"set_point","type":"string"}},
+          "required": ["kind"],
+          "type": "object"
+        }
       ]
     },
     "TimingPerturbations": {
@@ -1737,7 +1755,6 @@ export default {
       "$ref": "#/$defs/LaserCalibrationMismatch",
       "default": {"force_grazing_incidence":false,"normal_tilt_deg":0.0,"offset_mm":0.0}
     },
-    "object_follow": {"anyOf":[{"$ref":"#/$defs/ObjectFollowSpec"},{"type":"null"}]},
     "object_motion": {"$ref":"#/$defs/ObjectMotion"},
     "part_elevation_mm": {"default":0.0,"format":"double","title":"Part elevation","type":"number","x-unit":"mm"},
     "part_tilt_deg": {

@@ -22,9 +22,10 @@ use vg_sim::{
 
 use super::config::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, ScenarioConfig, ShapePreset,
-    Task, default_false_proposal_times_s,
+    default_false_proposal_times_s,
 };
 use super::id::ScenarioId;
+use super::task::Task;
 
 /// Progress floor of the wrist-camera contour presets, which cover 23 to 30 % of the contour in
 /// their run time. It is there to fail a run that stands still, not one that is a little slow.
@@ -72,7 +73,6 @@ fn base(
         external_prior_mode: ExternalPriorMode::default(),
         laser_mismatch: LaserCalibrationMismatch::default(),
         pose_reach: None,
-        object_follow: None,
         seam_kind: None,
         surface_3d: None,
         laser: LaserRunConfig::default(),

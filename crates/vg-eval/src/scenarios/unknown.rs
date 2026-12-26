@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::read::AsWritten;
+use super::read::Written;
 
 /// Most fields that are named.
 const MAX_NAMED_FIELDS: usize = 20;
@@ -138,9 +138,8 @@ impl Search {
         };
         // As it is written: an older file is searched before the blocks that its run never read are
         // left out, so that a wrong name in them is found, too.
-        let read = AsWritten::deserialize(config);
-        let read = read.and_then(|read| serde_json::to_value(read.config));
-        match read {
+        let read = Written::deserialize(config);
+        match read.and_then(serde_json::to_value) {
             Ok(read) => {
                 search.known = shortened(&read);
                 search.look_into(config, &read, &Place::default());
@@ -253,7 +252,7 @@ impl Search {
         }
         self.trials += 1;
         // Otherwise every name would seem to be known.
-        if AsWritten::deserialize(&self.known).is_err() {
+        if Written::deserialize(&self.known).is_err() {
             self.stop(
                 "the settings cannot be checked, because a number is too large for its setting",
             );
@@ -298,7 +297,7 @@ impl Search {
             take.and_then(|key| fields.remove(key))
         };
         let taken = edit(&mut self.known, Some((key, value)), instead_of);
-        let reads = AsWritten::deserialize(&self.known).is_ok();
+        let reads = Written::deserialize(&self.known).is_ok();
         edit(&mut self.known, instead_of.zip(taken), Some(key));
         reads
     }
@@ -476,7 +475,7 @@ mod tests {
     }
 
     fn search(config: &Value) -> Search {
-        assert!(AsWritten::deserialize(config).is_ok());
+        assert!(Written::deserialize(config).is_ok());
         Search::run(config, MAX_TRIALS)
     }
 
@@ -485,7 +484,7 @@ mod tests {
     #[test]
     fn a_long_list_needs_no_more_trials_than_a_short_one() {
         let mut config = preset(ScenarioId::G7ClutterClassical);
-        let list = "/object_follow/scene/distractors";
+        let list = "/task/scene/distractors";
         let one = config.pointer(list).unwrap()[0].clone();
         let mut trials = |n: usize| {
             let items = (0..n).map(|i| {

@@ -17,7 +17,7 @@ fn rays_of_all_cameras(cfg: &ScenarioConfig) -> usize {
         .chain(pairs.into_iter().flat_map(|rig| [&rig.left, &rig.right]));
     let held = cameras.map(|camera| {
         let rays = RayCache::build(&camera.params, camera.resolution).unwrap();
-        if cfg.object_follow.is_some() {
+        if cfg.object_follow().is_some() {
             let _ = rays.subpixel_rays(2);
         }
         rays.heap_bytes()
@@ -47,7 +47,7 @@ fn no_run_keeps_more_images_and_rays_than_the_bound() {
 
         let mut kept: Vec<CapturedEihFrame> = Vec::new();
         let opts = RunOptions::with_frame_sink(&mut kept);
-        if cfg.object_follow.is_some() {
+        if cfg.object_follow().is_some() {
             run_object_follow_with(Cell::built_in(), &cfg, opts).unwrap();
         } else {
             run_scenario_with(Cell::built_in(), &cfg, opts).unwrap();

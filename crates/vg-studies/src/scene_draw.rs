@@ -121,13 +121,13 @@ pub fn draw_planar_scene(cfg: &mut ScenarioConfig) {
 /// run is told only the preset place, its station.
 pub(crate) fn place_beside_station(cfg: &mut ScenarioConfig) {
     let mut rng = DeterministicRng::new(cfg.seed).fork(PLACEMENT_SALT);
-    let station = cfg.initial_object_pose;
-    cfg.initial_object_pose = Pose2D {
-        x_m: station.x_m + rng.uniform_range(-0.020, 0.020),
-        y_m: station.y_m + rng.uniform_range(-0.020, 0.020),
-        yaw_rad: station.yaw_rad + rng.uniform_range(-30.0, 30.0).to_radians(),
-    };
-    if let Some(of) = cfg.object_follow.as_mut() {
+    if let Some(of) = cfg.object_follow_mut() {
+        let station = of.initial_object_pose;
+        of.initial_object_pose = Pose2D {
+            x_m: station.x_m + rng.uniform_range(-0.020, 0.020),
+            y_m: station.y_m + rng.uniform_range(-0.020, 0.020),
+            yaw_rad: station.yaw_rad + rng.uniform_range(-30.0, 30.0).to_radians(),
+        };
         of.station = Some(station);
     }
 }

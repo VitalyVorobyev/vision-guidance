@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn a_joint_error_that_is_not_declared_stays_in_the_score() {
         let cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideJointError);
-        let follow = cfg.object_follow.as_ref().unwrap();
+        let follow = cfg.object_follow().unwrap();
         let limit_mm = follow.static_camera.as_ref().unwrap().gates;
         let limit_mm = limit_mm.max_tool_without_joint_error_mm.unwrap();
         let file = Cell::built_in();

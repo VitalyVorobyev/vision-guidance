@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 import g7Clutter from "../types/__fixtures__/runResponse.g7Clutter";
 import g8 from "../types/__fixtures__/runResponse.g8";
 import type { RunResponse } from "../types/api";
+import { taskOf } from "../lib/runFamily";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { TaskTab } from "./TaskTab";
 
@@ -53,7 +54,7 @@ it.each([
 ])("shows no error for a part that was never found, in a report from %s", async (_, report) => {
   const run = structuredClone(g7Clutter) as unknown as RunResponse;
   Object.assign(run.object_follow!, { lock_time_s: null, reacquire_s: null, coverage_95_pct: null, ...report });
-  run.log.config.object_follow!.gates = {
+  taskOf(run.log.config, "part_following")!.gates = {
     max_follow_rms_mm: 1.5,
     max_symmetry_flips: 0,
     max_fov_exit_steps: 0,

@@ -34,8 +34,7 @@ fn static_report(r: &ObjectFollowReport) -> &StaticGuideReport {
 fn masked_tracker_drops_samples_behind_an_occluder_and_reports_blindness() {
     let cfg = ScenarioConfig::preset(ScenarioId::G8StaticMeasure);
     let spec: StaticCameraSpec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .and_then(|s| s.static_camera.clone())
         .unwrap();
     let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
@@ -119,8 +118,7 @@ fn spec_tracker(
     cfg: &ScenarioConfig,
     spec: &StaticCameraSpec,
 ) -> vg_perception::ObjectTrackerConfig {
-    cfg.object_follow
-        .as_ref()
+    cfg.object_follow()
         .unwrap()
         .tracker
         .for_image_scale(spec.px_per_mm())
@@ -136,8 +134,7 @@ fn spec_tracker(
 fn predicted_occluders_follow_the_measured_joints() {
     let cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideJointError);
     let spec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .and_then(|s| s.static_camera.clone())
         .unwrap();
     let plate = spec.plate();
@@ -214,8 +211,7 @@ fn predicted_occluders_follow_the_measured_joints() {
 fn masked_detection_ignores_a_plate_over_the_part() {
     let cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideOccluded);
     let spec: StaticCameraSpec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .and_then(|s| s.static_camera.clone())
         .unwrap();
     let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
@@ -470,8 +466,7 @@ fn without_the_predicted_mask_the_tracker_does_not_know_it_is_blind() {
     let on_cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideOccluded);
     let mut off_cfg = on_cfg.clone();
     off_cfg
-        .object_follow
-        .as_mut()
+        .object_follow_mut()
         .and_then(|s| s.static_camera.as_mut())
         .unwrap()
         .mask

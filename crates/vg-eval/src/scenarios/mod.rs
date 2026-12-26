@@ -5,6 +5,7 @@
 //! | `id` | [`ScenarioId`], slugs and [`ScenarioId::LEGACY_SLUGS`], [`ScenarioFamily`], [`ScenarioCategory`] |
 //! | `registry` | [`SCENARIOS`]: one [`ScenarioSpec`] per built-in scenario (slug, family, category, texts, preset) |
 //! | `config` | [`ScenarioConfig`] and its sub-configurations |
+//! | `task` | [`Task`]: what a run does, with the settings that only this task has |
 //! | `read` | [`ReadConfig`]: a configuration as it is read, also from files of older versions |
 //! | `presets` | preset constructors, one module per experiment family |
 //! | `validate` | [`ScenarioConfig::validate`] |
@@ -25,6 +26,7 @@ mod registry;
 #[cfg(feature = "schema")]
 mod schema;
 mod stop_event;
+mod task;
 mod unknown;
 mod validate;
 
@@ -37,7 +39,7 @@ pub use catalog::{
 };
 pub use config::{
     AcceptanceGate, BEFORE_EVENT_S, ControllerMode, ExternalPriorMode, LaserRunConfig,
-    LaserSensorMode, ScenarioConfig, SeamKind, ShapePreset, Task,
+    LaserSensorMode, ScenarioConfig, SeamKind, ShapePreset,
 };
 pub use content::ContentRef;
 pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
@@ -47,6 +49,7 @@ pub use registry::{SCENARIOS, ScenarioSpec};
 #[cfg(feature = "schema")]
 pub use schema::scenario_schema;
 pub use stop_event::{StopEvent, TravelLimit, UnknownStop};
+pub use task::{Task, TaskKind};
 #[cfg(feature = "schema")]
 pub use unknown::refuse_unknown_fields;
 pub use unknown::{UnknownField, UnknownFields, unknown_fields};

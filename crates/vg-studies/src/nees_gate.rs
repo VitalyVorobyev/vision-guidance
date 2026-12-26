@@ -536,8 +536,7 @@ impl Declared {
 /// Origin of the part in the camera at the goal pose (m).
 fn part_in_camera(cfg: &ScenarioConfig) -> Result<Vector3<f64>> {
     let spec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .context("the scenario follows no part")?;
     let model = object_follow_model(cfg, &WorkpieceLibrary::builtin_only())?;
     Ok(spec
@@ -601,7 +600,7 @@ fn run_config(cell: &Cell, seed: u64) -> Result<ScenarioConfig> {
 /// is scored once.
 fn planned_frames(cell: &Cell) -> usize {
     let cfg = ScenarioConfig::preset(cell.scene.scenario());
-    match &cfg.object_follow {
+    match cfg.object_follow() {
         Some(of) if of.static_camera.is_none() => {
             ((cfg.duration_s - of.steady_after_lock_s) * cfg.timing.camera_fps).round() as usize
         }
@@ -639,7 +638,7 @@ fn run_one(cell: &Cell, seed: u64, render_threads: usize) -> Result<(NeesRun, Op
         return Ok((run, None));
     }
     let mut cfg = run_config(cell, seed)?;
-    if let Some(of) = cfg.object_follow.as_mut() {
+    if let Some(of) = cfg.object_follow_mut() {
         of.render_threads = render_threads;
     }
     run_of(&cfg, start)
@@ -1118,11 +1117,10 @@ mod tests {
             let cfg = run_config(cell, 5).unwrap();
             cfg.validate().expect("valid");
             let preset = ScenarioConfig::preset(cell.scene.scenario());
-            assert_ne!(cfg.initial_object_pose, preset.initial_object_pose);
-            assert_eq!(
-                cfg.object_follow.as_ref().unwrap().station,
-                Some(preset.initial_object_pose)
-            );
+            let spec = cfg.object_follow().unwrap();
+            let station = preset.object_follow().unwrap().initial_object_pose;
+            assert_ne!(spec.initial_object_pose, station);
+            assert_eq!(spec.station, Some(station));
             assert_ne!(cfg.calibration_mismatch.eih_dx_mm, 0.0);
             let arm = matches!(cell.errors, Errors::Arm(_));
             assert_eq!(cfg.actuator.joint_bias_rad.iter().any(|b| *b != 0.0), arm);

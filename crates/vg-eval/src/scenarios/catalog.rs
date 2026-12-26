@@ -7,11 +7,12 @@ use vg_control::GuidanceLawKind;
 use vg_core::FidelityTier;
 use vg_sim::{ObjectMotion, TimingPerturbations};
 
-use super::config::{ControllerMode, ExternalPriorMode, LaserSensorMode, ScenarioConfig, Task};
+use super::config::{ControllerMode, ExternalPriorMode, LaserSensorMode, ScenarioConfig};
 use super::fmt_num;
 use super::id::{ScenarioCategory, ScenarioId};
 use super::registry::SCENARIOS;
 use super::stop_event::UnknownStop;
+use super::task::TaskKind;
 use crate::pose_reach::PoseTolerance;
 use crate::runner::{RunnerKind, runner_kind};
 
@@ -27,7 +28,7 @@ pub struct ScenarioDescriptor {
     /// Short summary.
     pub description: String,
     /// What its run does.
-    pub task: Task,
+    pub task: TaskKind,
     /// Evidence fidelity tier.
     pub fidelity: FidelityTier,
     /// Default controller mode.
@@ -193,7 +194,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
                 slug: spec.slug.to_owned(),
                 title: spec.title.to_owned(),
                 description: spec.description.to_owned(),
-                task: cfg.task,
+                task: cfg.task.kind(),
                 fidelity: cfg.fidelity,
                 default_controller: cfg.controller,
                 category: spec.category,
@@ -205,7 +206,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
                 known_failure: known_failure(spec.id),
                 pipeline: about.pipeline,
                 fidelity_note: about.fidelity_note,
-                guidance_laws: if cfg.task == Task::PoseReach {
+                guidance_laws: if cfg.task.kind() == TaskKind::PoseReach {
                     guidance_law_catalog()
                 } else {
                     Vec::new()
@@ -267,7 +268,7 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     // Same rule as the pipeline's camera stage: the image runner uses the wrist camera only
     // for closed-loop contour following; otherwise one external image drives an open-loop path.
     // Pose reach has its own runner, always servoing on the wrist camera.
-    let pose_reach = cfg.task == Task::PoseReach;
+    let pose_reach = cfg.task.kind() == TaskKind::PoseReach;
     let wrist = pose_reach || cfg.controller == ControllerMode::ContourClosedLoop;
     tags.push(
         match runner_kind(cfg) {
@@ -292,7 +293,7 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     if pose_reach {
         tags.push("choose guidance law".to_owned());
     }
-    if cfg.task == Task::PartFollowing {
+    if cfg.task.kind() == TaskKind::PartFollowing {
         tags.push("3D object".to_owned());
     }
     if let Some(sc) = static_camera(cfg) {
@@ -552,7 +553,7 @@ fn unknown_stop_criteria(unknown: UnknownStop) -> Vec<String> {
 
 /// The static camera of a G8 configuration (ADR 0018).
 fn static_camera(cfg: &ScenarioConfig) -> Option<&crate::static_camera::StaticCameraSpec> {
-    cfg.object_follow.as_ref()?.static_camera.as_ref()
+    cfg.object_follow()?.static_camera.as_ref()
 }
 
 fn is_static_camera(cfg: &ScenarioConfig) -> bool {
@@ -672,7 +673,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
         label: label.to_owned(),
         detail,
     };
-    if let Some(spec) = &cfg.object_follow
+    if let Some(spec) = cfg.object_follow()
         && let Some(sc) = &spec.static_camera
     {
         return vec![
@@ -719,7 +720,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
             robot_stage(cfg),
         ];
     }
-    if let Some(spec) = &cfg.object_follow {
+    if let Some(spec) = cfg.object_follow() {
         return vec![
             stage(
                 PipelineStageKind::Camera,
@@ -755,7 +756,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
             robot_stage(cfg),
         ];
     }
-    if cfg.task == Task::PoseReach {
+    if cfg.task.kind() == TaskKind::PoseReach {
         let mut out = Vec::new();
         if cfg.fidelity == FidelityTier::SyntheticImage {
             out.push(stage(

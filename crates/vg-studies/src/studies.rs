@@ -1,6 +1,6 @@
 //! Reproducible multi-seed comparative studies following the T9 statistical protocol (C9).
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use vg_control::{BoundMpcConfig, FovGovernorConfig, GuidanceLawKind};
 use vg_core::StereoRigMode;
@@ -373,7 +373,7 @@ fn eval_contour_trial(mut cfg: ScenarioConfig, scenes: SceneSampling) -> Result<
 }
 
 pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
-    if cfg.object_follow.is_some() {
+    if cfg.object_follow().is_some() {
         // Error columns: steady follow RMS at the workpiece (mm, deg); NEES of the filter.
         let out = run_object_follow(cfg)?;
         let s = &out.log.summary;
@@ -603,6 +603,12 @@ pub(crate) fn pair_arms_by(
         unit: unit.to_owned(),
         unscored_pairs: pairs.len() - margins.len(),
     }
+}
+
+/// Where the part of an object-follow scenario starts.
+fn station(cfg: &ScenarioConfig) -> Result<Pose2D> {
+    let spec = cfg.object_follow().context("the task is another one")?;
+    Ok(spec.initial_object_pose)
 }
 
 /// Execute a reproducible multi-seed study under the T9 statistical protocol.
@@ -851,7 +857,7 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                 // and the start camera do not know the offset. Render noise follows the seed.
                 let mut rng = DeterministicRng::new(seed).fork(0x6700_57D7);
                 let base = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
-                let p0 = base.initial_object_pose;
+                let p0 = station(&base)?;
                 let placed = Pose2D {
                     x_m: p0.x_m + rng.uniform_range(-0.020, 0.020),
                     y_m: p0.y_m + rng.uniform_range(-0.020, 0.020),
@@ -860,11 +866,11 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                 let make = |feedforward: bool| {
                     let mut c = ScenarioConfig {
                         seed,
-                        initial_object_pose: placed,
                         ..base.clone()
                     };
                     c.render.shading = cfg.shading;
-                    if let Some(of) = c.object_follow.as_mut() {
+                    if let Some(of) = c.object_follow_mut() {
+                        of.initial_object_pose = placed;
                         of.station = Some(p0);
                         of.follow.feedforward = feedforward;
                     }
@@ -906,7 +912,7 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                 // `G7Feedforward`: ±20 mm, ±30° about the preset station. The run is told
                 // only the station. The twins share the station, the motion and the gates.
                 let mut rng = DeterministicRng::new(seed).fork(0x6700_57D7);
-                let p0 = ScenarioConfig::preset(ScenarioId::G7HousingTurntable).initial_object_pose;
+                let p0 = station(&ScenarioConfig::preset(ScenarioId::G7HousingTurntable))?;
                 let placed = Pose2D {
                     x_m: p0.x_m + rng.uniform_range(-0.020, 0.020),
                     y_m: p0.y_m + rng.uniform_range(-0.020, 0.020),
@@ -915,10 +921,10 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                 let make = |id: ScenarioId| {
                     let mut c = ScenarioConfig {
                         seed,
-                        initial_object_pose: placed,
                         ..ScenarioConfig::preset(id)
                     };
-                    if let Some(of) = c.object_follow.as_mut() {
+                    if let Some(of) = c.object_follow_mut() {
+                        of.initial_object_pose = placed;
                         of.station = Some(p0);
                     }
                     c

@@ -111,7 +111,7 @@ fn the_parked_arm_stays_within_its_joint_limits() {
 fn a_start_pose_within_the_margin_of_a_joint_limit_is_refused() {
     let mut cfg = short(ScenarioId::G8StaticGuide, 0.05);
     let mut start = |q0: f64| {
-        let follow = cfg.object_follow.as_mut().expect("G8");
+        let follow = cfg.object_follow_mut().expect("G8");
         let camera = follow.static_camera.as_mut().expect("G8");
         camera.start_q = Cell::built_in().home_q().to_vec();
         camera.start_q[0] = q0;
@@ -137,7 +137,7 @@ fn a_start_pose_within_the_margin_of_a_joint_limit_is_refused() {
 #[test]
 fn a_start_pose_outside_the_joint_limits_is_an_error_that_names_the_joint() {
     let mut cfg = short(ScenarioId::G8StaticGuide, 0.05);
-    let follow = cfg.object_follow.as_mut().expect("G8");
+    let follow = cfg.object_follow_mut().expect("G8");
     let camera = follow.static_camera.as_mut().expect("G8");
     camera.start_q = vec![1.1, -1.57, 3.5, -1.57, -1.57, 0.0];
     let error = run(Cell::built_in(), &cfg)
@@ -335,7 +335,7 @@ fn a_run_with_another_resolution_than_the_cell_says_so() {
         let images = images.true_calibration().inner().eye_in_hand.resolution;
         let stated = Workcell::nominal(Cell::built_in()).expect("runs");
         let stated = stated.true_calibration().inner().eye_in_hand.resolution;
-        let blind = cfg.object_follow.as_ref();
+        let blind = cfg.object_follow();
         let blind = blind.is_some_and(|f| f.static_camera.is_some());
         let said = sentence(&cfg);
         assert_eq!(said.is_some(), images != stated && !blind, "{:?}", cfg.id);
@@ -346,7 +346,7 @@ fn a_run_with_another_resolution_than_the_cell_says_so() {
     }
     let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
     assert!(sentence(&cfg).is_some());
-    cfg.object_follow.as_mut().expect("follows").eih_scale = 1.0;
+    cfg.object_follow_mut().expect("follows").eih_scale = 1.0;
     assert_eq!(sentence(&cfg), None, "the camera of the cell");
 }
 
@@ -819,7 +819,7 @@ fn one_run_of_each_kind() -> Vec<(ScenarioConfig, &'static str)> {
     both.stereo_rig = StereoRigMode::DualStereo;
     runs.insert(0, (both, "both pairs"));
     // A platform smaller than the part, so that the part's edges are seen against the table.
-    let follow = runs.last_mut().expect("G8").0.object_follow.as_mut();
+    let follow = runs.last_mut().expect("G8").0.object_follow_mut();
     let platform = &mut follow.expect("G8").platform;
     (platform.half_x_mm, platform.half_y_mm) = (60.0, 60.0);
     runs

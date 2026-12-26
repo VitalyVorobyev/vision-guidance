@@ -334,8 +334,8 @@ async fn object_follow_run_response_matches_the_typescript_fixture() {
     // A short run that still detects, tracks, loses the object behind the occluder and
     // re-acquires it.
     cfg["duration_s"] = Value::from(0.8);
-    cfg["object_follow"]["occluder"]["start_s"] = Value::from(0.35);
-    cfg["object_follow"]["occluder"]["end_s"] = Value::from(0.55);
+    cfg["task"]["occluder"]["start_s"] = Value::from(0.35);
+    cfg["task"]["occluder"]["end_s"] = Value::from(0.55);
     let run = request(
         &app,
         "POST",
@@ -563,8 +563,8 @@ fn the_settings_that_belong_to_a_task_match_the_typescript_fixture() {
 
     let mut tasks: Vec<Value> = Vec::new();
     for cfg in &written {
-        if !tasks.contains(&cfg["task"]) {
-            tasks.push(cfg["task"].clone());
+        if !tasks.contains(&cfg["task"]["kind"]) {
+            tasks.push(cfg["task"]["kind"].clone());
         }
     }
     assert_eq!(tasks.len(), 5, "a preset of each task: {tasks:?}");
@@ -573,7 +573,7 @@ fn the_settings_that_belong_to_a_task_match_the_typescript_fixture() {
         let can_have = |task: &&Value| {
             let mut cfg = written
                 .iter()
-                .find(|cfg| cfg["task"] == **task)
+                .find(|cfg| cfg["task"]["kind"] == **task)
                 .unwrap()
                 .clone();
             cfg[name] = value.clone();

@@ -68,7 +68,6 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
             "calibration_mismatch",
             "controller",
             "external_prior_mode",
-            "object_follow",
             "object_motion",
             "pose_reach",
             "surface_3d",
@@ -80,19 +79,19 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
                 try_one(group, changed);
             }
         }
-        if preset.get("object_follow").is_some() {
+        if preset["task"]["kind"] == "part_following" {
             for part in ["occluder", "scene", "static_camera"] {
-                for other in presets.iter().filter_map(|p| p["object_follow"].get(part)) {
+                for other in presets.iter().filter_map(|p| p["task"].get(part)) {
                     let mut changed = preset.clone();
-                    changed["object_follow"][part] = other.clone();
-                    try_one(&format!("object_follow.{part}"), changed);
+                    changed["task"][part] = other.clone();
+                    try_one(&format!("task.{part}"), changed);
                 }
             }
             for x in [0.0, 2.0] {
                 let mut changed = preset.clone();
-                changed["object_follow"]["station"] =
+                changed["task"]["station"] =
                     serde_json::json!({"x_m": x, "y_m": 0.0, "yaw_rad": 0.0});
-                try_one("object_follow.station", changed);
+                try_one("task.station", changed);
             }
         }
         for gate in [
@@ -191,14 +190,7 @@ fn every_path_leads_to_a_setting() {
         }
         // One of the errors is about what was changed, or about settings of several groups.
         let about = |path: &str| at.starts_with(path) || path.starts_with(at);
-        let elsewhere = [
-            "object_follow",
-            "object_motion",
-            "fidelity",
-            "controller",
-            "render",
-            "task",
-        ];
+        let elsewhere = ["object_motion", "fidelity", "controller", "render", "task"];
         let known = errors.iter().any(|e| about(&e.path))
             || elsewhere.iter().any(|group| at.starts_with(group));
         assert!(known, "{at}: {errors:?}");

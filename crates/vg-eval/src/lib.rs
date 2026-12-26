@@ -89,8 +89,8 @@ pub use scenarios::{
     KnownFailure, LaserRunConfig, LaserSensorMode, MAX_RUN_STEPS, OverrideError, PipelineStage,
     PipelineStageKind, ReadConfig, RunDescription, SCENARIOS, ScenarioCategory, ScenarioConfig,
     ScenarioDescriptor, ScenarioEvent, ScenarioEventKind, ScenarioFamily, ScenarioId,
-    ScenarioOverrides, ScenarioSpec, SeamKind, ShapePreset, Task, UnknownField, UnknownFields,
-    guidance_law_catalog, list_scenarios, unknown_fields,
+    ScenarioOverrides, ScenarioSpec, SeamKind, ShapePreset, Task, TaskKind, UnknownField,
+    UnknownFields, guidance_law_catalog, list_scenarios, unknown_fields,
 };
 #[cfg(feature = "schema")]
 pub use scenarios::{refuse_unknown_fields, scenario_schema};

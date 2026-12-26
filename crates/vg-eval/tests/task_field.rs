@@ -1,5 +1,7 @@
-//! What a run does follows from its settings and not from the name of its scenario, and a file from
-//! before the setting `task` still gives the run that it gave.
+//! What a run does follows from its settings and not from the name of its scenario, and a file of an
+//! older form still gives the run that it gave.
+
+mod older_form;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -7,10 +9,12 @@ use serde_json::{Value, json};
 use vg_eval::golden::{GoldenHashes, RunHashes, ScenarioRun};
 use vg_eval::{
     ControllerMode, ExternalPriorMode, ReadConfig, RunnerKind, ScenarioConfig, ScenarioId,
-    ScenarioOverrides, SeamKind, Task, editable_preset, list_scenarios, runner_kind,
+    ScenarioOverrides, SeamKind, TaskKind, editable_preset, list_scenarios, runner_kind,
     unknown_fields,
 };
 use vg_sim::Cell;
+
+use older_form::{TASK_AS_WORD, WITHOUT_TASK, with_word, without_task as old_form};
 
 fn ids() -> Vec<ScenarioId> {
     list_scenarios().into_iter().map(|d| d.id).collect()
@@ -18,18 +22,6 @@ fn ids() -> Vec<ScenarioId> {
 
 fn preset(id: ScenarioId) -> ScenarioConfig {
     ScenarioConfig::preset(id)
-}
-
-/// `config` as version 0.2.0 wrote it.
-fn old_form(config: &ScenarioConfig) -> Value {
-    let mut old = serde_json::to_value(config).unwrap();
-    let fields = old.as_object_mut().unwrap();
-    fields.remove("task");
-    fields.remove("seam_kind");
-    if config.traces_a_line() {
-        fields.insert("external_prior_mode".to_owned(), json!({ "mode": "otsu" }));
-    }
-    old
 }
 
 fn read(config: Value) -> ReadConfig {
@@ -76,10 +68,10 @@ fn for_every_scenario(check: impl Fn(ScenarioId) + Sync) {
 fn other_names(id: ScenarioId) -> [ScenarioId; 2] {
     let ids = ids();
     let at = ids.iter().position(|other| *other == id).unwrap();
-    let task = preset(id).task;
+    let task = preset(id).task.kind();
     let after = || ids.iter().cycle().skip(at + 1).take(ids.len() - 1).copied();
-    let same = after().find(|other| preset(*other).task == task);
-    let another = after().find(|other| preset(*other).task != task);
+    let same = after().find(|other| preset(*other).task.kind() == task);
+    let another = after().find(|other| preset(*other).task.kind() != task);
     [same.unwrap(), another.unwrap()]
 }
 
@@ -120,22 +112,24 @@ fn a_preset_under_another_name_has_its_golden_log_hash() {
 /// Nothing was changed on purpose in a preset since version 0.2.0. A later change of one belongs in
 /// a list here.
 #[test]
-fn every_preset_of_version_0_2_0_is_read_as_the_preset_of_today() {
-    let old = include_str!("golden/preset_configs_v0.2.0.jsonl");
-    let mut names = Vec::new();
-    for line in old.lines() {
-        assert!(!line.contains("\"task\""));
-        let read: ReadConfig = serde_json::from_str(line).unwrap();
-        assert_eq!(read.notes(), [""; 0], "{}", read.config.id.slug());
-        let config = read.config;
-        let today = serde_json::to_string(&preset(config.id)).unwrap();
-        assert_eq!(serde_json::to_string(&config).unwrap(), today);
-        // Written and read again, it stays what it is.
-        let again: ReadConfig = serde_json::from_str(&today).unwrap();
-        assert_eq!(serde_json::to_string(&again.config).unwrap(), today);
-        names.push(config.id);
+fn every_preset_of_an_older_form_is_read_as_the_preset_of_today() {
+    for (old, has_word) in [(WITHOUT_TASK, false), (TASK_AS_WORD, true)] {
+        let mut names = Vec::new();
+        for line in old.lines() {
+            assert_eq!(line.contains("\"task\":\""), has_word);
+            let read: ReadConfig = serde_json::from_str(line).unwrap();
+            // Nobody has chosen the values that its run never used.
+            assert_eq!(read.notes(), [""; 0], "{}", read.config.id.slug());
+            let config = read.config;
+            let today = serde_json::to_string(&preset(config.id)).unwrap();
+            assert_eq!(serde_json::to_string(&config).unwrap(), today);
+            // Written and read again, it stays what it is.
+            let again: ReadConfig = serde_json::from_str(&today).unwrap();
+            assert_eq!(serde_json::to_string(&again.config).unwrap(), today);
+            names.push(config.id);
+        }
+        assert_eq!(names, ids());
     }
-    assert_eq!(names, ids());
 }
 
 /// Settings that contradict each other, with the runner that version 0.2.0 took for them.
@@ -162,28 +156,28 @@ fn an_older_file_with_blocks_of_several_tasks_keeps_its_run() {
         (
             laser,
             vec![reach_block],
-            Task::PoseReach,
+            TaskKind::PoseReach,
             RunnerKind::PoseReach,
             vec![],
         ),
         (
             laser,
             vec![follow_block],
-            Task::PartFollowing,
+            TaskKind::PartFollowing,
             RunnerKind::ObjectFollow,
             vec![],
         ),
         (
             contour,
             vec![reach_block],
-            Task::PoseReach,
+            TaskKind::PoseReach,
             RunnerKind::PoseReach,
             vec![],
         ),
         (
             contour,
             vec![("surface_3d", &panel)],
-            Task::PlanarContour,
+            TaskKind::PlanarContour,
             RunnerKind::Image,
             vec!["surface_3d"],
         ),
@@ -194,17 +188,27 @@ fn an_older_file_with_blocks_of_several_tasks_keeps_its_run() {
                 ("surface_3d", &panel),
                 ("custom_scene", &scene),
             ],
-            Task::PoseReach,
+            TaskKind::PoseReach,
             RunnerKind::PoseReach,
             vec!["surface_3d", "custom_scene"],
         ),
     ] {
         let got = with(id, &blocks);
-        assert_eq!((got.config.task, runner_kind(&got.config)), (task, runner));
+        assert_eq!(
+            (got.config.task.kind(), runner_kind(&got.config)),
+            (task, runner)
+        );
         assert_eq!(got.left_out, left_out);
-        assert_eq!(got.notes().len(), left_out.len());
-        for (note, block) in got.notes().iter().zip(&left_out) {
-            assert!(note.starts_with(block), "{note}");
+        let named = match left_out.as_slice() {
+            [] => vec![],
+            [one] => vec![format!("{one} is left out: ")],
+            [first, second] => vec![format!("{first} and {second} are left out: ")],
+            _ => unreachable!(),
+        };
+        let notes = got.notes();
+        assert_eq!(notes.len(), named.len());
+        for (note, start) in notes.iter().zip(&named) {
+            assert!(note.starts_with(start), "{note}");
         }
         let written = serde_json::to_value(&got.config).unwrap();
         for block in left_out {
@@ -213,9 +217,16 @@ fn an_older_file_with_blocks_of_several_tasks_keeps_its_run() {
     }
 
     // These two were refused, and still are.
-    let both = with(contour, &[reach_block, follow_block]);
-    let errors = both.config.validate().unwrap_err();
-    assert!(errors.iter().any(|e| e.path == "pose_reach"), "{errors:?}");
+    let mut both = old_form(&preset(contour));
+    for (block, value) in [reach_block, follow_block] {
+        both[block] = value.clone();
+    }
+    let error = serde_json::from_value::<ReadConfig>(both).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("pose_reach and object_follow")
+    );
 }
 
 #[test]
@@ -244,22 +255,22 @@ fn an_older_file_keeps_what_its_name_and_its_controller_meant() {
 
     let contour = ScenarioId::E0LineFollowDisturbance;
     for (id, controller, task) in [
-        (contour, "pbvs", Task::SetPoint),
-        (contour, "open_loop_baseline", Task::PlanarContour),
+        (contour, "pbvs", TaskKind::SetPoint),
+        (contour, "open_loop_baseline", TaskKind::PlanarContour),
         (
             ScenarioId::E0PbvsConverge,
             "contour_closed_loop",
-            Task::PlanarContour,
+            TaskKind::PlanarContour,
         ),
         // On images there are no target points: the run waits for a contour and stops.
         (
             ScenarioId::E4EyeInHandContourFollow,
             "pbvs",
-            Task::PlanarContour,
+            TaskKind::PlanarContour,
         ),
     ] {
         let read = with(id, "controller", controller.into());
-        assert_eq!(read.task, task, "{} {controller}", id.slug());
+        assert_eq!(read.task.kind(), task, "{} {controller}", id.slug());
         assert_eq!(read.validate(), Ok(()));
     }
     // Such a run says that it only stops.
@@ -346,14 +357,19 @@ fn a_changed_controller_takes_out_what_its_task_cannot_have() {
         (
             &line,
             ControllerMode::Pbvs,
-            Task::SetPoint,
+            TaskKind::SetPoint,
             "external_prior_mode",
         ),
-        (&scene, ControllerMode::Ibvs, Task::SetPoint, "custom_scene"),
+        (
+            &scene,
+            ControllerMode::Ibvs,
+            TaskKind::SetPoint,
+            "custom_scene",
+        ),
         (
             &height,
             ControllerMode::ContourClosedLoop,
-            Task::PlanarContour,
+            TaskKind::PlanarContour,
             "set_point_height_m",
         ),
     ] {
@@ -365,7 +381,7 @@ fn a_changed_controller_takes_out_what_its_task_cannot_have() {
         let notes = overrides
             .apply(&mut changed)
             .expect("the user named only the controller");
-        assert_eq!(changed.task, task);
+        assert_eq!(changed.task.kind(), task);
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].starts_with(left_out), "{notes:?}");
         assert_eq!(changed.external_prior_mode, ExternalPriorMode::Otsu);
@@ -402,7 +418,7 @@ fn every_preset_takes_every_controller_without_losing_a_setting() {
             ControllerMode::OpenLoopBaseline,
         ] {
             let mut cfg = preset(id);
-            if cfg.task == Task::PartFollowing {
+            if cfg.task.kind() == TaskKind::PartFollowing {
                 continue;
             }
             let overrides = ScenarioOverrides {
@@ -444,7 +460,6 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
     let set_point = ScenarioId::E0PbvsConverge;
     let seam = ScenarioId::E5LapJointLaser;
     let reach = ScenarioId::G1PoseReachNominal;
-    let follow = ScenarioId::G7DomeConveyorWobble;
     let block = |id, name: &str| serde_json::to_value(preset(id)).unwrap()[name].clone();
     let panel = editable_preset(Cell::built_in(), ScenarioId::E5TiltedPlaneLaser).unwrap();
     let panel = serde_json::to_value(panel.surface_3d).unwrap();
@@ -456,12 +471,6 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
             "pose_reach",
             block(reach, "pose_reach"),
             "pose_reach",
-        ),
-        (
-            contour,
-            "object_follow",
-            block(follow, "object_follow"),
-            "object_follow",
         ),
         (contour, "surface_3d", panel.clone(), "surface_3d"),
         (contour, "seam_kind", "lap_joint_seam".into(), "seam_kind"),
@@ -478,7 +487,6 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
         // What the task needs.
         (seam, "seam_kind", Value::Null, "task"),
         (reach, "pose_reach", Value::Null, "task"),
-        (follow, "object_follow", Value::Null, "task"),
         (seam, "fidelity", "analytical".into(), "fidelity"),
         (set_point, "fidelity", "synthetic_image".into(), "fidelity"),
         (
@@ -505,6 +513,32 @@ fn a_setting_that_contradicts_the_task_is_refused_at_its_path() {
         let named = named.unwrap_or_else(|| panic!("{} {field}: {errors:?}", id.slug()));
         assert!(named.text.contains(path), "{named:?}");
     }
+}
+
+/// Settings that stood beside the task in an older form, with the only task that has them.
+const MOVED: [(&str, &str); 1] = [("object_follow", "part_following")];
+
+/// A setting of another task has no place in a configuration of today. An older file could have it
+/// beside its task, where it changed nothing.
+#[test]
+fn a_setting_of_a_task_does_not_stand_beside_it() {
+    let follow = with_word(&preset(ScenarioId::G7DomeConveyorWobble));
+    let mut config = serde_json::to_value(preset(ScenarioId::E5LapJointLaser)).unwrap();
+    for (block, task) in MOVED {
+        config[block] = follow[block].clone();
+        let error = serde_json::from_value::<ReadConfig>(config.clone()).unwrap_err();
+        let error = error.to_string();
+        assert!(error.starts_with(block) && error.contains(task), "{error}");
+
+        let mut old = with_word(&preset(ScenarioId::E5LapJointLaser));
+        old[block] = follow[block].clone();
+        assert_eq!(read(old).left_out, [block]);
+    }
+    // The word alone does not say what to follow.
+    let mut old = follow;
+    old.as_object_mut().unwrap().remove("object_follow");
+    let error = serde_json::from_value::<ReadConfig>(old).unwrap_err();
+    assert!(error.to_string().contains("needs object_follow"), "{error}");
 }
 
 /// The names in a block that is left out are still checked, and a block with known names is not
@@ -550,4 +584,21 @@ fn errors_keep_their_line_and_a_field_given_twice_is_refused() {
     assert!(error("{}").contains("missing field `id`"));
     let unknown = text.replacen('{', "{ \"task\": \"weld\",", 1);
     assert!(error(&unknown).contains("unknown variant `weld`"));
+
+    // The same in the block of a task.
+    let follow = preset(ScenarioId::G7DomeConveyorWobble);
+    let text = serde_json::to_string_pretty(&follow).unwrap();
+    let line = |text: &str, part: &str| 1 + text.lines().position(|l| l.contains(part)).unwrap();
+    let wrong = text.replacen("\"eih_scale\": 2.0", "\"eih_scale\": \"wide\"", 1);
+    let expected = format!("at line {} ", line(&wrong, "wide"));
+    assert!(error(&wrong).contains(&expected), "{}", error(&wrong));
+    let twice = text.replacen("\"eih_scale\"", "\"eih_scale\": 1.0, \"eih_scale\"", 1);
+    assert!(error(&twice).contains("duplicate field `eih_scale`"));
+    // With `kind` in another place the setting is still named.
+    let mut value: Value = serde_json::from_str(&wrong).unwrap();
+    let e = serde_json::from_value::<ScenarioConfig>(value.clone()).unwrap_err();
+    assert!(e.to_string().contains("eih_scale: invalid type"), "{e}");
+    value["task"].as_object_mut().unwrap().remove("kind");
+    let e = serde_json::from_value::<ScenarioConfig>(value).unwrap_err();
+    assert!(e.to_string().contains("missing field `kind`"), "{e}");
 }

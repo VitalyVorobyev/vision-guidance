@@ -153,10 +153,12 @@ pub fn run_cold_start_study(
         bail!("the cold-start study needs at least one trial");
     }
     let mut cfg = ScenarioConfig::preset(config.scenario);
-    let spec = cfg
-        .object_follow
-        .as_mut()
-        .with_context(|| format!("`{}` is not an object-follow scenario", cfg.id.slug()))?;
+    let spec = cfg.object_follow_mut().with_context(|| {
+        format!(
+            "`{}` is not an object-follow scenario",
+            config.scenario.slug()
+        )
+    })?;
     if let Some(asset) = &config.asset {
         spec.asset = asset.clone();
     }
@@ -176,8 +178,8 @@ pub fn run_cold_start_study(
     let assumed_table = cell.assumed_calibration().inner().world_se3_table;
     let hint_station = assumed_table
         * Translation3::new(
-            cfg.initial_object_pose.x_m,
-            cfg.initial_object_pose.y_m,
+            spec.initial_object_pose.x_m,
+            spec.initial_object_pose.y_m,
             motion.base_height_mm * 1e-3,
         );
     let half = spec.detect_half_extent_mm * 1e-3;

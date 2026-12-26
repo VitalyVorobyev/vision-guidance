@@ -56,7 +56,7 @@ fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
     // The reason arrives with its own image, by the time stamp of the camera.
     cfg.timing.delay_s = 0.05;
     cfg.timing.clock_offset_s = 0.004;
-    let spec = cfg.object_follow.as_mut().unwrap();
+    let spec = cfg.object_follow_mut().unwrap();
     spec.start_offset_mm_deg = [75.0, 0.0, 0.0, 0.0];
     let (log, r) = run(&cfg);
     assert_eq!(r.lock_time_s, None);
@@ -89,7 +89,7 @@ fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
 fn covariance_consistency_counts_each_frame_once_on_six_degrees_of_freedom() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
     cfg.duration_s = 0.8;
-    cfg.object_follow.as_mut().unwrap().steady_after_lock_s = 0.2;
+    cfg.object_follow_mut().unwrap().steady_after_lock_s = 0.2;
     let out = run_object_follow(&cfg).expect("object-follow run");
     let (log, r) = (out.log, out.report);
     let from = r.steady_from_s.unwrap();
@@ -160,7 +160,7 @@ fn the_reported_sigma_does_not_shrink_between_two_frames() {
 fn the_camera_error_is_the_part_of_the_error_that_the_hand_eye_causes() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
     cfg.duration_s = 0.8;
-    cfg.object_follow.as_mut().unwrap().steady_after_lock_s = 0.2;
+    cfg.object_follow_mut().unwrap().steady_after_lock_s = 0.2;
     let exact = run_object_follow(&cfg).expect("object-follow run");
     cfg.calibration_mismatch.eih_dx_mm = 3.0;
     cfg.calibration_mismatch.eih_dtilt_deg = [0.1, 0.0];
@@ -235,7 +235,7 @@ fn runs_are_deterministic() {
 fn feedforward_is_what_keeps_the_camera_on_a_moving_object() {
     let on = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
     let mut off = on.clone();
-    off.object_follow.as_mut().unwrap().follow.feedforward = false;
+    off.object_follow_mut().unwrap().follow.feedforward = false;
     let (_, r_on) = run(&on);
     let (_, r_off) = run(&off);
     print(&r_on);

@@ -867,7 +867,7 @@ impl ScenarioSettings {
         let delay_s = t
             .pipeline_latency
             .map_or(t.delay_s, |p| p.stages(0.0).total_delay_s());
-        let (pose_reach, object_follow) = (cfg.pose_reach.as_ref(), cfg.object_follow.as_ref());
+        let (pose_reach, object_follow) = (cfg.pose_reach.as_ref(), cfg.object_follow());
         // An object-follow scenario has a motion and a camera of its own.
         let table = object_follow.is_none();
         let planar = matches!(cfg.task, Task::PlanarContour | Task::SetPoint);

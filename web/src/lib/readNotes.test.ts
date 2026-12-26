@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
-import type { ScenarioConfig, Task } from "../types/api";
+import type { ScenarioConfig, TaskKind } from "../types/api";
 import { configNotes, readNotes } from "./readNotes";
 
 const read = { id: "e4", seed: 5, dt_s: 0.01, tilt: [0, 0], gate: { max_mm: null }, title: "a" };
@@ -87,11 +87,11 @@ describe("a valid configuration", () => {
     expect(starts({ ...line, fidelity: "analytical" })).toEqual(["custom_scene", "external_prior_mode straight_line"]);
     expect(starts({ ...line, controller: "open_loop_baseline" })).toEqual([]);
     expect(starts({ ...line, fidelity: "analytical", custom_scene: null, external_prior_mode: { mode: "otsu" } })).toEqual([]);
-    expect(starts({ ...line, fidelity: "analytical", task: "set_point", controller: "pbvs" })).toEqual([]);
+    expect(starts({ ...line, fidelity: "analytical", task: { kind: "set_point" }, controller: "pbvs" })).toEqual([]);
   });
 
   it("has a note when a laser run limits the rotation and not the normal error", () => {
-    const notes = (task: Task, gate: object) => configNotes({ ...e4.log.config, task, gate } as unknown as ScenarioConfig);
+    const notes = (task: TaskKind, gate: object) => configNotes({ ...e4.log.config, task: { kind: task }, gate } as unknown as ScenarioConfig);
     for (const gate of [{ max_yaw_rms_deg: 4.5 }, { max_yaw_rms_deg: 4.5, max_normal_rms_deg: null }]) {
       expect(notes("seam", gate)).toEqual([expect.stringContaining("The normal error has no limit")]);
       expect(notes("planar_contour", gate)).toEqual([]);

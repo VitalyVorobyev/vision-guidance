@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LaserSensorMode, ObjectMotion, RunResponse, ScenarioConfig, Surface3D } from "../../types/api";
 import e4 from "../../types/__fixtures__/runResponse.e4";
 import g7 from "../../types/__fixtures__/runResponse.g7";
-import { configFamily } from "../../lib/runFamily";
+import { configFamily, taskOf } from "../../lib/runFamily";
 import { type SectionProps, defaultLaserConfig } from "./shared";
 
 vi.mock("../../api/client", () => ({ api: { workpieces: () => new Promise(() => {}) } }));
@@ -152,7 +152,7 @@ const moving = (object_motion: ObjectMotion): ScenarioConfig => ({ ...contour, o
 const at = { origin_world_m: [0.5, 0, 0.015] as [number, number, number], seam_half_length_m: 0.14 };
 const tilt = { ...at, tilt_x_deg: 7, tilt_y_deg: -8 };
 const seam = (surface_3d: Surface3D, sensor_mode: LaserSensorMode = "wrist_only"): ScenarioConfig => {
-  const cfg: ScenarioConfig = { ...contour, task: "seam", surface_3d };
+  const cfg: ScenarioConfig = { ...contour, task: { kind: "seam" }, surface_3d };
   return { ...cfg, laser: { ...defaultLaserConfig(cfg), sensor_mode } };
 };
 
@@ -172,7 +172,7 @@ const SCENARIOS: Record<string, ScenarioConfig> = {
   },
   "contour, no images": { ...contour, fidelity: "analytical" },
   "contour, with a tool": { ...contour, tool_gap_mm: 5 },
-  "pose reach": { ...contour, task: "pose_reach", pose_reach: { law: "pbvs", use_estimator: true } as never },
+  "pose reach": { ...contour, task: { kind: "pose_reach" }, pose_reach: { law: "pbvs", use_estimator: true } as never },
   "3D part on a platform": platform,
   "laser, V-groove": seam(
     { kind: "tilted_plane_seam", ...tilt, groove_depth_m: 0.0035, groove_half_width_m: 0.0055 },
@@ -381,7 +381,7 @@ describe("the form offers nothing that the scenario's runner never reads", () =>
   const PIXELS = /^timing\.pixel_noise_std_px$/;
   const staticCamera: ScenarioConfig = {
     ...platform,
-    object_follow: { ...platform.object_follow!, static_camera: {} as never },
+    task: { ...taskOf(platform, "part_following")!, static_camera: {} as never },
   };
   const lit = (cfg: ScenarioConfig): ScenarioConfig => ({ ...cfg, render: { ...cfg.render, shading: "lit" } });
   const laser = (name: string) => lit(SCENARIOS[name]!);

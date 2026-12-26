@@ -1699,7 +1699,7 @@ async fn a_saved_log_with_a_setting_from_another_version_is_shown_with_a_note() 
     // the log as it is.
     assert_eq!(run["log"]["config"], config);
     assert_eq!(config.get("task"), None);
-    assert_eq!(run["config"]["task"], "set_point");
+    assert_eq!(run["config"]["task"]["kind"], "set_point");
     assert!(
         !run["description"]["pipeline"]
             .as_array()
@@ -1864,7 +1864,7 @@ async fn a_block_that_is_left_out_of_an_older_configuration_is_named() {
     let (status, read) = post_json(&app, "/api/read-config", body(&config)).await;
     assert_eq!(status, StatusCode::OK);
     named(&read["left_out"]);
-    assert_eq!(read["config"]["task"], "planar_contour");
+    assert_eq!(read["config"]["task"]["kind"], "planar_contour");
     assert!(read["config"].get("surface_3d").is_none());
 
     let (status, run) = post_json(&app, "/api/run-config", body(&config)).await;
@@ -2032,7 +2032,7 @@ async fn a_saved_log_says_that_a_file_it_names_can_have_another_content() {
     };
     let mut cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::G7DomeConveyorWobble);
     assert_eq!(saved_run(open(&cfg)).await["no_repeat"], Value::Null);
-    cfg.object_follow.as_mut().unwrap().asset = vg_core::WorkpieceRef::parse("mypart").unwrap();
+    cfg.object_follow_mut().unwrap().asset = vg_core::WorkpieceRef::parse("mypart").unwrap();
     let run = saved_run(open(&cfg)).await;
     let reason = run["no_repeat"][0].as_str().unwrap();
     assert!(reason.contains("the local workpiece `mypart`"), "{reason}");
@@ -2041,7 +2041,7 @@ async fn a_saved_log_says_that_a_file_it_names_can_have_another_content() {
 
     // A distractor is drawn from its file as well.
     let mut cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::G7ClutterProposals);
-    let scene = cfg.object_follow.as_mut().unwrap().scene.as_mut().unwrap();
+    let scene = cfg.object_follow_mut().unwrap().scene.as_mut().unwrap();
     scene.distractors[2].asset = vg_core::WorkpieceRef::parse("mypart").unwrap();
     let run = saved_run(open(&cfg)).await;
     let reason = run["no_repeat"][0].as_str().unwrap();
@@ -2079,7 +2079,7 @@ async fn a_saved_log_names_the_files_that_changed_since_its_run() {
 
     let mut cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::G7DomeConveyorWobble);
     cfg.duration_s = 0.2;
-    cfg.object_follow.as_mut().unwrap().asset = vg_core::WorkpieceRef::parse("mypart").unwrap();
+    cfg.object_follow_mut().unwrap().asset = vg_core::WorkpieceRef::parse("mypart").unwrap();
     let app = build_router(AppState::new().with_workpiece_dir(&dir), None);
     let (status, run) = post_json(
         &app,

@@ -5,7 +5,7 @@ import { Toaster, TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
 import scenarioList from "../types/__fixtures__/scenarioList";
-import type { ControllerMode, PreviewSceneResponse, ReadConfigResponse, RunResponse, ScenarioConfig, ScenarioDescriptor, Task } from "../types/api";
+import type { ControllerMode, PreviewSceneResponse, ReadConfigResponse, RunResponse, ScenarioConfig, ScenarioDescriptor, Task, TaskKind } from "../types/api";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
 import schema from "../types/__fixtures__/scenarioSchema";
@@ -14,7 +14,7 @@ const configOf = (run: unknown) => structuredClone((run as RunResponse).log.conf
 const planar = configOf(e4);
 const platform = configOf(g7);
 /** As the server logs it when the scenario's own surface was used. */
-const laserRun: ScenarioConfig = { ...planar, id: "e5_tilted_plane_laser", task: "seam", seam_kind: "tilted_plane_seam" };
+const laserRun: ScenarioConfig = { ...planar, id: "e5_tilted_plane_laser", task: { kind: "seam" }, seam_kind: "tilted_plane_seam" };
 const laser: ScenarioConfig = {
   ...laserRun,
   surface_3d: {
@@ -608,7 +608,7 @@ describe("after a change of the task", () => {
     await act(async () => useEditorStore.setState({ activeSection: "control" }));
     await choose("PBVS");
     const { custom_scene: _, ...rest } = line;
-    const changed = { fidelity: "analytical", controller: "pbvs", task: "set_point", external_prior_mode: { mode: "otsu" } };
+    const changed = { fidelity: "analytical", controller: "pbvs", task: { kind: "set_point" }, external_prior_mode: { mode: "otsu" } };
     expect(useEditorStore.getState().draft).toEqual({ ...rest, ...changed });
     expect(page.textContent).toContain("Held back while the task is set_point");
     expect(page.textContent).toContain("custom_scene was taken out");
@@ -625,7 +625,7 @@ describe("after a change of the task", () => {
   }
   const toSetPoint = () =>
     act(async () =>
-      useEditorStore.getState().updateDraft((c) => ({ ...c, fidelity: "analytical", controller: "pbvs", task: "set_point" })),
+      useEditorStore.getState().updateDraft((c) => ({ ...c, fidelity: "analytical", controller: "pbvs", task: { kind: "set_point" } })),
     );
   const own: Partial<ScenarioConfig> = { external_prior_mode: { mode: "straight_line" }, custom_scene: { shape: "x" } };
 
@@ -638,7 +638,7 @@ describe("after a change of the task", () => {
     expect(page.textContent).not.toContain("Held back");
     // Nor does it come back later.
     await toSetPoint();
-    await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: "planar_contour" })));
+    await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: { kind: "planar_contour" } })));
     expect(useEditorStore.getState().draft).not.toHaveProperty("custom_scene");
   });
 
@@ -652,7 +652,7 @@ describe("after a change of the task", () => {
 
   it("a reset of the task alone gives back the user's own settings", async () => {
     await openAll({ ...planar, ...own });
-    await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: "set_point" })));
+    await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: { kind: "set_point" } })));
     await act(async () => page.querySelector<HTMLElement>('button[aria-label^="Reset Task"]')!.click());
     expect(useEditorStore.getState().draft).toEqual({ ...planar, ...own });
   });
@@ -676,10 +676,10 @@ describe("after a change of the task", () => {
 
   it("the block that is missing comes from a scenario of the new task, with the motion that it needs", async () => {
     useGuidanceStore.setState({ scenarios });
-    await openEditor({ ...planar, task: "part_following", seed: 5 }, "all");
-    await refused("task part_following needs the block object_follow, which is missing");
+    await openEditor({ ...planar, task: { kind: "part_following" } as Task, seed: 5 }, "all");
+    await refused("a part_following run needs a rigid6_dof object_motion");
     const slug = scenarios.find((d) => d.task === "part_following")!.slug;
-    const take = () => button(`Take object_follow and object_motion from the scenario ${slug}`);
+    const take = () => button(`Take task and object_motion from the scenario ${slug}`);
     const wanted = presets.length;
     await act(async () => take().click());
     expect(presets[wanted]!.sent).toBe(slug);
@@ -687,16 +687,16 @@ describe("after a change of the task", () => {
     expect(page.querySelector("[role=alert]")!.textContent).toContain("no server");
     await act(async () => take().click());
     await act(async () => presets[wanted + 1]!.resolve(platform));
-    const { object_follow, object_motion } = platform;
-    expect(useEditorStore.getState().draft).toEqual({ ...planar, task: "part_following", seed: 5, object_follow, object_motion });
+    const { task, object_motion } = platform;
+    expect(useEditorStore.getState().draft).toEqual({ ...planar, task, seed: 5, object_motion });
     // The motion of the user is not lost, and neither is the one that was taken.
     expect(page.textContent).toContain(`object_motion ${planar.object_motion.type} was taken out: task part_following needs rigid6_dof`);
-    const to = (task: Task) => act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task })));
+    const to = (kind: TaskKind) => act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: { kind } as Task })));
     await to("planar_contour");
     expect(useEditorStore.getState().draft).toEqual({ ...planar, seed: 5 });
     await to("set_point");
     await to("part_following");
-    expect(useEditorStore.getState().draft).toEqual({ ...planar, task: "part_following", seed: 5, object_follow, object_motion });
+    expect(useEditorStore.getState().draft).toEqual({ ...planar, task, seed: 5, object_motion });
     // A motion that the user has chosen since then stays.
     await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, object_motion: { type: "static" } })));
     await to("planar_contour");
@@ -829,7 +829,7 @@ describe("the comparison", () => {
   });
 
   it("compares runs to a pose by their pose errors, not by one axis of them", async () => {
-    const task = (task: Task) => ({ ...run({}).log, config: { task } });
+    const task = (task: TaskKind) => ({ ...run({}).log, config: { task: { kind: task } } });
     const reach = (final_pos_err_mm: number) => ({
       log: task("pose_reach"),
       pose_reach: { metrics: { final_pos_err_mm, final_rot_err_deg: 0.5 }, time_s: [0], pos_err_mm: [9] },
@@ -867,7 +867,7 @@ describe("the comparison", () => {
     const setPoint = (mm: number) => {
       const steps = [2 * mm, mm].map((e, i) => ({ sim_time_s: i, error: { pose_pos_mm: e, pose_rot_deg: 0.1 } }));
       const { log } = run({ cross_track_rms_mm: 6 });
-      return { log: { ...log, steps, config: { task: "set_point", controller: "pbvs", fidelity: "analytical" } } };
+      return { log: { ...log, steps, config: { task: { kind: "set_point" }, controller: "pbvs", fidelity: "analytical" } } };
     };
     const e0 = await table(setPoint(0.483), setPoint(0.04));
     expect(e0).toContain("Final Position Error (mm)0.4830.040-0.443");

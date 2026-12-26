@@ -4,7 +4,7 @@ import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT, failureText, savedRunNotes } from "../lib/stale";
 import { gatesOf, heightIsDeclared, isReplay, jointMargin, runPassed, scenarioMeta, trackingCoverage } from "../lib/runModel";
-import { familyFlags, runConfig, runFamily } from "../lib/runFamily";
+import { familyFlags, runConfig, runFamily, taskOf } from "../lib/runFamily";
 import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
 import {
   TRACK_PHASE_COLOUR,
@@ -515,7 +515,7 @@ function StaticGuideResult({ run }: { run: ShownRun }) {
   const rep = run.object_follow!;
   const sg = rep.static_guide!;
   const left = sg.tool_without_joint_error;
-  const g = runConfig(run).object_follow?.static_camera?.gates ?? {};
+  const g = taskOf(runConfig(run), "part_following")?.static_camera?.gates ?? {};
   const lockGate = objectFollowGates(run).max_lock_time_s;
   const m = sg.measured;
   const cs = sg.cold_start;

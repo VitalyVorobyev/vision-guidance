@@ -144,12 +144,12 @@ describe("run requests are latest-wins", () => {
     const answer = fakeRun("g1_pose_reach_nominal");
     answer.description.tags = ["external camera"];
     // An older configuration has no task: the server reads it.
-    answer.config = { task: "part_following" } as ScenarioConfig;
+    answer.config = { task: { kind: "part_following" } } as ScenarioConfig;
     vi.spyOn(api, "runConfig").mockResolvedValue(answer);
     await runCustomConfig({ id: "g1_pose_reach_nominal" } as ScenarioConfig);
     expect(next()).toBe("object_follow");
     expect(useGuidanceStore.getState().activeCamera).toBe("ext");
-    useGuidanceStore.setState({ activeCustomConfig: { id: "g1_pose_reach_nominal", task: "seam" } as ScenarioConfig });
+    useGuidanceStore.setState({ activeCustomConfig: { id: "g1_pose_reach_nominal", task: { kind: "seam" } } as ScenarioConfig });
     expect(next()).toBe("laser");
     useGuidanceStore.setState({ activeCustomConfig: null });
     vi.restoreAllMocks();

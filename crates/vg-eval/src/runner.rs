@@ -149,7 +149,7 @@ pub fn editable_preset(cell: &Cell, id: crate::scenarios::ScenarioId) -> Result<
 /// run that states only a `seam_kind`, which then says nothing more and is left out. The run in
 /// `cell` is the same with and without it.
 pub fn with_editable_fields(cell: &Cell, mut cfg: ScenarioConfig) -> Result<ScenarioConfig> {
-    if cfg.task == Task::Seam
+    if matches!(cfg.task, Task::Seam)
         && cfg.surface_3d.is_none()
         && let Some(kind) = cfg.seam_kind
     {
@@ -303,7 +303,7 @@ pub enum RunnerKind {
 #[must_use]
 pub fn runner_kind(cfg: &ScenarioConfig) -> RunnerKind {
     match cfg.task {
-        Task::PartFollowing => RunnerKind::ObjectFollow,
+        Task::PartFollowing(_) => RunnerKind::ObjectFollow,
         Task::Seam => RunnerKind::Laser,
         Task::PoseReach => RunnerKind::PoseReach,
         Task::PlanarContour if cfg.fidelity == vg_core::FidelityTier::SyntheticImage => {

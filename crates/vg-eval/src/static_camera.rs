@@ -313,7 +313,7 @@ impl StaticCameraSpec {
         let (given, dof) = (self.start_q.len(), cell.robot().dof());
         ensure!(
             given == dof,
-            "object_follow.static_camera.start_q has {given} joints, but the robot has {dof}"
+            "task.static_camera.start_q has {given} joints, but the robot has {dof}"
         );
         Ok(self.start_q.clone())
     }
@@ -324,11 +324,8 @@ impl StaticCameraSpec {
         let mut e = Vec::new();
         let mut check = |ok: bool, at: &str, msg: &str| {
             if !ok {
-                let path = format!("object_follow.static_camera{at}");
-                e.push(ConfigError::new(
-                    path,
-                    format!("object_follow.static_camera: {msg}"),
-                ));
+                let path = format!("task.static_camera{at}");
+                e.push(ConfigError::new(path, format!("task.static_camera: {msg}")));
             }
         };
         check(
