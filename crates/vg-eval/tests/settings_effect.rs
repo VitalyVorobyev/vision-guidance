@@ -633,6 +633,7 @@ fn own_values(at: &str) -> Vec<Value> {
         "task.tracker.sample_spacing_px" => vec![json!(40.0)],
         "task.static_camera.mask.min_visible_fraction" => vec![json!(1.0)],
         "task.laser.control.min_speed_m_s" => vec![json!(0.05)],
+        "task.laser.control.max_speed_m_s" => vec![json!(0.02)],
         "task.occluder" => vec![
             json!({ "start_s": 0.2, "end_s": 0.7, "rect_frac": [0.0, 0.0, 0.8, 1.0], "dn": 20 }),
         ],

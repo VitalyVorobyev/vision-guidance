@@ -55,6 +55,7 @@ task.goal | task.goal: standoff_m within [0.15, 0.6], elevation_deg within [30, 
 task.height_m | task.height_m must be within [0.10, 1.0] m
 task.hybrid.safety.max_dropout_s | task.hybrid.safety.max_dropout_s must be finite and > 0 s
 task.ibvs.safety.max_dropout_s | task.ibvs.safety.max_dropout_s must be finite and > 0 s
+task.laser.control.max_speed_m_s | task.laser.control.max_speed_m_s must be >= min_speed_m_s with adaptive_speed_enabled
 task.laser.control.safety.max_dropout_s | task.laser.control.safety.max_dropout_s must be finite and > 0 s
 task.laser.control.tool_lookahead_m | task.laser.control.tool_lookahead_m must be in [0.0, 0.08] m
 task.laser.hazards.ghost_reflection_strength | task.laser.hazards.ghost_reflection_strength must be in [0.0, 1.0]
