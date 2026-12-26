@@ -85,7 +85,7 @@ impl Place {
             pointer: format!("{}/{}", self.pointer, escaped(key)),
             name: format!("{}{dot}{key}", self.name),
             at: format!("{}/{}", self.at, escaped(now)),
-            kind: format!("{}{tags}/{now}", self.kind),
+            kind: format!("{}{tags}/{}", self.kind, escaped(now)),
         }
     }
 
@@ -178,15 +178,16 @@ impl Search {
                     self.put(&place.at, json!([]));
                 }
             }
-            // The type also reads its fields from a list of their values.
+            // Some types can also be read from a list of their values, or from a block in place
+            // of a word.
             _ if has_names(given) => {
                 let name = match place.name.as_str() {
                     "" => "the configuration",
                     name => name,
                 };
                 let why = format!(
-                    "{name} is a list of values, so the names in it cannot be checked: write it as \
-                     a block with the name of each setting"
+                    "{name} is written in another way than this version writes it, so the names in it \
+                     cannot be checked: write it as in the file of `vg-cli export-config`"
                 );
                 self.stop(why);
             }

@@ -1,13 +1,14 @@
 //! [`ApiError`]: the JSON error body (`error`, optional `validation_errors`) and its status, and
 //! [`ApiJson`], the body extractor that answers a malformed request with it.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use vg_eval::{ConfigError, OverrideError, refuse_unknown_fields};
 use vg_sim::SimError;
@@ -165,18 +166,15 @@ where
 /// Check the configuration in a request, if it has one. The request must then be readable as a
 /// [`ConfigPayloadRequest`]: `/api/live` takes other requests too, and would drop the configuration.
 fn check_config_in(body: &[u8]) -> Result<(), ApiError> {
-    #[derive(Deserialize)]
-    struct WithConfig {
-        #[serde(rename = "config")]
-        _config: IgnoredAny,
-    }
     if body.trim_ascii_start().starts_with(b"[") {
         // The fields of a type can also be read from a list of their values.
         return Err(ApiError::unprocessable(
             "the request must be an object with named fields, not a list",
         ));
     }
-    if serde_json::from_slice::<WithConfig>(body).is_err() {
+    // A map takes a key given twice, which the types below refuse.
+    let fields = serde_json::from_slice::<HashMap<String, IgnoredAny>>(body);
+    if fields.is_ok_and(|fields| !fields.contains_key("config")) {
         return Ok(());
     }
     let Json(_) = Json::<ConfigPayloadRequest>::from_bytes(body)?;

@@ -147,7 +147,31 @@ fn a_block_written_as_a_list_is_not_passed_over() {
     let read = serde_json::from_value::<ScenarioConfig>(config.clone());
     assert!(read.is_ok(), "{read:?}");
     let why = unknown_fields(&config).unchecked.expect("not checked");
-    assert!(why.starts_with("contour is a list"), "{why}");
+    assert!(
+        why.starts_with("contour is written in another way"),
+        "{why}"
+    );
+
+    // A block again, but in another form than the word that this version writes.
+    let mut config = exported(ScenarioId::E4EyeInHandContourFollow);
+    config["shape_preset"] = json!({ "plate": null });
+    let read = serde_json::from_value::<ScenarioConfig>(config.clone());
+    assert!(read.is_ok(), "{read:?}");
+    let why = unknown_fields(&config).unchecked.expect("not checked");
+    assert!(
+        why.starts_with("shape_preset is written in another way"),
+        "{why}"
+    );
+}
+
+/// A name with a slash in it is not the way to a field.
+#[test]
+fn a_name_that_looks_like_a_path_is_unknown() {
+    let mut config = exported(ScenarioId::E4EyeInHandContourFollow);
+    config["gate"]["max_height_approach_frac"] = Value::Null;
+    known(&config, "a limit that is not set");
+    config["gate/max_height_approach_frac"] = 5.into();
+    only(&config, "gate/max_height_approach_frac");
 }
 
 #[test]
