@@ -542,7 +542,10 @@ fn every_task_can_have_the_settings_that_stand_beside_it() {
         .map(|scenario| ScenarioConfig::preset(scenario.id))
         .collect();
     // What no preset has.
-    let values = BTreeMap::from([("custom_title", Value::from("Mine"))]);
+    let values = BTreeMap::from([
+        ("custom_title", Value::from("Mine")),
+        ("cell", Value::from(vg_sim::FIXED_CAMERA_CELL)),
+    ]);
     let written: Vec<Value> = presets
         .iter()
         .map(|cfg| serde_json::to_value(cfg).unwrap())
@@ -622,7 +625,10 @@ async fn the_cell_list_and_the_robot_match_the_typescript_fixtures() {
         .iter()
         .map(|c| &c["state"])
         .collect();
-    assert_eq!(states, ["ready", "ready", "invalid", "unsupported"]);
+    let built_in = vg_sim::Cell::built_in_names().map(|_| "ready");
+    let of_the_folder = ["ready", "invalid", "unsupported"];
+    let expected: Vec<_> = built_in.chain(of_the_folder).collect();
+    assert_eq!(states, expected);
     check_typed_fixture("cellList.ts", "CellList", &cells);
     let mut robot = request(&app, "GET", "/api/robot", None).await;
     trim(&mut robot);

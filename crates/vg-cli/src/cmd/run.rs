@@ -28,7 +28,8 @@ pub struct RunArgs {
     /// Run an explicit ScenarioConfig JSON file exported from the Studio Editor or `export-config`.
     #[arg(long)]
     pub config: Option<PathBuf>,
-    /// Cell file (`vg-cell/1`) to run the scenario in (default: the built-in cell).
+    /// Cell file (`vg-cell/1`) to run the scenario in (default: the cell that the scenario names,
+    /// or the built-in bench).
     #[arg(long)]
     pub cell: Option<PathBuf>,
     /// Override deterministic RNG seed.
@@ -69,7 +70,6 @@ pub struct RunArgs {
 }
 
 pub fn run(args: RunArgs) -> Result<()> {
-    let cell = load_cell(args.cell.as_deref())?;
     let mut out_of_file = false;
     let mut cfg = if let Some(path) = &args.config {
         let raw = fs::read_to_string(path)
@@ -108,6 +108,7 @@ pub fn run(args: RunArgs) -> Result<()> {
         ..ScenarioOverrides::default()
     }
     .apply(&mut cfg)?;
+    let cell = load_cell(args.cell.as_deref(), &cfg)?;
     // A task that `--controller` has chosen starts with the values of a preset, too.
     if args.config.is_none() || cfg.task.kind() != task {
         cfg = fit_to_tool(&cell, cfg);

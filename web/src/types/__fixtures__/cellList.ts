@@ -15,6 +15,24 @@ export default {
       "state": "ready"
     },
     {
+      "built_in": true,
+      "id": {"content_hash":"08875754e8348c50","name":"ur5e-fixed-camera"},
+      "name": "ur5e-fixed-camera",
+      "notes": [],
+      "problems": [],
+      "robot": "Universal Robots UR5e",
+      "state": "ready"
+    },
+    {
+      "built_in": true,
+      "id": {"content_hash":"deffffb08037c42f","name":"ur5e-grazing-laser"},
+      "name": "ur5e-grazing-laser",
+      "notes": [],
+      "problems": [],
+      "robot": "Universal Robots UR5e",
+      "state": "ready"
+    },
+    {
       "built_in": false,
       "id": {"content_hash":"2a8d4bc229d74222","name":"low-floor"},
       "name": "low-floor",

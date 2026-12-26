@@ -751,9 +751,9 @@ fn goal_polyline(goal: &[[f64; 2]]) -> OverlayPolyline2D {
     }
 }
 
-/// Run one pose-reach scenario in the built-in cell. `cfg` must have the task `pose_reach`.
+/// Run one pose-reach scenario in the cell that `cfg` names. `cfg` must have the task `pose_reach`.
 pub fn run_pose_reach(cfg: &ScenarioConfig) -> Result<PoseReachOutcome> {
-    run_pose_reach_with(Cell::built_in(), cfg, RunOptions::default())
+    run_pose_reach_with(cfg.own_cell()?, cfg, RunOptions::default())
 }
 
 /// Same as [`run_pose_reach`] in `cell` and with [`RunOptions`] (e.g. a passive frame sink for every
@@ -780,7 +780,7 @@ pub fn run_pose_reach_analytical(cfg: &ScenarioConfig) -> Result<PoseReachOutcom
         cfg.id.slug(),
         cfg.fidelity().code()
     );
-    run_with_sensor::<false>(Cell::built_in(), cfg, RunOptions::default())
+    run_with_sensor::<false>(cfg.own_cell()?, cfg, RunOptions::default())
 }
 
 /// `IMAGE`: the wrist or ceiling cameras deliver rendered images (tier B), not projected points.
@@ -1808,6 +1808,7 @@ pub fn run_pose_reach_monte_carlo_with(
     let spec = base_cfg
         .pose_reach()
         .context("scenario has no pose-reach specification")?;
+    let cell = base_cfg.own_cell()?;
     if variants.is_empty() || trials == 0 {
         bail!("Monte Carlo needs at least one law variant and one trial");
     }
@@ -1840,7 +1841,7 @@ pub fn run_pose_reach_monte_carlo_with(
                     }
                     let mut cancel = cancel.clone();
                     let opts = RunOptions::with_step_sink(&mut cancel);
-                    let res = run_pose_reach_with(Cell::built_in(), &cfg, opts)
+                    let res = run_pose_reach_with(cell, &cfg, opts)
                         .map(|o| trial_record(trial, seed, variant, &o.report));
                     *slots[i].lock().expect("slot lock") = Some(res);
                 }

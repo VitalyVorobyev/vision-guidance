@@ -363,8 +363,8 @@ impl Job {
         if self.monte_carlo {
             return Ok((monte_carlo_case(self.scenario)?, None));
         }
-        let (case, hash) =
-            scenario_case(Cell::built_in(), self.scenario, self.scenario.category())?;
+        let cell = ScenarioConfig::preset(self.scenario).own_cell()?;
+        let (case, hash) = scenario_case(cell, self.scenario, self.scenario.category())?;
         Ok((case, Some(hash)))
     }
 }

@@ -823,7 +823,7 @@ export interface RunRequest {
   feedforward?: boolean;
   /** G7 object-follow scenarios only: the workpiece (built-in or local slug, see `GET /api/workpieces`). */
   asset?: WorkpieceAssetId;
-  /** Cell to run in, one of `GET /api/cells`. Absent: the built-in cell. */
+  /** Cell to run in, one of `GET /api/cells`. Absent: the one that the scenario is made for. */
   cell?: CellId;
 }
 
@@ -859,7 +859,7 @@ export interface CellInfo {
   notes?: string[];
 }
 
-/** `GET /api/cells`: the built-in cell first. */
+/** `GET /api/cells`: the built-in cells first, and of these the bench. */
 export interface CellList {
   cells: CellInfo[];
   /** What the user should know about the cell folder itself. */
@@ -1941,6 +1941,8 @@ export interface PhotometricConfig {
 
 export interface ScenarioConfig {
   id: string;
+  /** Name of the built-in cell that the scenario is made for. Absent: the bench. */
+  cell?: string;
   task: Task;
   seed: number;
   dt_s: number;
@@ -2025,6 +2027,8 @@ export type TaskChange = { kind: TaskKind } | { controller: ControllerMode } | {
 export interface KeptSettings {
   /** The blocks of the tasks that the user has left. */
   tasks: Task[];
+  /** The `cell` of the configuration for each of these tasks that had one. */
+  cells?: [Task["kind"], string][];
   /** The motion of the part, or that of its platform. */
   object_motion?: ObjectMotion;
   /** The `render.shading` that a seam run cannot have. */

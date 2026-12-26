@@ -43,7 +43,7 @@ impl<'a> Draft<'a> {
     #[track_caller]
     fn change(&mut self, change: TaskChange) -> &mut Self {
         let (cfg, kept) = (self.cfg.clone(), self.kept.clone());
-        (self.cfg, self.kept) = change_task(self.cell, cfg, kept, change).unwrap();
+        (self.cfg, self.kept) = change_task(Some(self.cell), cfg, kept, change).unwrap();
         self
     }
 

@@ -303,17 +303,78 @@ fn grazing_incidence_is_another_cell_and_not_a_deviation() {
     assert!(error.to_string().contains("force_grazing_incidence"));
 }
 
+/// Each has the hash of its files, so that a run in one and a run in its file have the same cell.
 #[test]
-fn the_built_in_cell_file_loads_from_disk_like_the_embedded_one() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/cells/ur5e-bench.json");
-    let loaded = Cell::load(&path).unwrap();
-    let embedded = Cell::built_in();
-    let text = |cell: &Cell| serde_json::to_string(cell.spec()).unwrap();
-    assert_eq!(text(&loaded), text(embedded));
-    assert_eq!(loaded.id(), embedded.id());
+fn the_built_in_cells_load_from_disk_like_the_embedded_ones() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/cells");
+    for embedded in Cell::all_built_in() {
+        let name = &embedded.id().name;
+        let loaded = Cell::load(&folder.join(format!("{name}.json"))).unwrap();
+        let text = |cell: &Cell| serde_json::to_string(cell.spec()).unwrap();
+        assert_eq!(text(&loaded), text(embedded));
+        assert_eq!(
+            loaded.id(),
+            embedded.id(),
+            "write this hash into `built_in.rs`"
+        );
+        assert_eq!(
+            loaded.robot().link_poses(&Q),
+            embedded.robot().link_poses(&Q)
+        );
+        let named = Cell::built_in_with_name(name).unwrap();
+        assert!(std::ptr::eq(named, embedded));
+    }
+    assert!(Cell::built_in_with_name("ur5e").is_none());
+}
+
+/// A change of the bench must reach the cells that are made from it.
+#[test]
+fn the_other_built_in_cells_are_the_bench_but_for_one_item() {
+    let differing = |name: &str| {
+        let list = |spec: &CellSpec| {
+            let mut out = Vec::new();
+            leaves(&serde_json::to_value(spec).unwrap(), "", &mut out);
+            out
+        };
+        let bench = list(Cell::built_in().spec());
+        let other = list(Cell::built_in_with_name(name).unwrap().spec());
+        let only = |a: &[(String, Value)], b: &[(String, Value)]| -> BTreeSet<String> {
+            let only = a.iter().filter(|leaf| !b.contains(leaf));
+            only.map(|(path, _)| path.clone()).collect()
+        };
+        Vec::from_iter(&only(&bench, &other) | &only(&other, &bench))
+    };
+    let camera = &Cell::built_in().spec().scene.cameras[1];
+    assert_eq!(camera.id, "cam_ext");
     assert_eq!(
-        loaded.robot().link_poses(&Q),
-        embedded.robot().link_poses(&Q)
+        differing(FIXED_CAMERA_CELL),
+        [
+            "scene.cameras[1].params.intrinsics.cx",
+            "scene.cameras[1].params.intrinsics.cy",
+            "scene.cameras[1].params.intrinsics.fx",
+            "scene.cameras[1].params.intrinsics.fy",
+            "scene.cameras[1].parent_se3_self.rotation",
+            "scene.cameras[1].parent_se3_self.translation[0]",
+            "scene.cameras[1].parent_se3_self.translation[1]",
+            "scene.cameras[1].parent_se3_self.translation[2]",
+            "scene.cameras[1].resolution[0]",
+            "scene.cameras[1].resolution[1]",
+            "scene.description",
+            "uncertainty.assumed_exact[0]",
+            "uncertainty.assumed_exact[1]",
+            "uncertainty.assumed_exact[2]",
+            "uncertainty.assumed_exact[3]",
+            "uncertainty.assumed_exact[4]",
+        ]
+    );
+    assert_eq!(
+        differing(GRAZING_LASER_CELL),
+        [
+            "laser_plane.normal[0]",
+            "laser_plane.normal[2]",
+            "laser_plane.offset_m",
+            "scene.description",
+        ]
     );
 }
 

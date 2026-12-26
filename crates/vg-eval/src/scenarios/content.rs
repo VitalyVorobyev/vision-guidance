@@ -36,6 +36,8 @@ impl ScenarioConfig {
         let Self {
             task,
             id: _,
+            // Part of the program. The log names the cell of the run with the hash of its content.
+            cell: _,
             seed: _,
             dt_s: _,
             duration_s: _,

@@ -11,9 +11,34 @@ use crate::image_runner::external_render_config;
 use crate::laser_runner::seam_surface;
 use crate::runner::{RunnerKind, runner_kind};
 use crate::scenarios::{
-    LaserSensorMode, PlanarContourSpec, ScenarioConfig, SeamKind, check_survey, list_scenarios,
+    ConfigError, LaserSensorMode, PlanarContourSpec, ScenarioConfig, SeamKind, check_survey,
+    list_scenarios,
 };
 use crate::tip::{check_tool, follows_edge, no_controller, tool_notes, unknown_tool_note};
+
+impl ScenarioConfig {
+    /// The cell that the scenario is made for: the one that it names ([`Self::cell`]), or the bench.
+    /// Everything that runs or draws a scenario for which the user has not chosen another cell uses
+    /// this one.
+    ///
+    /// # Errors
+    /// The program has no cell with that name.
+    pub fn own_cell(&self) -> Result<&'static Cell, ConfigError> {
+        let Some(name) = &self.cell else {
+            return Ok(Cell::built_in());
+        };
+        Cell::built_in_with_name(name).ok_or_else(|| {
+            let known: Vec<_> = Cell::built_in_names().collect();
+            let text = format!(
+                "cell must be one of the cells that are part of the program ({}), not `{name}`. To \
+                 run in the cell of a file, leave the setting out and give the file with --cell, or \
+                 put it into the cell folder of the Studio and choose it there",
+                known.join(", ")
+            );
+            ConfigError::new("cell", text)
+        })
+    }
+}
 
 /// `cell` as the runners simulate it for `cfg`: with the scenario's calibration errors and, for
 /// object following, its static camera and the resolution of its wrist camera. Whoever draws or
@@ -493,6 +518,14 @@ pub fn panel_place(cell: &Cell, cfg: &ScenarioConfig) -> Option<PanelPlace> {
 #[must_use]
 pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
     let mut notes = CellNotes::default();
+    if let (Some(made_for), here) = (&cfg.cell, &cell.id().name)
+        && cfg.own_cell().is_ok_and(|own| own.id() != cell.id())
+    {
+        notes.mismatch.push(format!(
+            "this scenario is made for the cell `{made_for}`, and this run is made in the cell \
+             `{here}`: its limits may not fit there"
+        ));
+    }
     let (given, joints) = (cfg.actuator.joint_bias_rad.len(), cell.robot().dof());
     if given > 0 && given != joints {
         let effect = if given > joints {

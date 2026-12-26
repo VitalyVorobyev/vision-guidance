@@ -57,6 +57,14 @@ impl ConfigError {
     }
 }
 
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
 /// The refusal of a height (`raised`) or a tilt of the plane under the part in a run of `cfg`, which
 /// has no such plane. `block` is the place of the two settings.
 pub(super) fn part_plane_without_effect(
@@ -286,6 +294,7 @@ impl ScenarioConfig {
 
     fn check(&self, ignored_settings: Vec<ConfigError>) -> Result<(), Vec<ConfigError>> {
         let mut errors = self.task_errors();
+        errors.extend(self.own_cell().err());
         // The log copies the tier, so it must be the one the runner produces.
         match self.fidelity() {
             FidelityTier::Analytical | FidelityTier::SyntheticImage => {}

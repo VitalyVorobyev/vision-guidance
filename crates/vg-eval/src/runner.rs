@@ -306,10 +306,10 @@ pub fn runner_kind(cfg: &ScenarioConfig) -> RunnerKind {
     }
 }
 
-/// Run a deterministic simulation from `cfg` in the built-in cell and return a complete
-/// [`ExperimentLog`].
+/// Run a deterministic simulation from `cfg` in the cell that it names
+/// ([`ScenarioConfig::own_cell`]) and return a complete [`ExperimentLog`].
 pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
-    run_scenario_with(Cell::built_in(), cfg, RunOptions::default())
+    run_scenario_with(cfg.own_cell()?, cfg, RunOptions::default())
 }
 
 /// Same as [`run_scenario`] in `cell` and with [`RunOptions`] (e.g. a passive frame sink).
@@ -813,7 +813,7 @@ impl LoopMode for AnalyticalMode {
     }
 }
 
-/// Run a parameter sweep over observation delay (ms) on `base_cfg` in the built-in cell.
+/// Run a parameter sweep over observation delay (ms) on `base_cfg` in the cell that it names.
 pub fn run_sweep(base_cfg: &ScenarioConfig, delays_ms: &[f64]) -> Result<Vec<SweepPoint>> {
     run_sweep_with(base_cfg, delays_ms, &CancelFlag::default())
 }
@@ -831,7 +831,7 @@ pub fn run_sweep_with(
         cfg.timing.set_delay(delay_ms * 1e-3);
         let mut cancel = cancel.clone();
         let opts = RunOptions::with_step_sink(&mut cancel);
-        let log = run_scenario_with(Cell::built_in(), &cfg, opts)?;
+        let log = run_scenario_with(cfg.own_cell()?, &cfg, opts)?;
         let last = log.steps.last().filter(|_| cfg.guides_to_pose());
         points.push(SweepPoint {
             param_name: "delay_ms".to_owned(),

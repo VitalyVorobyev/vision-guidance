@@ -42,7 +42,7 @@ async fn cell_of_url(
     content_hash: String,
 ) -> Result<Arc<StudioCell>, ApiError> {
     let id = CellId { name, content_hash };
-    state.cell(Some(id)).await.map_err(|e| ApiError {
+    state.cell(id).await.map_err(|e| ApiError {
         status: StatusCode::NOT_FOUND,
         ..e
     })
@@ -52,7 +52,7 @@ async fn cell_of_url(
 pub(crate) async fn built_in_robot_handler(
     State(state): State<AppState>,
 ) -> Result<Response, ApiError> {
-    robot_info(&state, &state.cells.built_in().cell).await
+    robot_info(&state, &state.cells.bench().cell).await
 }
 
 /// `GET /api/cells/{name}/{content_hash}/robot`.
@@ -117,7 +117,7 @@ async fn on_a_blocking_thread<T: Send + 'static>(
         .map_err(ApiError::internal)
 }
 
-/// The same for the robot of the built-in cell, whose meshes a release has and a source checkout
+/// The same for the robot of a built-in cell, whose meshes a release has and a source checkout
 /// fetches.
 fn built_in_meshes_hint(root: &InstallRoot) -> String {
     match root {
@@ -130,7 +130,7 @@ fn built_in_meshes_hint(root: &InstallRoot) -> String {
 
 /// What to do when meshes of the robot of `cell` are missing or do not load.
 fn meshes_hint(state: &AppState, cell: &Cell) -> String {
-    if cell.id() == state.cells.built_in().cell.id() {
+    if state.cells.is_built_in(cell.id()) {
         built_in_meshes_hint(install_root())
     } else if cell.robot_manifest().visuals.is_empty() {
         "The robot's manifest names none (`visuals`).".to_owned()
@@ -153,7 +153,7 @@ pub(crate) async fn robot_asset_handler(
     let cell = &cell.cell;
     let manifest = cell.robot_manifest();
     if path == "robot.json" {
-        let text = if cell.id() == state.cells.built_in().cell.id() {
+        let text = if state.cells.is_built_in(cell.id()) {
             BUILT_IN_ROBOT_JSON.to_owned()
         } else {
             serde_json::to_string_pretty(manifest).map_err(ApiError::internal)?

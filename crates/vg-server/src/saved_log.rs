@@ -191,8 +191,8 @@ impl AppState {
                 .cells
                 .with_content_of(id)
                 .ok_or_else(|| self.missing_cell(id))?,
-            // From the time when there was only the built-in cell; `to_run_response` says so.
-            None => Arc::clone(self.cells.built_in()),
+            // From the time when there was only the bench; `to_run_response` says so.
+            None => Arc::clone(self.cells.bench()),
         };
         let unfit = |why: String| format!("The configuration in the log cannot be drawn: {why}.");
         cfg.validate_to_draw()

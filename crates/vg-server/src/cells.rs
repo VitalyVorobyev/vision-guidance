@@ -1,4 +1,4 @@
-//! The cells a run can use: the built-in one and those of the cell folder.
+//! The cells a run can use: those of the program and those of the cell folder.
 //!
 //! A request names a cell by its [`CellId`]: name and content hash. The name is compared with the
 //! files of the folder and never made into a path ([`CellFolder`]). A cell is read once, checked,
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use vg_core::CellId;
-use vg_eval::camera_mount_notes;
+use vg_eval::{ScenarioConfig, camera_mount_notes};
 use vg_sim::{Cell, CellFolder, SimError, Workcell};
 
 use crate::error::ApiError;
@@ -64,9 +64,10 @@ pub(crate) fn cell_url(id: &CellId) -> String {
     format!("/api/cells/{name}/{}/", id.content_hash)
 }
 
-/// The built-in cell and the cell folder.
+/// The cells of the program and the cell folder.
 pub(crate) struct CellStore {
-    built_in: Arc<StudioCell>,
+    /// The bench first, then those that some scenarios name.
+    built_in: Vec<Arc<StudioCell>>,
     folder: Option<CellFolder>,
     /// Checked cells of the folder, the oldest first.
     checked: Mutex<Vec<Arc<StudioCell>>>,
@@ -75,37 +76,53 @@ pub(crate) struct CellStore {
 impl CellStore {
     pub(crate) fn new(folder: Option<CellFolder>) -> Self {
         Self {
-            built_in: StudioCell::new(Cell::built_in().clone()),
+            built_in: Cell::all_built_in()
+                .map(|cell| StudioCell::new(cell.clone()))
+                .collect(),
             folder,
             checked: Mutex::new(Vec::new()),
         }
     }
 
-    pub(crate) const fn built_in(&self) -> &Arc<StudioCell> {
-        &self.built_in
+    /// The bench, the cell of a scenario that names none.
+    pub(crate) fn bench(&self) -> &Arc<StudioCell> {
+        &self.built_in[0]
     }
 
-    fn is_built_in(&self, id: &CellId) -> bool {
-        id == self.built_in.cell.id()
+    fn built_in(&self, id: &CellId) -> Option<&Arc<StudioCell>> {
+        self.built_in.iter().find(|c| c.cell.id() == id)
     }
 
-    /// Refuse another cell than the built-in one, which `what` always uses.
-    pub(crate) fn require_built_in(&self, id: Option<&CellId>, what: &str) -> Result<(), ApiError> {
-        if id.is_none_or(|id| self.is_built_in(id)) {
-            return Ok(());
+    /// Whether this is a cell of the program.
+    pub(crate) fn is_built_in(&self, id: &CellId) -> bool {
+        self.built_in(id).is_some()
+    }
+
+    /// The cell that `cfg` is made for. `what` runs in no other one, so `id` must be that cell if a
+    /// request states it.
+    pub(crate) fn own(
+        &self,
+        cfg: &ScenarioConfig,
+        id: Option<&CellId>,
+        what: &str,
+    ) -> Result<Arc<StudioCell>, ApiError> {
+        let own = own_cell(cfg)?;
+        if id.is_some_and(|id| id != own) {
+            return Err(ApiError::unprocessable(format!(
+                "{what} of this scenario can only use the built-in cell `{}`; choose that cell \
+                 first, or none",
+                own.name
+            )));
         }
-        let name = &self.built_in.cell.id().name;
-        Err(ApiError::unprocessable(format!(
-            "{what} can only use the built-in cell `{name}`; choose that cell first"
-        )))
+        self.get(own)
     }
 
-    /// The cell with this id; the built-in one for `None`. Reads the file when the cell is not
-    /// kept, so call it on a blocking thread.
-    pub(crate) fn get(&self, id: Option<&CellId>) -> Result<Arc<StudioCell>, ApiError> {
-        let Some(id) = id.filter(|id| !self.is_built_in(id)) else {
-            return Ok(Arc::clone(&self.built_in));
-        };
+    /// The cell with this id. Reads the file when the cell is not kept, so call it on a blocking
+    /// thread.
+    pub(crate) fn get(&self, id: &CellId) -> Result<Arc<StudioCell>, ApiError> {
+        if let Some(cell) = self.built_in(id) {
+            return Ok(Arc::clone(cell));
+        }
         if let Some(kept) = self.kept(id) {
             return Ok(kept);
         }
@@ -133,27 +150,31 @@ impl CellStore {
 
     /// A cell with the content of `id`, by preference the one with its name. Blocking.
     pub(crate) fn with_content_of(&self, id: &CellId) -> Option<Arc<StudioCell>> {
-        if self.built_in.cell.id().content_hash == id.content_hash {
-            return Some(Arc::clone(&self.built_in));
+        let mut built_in = self.built_in.iter();
+        if let Some(cell) = built_in.find(|c| c.cell.id().content_hash == id.content_hash) {
+            return Some(Arc::clone(cell));
         }
-        self.get(Some(id)).ok().or_else(|| {
+        self.get(id).ok().or_else(|| {
             let cells = self.list().cells;
             let mut ids = cells.iter().filter_map(|c| c.id.as_ref());
             let same = ids.find(|c| c.content_hash == id.content_hash)?;
-            self.get(Some(same)).ok()
+            self.get(same).ok()
         })
     }
 
     /// Whether the cell `name` is here, whatever its content.
     pub(crate) fn has_name(&self, name: &str) -> bool {
         let folder = self.folder.as_ref().and_then(|f| f.names().ok());
-        name == self.built_in.cell.id().name || folder.is_some_and(|n| n.iter().any(|n| n == name))
+        let mut built_in = self.built_in.iter();
+        built_in.any(|c| c.cell.id().name == name)
+            || folder.is_some_and(|n| n.iter().any(|n| n == name))
     }
 
     /// Read the cell folder again: every cell with its id or with everything that is wrong with
     /// it. Blocking.
     pub(crate) fn list(&self) -> CellList {
-        let mut cells = vec![info(&self.built_in.cell, true)];
+        let built_in = self.built_in.iter();
+        let mut cells: Vec<_> = built_in.map(|c| info(&c.cell, true)).collect();
         let mut notes = Vec::new();
         let Some(folder) = &self.folder else {
             return CellList { cells, notes };
@@ -170,7 +191,7 @@ impl CellStore {
         }
         for name in names.into_iter().take(MAX_LISTED_CELLS) {
             match folder.load(&name).and_then(runnable) {
-                // The file of the built-in cell, unchanged.
+                // The file of a built-in cell, unchanged.
                 Ok(cell) if self.is_built_in(cell.id()) => {}
                 Ok(cell) => {
                     cells.push(info(&cell, false));
@@ -228,6 +249,13 @@ impl CellStore {
         let robot = manifest.parent().and_then(Path::file_name)?;
         Some(built_in_dir.join(robot).join(known)).filter(|f| f.is_file())
     }
+}
+
+/// Name and content of the cell that `cfg` is made for.
+pub(crate) fn own_cell(cfg: &ScenarioConfig) -> Result<&'static CellId, ApiError> {
+    let cell = cfg.own_cell();
+    cell.map(Cell::id)
+        .map_err(|e| ApiError::validation(vec![e]))
 }
 
 /// `cell`, if the simulator can run it.

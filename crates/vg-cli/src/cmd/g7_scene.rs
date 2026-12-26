@@ -139,8 +139,9 @@ pub fn run_export(args: G7SceneExportArgs) -> Result<()> {
             apply_twin_condition(scene, &asset, args.drop_twins, args.marked_twin);
         }
     }
+    let cell = base.own_cell()?;
     let index = write_survey_scenes(
-        vg_sim::Cell::built_in(),
+        cell,
         &args.out,
         &args.study,
         &base,
@@ -163,7 +164,7 @@ pub fn run_export(args: G7SceneExportArgs) -> Result<()> {
             _ => SimulatedProposals::default(),
         };
         let file = simulated_proposal_file(
-            vg_sim::Cell::built_in(),
+            cell,
             &args.study,
             &base,
             args.base_seed,

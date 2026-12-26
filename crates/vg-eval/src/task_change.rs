@@ -32,6 +32,9 @@ pub enum TaskChange {
 pub struct KeptSettings {
     /// The blocks of the tasks that the user has left, at most one of each kind.
     pub tasks: Vec<Task>,
+    /// The `cell` of the configuration for each of these tasks that had one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<(TaskKind, String)>,
     /// The other `object_motion`: a 3D part moves only with its platform, and a flat part usually
     /// without one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,12 +68,16 @@ const fn is_platform(motion: &ObjectMotion) -> bool {
 /// settings beside the task stay, except an `object_motion` that a 3D part cannot have and a
 /// `render.shading` that a seam run cannot have.
 ///
+/// `cell` is the one that the user has chosen for the runs. With `None` they are made in the cell
+/// that the configuration names ([`ScenarioConfig::own_cell`]). A block of a preset brings the name
+/// of the cell that the preset is made for, and one of `kept` the name that it was left with.
+///
 /// The result is not validated: `cfg` may have any values.
 ///
 /// # Errors
-/// If the geometry of a preset does not fit into `cell`.
+/// If the geometry of a preset does not fit into the cell, or `cfg` names a cell that there is not.
 pub fn change_task(
-    cell: &Cell,
+    cell: Option<&Cell>,
     mut cfg: ScenarioConfig,
     mut kept: KeptSettings,
     change: TaskChange,
@@ -83,22 +90,32 @@ pub fn change_task(
         } else {
             usual_scenario(kind)
         };
-        editable_preset(cell, id)
+        let made_for = ScenarioConfig::preset(id).own_cell()?;
+        editable_preset(cell.unwrap_or(made_for), id)
     };
+    let of_preset = |own_fits, kind| {
+        let from = preset(own_fits, kind)?;
+        anyhow::Ok(Some((from.task, from.cell)))
+    };
+    let was_cell = cfg.cell.clone();
+    // A controller gives the block of the other task without images. It fits into every cell.
+    let in_this_cell = |new: Option<Task>| new.map(|task| (task, was_cell.clone()));
     let new = match change {
         TaskChange::Kind(kind) if kind == was.kind() => None,
-        TaskChange::Kind(kind) => Some(preset(own.task.kind() == kind, kind)?.task),
-        TaskChange::Controller(controller) => set_controller(&mut cfg.task, controller),
+        TaskChange::Kind(kind) => of_preset(own.task.kind() == kind, kind)?,
+        TaskChange::Controller(controller) => {
+            in_this_cell(set_controller(&mut cfg.task, controller))
+        }
         TaskChange::Fidelity(tier) => match &mut cfg.task {
             Task::PlanarContour(spec) => {
                 spec.fidelity = tier;
                 let controller = spec.controller;
                 // On images `pbvs` and `ibvs` are words of a contour run, too.
-                set_controller(&mut cfg.task, controller)
+                in_this_cell(set_controller(&mut cfg.task, controller))
             }
             Task::SetPoint(_) if tier == FidelityTier::SyntheticImage => {
                 let on_images = own.fidelity() == FidelityTier::SyntheticImage;
-                Some(preset(own.planar().is_some() && on_images, TaskKind::PlanarContour)?.task)
+                of_preset(own.planar().is_some() && on_images, TaskKind::PlanarContour)?
             }
             Task::PoseReach(spec) => {
                 spec.fidelity = tier;
@@ -107,17 +124,28 @@ pub fn change_task(
             Task::SetPoint(_) | Task::Seam(_) | Task::PartFollowing(_) => None,
         },
     };
-    if let Some(new) = new {
-        let of_kind = |task: &Task| task.kind() == new.kind();
-        let mine = kept.tasks.iter().position(of_kind);
-        cfg.task = mine.map_or(new, |i| kept.tasks.remove(i));
+    if let Some((new, made_for)) = new {
+        let kind = new.kind();
+        let mine = kept.tasks.iter().position(|task| task.kind() == kind);
+        let named = kept.cells.iter().position(|(of, _)| *of == kind);
+        let named = named.map(|i| kept.cells.remove(i).1);
+        (cfg.task, cfg.cell) = match mine {
+            Some(i) => (kept.tasks.remove(i), named),
+            None => (new, made_for),
+        };
         choose(&mut cfg.task, change);
         // Who asks for a task again gets it as it was. A choice within the run goes on from there.
         if mine.is_none() || !matches!(change, TaskChange::Kind(_)) {
             keep_start(&was, &mut cfg.task);
         }
+        let cell = match cell {
+            Some(chosen) => chosen,
+            None => cfg.own_cell()?,
+        };
         fit_to_cell(cell, &mut cfg.task);
         kept.tasks.retain(|task| task.kind() != was.kind());
+        kept.cells.retain(|(of, _)| *of != was.kind());
+        kept.cells.extend(was_cell.map(|cell| (was.kind(), cell)));
         kept.tasks.push(was);
     }
 

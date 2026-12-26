@@ -430,8 +430,9 @@ fn run_scene(
     let spec = scfg.object_follow().context("object-follow spec")?;
     let scene = spec.scene.as_ref().context("scene spec")?;
     let model = workpieces.model(&spec.asset)?;
-    let cell = scenario_workcell(vg_sim::Cell::built_in(), &scfg)?;
-    let frame = render_survey_frame(vg_sim::Cell::built_in(), &scfg, workpieces)?;
+    let own_cell = scfg.own_cell()?;
+    let cell = scenario_workcell(own_cell, &scfg)?;
+    let frame = render_survey_frame(own_cell, &scfg, workpieces)?;
     let assumed = cell.assumed_calibration();
     let hint = survey_hint(&scfg, assumed)?;
     // Truth: is a same-geometry twin (same model, same scale, other finish) inside the area?
@@ -452,14 +453,8 @@ fn run_scene(
     let distractor_poses: Vec<_> = frame.distractors.iter().map(|(_, p)| *p).collect();
     let mut out = Vec::with_capacity(cfg.arms.len());
     for (a, arm) in cfg.arms.iter().enumerate() {
-        let (proposals, latency) = survey_frame_proposals(
-            vg_sim::Cell::built_in(),
-            &scfg,
-            workpieces,
-            &frame,
-            &arm.source,
-            0,
-        )?;
+        let (proposals, latency) =
+            survey_frame_proposals(own_cell, &scfg, workpieces, &frame, &arm.source, 0)?;
         let r = understand_survey_frame(
             &frame.image,
             assumed,
@@ -542,7 +537,7 @@ pub fn run_scene_study(
     spec.render_threads = if config.threads > 1 { 1 } else { 0 };
     // Teach every arm's appearance check once (the teach image does not depend on the scene).
     let model = workpieces.model(&asset)?;
-    let cell = scenario_workcell(vg_sim::Cell::built_in(), &base)?;
+    let cell = scenario_workcell(base.own_cell()?, &base)?;
     let gates: Vec<Option<AppearanceGate>> = config
         .arms
         .iter()

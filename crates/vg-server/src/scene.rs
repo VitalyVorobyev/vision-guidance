@@ -390,11 +390,11 @@ pub(crate) fn read_differently(
     (!is_same).then(|| cfg.clone())
 }
 
-/// What the user should know about a run of `cfg` in `cell`, a cell of the cell folder. The
-/// built-in cell is no choice of the user's, so only what does not fit it is said.
+/// What the user should know about a run of `cfg` in `cell`, a cell of the cell folder. A cell of
+/// the program is not made by the user, so only what does not fit it is said.
 fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
     let notes = vg_eval::cell_notes(cell, cfg);
-    if cell.id() == Cell::built_in().id() {
+    if Cell::all_built_in().any(|c| c.id() == cell.id()) {
         return CellNotes {
             mismatch: notes.mismatch,
             ..CellNotes::default()

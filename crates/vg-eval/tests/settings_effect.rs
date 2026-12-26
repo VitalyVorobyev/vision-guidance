@@ -538,8 +538,9 @@ fn settings(
             return;
         }
     }
-    // The scenario itself, and the title that a user gives it.
-    if ["", "id", "custom_title", "task"].contains(&at) {
+    // The scenario itself, and the title that a user gives it. What a run reads of its cell has a
+    // test of its own.
+    if ["", "id", "cell", "custom_title", "task"].contains(&at) {
         return;
     }
     let pointer = format!("/{}", at.replace('.', "/"));
@@ -704,7 +705,8 @@ type Notes = fn(&ScenarioConfig) -> Vec<String>;
 
 /// The hash of the run of `config`, or why there is none.
 fn hash(config: &ScenarioConfig) -> Result<String, String> {
-    let run = ScenarioRun::run(Cell::built_in(), config).map_err(|e| format!("{e:#}"))?;
+    let cell = config.own_cell().map_err(|e| e.to_string())?;
+    let run = ScenarioRun::run(cell, config).map_err(|e| format!("{e:#}"))?;
     Ok(format!("{:?}", run.golden_hashes().unwrap()))
 }
 

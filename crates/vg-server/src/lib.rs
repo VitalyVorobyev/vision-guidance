@@ -4,7 +4,7 @@
 //! |---|---|
 //! | `wire` | request and response types (the JSON wire shape) |
 //! | `error` | [`ApiError`] |
-//! | `cells` | the built-in cell and the checked cells of the cell folder |
+//! | `cells` | the built-in cells and the checked cells of the cell folder |
 //! | `guard` | host and origin check, file and job limits |
 //! | `state` | [`AppState`], the run store and the per-run frame cache |
 //! | `saved_log` | the saved run that the server was started with |
