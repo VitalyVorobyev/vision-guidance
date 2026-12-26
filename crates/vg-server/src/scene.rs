@@ -221,7 +221,7 @@ pub(crate) fn scene_geometry_wires(
     Option<SurfaceMeshWire>,
 ) {
     // A 3D workpiece (object following) is drawn from its own mesh: no planar outlines.
-    if cfg.object_follow.is_some() {
+    if cfg.object_follow().is_some() {
         return (Vec::new(), None, None);
     }
     let true_contour_obj_mm = if surface_3d.is_some() {
@@ -410,7 +410,7 @@ pub(crate) fn object_asset_wire(
     cell: &Workcell,
     workpieces: &WorkpieceLibrary,
 ) -> Option<ObjectAssetWire> {
-    let spec = cfg.object_follow.as_ref()?;
+    let spec = cfg.object_follow()?;
     let model = workpieces.model(&spec.asset).ok()?;
     let base_mm = match cfg.object_motion {
         vg_sim::ObjectMotion::Rigid6Dof(m) => m.base_height_mm,
@@ -470,10 +470,9 @@ pub(crate) fn build_preview_scene(
     let mut ext_png_base64 = None;
     if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
         let mut frame_rng = DeterministicRng::new(cfg.seed);
-        if cfg.object_follow.is_some() {
+        if cfg.object_follow().is_some() {
             let static_cam = cfg
-                .object_follow
-                .as_ref()
+                .object_follow()
                 .is_some_and(|s| s.static_camera.is_some());
             let mut view = |params,
                             resolution,

@@ -67,7 +67,7 @@ fn layout_is_seeded_and_keeps_plates_apart() {
         }
     }
     // The target start is inside its region around the station.
-    let st = cfg.initial_object_pose;
+    let st = cfg.object_follow().unwrap().initial_object_pose;
     assert!((a.target_start.x_m - st.x_m).abs() <= 0.080);
     assert!((a.target_start.y_m - st.y_m).abs() <= 0.045);
 }
@@ -168,7 +168,7 @@ fn frozen_replay_matches_the_simulated_source_it_was_written_from() {
 fn a_proposal_only_narrows_the_search_and_never_becomes_a_pose() {
     let lib = WorkpieceLibrary::builtin_only();
     let cfg = scene_cfg(0);
-    let spec = cfg.object_follow.as_ref().unwrap();
+    let spec = cfg.object_follow().unwrap();
     let scene = spec.scene.as_ref().unwrap();
     let model = lib.model(&spec.asset).unwrap();
     let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
@@ -296,8 +296,7 @@ fn learned_showcase_replays_real_model_proposals_for_its_survey_frame() {
     let lib = WorkpieceLibrary::builtin_only();
     let cfg = ScenarioConfig::preset(ScenarioId::G7ClutterLearned);
     let source = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .unwrap()
         .scene
         .as_ref()

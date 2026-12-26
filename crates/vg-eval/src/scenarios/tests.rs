@@ -214,7 +214,7 @@ fn validation_refuses_a_tier_the_runner_does_not_produce() {
 fn validation_refuses_a_gate_share_outside_its_range() {
     type Set = fn(&mut ScenarioConfig, f64);
     fn follow(cfg: &mut ScenarioConfig) -> &mut crate::object_follow::ObjectFollowGates {
-        &mut cfg.object_follow.as_mut().expect("a G7 preset").gates
+        &mut cfg.object_follow_mut().expect("a G7 preset").gates
     }
     let shares: [(&str, f64, Set); 6] = [
         ("gate.min_progress_frac", 1.0, |c, v| {
@@ -229,10 +229,10 @@ fn validation_refuses_a_gate_share_outside_its_range() {
         ("gate.min_watchdog_evaluated_frac", 1.0, |c, v| {
             c.gate.min_watchdog_evaluated_frac = Some(v);
         }),
-        ("object_follow.gates.max_lost_frame_frac", 1.0, |c, v| {
+        ("task.gates.max_lost_frame_frac", 1.0, |c, v| {
             follow(c).max_lost_frame_frac = Some(v);
         }),
-        ("object_follow.gates.min_coverage_95_pct", 100.0, |c, v| {
+        ("task.gates.min_coverage_95_pct", 100.0, |c, v| {
             follow(c).min_coverage_95_pct = Some(v);
         }),
     ];
@@ -552,7 +552,7 @@ fn every_preset_limits_the_scored_error_or_says_why_not() {
         );
         // The check finds a limit that is missing.
         cfg.gate = AcceptanceGate::NONE;
-        if let Some(follow) = &mut cfg.object_follow {
+        if let Some(follow) = cfg.object_follow_mut() {
             follow.gates.max_follow_rms_mm = None;
             if let Some(camera) = &mut follow.static_camera {
                 camera.gates.max_final_tool_mm = None;

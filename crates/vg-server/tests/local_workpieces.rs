@@ -139,7 +139,7 @@ async fn g7_run_on_a_local_workpiece() {
     let (_, body) = get(&app, "/api/scenarios/g7_dome_conveyor_wobble/config").await;
     let mut cfg: Value = serde_json::from_slice(&body).unwrap();
     cfg["duration_s"] = json!(0.2);
-    cfg["object_follow"]["asset"] = json!(SLUG);
+    cfg["task"]["asset"] = json!(SLUG);
 
     let (status, preview) = post(&app, "/api/preview-scene", &json!({ "config": cfg })).await;
     assert_eq!(status, StatusCode::OK, "{preview}");
@@ -156,7 +156,7 @@ async fn g7_run_on_a_local_workpiece() {
     );
     assert!(!asset["tracking_edges_obj_m"].as_array().unwrap().is_empty());
     assert_eq!(run["object_follow"]["asset"], SLUG);
-    assert_eq!(run["log"]["config"]["object_follow"]["asset"], SLUG);
+    assert_eq!(run["log"]["config"]["task"]["asset"], SLUG);
 
     // Re-rendered frames resolve the same local model.
     let run_id = run["run_id"].as_str().unwrap();

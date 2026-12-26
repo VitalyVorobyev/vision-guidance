@@ -33,7 +33,7 @@ const { CHECK_DELAY_MS, buildCliCommand, slugifyTitle, useEditorStore } = await 
 function sampleConfig(): ScenarioConfig {
   return {
     id: "e5_tilted_plane_laser",
-    task: "seam",
+    task: { kind: "seam" },
     fidelity: "synthetic_image",
     seed: 501,
     dt_s: 0.01,

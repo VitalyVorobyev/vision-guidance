@@ -19,6 +19,7 @@ use vg_sim::{
 
 use super::fmt_num;
 use super::id::ScenarioId;
+use super::task::Task;
 use crate::pose_reach::PoseReachSpec;
 use crate::runner::{RunnerKind, runner_kind};
 
@@ -78,38 +79,6 @@ pub enum ShapePreset {
     PlateWithHole,
     /// Rounded plate of another size and aspect ratio.
     PlateVariant,
-}
-
-/// What a run does. It decides, with [`ScenarioConfig::fidelity`], which runner makes the run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum Task {
-    /// Follow the contour of a flat part.
-    PlanarContour,
-    /// Follow a seam on a panel with the laser line. Needs `seam_kind` or `surface_3d`.
-    Seam,
-    /// Reach a pose relative to a part that lies still. Needs `pose_reach`.
-    PoseReach,
-    /// Detect, track and follow a part that moves in 3D. Needs `object_follow`.
-    PartFollowing,
-    /// Move the camera to a pose above four computed points. Needs `controller` `pbvs` or `ibvs`,
-    /// and runs only without images.
-    SetPoint,
-}
-
-impl Task {
-    /// The word in a configuration.
-    #[must_use]
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::PlanarContour => "planar_contour",
-            Self::Seam => "seam",
-            Self::PoseReach => "pose_reach",
-            Self::PartFollowing => "part_following",
-            Self::SetPoint => "set_point",
-        }
-    }
 }
 
 /// The kinds of seam, with the words of `surface_3d.kind`.
@@ -453,7 +422,7 @@ impl ScenarioConfig {
     }
 }
 
-const fn default_true() -> bool {
+pub(super) const fn default_true() -> bool {
     true
 }
 
@@ -464,16 +433,15 @@ pub(super) fn default_false_proposal_times_s() -> Vec<f64> {
 
 /// Complete serializable configuration for one deterministic simulation run.
 ///
-/// The derived functions `serialize` and `deserialize` are those of the current form, in which
-/// `task` is required. The traits are implemented in `read.rs`, which also reads older files.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(remote = "Self")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema), schemars(!remote))]
+/// It is read by `read.rs`, also from the files of older versions. The `default` of a field here
+/// states what that does with a setting that is left out.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScenarioConfig {
     /// The scenario that this configuration comes from. It only names the run: what the run does
     /// follows from the other settings.
     pub id: ScenarioId,
-    /// What the run does.
+    /// What the run does, with the settings that only this task has.
     pub task: Task,
     /// How the measurements are made: computed points (`analytical`) or rendered images
     /// (`synthetic_image`). The other values are refused.
@@ -490,8 +458,8 @@ pub struct ScenarioConfig {
     /// Offset of the camera from its goal at the start: `[x, y, z, yaw]` along and about the axes
     /// of the object (mm, deg). Only analytical runs use it.
     pub initial_offset_mm_deg: [f64; 4],
-    /// Pose of the part on the table at the start (m, rad). Laser and pose-reach runs ignore it. In
-    /// a scene it is the middle of the region in which the object starts.
+    /// Pose of the part on the table at the start (m, rad). Only contour and set-point runs
+    /// use it.
     pub initial_object_pose: Pose2D,
     /// Motion of the part in the frame of the table; in a laser run along the axes of the panel.
     pub object_motion: ObjectMotion,
@@ -548,9 +516,6 @@ pub struct ScenarioConfig {
     /// of run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose_reach: Option<PoseReachSpec>,
-    /// Detection, tracking and following of an object. Absent in the other kinds of run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub object_follow: Option<crate::object_follow::ObjectFollowSpec>,
     /// Kind of seam of a laser run, with the default sizes of that kind. The panel lies in the
     /// middle of the table. `surface_3d` states the sizes and the place instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -608,7 +573,7 @@ impl ScenarioConfig {
     /// Whether a limit of the gate covers the error of the body that the run scores.
     #[must_use]
     pub fn limits_the_scored_error(&self) -> bool {
-        let Some(follow) = &self.object_follow else {
+        let Some(follow) = self.object_follow() else {
             return [
                 self.gate.max_cross_track_rms_mm,
                 self.gate.max_final_pos_mm,

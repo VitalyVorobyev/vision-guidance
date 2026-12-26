@@ -2,7 +2,7 @@
 
 use vg_core::WorkpieceRef;
 
-use super::{ExternalPriorMode, ScenarioConfig};
+use super::{ExternalPriorMode, ScenarioConfig, Task};
 use crate::object_follow::ObjectFollowSpec;
 use crate::object_scene::{DistractorSpec, ProposalSource, SceneSpec};
 
@@ -35,9 +35,8 @@ impl ScenarioConfig {
     pub fn content_refs(&self) -> Vec<ContentRef<'_>> {
         let Self {
             external_prior_mode,
-            object_follow,
+            task,
             id: _,
-            task: _,
             fidelity: _,
             seed: _,
             dt_s: _,
@@ -86,8 +85,9 @@ impl ScenarioConfig {
             | ExternalPriorMode::InlinePrior { proposal: _ }
             | ExternalPriorMode::StraightLine { use_render: _ } => {}
         }
-        if let Some(spec) = object_follow {
-            of_object(spec, &mut refs);
+        match task {
+            Task::PartFollowing(spec) => of_object(spec, &mut refs),
+            Task::PlanarContour | Task::Seam | Task::PoseReach | Task::SetPoint => {}
         }
         let mut once = Vec::new();
         for r in refs {
@@ -116,6 +116,7 @@ fn of_object<'a>(spec: &'a ObjectFollowSpec, refs: &mut Vec<ContentRef<'a>>) {
         occluder: _,
         steady_after_lock_s: _,
         gates: _,
+        initial_object_pose: _,
         station: _,
         static_camera: _,
     } = spec;
@@ -172,7 +173,7 @@ mod tests {
         assert_eq!(cfg.content_refs(), []);
 
         let [mypart, other] = ["mypart", "other"].map(|s| WorkpieceRef::parse(s).unwrap());
-        let spec = cfg.object_follow.as_mut().unwrap();
+        let spec = cfg.object_follow_mut().unwrap();
         spec.asset = mypart.clone();
         let scene = spec.scene.as_mut().unwrap();
         scene.distractors[0].asset = mypart.clone();

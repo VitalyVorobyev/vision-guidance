@@ -217,7 +217,7 @@ export default {
         "ext_vergence_deg": 0.0
       },
       "stereo_rig": "mono",
-      "task": "planar_contour",
+      "task": {"kind":"planar_contour"},
       "timing": {
         "camera_fps": 20.0,
         "clock_drift_ppm": 0.0,

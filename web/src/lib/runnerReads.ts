@@ -5,7 +5,7 @@
  */
 
 import type { ControllerMode, ScenarioConfig, StereoRigMode } from "../types/api";
-import { configFamily } from "./runFamily";
+import { configFamily, taskOf } from "./runFamily";
 
 export interface RunnerReads {
   /** `timing.pixel_noise_std_px`: noise on projected features, only where no image is rendered. */
@@ -71,7 +71,7 @@ export function runnerReads(cfg: ScenarioConfig): RunnerReads {
     readoutNoise: image && (!photometric || cfg.render.noise_std_dn !== READOUT_NOISE_DN),
     partAlbedo: image && !laser && !object && !photometric,
     textures: image && !laser && !object,
-    handEyeError: cfg.object_follow?.static_camera == null,
+    handEyeError: taskOf(cfg, "part_following")?.static_camera == null,
     contourPart: image,
     startOffset: !image,
     externalPrior: image && family === "contour",

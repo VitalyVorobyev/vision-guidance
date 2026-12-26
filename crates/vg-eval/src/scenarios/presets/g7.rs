@@ -21,18 +21,17 @@ fn base_g7(
     motion: Motion6Dof,
     spec: ObjectFollowSpec,
 ) -> ScenarioConfig {
+    let [x_mm, y_mm, yaw_deg] = initial_mm_deg;
+    let spec = ObjectFollowSpec {
+        initial_object_pose: Pose2D::from_mm_deg(x_mm, y_mm, yaw_deg),
+        ..spec
+    };
     let mut cfg = ScenarioConfig {
         fidelity: FidelityTier::SyntheticImage,
         initial_offset_mm_deg: [0.0; 4],
-        initial_object_pose: Pose2D::from_mm_deg(
-            initial_mm_deg[0],
-            initial_mm_deg[1],
-            initial_mm_deg[2],
-        ),
         object_motion: ObjectMotion::Rigid6Dof(motion),
         gate: AcceptanceGate::NONE,
-        task: Task::PartFollowing,
-        object_follow: Some(spec),
+        task: Task::PartFollowing(Box::new(spec)),
         ..base(
             id,
             seed,
@@ -331,7 +330,7 @@ pub(crate) fn clutter_learned() -> ScenarioConfig {
         },
     );
     cfg.duration_s = 6.0;
-    if let Some(spec) = cfg.object_follow.as_mut() {
+    if let Some(spec) = cfg.object_follow_mut() {
         spec.gates.max_lock_time_s = Some(2.5);
         // The survey result arrives about 1.6 s after its capture: older than the default
         // 1 s dropout limit, which would stop the controller on arrival.

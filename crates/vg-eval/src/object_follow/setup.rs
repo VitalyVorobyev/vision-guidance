@@ -23,14 +23,13 @@ use crate::static_camera::StaticCameraSpec;
 /// The workpiece model of an object-follow scenario, resolved through `workpieces`.
 ///
 /// # Errors
-/// `cfg.object_follow` is unset, or its workpiece is unknown or unreadable.
+/// The task of `cfg` is another one, or its workpiece is unknown or unreadable.
 pub fn object_follow_model(
     cfg: &ScenarioConfig,
     workpieces: &WorkpieceLibrary,
 ) -> Result<Arc<ObjectModel>> {
     let spec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .context("scenario has no object-follow specification")?;
     Ok(workpieces.model(&spec.asset)?)
 }
@@ -40,7 +39,7 @@ pub fn object_follow_model(
 /// workpiece is resolved through `workpieces`.
 ///
 /// # Errors
-/// `cfg.object_follow` is unset, its workpiece is unknown, or the render settings are not
+/// The task of `cfg` is another one, its workpiece is unknown, or the render settings are not
 /// supported by the mesh renderer.
 pub fn render_object_follow_view(
     cfg: &ScenarioConfig,
@@ -144,8 +143,7 @@ fn render_view(
     rng: &mut DeterministicRng,
 ) -> Result<Image<u8>> {
     let spec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .context("scenario has no object-follow specification")?;
     let model = workpieces.model(&spec.asset)?;
     let mut distractors = match object_scene_layout(cfg)? {
@@ -195,11 +193,8 @@ pub fn object_follow_true_pose(
 /// The nominal station of an object-follow run: what the task knows about where the part
 /// starts (`ObjectFollowSpec::station`).
 #[must_use]
-pub fn nominal_station(cfg: &ScenarioConfig) -> Pose2D {
-    cfg.object_follow
-        .as_ref()
-        .and_then(|s| s.station)
-        .unwrap_or(cfg.initial_object_pose)
+pub fn nominal_station(spec: &super::ObjectFollowSpec) -> Pose2D {
+    spec.station.unwrap_or(spec.initial_object_pose)
 }
 
 /// Start joints of an object-follow run: the goal camera over a part on its **nominal
@@ -225,8 +220,7 @@ pub(super) fn start_q_for_model(
     model: &ObjectModel,
 ) -> Result<Vec<f64>> {
     let spec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .context("scenario has no object-follow specification")?;
     if spec.scene.is_some() {
         return survey_start_q(cfg, cell);
@@ -245,7 +239,7 @@ pub(super) fn start_q_for_model(
     };
     let assumed = cell.assumed_calibration().inner();
     let world_se3_station =
-        assumed.world_se3_table * motion.table_se3_object(&nominal_station(cfg), 0.0);
+        assumed.world_se3_table * motion.table_se3_object(&nominal_station(spec), 0.0);
     let start_cam = world_se3_station * goal * offset;
     solve_camera_ik(
         cell,

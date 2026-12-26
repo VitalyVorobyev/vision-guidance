@@ -265,7 +265,7 @@ pub struct SceneSpec {
     /// Half extents of the region around the station in which the object starts, at a random place
     /// and yaw (mm).
     ///
-    /// The station is `ScenarioConfig::initial_object_pose`, in the table frame.
+    /// The station is `ObjectFollowSpec::initial_object_pose`, in the table frame.
     pub target_region_half_mm: [f64; 2],
     /// Half extents of the region, around the station, where distractors are drawn (mm).
     pub clutter_region_half_mm: [f64; 2],
@@ -395,7 +395,7 @@ fn point_rect_distance(p: [f64; 2], r: &Pose2D, half: [f64; 2]) -> f64 {
 /// # Errors
 /// Invalid spec values, or a distractor that cannot be placed.
 pub fn object_scene_layout(cfg: &ScenarioConfig) -> Result<Option<SceneLayout>> {
-    let Some(spec) = cfg.object_follow.as_ref() else {
+    let Some(spec) = cfg.object_follow() else {
         return Ok(None);
     };
     let Some(scene) = spec.scene.as_ref() else {
@@ -414,7 +414,7 @@ pub fn object_scene_layout(cfg: &ScenarioConfig) -> Result<Option<SceneLayout>> 
     {
         bail!("scene regions and gap must be non-negative");
     }
-    let station = cfg.initial_object_pose;
+    let station = spec.initial_object_pose;
     let mut rng = DeterministicRng::new(cfg.seed).fork(LAYOUT_SALT);
     let mm = 1e-3;
     let target_start = Pose2D {
@@ -533,7 +533,10 @@ pub fn object_scene_layout(cfg: &ScenarioConfig) -> Result<Option<SceneLayout>> 
 /// # Errors
 /// As [`object_scene_layout`].
 pub fn object_start_pose(cfg: &ScenarioConfig) -> Result<Pose2D> {
-    Ok(object_scene_layout(cfg)?.map_or(cfg.initial_object_pose, |l| l.target_start))
+    let spec = cfg
+        .object_follow()
+        .context("scenario has no object-follow specification")?;
+    Ok(object_scene_layout(cfg)?.map_or(spec.initial_object_pose, |l| l.target_start))
 }
 
 /// `model` scaled uniformly about its origin (a size variant, drawn by the simulator only).
@@ -708,15 +711,15 @@ pub(crate) fn mesh_scene<'a>(
 
 /// The nominal station on the assumed support plane (task knowledge: where the region is).
 fn assumed_station(cfg: &ScenarioConfig, assumed: &AssumedCalibration) -> Result<Isometry3<f64>> {
+    let station = cfg
+        .object_follow()
+        .context("scenario has no object-follow specification")?
+        .initial_object_pose;
     let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {
         bail!("object following needs a rigid6_dof object motion");
     };
     Ok(assumed.inner().world_se3_table
-        * Translation3::new(
-            cfg.initial_object_pose.x_m,
-            cfg.initial_object_pose.y_m,
-            motion.base_height_mm * 1e-3,
-        ))
+        * Translation3::new(station.x_m, station.y_m, motion.base_height_mm * 1e-3))
 }
 
 /// Assumed survey camera pose: straight down at the station from `survey_height_m` above
@@ -784,8 +787,7 @@ pub fn survey_hint(cfg: &ScenarioConfig, assumed: &AssumedCalibration) -> Result
 }
 
 fn scene_spec(cfg: &ScenarioConfig) -> Result<&SceneSpec> {
-    cfg.object_follow
-        .as_ref()
+    cfg.object_follow()
         .and_then(|s| s.scene.as_ref())
         .context("scenario has no scene-understanding specification")
 }
@@ -816,8 +818,7 @@ pub fn render_survey_frame(
     workpieces: &WorkpieceLibrary,
 ) -> Result<SurveyFrame> {
     let spec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .context("scenario has no object-follow specification")?;
     let layout = object_scene_layout(cfg)?.context("scenario has no scene specification")?;
     let cell = scenario_workcell(cell, cfg)?;
@@ -877,8 +878,7 @@ pub fn render_teach_frame(
     teach: &AppearanceCheckSpec,
 ) -> Result<TeachFrame> {
     let spec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .context("scenario has no object-follow specification")?;
     let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {
         bail!("object following needs a rigid6_dof object motion");
@@ -887,7 +887,7 @@ pub fn render_teach_frame(
     let true_q = apply_joint_bias(&q0, &cfg.actuator);
     let poses = cell.resolve_true_poses(&true_q);
     let [dx, dy, yaw] = teach.teach_offset_mm_deg;
-    let st = cfg.initial_object_pose;
+    let st = spec.initial_object_pose;
     let world_se3_object = cell.true_calibration().inner().world_se3_table
         * Isometry3::from_parts(
             Translation3::new(
@@ -932,8 +932,7 @@ pub fn teach_appearance(
     teach: &AppearanceCheckSpec,
 ) -> Result<AppearanceGate> {
     let spec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .context("scenario has no object-follow specification")?;
     let frame = render_teach_frame(cfg, cell, model, teach)?;
     let assumed = cell.assumed_calibration();
@@ -984,8 +983,7 @@ pub fn survey_frame_proposals(
     attempt: usize,
 ) -> Result<(Option<Vec<ObjectProposal>>, f64)> {
     let spec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .context("scenario has no object-follow specification")?;
     let layout = object_scene_layout(cfg)?.context("scenario has no scene specification")?;
     let cell = scenario_workcell(cell, cfg)?;
@@ -1567,8 +1565,7 @@ pub fn write_survey_scenes(
     workpieces: &WorkpieceLibrary,
 ) -> Result<SurveyScenesIndex> {
     let spec = base
-        .object_follow
-        .as_ref()
+        .object_follow()
         .context("scenario has no object-follow specification")?;
     let scene = spec
         .scene

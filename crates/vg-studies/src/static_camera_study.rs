@@ -254,8 +254,7 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
     }
     let base = ScenarioConfig::preset(config.scenario);
     let sc = base
-        .object_follow
-        .as_ref()
+        .object_follow()
         .and_then(|s| s.static_camera.as_ref())
         .with_context(|| format!("`{}` is not a static-camera scenario", base.id.slug()))?
         .clone();
@@ -292,12 +291,10 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
                 .collect();
         }
         cfg.seed = seed;
-        cfg.initial_object_pose = Pose2D::from_mm_deg(sc.aim_mm[0] + dx, sc.aim_mm[1] + dy, yaw);
-        if let Some(s) = cfg
-            .object_follow
-            .as_mut()
-            .and_then(|s| s.static_camera.as_mut())
-        {
+        let spec = cfg.object_follow_mut();
+        let spec = spec.context("the scenario has no task part_following")?;
+        spec.initial_object_pose = Pose2D::from_mm_deg(sc.aim_mm[0] + dx, sc.aim_mm[1] + dy, yaw);
+        if let Some(s) = spec.static_camera.as_mut() {
             s.ext_mismatch_mm = ext[0];
             s.ext_mismatch_deg = ext[1];
             if config.no_mask {

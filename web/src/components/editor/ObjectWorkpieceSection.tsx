@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Field, Section } from "@vitavision/ui";
 import { api } from "../../api/client";
+import { taskOf } from "../../lib/runFamily";
 import type { WorkpieceEntry } from "../../types/api";
 import { ShapeThumbnail, workpieceGlyph } from "../WorkpieceGlyph";
 import type { SectionProps } from "./shared";
@@ -26,7 +27,7 @@ export function ObjectWorkpieceSection({ draft, update }: SectionProps) {
     };
   }, []);
 
-  const spec = draft.object_follow;
+  const spec = taskOf(draft, "part_following");
   if (!spec) return null;
   const known = entries.some((e) => e.id === spec.asset);
   return (
@@ -39,7 +40,7 @@ export function ObjectWorkpieceSection({ draft, update }: SectionProps) {
             value={spec.asset}
             onChange={(e) => {
               const asset = e.target.value;
-              update((c) => (c.object_follow ? { ...c, object_follow: { ...c.object_follow, asset } } : c));
+              update((c) => (c.task.kind === "part_following" ? { ...c, task: { ...c.task, asset } } : c));
             }}
             className="h-7 min-w-0 flex-1 rounded-control border border-line bg-ground px-2 text-xs text-fg focus:border-signal focus:outline-none"
           >

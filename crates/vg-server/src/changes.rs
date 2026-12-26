@@ -1,6 +1,6 @@
 //! How a run differs from the scenario that it names.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use vg_eval::{ScenarioConfig, fit_to_tool, with_editable_fields};
 use vg_sim::Cell;
 
@@ -38,9 +38,9 @@ const NAMES: &[(&str, &str)] = &[
     ("pose_reach.law", "Guidance law"),
     ("pose_reach.use_estimator", "Target pose filter"),
     ("pose_reach.fov_governor.enabled", "FOV governor"),
-    ("object_follow.follow.fov.enabled", "FOV governor"),
-    ("object_follow.follow.feedforward", "Velocity feedforward"),
-    ("object_follow.scene.distractors", "Distractors"),
+    ("task.follow.fov.enabled", "FOV governor"),
+    ("task.follow.feedforward", "Velocity feedforward"),
+    ("task.scene.distractors", "Distractors"),
 ];
 
 /// One text for each value of `cfg` that differs from the scenario that it names, as that
@@ -112,7 +112,7 @@ fn compare(path: &str, run: &Value, scenario: &Value, out: &mut Vec<String>) {
         return;
     }
     if let (Value::Object(a), Value::Object(b)) = (run, scenario)
-        && a.get("type") == b.get("type")
+        && word_of(a) == word_of(b)
     {
         let more = b.keys().filter(|k| !a.contains_key(*k));
         for key in a.keys().chain(more) {
@@ -121,7 +121,7 @@ fn compare(path: &str, run: &Value, scenario: &Value, out: &mut Vec<String>) {
             } else {
                 format!("{path}.{key}")
             };
-            let of = |v: &serde_json::Map<String, Value>| v.get(key).cloned().unwrap_or_default();
+            let of = |v: &Map<String, Value>| v.get(key).cloned().unwrap_or_default();
             compare(&path, &of(a), &of(b), out);
         }
         return;
@@ -151,15 +151,20 @@ fn compare(path: &str, run: &Value, scenario: &Value, out: &mut Vec<String>) {
     ));
 }
 
+/// Which of several kinds of settings a block holds. Blocks of two kinds have no fields to compare.
+fn word_of(block: &Map<String, Value>) -> Option<&str> {
+    let word = block.get("type").or_else(|| block.get("kind"));
+    word.and_then(Value::as_str)
+}
+
 fn text(value: &Value) -> String {
     match value {
         Value::Null => "none".to_owned(),
         Value::Bool(on) => if *on { "on" } else { "off" }.to_owned(),
         Value::String(s) => s.replace('_', " "),
-        Value::Object(map) => map
-            .get("type")
-            .and_then(Value::as_str)
-            .map_or_else(|| "set".to_owned(), |kind| kind.replace('_', " ")),
+        Value::Object(map) => {
+            word_of(map).map_or_else(|| "set".to_owned(), |word| word.replace('_', " "))
+        }
         Value::Array(list) if list.is_empty() => "none".to_owned(),
         Value::Array(list) if is_long(value) => format!("list of {}", list.len()),
         other => other.to_string(),
@@ -231,11 +236,11 @@ mod tests {
     fn a_change_in_a_list_names_its_entry_or_the_number_of_values() {
         let mut cfg = ScenarioConfig::preset(ScenarioId::G7ClutterProposals);
         let distractors = |cfg: &mut ScenarioConfig, edit: fn(&mut Vec<DistractorSpec>)| {
-            let scene = cfg.object_follow.as_mut().unwrap().scene.as_mut();
+            let scene = cfg.object_follow_mut().unwrap().scene.as_mut();
             edit(&mut scene.unwrap().distractors);
         };
         distractors(&mut cfg, |list| list[2].count += 1);
-        let entry = "object_follow.scene.distractors[2].count: 2 (scenario: 1)";
+        let entry = "task.scene.distractors[2].count: 2 (scenario: 1)";
         assert_eq!(of(&cfg), [entry]);
         distractors(&mut cfg, |list| list.truncate(1));
         let text = of(&cfg).join("; ");

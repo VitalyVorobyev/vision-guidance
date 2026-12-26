@@ -8,10 +8,11 @@ use vg_eval::{ScenarioConfig, ScenarioId, run_scenario, scenario_workcell};
 
 fn displaced_dome() -> (ScenarioConfig, ScenarioConfig) {
     let mut on_station = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
-    let station = on_station.initial_object_pose;
-    on_station.object_follow.as_mut().unwrap().station = Some(station);
+    let spec = on_station.object_follow_mut().unwrap();
+    let station = spec.initial_object_pose;
+    spec.station = Some(station);
     let mut displaced = on_station.clone();
-    displaced.initial_object_pose = Pose2D {
+    displaced.object_follow_mut().unwrap().initial_object_pose = Pose2D {
         x_m: station.x_m + 0.018,
         y_m: station.y_m - 0.018,
         yaw_rad: station.yaw_rad + 25.0_f64.to_radians(),
@@ -31,13 +32,15 @@ fn moving_only_the_true_part_does_not_change_what_the_run_is_told() {
         .unwrap()
     };
     assert_eq!(q(&on_station), q(&displaced), "start joints follow truth");
-    let hint = vg_eval::object_follow::nominal_station;
+    let hint =
+        |c: &ScenarioConfig| vg_eval::object_follow::nominal_station(c.object_follow().unwrap());
     assert_eq!(hint(&on_station), hint(&displaced));
 
     // Without a declared station the old meaning holds: the part is on its station.
     let mut implicit = displaced.clone();
-    implicit.object_follow.as_mut().unwrap().station = None;
-    assert_eq!(hint(&implicit), implicit.initial_object_pose);
+    implicit.object_follow_mut().unwrap().station = None;
+    let start = implicit.object_follow().unwrap().initial_object_pose;
+    assert_eq!(hint(&implicit), start);
 }
 
 #[test]

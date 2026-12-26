@@ -99,7 +99,7 @@ impl ObjectFollowMode<'_> {
         // object should be (the last estimate, else the nominal station, which is not where
         // the simulator put the part unless the two were configured alike).
         let assumed = k.cell.assumed_calibration().inner();
-        let nominal = nominal_station(k.cfg);
+        let nominal = nominal_station(self.spec);
         let station = assumed.world_se3_table
             * Translation3::new(nominal.x_m, nominal.y_m, self.motion.base_height_mm * 1e-3);
         let center = self
@@ -429,7 +429,7 @@ mod tests {
         let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
         let cal = cell.assumed_calibration().inner().external.clone();
         let world_se3_cam = cal.parent_se3_camera;
-        let tracker = cfg.object_follow.as_ref().unwrap().tracker;
+        let tracker = cfg.object_follow().unwrap().tracker;
         let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
         let img = Image::from_fn(
             cal.resolution[0] as usize,

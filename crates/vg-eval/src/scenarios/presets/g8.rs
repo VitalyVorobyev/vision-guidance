@@ -64,20 +64,19 @@ fn base_g8(id: ScenarioId, seed: u64, duration_s: f64, camera: StaticCameraSpec)
             max_lock_time_s: Some(1.0),
             ..ObjectFollowGates::default()
         },
+        initial_object_pose: Pose2D::from_mm_deg(18.0, -12.0, 35.0),
         static_camera: Some(camera),
         ..ObjectFollowSpec::default()
     };
     let mut cfg = ScenarioConfig {
         fidelity: FidelityTier::SyntheticImage,
         initial_offset_mm_deg: [0.0; 4],
-        initial_object_pose: Pose2D::from_mm_deg(18.0, -12.0, 35.0),
         object_motion: ObjectMotion::Rigid6Dof(Motion6Dof {
             base_height_mm: G8_SUPPORT_MM,
             ..Motion6Dof::default()
         }),
         gate: AcceptanceGate::NONE,
-        task: Task::PartFollowing,
-        object_follow: Some(spec),
+        task: Task::PartFollowing(Box::new(spec)),
         ..base(
             id,
             seed,
@@ -213,8 +212,7 @@ pub(crate) fn static_guide_calib_error() -> ScenarioConfig {
         }),
     );
     if let Some(sc) = cfg
-        .object_follow
-        .as_mut()
+        .object_follow_mut()
         .and_then(|s| s.static_camera.as_mut())
     {
         sc.ext_mismatch_mm = [0.6, -0.5, 0.5];

@@ -138,7 +138,8 @@ describe("config readers", () => {
   const run = {
     log: {
       config: {
-        object_follow: {
+        task: {
+          kind: "part_following",
           gates: { max_follow_rms_mm: 1, forbid_stop: true },
           occluder: { start_s: 4, end_s: 4.6, rect_frac: [0, 0, 0.6, 1], dn: 20 },
         },
@@ -195,7 +196,7 @@ describe("feedforward comparison", () => {
       log: {
         scenario_id: "g7_dome_conveyor_wobble",
         seed,
-        config: { seed, ...changed, object_follow: { follow: { feedforward, fov: { enabled: true } } } },
+        config: { seed, ...changed, task: { kind: "part_following", follow: { feedforward, fov: { enabled: true } } } },
         steps: Array.from({ length: 9 }, (_, k) => ({ true_world_se3_cam: iso(k, 0, 0.3) })),
       },
       object_follow: { feedforward, follow: { n: 10, rms_mm: rms, rms_deg: 0.1, p95_mm: 0, p95_deg: 0, max_mm: 0, max_deg: 0 } },
@@ -236,7 +237,8 @@ describe("cluttered showcases compared", () => {
         seed: 776,
         config: {
           id: scenario,
-          object_follow: {
+          task: {
+            kind: "part_following",
             follow: { feedforward: true, fov: { enabled: true } },
             ...(proposals && { scene: { proposals, survey_height_m: 0.55 } }),
           },

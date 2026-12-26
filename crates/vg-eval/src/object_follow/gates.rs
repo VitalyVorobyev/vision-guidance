@@ -113,7 +113,7 @@ mod tests {
     fn passing() -> (ObjectFollowReport, ObjectFollowGates) {
         let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
         cfg.duration_s = 0.4;
-        let spec = cfg.object_follow.as_mut().unwrap();
+        let spec = cfg.object_follow_mut().unwrap();
         spec.steady_after_lock_s = 0.1;
         let gates = ObjectFollowGates {
             max_est_rms_mm: Some(100.0),
@@ -161,7 +161,7 @@ mod tests {
     fn a_run_without_a_lock_reports_no_error() {
         let mut cfg = ScenarioConfig::preset(ScenarioId::G7ClutterClassical);
         cfg.duration_s = 0.1;
-        cfg.object_follow.as_mut().unwrap().gates = ObjectFollowGates {
+        cfg.object_follow_mut().unwrap().gates = ObjectFollowGates {
             max_est_rms_mm: Some(100.0),
             max_lost_frame_frac: Some(1.0),
             max_symmetry_flips: Some(100),

@@ -118,7 +118,7 @@ impl<'a> ObjectFollowMode<'a> {
         };
         let start_pose = layout
             .as_ref()
-            .map_or(cfg.initial_object_pose, |l| l.target_start);
+            .map_or(spec.initial_object_pose, |l| l.target_start);
         let scene = match (spec.scene.as_ref(), layout) {
             (Some(s), Some(layout)) => Some(SceneState {
                 spec: s.clone(),

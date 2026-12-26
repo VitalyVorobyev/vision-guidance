@@ -6,7 +6,7 @@
 
 import type { Band } from "@vitavision/charts";
 import { cellKey } from "./cells";
-import { runConfig } from "./runFamily";
+import { runConfig, taskOf } from "./runFamily";
 import type {
   Isometry3Json,
   ObjectFollowGates,
@@ -137,7 +137,7 @@ export function followSeries(report: ObjectFollowReport): FollowSeries {
  * object-follow run family as G7; only G8 records a static camera in its config.
  */
 export function isStaticCamera(run: Pick<ShownRun, "log" | "object_follow"> | null | undefined): boolean {
-  return run?.object_follow?.static_guide != null || (run != null && runConfig(run).object_follow?.static_camera != null);
+  return run?.object_follow?.static_guide != null || (run != null && taskOf(runConfig(run), "part_following")?.static_camera != null);
 }
 
 /**
@@ -172,12 +172,12 @@ export const ROBOT_MASK_COLOUR = "#a78bfa";
 
 /** The gates recorded in the run's own config (all optional). */
 export function objectFollowGates(run: ShownRun | null | undefined): ObjectFollowGates {
-  return (run && runConfig(run).object_follow?.gates) ?? {};
+  return (run && taskOf(runConfig(run), "part_following")?.gates) ?? {};
 }
 
 /** The occluder window of the run's config, if it has one. */
 export function occluderWindow(run: ShownRun | null | undefined): [number, number] | null {
-  const o = run && runConfig(run).object_follow?.occluder;
+  const o = run && taskOf(runConfig(run), "part_following")?.occluder;
   return o && typeof o.start_s === "number" && typeof o.end_s === "number" ? [o.start_s, o.end_s] : null;
 }
 
@@ -246,7 +246,7 @@ export const CAM_PATH_STRIDE = 4;
 
 /** The run's switches as its own config recorded them. */
 export function followSwitches(run: ShownRun): { feedforward: boolean; fovGovernor: boolean } {
-  const f = runConfig(run).object_follow?.follow;
+  const f = taskOf(runConfig(run), "part_following")?.follow;
   return {
     feedforward: run.object_follow?.feedforward ?? f?.feedforward !== false,
     fovGovernor: f?.fov?.enabled === true,
@@ -259,8 +259,8 @@ export function followSwitches(run: ShownRun): { feedforward: boolean; fovGovern
  * the scenarios do not count.
  */
 function comparedAs(run: ShownRun): { settings: string; proposals: string | undefined } {
-  const { id: _id, custom_title: _title, object_follow, ...others } = runConfig(run);
-  const { scene, follow, ...spec } = object_follow ?? {};
+  const { id: _id, custom_title: _title, task, ...others } = runConfig(run);
+  const { scene, follow, ...spec } = taskOf({ task }, "part_following") ?? {};
   const { proposals, ...clutter } = scene ?? {};
   const { feedforward: _on, fov, ...tuning } = follow ?? {};
   const governor = { ...fov, enabled: undefined };

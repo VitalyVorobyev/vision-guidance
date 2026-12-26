@@ -156,7 +156,7 @@ pub(crate) fn re_render_frame(
     let mut frame_rng =
         DeterministicRng::new(cached.cfg.seed ^ ((step_index as u64).wrapping_mul(0x9E37_79B9)));
     let arm_q = display_joint_positions(cached, &step.q);
-    let img = if cached.cfg.object_follow.is_some() {
+    let img = if cached.cfg.object_follow().is_some() {
         if occluded {
             let w = res[0] as usize;
             let h = res[1] as usize;
@@ -168,8 +168,7 @@ pub(crate) fn re_render_frame(
             let static_cam = is_ext
                 && cached
                     .cfg
-                    .object_follow
-                    .as_ref()
+                    .object_follow()
                     .is_some_and(|s| s.static_camera.is_some());
             vg_eval::render_object_follow_view_with_robot(
                 &cached.cfg,
@@ -344,8 +343,7 @@ pub(crate) fn overlay_for_step(
     // pixels: they belong to the `ext` frame, and the wrist frame has none.
     let static_cam = cached
         .cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .is_some_and(|s| s.static_camera.is_some());
     if static_cam {
         if !is_ext {

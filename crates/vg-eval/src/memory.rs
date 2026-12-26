@@ -35,7 +35,7 @@ impl RunMemory {
 /// The simulator cannot run `cell`.
 pub fn run_memory(cell: &Cell, cfg: &ScenarioConfig) -> Result<RunMemory> {
     let set = cell.assumed_calibration()?;
-    let follow = cfg.object_follow.as_ref();
+    let follow = cfg.object_follow();
     let static_camera = follow.and_then(|f| f.static_camera.as_ref());
 
     let scale = follow.map_or(1.0, |f| f.eih_scale);

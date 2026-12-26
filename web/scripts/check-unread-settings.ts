@@ -9,6 +9,7 @@
 
 import { type JsonSchema, fieldAt, getAtPath, setAtPath } from "@vitavision/forms";
 import { LEFT_OUT, unreadSettings } from "../src/lib/allSettings";
+import { taskOf } from "../src/lib/runFamily";
 import type { ScenarioConfig } from "../src/types/api";
 
 const SERVER = process.env.VG_SERVER ?? "http://127.0.0.1:8787";
@@ -106,7 +107,7 @@ for (const [slug, seconds, change] of RUNS) {
     after = await run(changed(schema, cfg, paths));
   }
   // A run with the static camera logs the true pose of the wrist camera, but nothing in it uses that camera.
-  const logged = cfg.object_follow?.static_camera ? ["true_world_se3_cam"] : [];
+  const logged = taskOf(cfg, "part_following")?.static_camera ? ["true_world_se3_cam"] : [];
   const others = differing(before, after);
   const moved = others.filter((key) => !logged.includes(key));
   const name = [slug, ...Object.keys(change?.(preset) ?? {})].join(" ");

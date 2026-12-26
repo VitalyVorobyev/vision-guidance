@@ -96,7 +96,7 @@ export interface ScenarioDescriptor {
   title: string;
   description: string;
   /** What its run does. */
-  task: Task;
+  task: TaskKind;
   fidelity: FidelityTier;
   default_controller: ControllerMode;
   category?: ScenarioCategory;
@@ -126,7 +126,7 @@ export interface ScenarioDescriptor {
 export type ScenarioList = ScenarioDescriptor[];
 
 /** The settings that not every task can have, with the tasks that can. Only in a fixture. */
-export type TaskSettings = Record<string, Task[]>;
+export type TaskSettings = Record<string, TaskKind[]>;
 
 /**
  * What a scenario has for the fields of a `RunRequest`, under the same names. `null`: the scenario
@@ -1194,7 +1194,7 @@ export interface SceneRunReport {
   modelled_latency_s: number;
 }
 
-/** Pre-registered gates of an object-follow run (`log.config.object_follow.gates`). */
+/** Pre-registered gates of an object-follow run (`gates` of the task). */
 export interface ObjectFollowGates {
   max_follow_rms_mm?: number | null;
   max_follow_rms_deg?: number | null;
@@ -1293,7 +1293,7 @@ export interface ObjectFollowConfig {
   dls: DlsConfig;
 }
 
-/** Configuration of a G7 object-follow scenario (`vg_eval::ObjectFollowSpec`, `log.config.object_follow`). */
+/** Settings of the task `part_following` (`vg_eval::ObjectFollowSpec`). */
 export interface ObjectFollowSpec {
   asset: WorkpieceAssetId;
   platform: PlatformSpec;
@@ -1312,6 +1312,8 @@ export interface ObjectFollowSpec {
   occluder: FollowOccluder | null;
   steady_after_lock_s: number;
   gates: ObjectFollowGates;
+  /** Where the part is at t = 0. */
+  initial_object_pose: { x_m: number; y_m: number; yaw_rad: number };
   /** Where the task expects the part at t = 0; absent when it is at `initial_object_pose`. */
   station?: { x_m: number; y_m: number; yaw_rad: number };
   /** Cluttered scene with a survey step (ADR 0017); absent for a single part. */
@@ -1741,8 +1743,16 @@ export interface Motion6Dof {
   heave_freq_hz: number;
 }
 
-/** What a run does (`vg_eval::Task`). Together with `fidelity` it selects the runner. */
-export type Task = "planar_contour" | "seam" | "pose_reach" | "part_following" | "set_point";
+/** What a run does (`vg_eval::TaskKind`). Together with `fidelity` it selects the runner. */
+export type TaskKind = "planar_contour" | "seam" | "pose_reach" | "part_following" | "set_point";
+
+/** What a run does, with the settings that only this task has (`vg_eval::Task`). */
+export type Task =
+  | { kind: "planar_contour" }
+  | { kind: "seam" }
+  | { kind: "pose_reach" }
+  | ({ kind: "part_following" } & ObjectFollowSpec)
+  | { kind: "set_point" };
 
 /** The kind of seam of a `seam` run without a `surface_3d`: the run puts a panel of it on the table. */
 export type SeamKind =
@@ -1956,8 +1966,6 @@ export interface ScenarioConfig {
   /** The outline of the part, in place of `shape_preset`. */
   custom_scene?: Record<string, unknown> | null;
   custom_title?: string | null;
-  /** G7 object-follow scenarios only. */
-  object_follow?: ObjectFollowSpec | null;
   /** Height of the camera at the goal of an E0 set-point run. Absent: `contour.desired_standoff_m`. */
   set_point_height_m?: number | null;
   /** Distance from the tip of the cell's tool to the part. */

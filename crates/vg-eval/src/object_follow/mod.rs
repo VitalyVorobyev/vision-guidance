@@ -159,8 +159,7 @@ pub struct ObjectFollowGates {
 }
 
 /// Configuration of a G7 object-follow scenario. The object motion is
-/// `ScenarioConfig::object_motion` (must be [`ObjectMotion::Rigid6Dof`]) from
-/// `ScenarioConfig::initial_object_pose` on the table.
+/// `ScenarioConfig::object_motion` (must be [`ObjectMotion::Rigid6Dof`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
@@ -199,6 +198,9 @@ pub struct ObjectFollowSpec {
     pub steady_after_lock_s: f64,
     /// Limits that the run has to meet.
     pub gates: ObjectFollowGates,
+    /// Pose of the object on the table at the start (m, rad). In a scene it is the middle of the
+    /// region in which the object starts.
+    pub initial_object_pose: Pose2D,
     /// Where the task expects the object at the start, on the table. The detector searches around
     /// it and the camera starts over it. The object itself starts at `initial_object_pose`, which
     /// perception and control never see. Absent: the object lies exactly there.
@@ -231,6 +233,7 @@ impl Default for ObjectFollowSpec {
             occluder: None,
             steady_after_lock_s: 2.0,
             gates: ObjectFollowGates::default(),
+            initial_object_pose: Pose2D::identity(),
             station: None,
             scene: None,
             static_camera: None,
@@ -410,7 +413,7 @@ pub struct ScoredEstimate {
     pub camera_error: Option<Vector6<f64>>,
 }
 
-/// Run one object-follow scenario in the built-in cell. `cfg.object_follow` must be set.
+/// Run one object-follow scenario in the built-in cell. The task must be `part_following`.
 ///
 /// # Errors
 /// Invalid configuration, start pose out of reach, or a perception setup error.
@@ -438,8 +441,7 @@ pub fn run_object_follow_with(
         }
     };
     let spec = cfg
-        .object_follow
-        .as_ref()
+        .object_follow()
         .context("scenario has no object-follow specification")?;
     let model = workpieces.model(&spec.asset)?;
     if cfg.fidelity != FidelityTier::SyntheticImage {

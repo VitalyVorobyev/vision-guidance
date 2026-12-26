@@ -35,7 +35,7 @@ async fn runs_of_a_closed_page_make_room_for_the_next() {
     long.duration_s = 30.0;
     long.dt_s = 0.001;
     long.timing.camera_fps = 200.0;
-    long.object_follow.as_mut().unwrap().render_threads = 1;
+    long.object_follow_mut().unwrap().render_threads = 1;
     let long = json!({ "config": long });
     let short = json!({ "scenario": ScenarioId::E0PbvsConverge.slug() });
 

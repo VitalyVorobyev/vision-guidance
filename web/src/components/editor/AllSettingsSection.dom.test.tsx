@@ -15,9 +15,9 @@ import type { ConfigError, RunResponse, ScenarioConfig } from "../../types/api";
 const configOf = (run: unknown) => structuredClone((run as RunResponse).log.config) as unknown as ScenarioConfig;
 const contour = configOf(e4);
 const platform = configOf(g7);
-const laser: ScenarioConfig = { ...contour, task: "seam", seam_kind: "tilted_plane_seam" };
-const target: ScenarioConfig = { ...contour, task: "set_point", fidelity: "analytical", controller: "ibvs" };
-const poseReach: ScenarioConfig = { ...contour, task: "pose_reach", pose_reach: { law: "pbvs", use_estimator: true } as never };
+const laser: ScenarioConfig = { ...contour, task: { kind: "seam" }, seam_kind: "tilted_plane_seam" };
+const target: ScenarioConfig = { ...contour, task: { kind: "set_point" }, fidelity: "analytical", controller: "ibvs" };
+const poseReach: ScenarioConfig = { ...contour, task: { kind: "pose_reach" }, pose_reach: { law: "pbvs", use_estimator: true } as never };
 const SCENARIOS = { contour, "contour, no images": { ...contour, fidelity: "analytical" as const }, target, laser, poseReach, platform };
 
 const answers = { scenarioSchema: vi.fn(), scenarioConfig: vi.fn() };
@@ -140,7 +140,7 @@ describe("what a run does not read is not offered", () => {
 
   it("the settings of the other kinds of run", () => {
     const hides = (cfg: ScenarioConfig, path: string) => path in hiddenFields(schema, cfg, []);
-    expect(["laser", "pose_reach", "object_follow", "pbvs", "ibvs"].filter((p) => !hides(contour, p))).toEqual([]);
+    expect(["laser", "pose_reach", "pbvs", "ibvs"].filter((p) => !hides(contour, p))).toEqual([]);
     expect(["contour", "render"].filter((p) => hides(contour, p))).toEqual([]);
     // A laser run stops and moves by two blocks of the contour follower.
     expect(["contour", "contour.safety", "contour.dls", "laser"].filter((p) => hides(laser, p))).toEqual([]);
@@ -149,10 +149,10 @@ describe("what a run does not read is not offered", () => {
   });
 
   it("a block that is missing is not a form of empty fields, and one of another task can be switched off", async () => {
-    const missing: ScenarioConfig = { ...contour, task: "pose_reach" };
+    const missing: ScenarioConfig = { ...contour, task: { kind: "pose_reach" } };
     expect("pose_reach" in hiddenFields(schema, missing, [])).toBe(true);
     const text = "pose_reach does not belong to task planar_contour: leave it out";
-    await open({ ...poseReach, task: "planar_contour" }, [{ path: "pose_reach", text }]);
+    await open({ ...poseReach, task: { kind: "planar_contour" } }, [{ path: "pose_reach", text }]);
     const group = groupOf("Pose reach");
     expect(group.textContent).toContain(text);
     await act(async () => group.querySelector<HTMLElement>('[role="switch"]')!.click());

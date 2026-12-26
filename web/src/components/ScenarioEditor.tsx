@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { generalProblem } from "../lib/apiError";
 import { configNotes } from "../lib/readNotes";
-import { withheldTexts } from "../lib/runFamily";
+import { withheldNames, withheldTexts } from "../lib/runFamily";
 import { useEditorStore, type ConfigCheck, type EditorSection, buildCliCommand, slugifyTitle } from "../store/useEditorStore";
 import { useCellStore } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
@@ -221,7 +221,7 @@ export function ScenarioEditor() {
               const remarks = [
                 done.taken && `Another tab has saved a scenario "${done.taken}". Both are kept.`,
                 withheldNotes.length > 0 &&
-                  `What is held back while the task is ${done.saved.config.task} is not in it: ${Object.keys(withheld).join(", ")}.`,
+                  `What is held back while the task is ${done.saved.config.task.kind} is not in it: ${withheldNames(withheld).join(", ")}.`,
               ].filter(Boolean);
               toast({
                 title: `Saved "${done.saved.name}" locally`,
@@ -407,7 +407,7 @@ export function ScenarioEditor() {
             {!entry && withheldNotes.length > 0 && (
               <ErrorCallout
                 tone="warning"
-                title={`Held back while the task is ${draft?.task}`}
+                title={`Held back while the task is ${draft?.task.kind}`}
                 messages={withheldNotes}
                 className="mb-3"
               />

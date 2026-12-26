@@ -236,7 +236,7 @@ describe("choosing a cell", () => {
 });
 
 describe("the Editor in another cell", () => {
-  const preset = (origin: number) => ({ id: "e5_tilted_plane_laser", origin }) as unknown as ScenarioConfig;
+  const preset = (origin: number) => ({ id: "e5_tilted_plane_laser", origin, task: { kind: "seam" } }) as unknown as ScenarioConfig;
 
   it("loads a preset without edits again, because its geometry belongs to the cell", async () => {
     answers.scenarioConfig = async (_slug, id) => preset(id ? 2 : 1);

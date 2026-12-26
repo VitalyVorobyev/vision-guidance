@@ -43,7 +43,6 @@ export const GROUPS: readonly SettingsGroup[] = [
   { id: "laser", title: "Laser seam following", fields: ["laser"] },
   { id: "target", title: "Point target", fields: ["set_point_height_m", "pbvs", "ibvs"] },
   { id: "pose_reach", title: "Pose reach", fields: ["pose_reach"] },
-  { id: "object_follow", title: "Object following", fields: ["object_follow"] },
   { id: "arm", title: "Arm", fields: ["actuator"] },
   { id: "gate", title: "Limits for a passed run", fields: ["gate"] },
 ];
@@ -86,7 +85,7 @@ export function unreadSettings(schema: JsonSchema, cfg: ScenarioConfig): string[
     [reads.controllers.length > 0, "controller"],
     // Both render their images whatever the tier says.
     [!laser && !object, "fidelity"],
-    [contour || setPoint || object, "initial_object_pose"],
+    [contour || setPoint, "initial_object_pose"],
     [contour && reads.image, "shape_preset", "custom_scene", "reject_glare_stations", "external_prior_mode"],
     [contour && reads.image, "global_reloc_fps", "global_reloc_delay_s", "inject_false_proposals", "false_proposal_times_s"],
     [(contour && reads.image) || poseReach, "part_elevation_mm", "part_tilt_deg"],
@@ -95,7 +94,6 @@ export function unreadSettings(schema: JsonSchema, cfg: ScenarioConfig): string[
     [reads.laserWatchdog, "laser.control.watchdog_max_residual_px", "laser.control.watchdog_fault_frames"],
     // A block that is missing cannot be typed in: the message above the form offers that of a scenario.
     [poseReach && cfg.pose_reach != null, "pose_reach"],
-    [object && cfg.object_follow != null, "object_follow"],
     [setPoint || poseReach, "pbvs", "ibvs"],
     [setPoint, "set_point_height_m"],
     [contour, "contour_offset_mm", "tool_gap_mm", "tool_error_mm_deg"],
@@ -206,10 +204,8 @@ export function schemaFor(schema: JsonSchema, cfg: ScenarioConfig): JsonSchema {
   only("controller", reads.controllers);
   only("fidelity", ["analytical", "synthetic_image"]);
   only("stereo_rig", reads.stereoRigs);
-  for (const [key, task] of [["pose_reach", "pose_reach"], ["object_follow", "part_following"]] as const) {
-    const node = properties[key];
-    if (node && cfg.task === task) properties[key] = resolveSchema(node, schema).schema;
-  }
+  const reach = properties.pose_reach;
+  if (reach && cfg.task.kind === "pose_reach") properties.pose_reach = resolveSchema(reach, schema).schema;
   return { ...schema, properties };
 }
 

@@ -29,7 +29,7 @@ pub fn scenario_workcell(cell: &Cell, cfg: &ScenarioConfig) -> Result<Workcell> 
     }
     check_tool(cell, cfg)?;
     check_camera_mount(cell, cfg)?;
-    let follow = cfg.object_follow.as_ref();
+    let follow = cfg.object_follow();
     let static_camera = follow.and_then(|f| f.static_camera.as_ref());
     let mut deviations = CellDeviations {
         cameras: cfg.calibration_mismatch,
@@ -82,7 +82,7 @@ fn lacking_sensors(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
 fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
     let spec = cell.spec();
     let kind = runner_kind(cfg);
-    let static_camera = cfg.object_follow.as_ref();
+    let static_camera = cfg.object_follow();
     let static_camera = static_camera.is_some_and(|f| f.static_camera.is_some());
     // Runs that render the bench; the images of the laser runner show the panel only.
     let rendered = match kind {
@@ -170,10 +170,7 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
                 law,
                 Some(GuidanceLawKind::Ibvs | GuidanceLawKind::Hybrid25d)
             ) || kind == RunnerKind::PoseReach && any_pair
-                || cfg
-                    .object_follow
-                    .as_ref()
-                    .is_some_and(|f| f.scene.is_some()),
+                || cfg.object_follow().is_some_and(|f| f.scene.is_some()),
         ),
         // The external pair takes its place, but it still renders, and the noise of its pixels
         // comes from the same random sequence.
@@ -551,7 +548,7 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
         )),
     }
     notes.ignored.extend(unknown_tool_note(cell, cfg));
-    let static_camera = cfg.object_follow.as_ref();
+    let static_camera = cfg.object_follow();
     if static_camera.is_some_and(|f| f.static_camera.is_some()) {
         notes.ignored.push(
             "this run uses the static camera of the scenario, not roles.external_camera; its \
@@ -559,7 +556,7 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
                 .to_owned(),
         );
     }
-    if let Some(follow) = &cfg.object_follow
+    if let Some(follow) = cfg.object_follow()
         && follow.static_camera.is_none()
         && (follow.eih_scale - 1.0).abs() > 1e-12
         && let Some(wrist) = cell

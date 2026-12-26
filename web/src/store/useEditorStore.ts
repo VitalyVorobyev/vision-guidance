@@ -273,7 +273,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     sourceSeq++;
     const next = mutator(cur);
     const { config, withheld } =
-      next.task === cur.task ? { config: next, withheld: get().withheld } : withholdForeign(next, get().withheld);
+      next.task.kind === cur.task.kind
+        ? { config: next, withheld: get().withheld }
+        : withholdForeign(next, get().withheld, cur.task);
     putDraft(config, withheld);
   },
 
