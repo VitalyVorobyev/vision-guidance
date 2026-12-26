@@ -313,7 +313,11 @@ impl<'de> Deserialize<'de> for WrittenTask {
                     let block = serde_path_to_error::Deserializer::new(block, &mut track);
                     return Task::read(kind, block)
                         .map(WrittenTask::Block)
-                        .map_err(|e| A::Error::custom(format!("{}: {e}", track.path())));
+                        .map_err(|e| {
+                            let at = format!("task.{}", track.path());
+                            // The path of the block itself is a dot.
+                            A::Error::custom(format!("{}: {e}", at.trim_end_matches('.')))
+                        });
                 }
                 Err(A::Error::missing_field(KIND))
             }
