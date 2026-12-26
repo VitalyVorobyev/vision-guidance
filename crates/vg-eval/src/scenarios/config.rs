@@ -210,7 +210,7 @@ pub struct AcceptanceGate {
     /// observation away, the stop also has to come in time. Without it, a run in which the
     /// controller stops fails.
     ///
-    /// The event is [`ScenarioConfig::stop_event`].
+    /// The event is [`ScenarioConfig::stop_events`].
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
