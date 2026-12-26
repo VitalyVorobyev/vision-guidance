@@ -1,9 +1,9 @@
 import { Badge, Button, ThemeToggle, Tooltip } from "@vitavision/ui";
 import { Play, Radio, RefreshCw, RotateCw, Square } from "lucide-react";
-import { familyFlags, scenarioFamily } from "../lib/runFamily";
+import { familyFlags } from "../lib/runFamily";
 import { scenarioMeta, verdictText } from "../lib/runModel";
 import { useCellStore, useRobotInfo } from "../store/useCellStore";
-import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
+import { nextFamily, useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT } from "../lib/stale";
 import { CellButton } from "./CellMenu";
 import { ScenarioBrowser, ScenarioButton } from "./ScenarioBrowser";
@@ -55,10 +55,8 @@ function LiveButton() {
   const live = useGuidanceStore((s) => s.live);
   const runLive = useGuidanceStore((s) => s.runLive);
   const stopLive = useGuidanceStore((s) => s.stopLive);
-  const scenarios = useGuidanceStore((s) => s.scenarios);
-  const active = useGuidanceStore((s) => s.activeScenario);
+  const { poseReach } = familyFlags(useGuidanceStore(nextFamily));
   const streaming = live != null && (live.status === "running" || live.status === "connecting");
-  const poseReach = familyFlags(scenarioFamily(active, scenarios.find((d) => d.slug === active))).poseReach;
 
   if (streaming) {
     return (
@@ -104,8 +102,9 @@ export function Toolbar() {
   const fidelity = runData?.log.fidelity;
   const fidelityLabel = fidelity ? (FIDELITY_LABEL[fidelity] ?? fidelity) : "Ready";
   const meta = scenarioMeta(scenarios, runData, activeScenario);
-  const fidelityTip = meta?.fidelity_note
-    ? `${meta.fidelity_note} Controller sees assumed calibration only; ground truth scores error.`
+  const fidelityNote = runData ? runData.description?.fidelity_note : meta?.fidelity_note;
+  const fidelityTip = fidelityNote
+    ? `${fidelityNote} Controller sees assumed calibration only; ground truth scores error.`
     : "Runs are deterministic on the server; controller sees assumed calibration only.";
 
   return (

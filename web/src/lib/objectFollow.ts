@@ -6,8 +6,8 @@
 
 import type { Band } from "@vitavision/charts";
 import { cellKey } from "./cells";
+import { runConfig } from "./runFamily";
 import type {
-  CellId,
   Isometry3Json,
   ObjectFollowGates,
   ObjectFollowReport,
@@ -137,7 +137,7 @@ export function followSeries(report: ObjectFollowReport): FollowSeries {
  * object-follow run family as G7; only G8 records a static camera in its config.
  */
 export function isStaticCamera(run: Pick<ShownRun, "log" | "object_follow"> | null | undefined): boolean {
-  return run?.object_follow?.static_guide != null || run?.log.config?.object_follow?.static_camera != null;
+  return run?.object_follow?.static_guide != null || (run != null && runConfig(run).object_follow?.static_camera != null);
 }
 
 /**
@@ -172,12 +172,12 @@ export const ROBOT_MASK_COLOUR = "#a78bfa";
 
 /** The gates recorded in the run's own config (all optional). */
 export function objectFollowGates(run: ShownRun | null | undefined): ObjectFollowGates {
-  return run?.log.config?.object_follow?.gates ?? {};
+  return (run && runConfig(run).object_follow?.gates) ?? {};
 }
 
 /** The occluder window of the run's config, if it has one. */
 export function occluderWindow(run: ShownRun | null | undefined): [number, number] | null {
-  const o = run?.log.config?.object_follow?.occluder;
+  const o = run && runConfig(run).object_follow?.occluder;
   return o && typeof o.start_s === "number" && typeof o.end_s === "number" ? [o.start_s, o.end_s] : null;
 }
 
@@ -227,6 +227,12 @@ export const measuredStats = (stats: PoseErrorStats | undefined): PoseErrorStats
 
 /** What a finished G7 run measured, kept to compare it with a run that differs in one switch. */
 export interface FollowRecord {
+  /** The scenario that the run names. */
+  scenario: string;
+  /** All that a run must have in common with it to be compared, as text. */
+  settings: string;
+  /** The source of the proposals in a cluttered scene, as text; absent without one. */
+  proposals: string | undefined;
   feedforward: boolean;
   fovGovernor: boolean;
   /** Absent if the run did not measure it. */
@@ -240,65 +246,92 @@ export const CAM_PATH_STRIDE = 4;
 
 /** The run's switches as its own config recorded them. */
 export function followSwitches(run: ShownRun): { feedforward: boolean; fovGovernor: boolean } {
-  const f = run.log.config?.object_follow?.follow;
+  const f = runConfig(run).object_follow?.follow;
   return {
     feedforward: run.object_follow?.feedforward ?? f?.feedforward !== false,
     fovGovernor: f?.fov?.enabled === true,
   };
 }
 
-/** History key: cell, scenario, seed and both switches. */
-export function followKey(
-  cell: CellId | undefined,
-  scenario: string,
-  seed: number,
-  feedforward: boolean,
-  fovGovernor: boolean,
-): string {
-  return `${cellKey(cell)}#${scenario}#${seed}#ff=${feedforward ? 1 : 0}#fov=${fovGovernor ? 1 : 0}`;
-}
-
-/** `history` with `run` recorded (unchanged when `run` is not an object-follow run). */
-export function recordFollow(history: Readonly<Record<string, FollowRecord>>, run: ShownRun): Record<string, FollowRecord> {
-  const rep = run.object_follow;
-  if (!rep) return { ...history };
-  const sw = followSwitches(run);
+/**
+ * What makes two runs comparable: their cell and all settings but the ones that they are compared
+ * by, which are the two switches and the source of the proposals in a cluttered scene. The names of
+ * the scenarios do not count.
+ */
+function comparedAs(run: ShownRun): { settings: string; proposals: string | undefined } {
+  const { id: _id, custom_title: _title, object_follow, ...others } = runConfig(run);
+  const { scene, follow, ...spec } = object_follow ?? {};
+  const { proposals, ...clutter } = scene ?? {};
+  const { feedforward: _on, fov, ...tuning } = follow ?? {};
+  const governor = { ...fov, enabled: undefined };
   return {
-    ...history,
-    [followKey(run.log.cell, run.log.scenario_id, run.log.seed, sw.feedforward, sw.fovGovernor)]: {
-      ...sw,
-      follow: measuredStats(rep.follow),
-      camPath: run.log.steps
-        .filter((_, k) => k % CAM_PATH_STRIDE === 0)
-        .map((s) => [...s.true_world_se3_cam.translation] as [number, number, number]),
-    },
+    settings: JSON.stringify([cellKey(run.log.cell), others, spec, scene ? clutter : null, tuning, governor]),
+    proposals: scene ? JSON.stringify(proposals ?? null) : undefined,
   };
 }
 
-/** The two cluttered showcases run one scene with different proposal sources (ADR 0017). */
+/** `history` with `run` in place of an earlier one of the same settings (unchanged when `run` is not an object-follow run). */
+export function recordFollow(history: readonly FollowRecord[], run: ShownRun): readonly FollowRecord[] {
+  const rep = run.object_follow;
+  if (!rep) return history;
+  const record: FollowRecord = {
+    ...followSwitches(run),
+    ...comparedAs(run),
+    scenario: run.log.scenario_id,
+    follow: measuredStats(rep.follow),
+    camPath: run.log.steps
+      .filter((_, k) => k % CAM_PATH_STRIDE === 0)
+      .map((s) => [...s.true_world_se3_cam.translation] as [number, number, number]),
+  };
+  const isSame = (r: FollowRecord) =>
+    r.settings === record.settings &&
+    r.proposals === record.proposals &&
+    r.feedforward === record.feedforward &&
+    r.fovGovernor === record.fovGovernor;
+  return [...history.filter((r) => !isSame(r)), record];
+}
+
+/** The two cluttered showcases have one scene with different sources of proposals (ADR 0017). */
 const SCENE_TWIN: Record<string, string> = {
   g7_clutter_classical: "g7_clutter_proposals",
   g7_clutter_proposals: "g7_clutter_classical",
 };
 
-/** The other cluttered showcase: its slug and, if it ran with the same seed and switches, its record. */
+/**
+ * The run of the same cluttered scene with another source of proposals: its scenario and its record.
+ * Before there is one, a showcase as it is names the other showcase to run.
+ */
 export function sceneCounterpart(
-  history: Readonly<Record<string, FollowRecord>>,
+  history: readonly FollowRecord[],
   run: ShownRun,
 ): { slug: string; record: FollowRecord | null } | null {
-  const slug = SCENE_TWIN[run.log.scenario_id];
-  if (!slug) return null;
-  const sw = followSwitches(run);
-  return { slug, record: history[followKey(run.log.cell, slug, run.log.seed, sw.feedforward, sw.fovGovernor)] ?? null };
+  const { settings, proposals } = comparedAs(run);
+  const { feedforward, fovGovernor } = followSwitches(run);
+  const others = history.filter(
+    (r) =>
+      r.settings === settings &&
+      r.proposals !== proposals &&
+      r.feedforward === feedforward &&
+      r.fovGovernor === fovGovernor,
+  );
+  const record = others[others.length - 1];
+  if (record) return { slug: record.scenario, record };
+  const slug = run.changes?.length ? undefined : SCENE_TWIN[run.log.scenario_id];
+  return slug ? { slug, record: null } : null;
 }
 
-/** The recorded run of the same scenario and seed with feedforward the other way, if any. */
-export function feedforwardCounterpart(
-  history: Readonly<Record<string, FollowRecord>>,
-  run: ShownRun,
-): FollowRecord | null {
-  const sw = followSwitches(run);
-  return history[followKey(run.log.cell, run.log.scenario_id, run.log.seed, !sw.feedforward, sw.fovGovernor)] ?? null;
+/** The recorded run of the same settings with feedforward the other way, if any. */
+export function feedforwardCounterpart(history: readonly FollowRecord[], run: ShownRun): FollowRecord | null {
+  const { settings, proposals } = comparedAs(run);
+  const { feedforward, fovGovernor } = followSwitches(run);
+  const other = history.find(
+    (r) =>
+      r.settings === settings &&
+      r.proposals === proposals &&
+      r.feedforward !== feedforward &&
+      r.fovGovernor === fovGovernor,
+  );
+  return other ?? null;
 }
 
 /**

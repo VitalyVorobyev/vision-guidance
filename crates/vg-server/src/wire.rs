@@ -7,8 +7,8 @@ use vg_core::{CellId, ExperimentLog, OverlaySnapshot2D, StereoRigMode};
 use vg_core::{ObjectModel, WorkpieceRef};
 use vg_eval::{
     CellNotes, ComparisonReport, ControllerMode, ObjectFollowReport, PanelPlace, PoseReachMetrics,
-    PoseReachReport, PoseTolerance, ReadConfig, ScenarioConfig, ScenarioDescriptor, ScenarioEvent,
-    ScenarioEventKind, ScenarioOverrides, ShapePreset, Task,
+    PoseReachReport, PoseTolerance, ReadConfig, RunDescription, ScenarioConfig, ScenarioDescriptor,
+    ScenarioEvent, ScenarioEventKind, ScenarioOverrides, ShapePreset, Task,
 };
 use vg_sim::{ObjectMotion, PlatformSpec};
 
@@ -205,6 +205,12 @@ pub struct RunResponse {
     /// What the user should know about this run in its cell. For the built-in cell only what does
     /// not fit it.
     pub cell_notes: CellNotes,
+    /// What the run does, from its settings.
+    pub description: RunDescription,
+    /// The configuration of the run as this version reads it. Only there if the log has it in
+    /// another form, as the log of an older version.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<ScenarioConfig>,
     /// How the configuration of the run differs from the scenario that it names, one text for each
     /// value. Empty for a run of the scenario as it is.
     pub changes: Vec<String>,
@@ -226,6 +232,12 @@ pub struct LoggedRun {
     pub log: ExperimentLog,
     /// Scheduled perturbations, if the configuration in the log can be read.
     pub events: Vec<ScenarioEvent>,
+    /// As in [`RunResponse`]. Absent if the configuration in the log cannot be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<RunDescription>,
+    /// As in [`RunResponse`]. Absent if the configuration in the log cannot be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<ScenarioConfig>,
     /// As in [`RunResponse`]; empty if the configuration in the log cannot be read.
     pub changes: Vec<String>,
     /// As in [`RunResponse`].

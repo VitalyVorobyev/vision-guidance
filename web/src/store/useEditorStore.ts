@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { type Withheld, withholdForeign } from "../lib/runFamily";
 import { api } from "../api/client";
 import { ApiRequestError, errorMessages } from "../lib/apiError";
 import { readNotes } from "../lib/readNotes";
@@ -132,6 +133,8 @@ interface EditorState {
   entry: TextEntry | null;
   /** What the server left out of the JSON the draft came from, in its words, or changed (`readNotes`). */
   notes: string[];
+  /** What was taken out of the draft when the form changed its task, until it has a task for it. */
+  withheld: Withheld;
   loadingConfig: boolean;
   /** The preset that could not be loaded, and why. */
   loadError: { slug: string; messages: string[] } | null;
@@ -204,6 +207,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   loads: 0,
   entry: null,
   notes: [],
+  withheld: {},
   loadingConfig: false,
   loadError: null,
   activeSection: "task",
@@ -228,6 +232,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         rawJson: preset.text,
         entry: null,
         notes: [],
+        withheld: {},
         loadingConfig: false,
       });
       void get().requestPreview();
@@ -256,7 +261,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     // The draft's text would replace the text the user is still working on.
     if (!cur || entry) return;
     sourceSeq++;
-    const next = mutator(cur);
+    let next = mutator(cur);
+    if (next.task !== cur.task) {
+      const { config, withheld } = withholdForeign(next, get().withheld);
+      next = config;
+      set({ withheld });
+    }
     set({
       draft: next,
       rawJson: JSON.stringify(next, null, 2),
@@ -288,7 +298,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     try {
       const { config: draft, left_out: unused } = await api.readConfig(text, useCellStore.getState().selected, ignoreUnknown);
       if (seq !== checkSeq) return;
-      set({ draft, loads: get().loads + 1, entry: null, notes: [...leftOut, ...unused, ...readNotes(text, draft)], loadError: null });
+      set({ draft, loads: get().loads + 1, entry: null, withheld: {}, notes: [...leftOut, ...unused, ...readNotes(text, draft)], loadError: null });
       await get().requestPreview();
     } catch (err) {
       if (seq !== checkSeq) return;

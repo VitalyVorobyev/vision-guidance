@@ -274,14 +274,13 @@ export function withRunOverlay(run: Pick<ShownRun, "run_id" | "log" | "object_fo
 }
 
 /**
- * The camera whose image drives perception in a scenario, shown large by default: the
- * overhead camera when the server tags the scenario "external camera" (one external image
- * drives an open-loop path: E1, E2) or "static camera" (an eye-to-hand camera guides the tool:
- * G8), the wrist camera otherwise. Older servers send no tags: then E1, E2 and G8 by slug.
+ * The camera whose image drives perception, shown large by default, by the server's tags of a
+ * scenario or a run: the overhead camera for "external camera" (one external image drives an
+ * open-loop path) and "static camera" (an eye-to-hand camera guides the tool), the wrist camera
+ * otherwise.
  */
-export function primaryCamera(scenarioSlug: string, tags?: readonly string[]): CameraId {
-  if (tags) return tags.includes("external camera") || tags.includes("static camera") ? "ext" : "eih";
-  return /^(e[12]|g8)_/.test(scenarioSlug) ? "ext" : "eih";
+export function primaryCamera(tags: readonly string[] = []): CameraId {
+  return tags.includes("external camera") || tags.includes("static camera") ? "ext" : "eih";
 }
 
 export function otherCamera(c: CameraId): CameraId {

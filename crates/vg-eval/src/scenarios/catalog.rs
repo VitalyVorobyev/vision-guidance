@@ -26,6 +26,8 @@ pub struct ScenarioDescriptor {
     pub title: String,
     /// Short summary.
     pub description: String,
+    /// What its run does.
+    pub task: Task,
     /// Evidence fidelity tier.
     pub fidelity: FidelityTier,
     /// Default controller mode.
@@ -67,6 +69,18 @@ pub struct ScenarioDescriptor {
     /// Declared final-pose tolerance (pose-reach scenarios only).
     #[serde(default)]
     pub pose_tolerance: Option<PoseTolerance>,
+}
+
+/// What a run does, for a reader. It follows from the settings and not from the name of the scenario,
+/// so it holds for a changed one too.
+#[derive(Clone, Debug, Serialize)]
+pub struct RunDescription {
+    /// As [`ScenarioDescriptor::tags`].
+    pub tags: Vec<String>,
+    /// As [`ScenarioDescriptor::pipeline`].
+    pub pipeline: Vec<PipelineStage>,
+    /// As [`ScenarioDescriptor::fidelity_note`].
+    pub fidelity_note: String,
 }
 
 /// Why a scenario fails, in whole sentences for the reader of a result.
@@ -173,22 +187,24 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
         .iter()
         .map(|spec| {
             let cfg = (spec.preset)();
+            let about = cfg.describe();
             ScenarioDescriptor {
                 id: spec.id,
                 slug: spec.slug.to_owned(),
                 title: spec.title.to_owned(),
                 description: spec.description.to_owned(),
+                task: cfg.task,
                 fidelity: cfg.fidelity,
                 default_controller: cfg.controller,
                 category: spec.category,
                 experiment: spec.family.code().to_owned(),
                 experiment_title: spec.family.title().to_owned(),
-                tags: tags_for(&cfg),
+                tags: about.tags,
                 goal: spec.goal.to_owned(),
                 success_criteria: success_criteria_for(&cfg),
                 known_failure: known_failure(spec.id),
-                pipeline: pipeline_for(&cfg),
-                fidelity_note: fidelity_note_for(&cfg).to_owned(),
+                pipeline: about.pipeline,
+                fidelity_note: about.fidelity_note,
                 guidance_laws: if cfg.task == Task::PoseReach {
                     guidance_law_catalog()
                 } else {
@@ -298,6 +314,16 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
 }
 
 impl ScenarioConfig {
+    /// What a run of this configuration does.
+    #[must_use]
+    pub fn describe(&self) -> RunDescription {
+        RunDescription {
+            tags: tags_for(self),
+            pipeline: pipeline_for(self),
+            fidelity_note: fidelity_note_for(self).to_owned(),
+        }
+    }
+
     /// Scheduled perturbations of this run on the simulation time axis, derived from
     /// the configuration fields the selected runner actually applies.
     #[must_use]

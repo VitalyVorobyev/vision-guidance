@@ -108,10 +108,14 @@ impl ScenarioConfig {
             ));
         }
         let missing = match task {
-            Task::PoseReach if self.pose_reach.is_none() => Some("pose_reach"),
-            Task::PartFollowing if self.object_follow.is_none() => Some("object_follow"),
+            Task::PoseReach if self.pose_reach.is_none() => {
+                Some("the block pose_reach, which is missing")
+            }
+            Task::PartFollowing if self.object_follow.is_none() => {
+                Some("the block object_follow, which is missing")
+            }
             Task::Seam if self.seam_kind.is_none() && self.surface_3d.is_none() => {
-                Some("seam_kind or surface_3d")
+                Some("seam_kind or surface_3d, and both are missing")
             }
             _ => None,
         };

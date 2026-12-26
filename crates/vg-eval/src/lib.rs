@@ -87,10 +87,10 @@ pub use runner::{
 pub use scenarios::{
     AcceptanceGate, ConfigError, ContentRef, ControllerMode, ExternalPriorMode, GuidanceLawInfo,
     KnownFailure, LaserRunConfig, LaserSensorMode, MAX_RUN_STEPS, OverrideError, PipelineStage,
-    PipelineStageKind, ReadConfig, SCENARIOS, ScenarioCategory, ScenarioConfig, ScenarioDescriptor,
-    ScenarioEvent, ScenarioEventKind, ScenarioFamily, ScenarioId, ScenarioOverrides, ScenarioSpec,
-    SeamKind, ShapePreset, Task, UnknownField, UnknownFields, guidance_law_catalog, list_scenarios,
-    unknown_fields,
+    PipelineStageKind, ReadConfig, RunDescription, SCENARIOS, ScenarioCategory, ScenarioConfig,
+    ScenarioDescriptor, ScenarioEvent, ScenarioEventKind, ScenarioFamily, ScenarioId,
+    ScenarioOverrides, ScenarioSpec, SeamKind, ShapePreset, Task, UnknownField, UnknownFields,
+    guidance_law_catalog, list_scenarios, unknown_fields,
 };
 #[cfg(feature = "schema")]
 pub use scenarios::{refuse_unknown_fields, scenario_schema};

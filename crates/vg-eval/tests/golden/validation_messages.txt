@@ -130,9 +130,9 @@ surface_3d.step_height_m | surface_3d.step_height_m must be in [0.001, 0.025] m
 surface_3d.tilt_x_deg | surface_3d.tilt_x_deg must be within [-45, 45]
 surface_3d.tilt_y_deg | surface_3d.tilt_y_deg must be within [-45, 45]
 surface_3d.yaw_deg | surface_3d.yaw_deg must be within [-180, 180]
-task | task part_following needs object_follow
-task | task pose_reach needs pose_reach
-task | task seam needs seam_kind or surface_3d
+task | task part_following needs the block object_follow, which is missing
+task | task pose_reach needs the block pose_reach, which is missing
+task | task seam needs seam_kind or surface_3d, and both are missing
 timing.camera_fps | timing.camera_fps must be finite and within [1.0, 200.0] Hz
 timing.delay_s | timing.delay_s must be finite and >= 0
 timing.dropout_windows.0 | timing.dropout_windows[0] must satisfy 0 <= start_s < end_s

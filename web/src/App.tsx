@@ -31,7 +31,7 @@ import { checkSelectedCell } from "./store/useCellStore";
 import { useGuidanceStore, useStaleReason, type WorkspaceTab } from "./store/useGuidanceStore";
 import { STALE_TEXT } from "./lib/stale";
 import { familyFlags, runFamily } from "./lib/runFamily";
-import { seedText, trackingCoverage, verdictText } from "./lib/runModel";
+import { runPassed, seedText, trackingCoverage, verdictText } from "./lib/runModel";
 import type { ShownRun } from "./types/api";
 
 const DOCK_KEY = "vision-guidance-dock-h";
@@ -190,7 +190,7 @@ export function App() {
       ]
     : pr
     ? [
-        { label: "Gate", value: pr.metrics.success ? "pass" : "fail" },
+        { label: "Gate", value: runPassed(runData!) ? "pass" : "fail" },
         { label: "Pos err", value: `${pr.metrics.final_pos_err_mm.toFixed(2)} mm` },
         { label: "Rot err", value: `${pr.metrics.final_rot_err_deg.toFixed(2)}°` },
         {

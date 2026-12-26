@@ -39,6 +39,7 @@ let runs = 0;
 const run = (scenario: string, ranIn: CellId = builtIn, seed = 401) => ({
   run_id: `run-${runs++}`,
   capture_stride_steps: 1,
+  description: { tags: [], pipeline: [], fidelity_note: "" },
   cell_notes: { mismatch: [], ignored: [], unused: [] },
   log: { scenario_id: scenario, seed, steps: [], summary: {}, cell: ranIn },
 });

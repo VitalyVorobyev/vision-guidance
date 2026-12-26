@@ -139,6 +139,7 @@ The robot, its home position, arm capsules, pedestal and the links of the 3D vie
 | `Se3CvFilter`, `ObjectFollowController` | `vg-control/src/{se3_filter,object_follow}.rs` | Fuse, predict to now, and follow `T̂·S_k*·object_se3_cam_goal` with feedforward. The controlled frame is the eye-in-hand mount unless `ObjectFollowTask.tool0_se3_controlled` is `Some` (`cartesian_pose_error_frame`; the wrist FOV governor is then off). |
 | `ObjectFollowSpec`, `run_object_follow`, `ObjectFollowReport` | `vg-eval/src/object_follow/` | `ObjectFollowMode` on the loop core, truth-side scoring at the workpiece, gates. `RunnerKind::ObjectFollow` is selected when `ScenarioConfig::object_follow` is set. Per step it logs `StepRecord.object_pose` (`ObjectPoseStep`, filter update as `vg_core::ObjectPoseUpdate`; on detection steps `detect: ObjectDetectEvidence`, the top hypotheses and the ambiguity margin, with their outlines on the overlay as `candidate_<rank>`). |
 | `RunResponse.{object_asset, object_follow}`, `GET /api/workpieces/{asset}/model.glb` | `vg-server` | The Studio draws the full-resolution GLB at the true pose and the tracking edges at the estimate. |
+| `ScenarioDescriptor.task`, `RunResponse.{description, config}` | `vg-eval`, `vg-server` | The Studio decides what a scenario or a run is by its `task`, never by its name. `description` has the tags and the pipeline of the run as it was made; `config` is there only for a log of an older form, as this version reads it. |
 
 ### Live runs (ADR 0005 addendum)
 

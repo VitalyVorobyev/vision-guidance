@@ -13,7 +13,7 @@ import { cellKey } from "../lib/cells";
 import { useCellStore, useMeshHealth, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
-import { familyFlags, runFamily } from "../lib/runFamily";
+import { familyFlags, runConfig, runFamily } from "../lib/runFamily";
 import { isStaticCamera, objectTravelCentre } from "../lib/objectFollow";
 import { applyIso } from "../lib/g7Story";
 import {
@@ -169,7 +169,7 @@ function RunScene({ bare, runData }: { bare: boolean; runData: RunResponse | nul
       ),
     [runData],
   );
-  const plannedClosed = runData?.log.scenario_id.startsWith("e1_") === false;
+  const plannedClosed = runData != null && runConfig(runData).external_prior_mode?.mode !== "straight_line";
 
   const pose = runData?.pose_reach;
   const asset = runData?.object_asset;
@@ -543,7 +543,7 @@ function RunScene({ bare, runData }: { bare: boolean; runData: RunResponse | nul
               label={`Stereo (${runData.stereo_rig.mode.replace("_", " ")} · L cyan / R violet)`}
             />
           )}
-          {((runData.log.config as { laser?: { control?: { tool_lookahead_m?: number } } })?.laser?.control?.tool_lookahead_m ?? 0) > 0.001 && (
+          {((runConfig(runData) as { laser?: { control?: { tool_lookahead_m?: number } } })?.laser?.control?.tool_lookahead_m ?? 0) > 0.001 && (
             <LegendRow color="#f59e0b" dot label="Trailing torch (look-ahead)" />
           )}
           <StepStatus run={runData} />

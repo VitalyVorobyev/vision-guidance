@@ -68,6 +68,8 @@ it.each([
 
 it("shows the joint limits apart, and one number for a log that does not tell them apart", async () => {
   const run = structuredClone(g8) as unknown as RunResponse;
+  // This run only measures. A robot that moves is in the pipeline.
+  run.description.pipeline.push({ stage: "robot", label: "Robot", detail: "" });
   Object.assign(run.log.summary, {
     min_joint_margin_rad: 0.05,
     saturation_fraction: 0.3,

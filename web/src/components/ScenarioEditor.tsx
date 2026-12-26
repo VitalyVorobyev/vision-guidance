@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { generalProblem } from "../lib/apiError";
 import { configNotes } from "../lib/readNotes";
+import { withheldTexts } from "../lib/runFamily";
 import { useEditorStore, type ConfigCheck, type EditorSection, buildCliCommand, slugifyTitle } from "../store/useEditorStore";
 import { useCellStore } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
@@ -25,6 +26,7 @@ import { CellNotesCallout, CellNotice } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
 import { AllSettingsSection } from "./editor/AllSettingsSection";
 import { ControlSection } from "./editor/ControlSection";
+import { MissingBlock } from "./editor/MissingBlock";
 import { SceneSection } from "./editor/SceneSection";
 import { SensorsSection } from "./editor/SensorsSection";
 import { TaskSection } from "./editor/TaskSection";
@@ -78,6 +80,7 @@ export function ScenarioEditor() {
   const loads = useEditorStore((s) => s.loads);
   const entry = useEditorStore((s) => s.entry);
   const notes = useEditorStore((s) => s.notes);
+  const withheldNotes = withheldTexts(useEditorStore((s) => s.withheld));
   const loadingConfig = useEditorStore((s) => s.loadingConfig);
   const activeSection = useEditorStore((s) => s.activeSection);
   const savedScenarios = useEditorStore((s) => s.savedScenarios);
@@ -351,10 +354,12 @@ export function ScenarioEditor() {
                 messages={check.messages}
                 className="mb-3"
                 actions={
-                  unknownFields && (
+                  unknownFields ? (
                     <Button size="sm" variant="secondary" onClick={() => void readText(true)}>
                       Open without them
                     </Button>
+                  ) : (
+                    current && <MissingBlock draft={current} update={updateDraft} />
                   )
                 }
               />
@@ -392,10 +397,18 @@ export function ScenarioEditor() {
                 }
               />
             )}
+            {!entry && withheldNotes.length > 0 && (
+              <ErrorCallout
+                tone="warning"
+                title={`Settings that task ${draft?.task} cannot have`}
+                messages={withheldNotes}
+                className="mb-3"
+              />
+            )}
             {!entry && draft && configNotes(draft).length > 0 && (
               <ErrorCallout
                 tone="warning"
-                title="One of the two angles has no limit"
+                title="This may not be what you want"
                 messages={configNotes(draft)}
                 className="mb-3"
               />

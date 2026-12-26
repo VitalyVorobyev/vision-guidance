@@ -61,6 +61,7 @@ export default [
       "The goal is a camera pose, so the camera is scored and not the tool"
     ],
     "tags": ["no image","closed loop"],
+    "task": "set_point",
     "title": "Move to a pose from measured points"
   },
   {
@@ -97,6 +98,7 @@ export default [
     },
     "slug": "e0_ibvs_converge",
     "tags": ["no image","closed loop"],
+    "task": "set_point",
     "title": "Move to a pose by steering image points"
   },
   {
@@ -133,6 +135,7 @@ export default [
     },
     "slug": "e0_line_follow_disturbance",
     "tags": ["no image","closed loop","moving part"],
+    "task": "planar_contour",
     "title": "Follow an edge that jumps"
   },
   {
@@ -169,6 +172,7 @@ export default [
     },
     "slug": "e0_calibration_mismatch",
     "tags": ["no image","closed loop"],
+    "task": "planar_contour",
     "title": "Follow an edge with a wrong camera calibration"
   },
   {
@@ -205,6 +209,7 @@ export default [
     },
     "slug": "e0_lost_observation_stop",
     "tags": ["no image","closed loop","safe stop"],
+    "task": "planar_contour",
     "title": "Stop when the camera sees nothing"
   },
   {
@@ -241,6 +246,7 @@ export default [
     },
     "slug": "e1_external_line_open_loop",
     "tags": ["external camera","open loop"],
+    "task": "planar_contour",
     "title": "Trace an edge that a ceiling camera measured once"
   },
   {
@@ -277,6 +283,7 @@ export default [
     },
     "slug": "e2_unknown_contour_suite",
     "tags": ["external camera","open loop"],
+    "task": "planar_contour",
     "title": "Trace the outline of an unknown part"
   },
   {
@@ -313,6 +320,7 @@ export default [
     },
     "slug": "e2_hybrid_textured_ablation",
     "tags": ["external camera","open loop"],
+    "task": "planar_contour",
     "title": "Trace an outline from a rough first guess"
   },
   {
@@ -349,6 +357,7 @@ export default [
     },
     "slug": "e3_dynamic_constant_velocity",
     "tags": ["wrist camera","closed loop","moving part"],
+    "task": "planar_contour",
     "title": "Follow the outline of a drifting part"
   },
   {
@@ -385,6 +394,7 @@ export default [
     },
     "slug": "e3_dynamic_sinusoidal",
     "tags": ["wrist camera","closed loop","moving part"],
+    "task": "planar_contour",
     "title": "Follow the outline of a swinging part"
   },
   {
@@ -421,6 +431,7 @@ export default [
     },
     "slug": "e3_multirate_occlusion_recovery",
     "tags": ["wrist camera","closed loop","moving part"],
+    "task": "planar_contour",
     "title": "Find the outline again after it was hidden"
   },
   {
@@ -457,6 +468,7 @@ export default [
     },
     "slug": "e3_false_proposal_rejection",
     "tags": ["wrist camera","closed loop","moving part"],
+    "task": "planar_contour",
     "title": "Refuse wrong places for a lost part"
   },
   {
@@ -493,6 +505,7 @@ export default [
     },
     "slug": "e4_eye_in_hand_contour_follow",
     "tags": ["wrist camera","closed loop","moving part"],
+    "task": "planar_contour",
     "title": "Follow a contour with a camera on the wrist"
   },
   {
@@ -529,6 +542,7 @@ export default [
     },
     "slug": "e4_open_loop_baseline",
     "tags": ["external camera","open loop","moving part"],
+    "task": "planar_contour",
     "title": "The same contour without camera feedback"
   },
   {
@@ -565,6 +579,7 @@ export default [
     },
     "slug": "e4_occlusion_hold_stop",
     "tags": ["wrist camera","closed loop","safe stop"],
+    "task": "planar_contour",
     "title": "Stop when the view stays blocked"
   },
   {
@@ -601,6 +616,7 @@ export default [
     },
     "slug": "e4_harsh_photometric",
     "tags": ["wrist camera","closed loop","moving part"],
+    "task": "planar_contour",
     "title": "Follow a contour in poor light"
   },
   {
@@ -637,6 +653,7 @@ export default [
     },
     "slug": "e4_photometric_metallic_glare",
     "tags": ["wrist camera","closed loop","moving part","safe stop"],
+    "task": "planar_contour",
     "title": "Stop when glare hides the contour"
   },
   {
@@ -673,6 +690,7 @@ export default [
     },
     "slug": "e4_photometric_cross_polarized",
     "tags": ["wrist camera","closed loop","moving part"],
+    "task": "planar_contour",
     "title": "Follow a shiny contour with polarisation filters"
   },
   {
@@ -709,6 +727,7 @@ export default [
     },
     "slug": "e4_specular_glare",
     "tags": ["wrist camera","closed loop"],
+    "task": "planar_contour",
     "title": "Follow a contour past three glare spots"
   },
   {
@@ -745,6 +764,7 @@ export default [
     },
     "slug": "e4_servo_lag_burst_loss",
     "tags": ["wrist camera","closed loop","moving part"],
+    "task": "planar_contour",
     "title": "Follow a contour with lag and lost images"
   },
   {
@@ -781,6 +801,7 @@ export default [
     },
     "slug": "e5_tilted_plane_laser",
     "tags": ["laser stripe","closed loop"],
+    "task": "seam",
     "title": "Follow a weld seam on a tilted panel"
   },
   {
@@ -822,6 +843,7 @@ export default [
     },
     "slug": "e5_curved_surface_seam",
     "tags": ["laser stripe","closed loop"],
+    "task": "seam",
     "title": "Follow a weld seam on a curved panel"
   },
   {
@@ -863,6 +885,7 @@ export default [
     },
     "slug": "e5_laser_calib_mismatch",
     "tags": ["laser stripe","closed loop"],
+    "task": "seam",
     "title": "Follow a weld seam with a wrong laser calibration"
   },
   {
@@ -899,6 +922,7 @@ export default [
     },
     "slug": "e5_grazing_ray_guard",
     "tags": ["laser stripe","closed loop","safe stop"],
+    "task": "seam",
     "title": "Stop when the laser angle is too flat"
   },
   {
@@ -935,6 +959,7 @@ export default [
     },
     "slug": "e5_lap_joint_laser",
     "tags": ["laser stripe","closed loop"],
+    "task": "seam",
     "title": "Follow a lap joint"
   },
   {
@@ -971,6 +996,7 @@ export default [
     },
     "slug": "e5_fillet_corner_laser",
     "tags": ["laser stripe","closed loop"],
+    "task": "seam",
     "title": "Follow a fillet joint"
   },
   {
@@ -1012,6 +1038,7 @@ export default [
     },
     "slug": "e5_variable_gap_adaptive_speed",
     "tags": ["laser stripe","closed loop"],
+    "task": "seam",
     "title": "Follow a winding seam of changing width"
   },
   {
@@ -1048,6 +1075,7 @@ export default [
     },
     "slug": "e5_blind_search_and_lock",
     "tags": ["laser stripe","closed loop"],
+    "task": "seam",
     "title": "Search for a weld seam, then follow it"
   },
   {
@@ -1084,6 +1112,7 @@ export default [
     },
     "slug": "e5_overhead_guided_laser_lock",
     "tags": ["overhead + laser","closed loop"],
+    "task": "seam",
     "title": "Find a panel from the ceiling, then follow its seam"
   },
   {
@@ -1120,6 +1149,7 @@ export default [
     },
     "slug": "e5_cross_sensor_calib_watchdog",
     "tags": ["overhead + laser","closed loop","safe stop"],
+    "task": "seam",
     "title": "Stop when laser and ceiling camera disagree"
   },
   {
@@ -1161,6 +1191,7 @@ export default [
     },
     "slug": "e5_spatter_and_moving_seam",
     "tags": ["laser stripe","closed loop","moving part"],
+    "task": "seam",
     "title": "Follow a moving weld seam through spatter"
   },
   {
@@ -1197,6 +1228,7 @@ export default [
     },
     "slug": "e6_prior_guided_acquisition_moved",
     "tags": ["wrist camera","closed loop"],
+    "task": "planar_contour",
     "title": "Follow the outline of a moved part"
   },
   {
@@ -1233,6 +1265,7 @@ export default [
     },
     "slug": "e6_prior_guided_acquisition_scaled",
     "tags": ["wrist camera","closed loop"],
+    "task": "planar_contour",
     "title": "Follow the outline of a part of another size"
   },
   {
@@ -1294,6 +1327,7 @@ export default [
     },
     "slug": "g1_pose_reach_reference",
     "tags": ["no image","closed loop","choose guidance law"],
+    "task": "pose_reach",
     "title": "Reach a pose with ideal measurements"
   },
   {
@@ -1355,6 +1389,7 @@ export default [
     },
     "slug": "g1_pose_reach_nominal",
     "tags": ["wrist camera","closed loop","choose guidance law"],
+    "task": "pose_reach",
     "title": "Reach a pose above a detected part"
   },
   {
@@ -1421,6 +1456,7 @@ export default [
     },
     "slug": "g1_pose_reach_calib_mismatch",
     "tags": ["wrist camera","closed loop","choose guidance law"],
+    "task": "pose_reach",
     "title": "Reach a pose with a wrong camera calibration"
   },
   {
@@ -1482,6 +1518,7 @@ export default [
     },
     "slug": "g1_pose_reach_wide_start",
     "tags": ["no image","closed loop","choose guidance law"],
+    "task": "pose_reach",
     "title": "Reach a pose from a far start"
   },
   {
@@ -1543,6 +1580,7 @@ export default [
     },
     "slug": "g1_pose_reach_latency",
     "tags": ["wrist camera","closed loop","choose guidance law"],
+    "task": "pose_reach",
     "title": "Reach a pose with late images"
   },
   {
@@ -1579,6 +1617,7 @@ export default [
     },
     "slug": "g7_dome_conveyor_wobble",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
+    "task": "part_following",
     "title": "Follow a moving 3D part"
   },
   {
@@ -1615,6 +1654,7 @@ export default [
     },
     "slug": "g7_snowflake_turntable_tilt",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
+    "task": "part_following",
     "title": "Follow a tilting part that looks alike from six sides"
   },
   {
@@ -1651,6 +1691,7 @@ export default [
     },
     "slug": "g7_occlusion_reacquire",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
+    "task": "part_following",
     "title": "Follow a moving part while something hides it"
   },
   {
@@ -1687,6 +1728,7 @@ export default [
     },
     "slug": "g7_dome_fast_motion",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
+    "task": "part_following",
     "title": "Follow a fast part"
   },
   {
@@ -1728,6 +1770,7 @@ export default [
     },
     "slug": "g7_clutter_classical",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
+    "task": "part_following",
     "title": "Refuse to choose between two lookalike parts"
   },
   {
@@ -1764,6 +1807,7 @@ export default [
     },
     "slug": "g7_clutter_proposals",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
+    "task": "part_following",
     "title": "Pick out the right part with simulated hints"
   },
   {
@@ -1800,6 +1844,7 @@ export default [
     },
     "slug": "g7_housing_turntable",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
+    "task": "part_following",
     "title": "Follow a part from a CAD file"
   },
   {
@@ -1836,6 +1881,7 @@ export default [
     },
     "slug": "g7_housing_turntable_photometric",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
+    "task": "part_following",
     "title": "Follow a shiny metal part from a CAD file"
   },
   {
@@ -1872,6 +1918,7 @@ export default [
     },
     "slug": "g7_clutter_learned",
     "tags": ["wrist camera","closed loop","3D object","moving part"],
+    "task": "part_following",
     "title": "Pick out the right part with hints from an AI model"
   },
   {
@@ -1908,6 +1955,7 @@ export default [
     },
     "slug": "g8_static_measure",
     "tags": ["static camera","closed loop","3D object","eye-to-hand"],
+    "task": "part_following",
     "title": "Measure a part with a ceiling camera"
   },
   {
@@ -1944,6 +1992,7 @@ export default [
     },
     "slug": "g8_static_guide",
     "tags": ["static camera","closed loop","3D object","eye-to-hand"],
+    "task": "part_following",
     "title": "Guide a tool with a ceiling camera"
   },
   {
@@ -1980,6 +2029,7 @@ export default [
     },
     "slug": "g8_static_guide_occluded",
     "tags": ["static camera","closed loop","3D object","eye-to-hand","hidden by robot"],
+    "task": "part_following",
     "title": "Guide a plate that hides the part"
   },
   {
@@ -2016,6 +2066,7 @@ export default [
     },
     "slug": "g8_static_guide_calib_error",
     "tags": ["static camera","closed loop","3D object","eye-to-hand","hidden by robot"],
+    "task": "part_following",
     "title": "Guide a plate with a wrong camera calibration"
   },
   {
@@ -2052,6 +2103,7 @@ export default [
     },
     "slug": "g8_static_guide_joint_error",
     "tags": ["static camera","closed loop","3D object","eye-to-hand","hidden by robot"],
+    "task": "part_following",
     "title": "Guide a plate with errors in the robot joints"
   }
 ] satisfies ScenarioList;

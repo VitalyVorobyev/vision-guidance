@@ -1695,6 +1695,18 @@ async fn a_saved_log_with_a_setting_from_another_version_is_shown_with_a_note() 
         |notes: &[&Value], text: &str| notes.iter().any(|n| n.as_str().unwrap().contains(text));
     assert!(has(&notes, "Editor can open it"), "{notes:?}");
 
+    // The log says what its run does only by the name of the scenario; the page gets the task, and
+    // the log as it is.
+    assert_eq!(run["log"]["config"], config);
+    assert_eq!(config.get("task"), None);
+    assert_eq!(run["config"]["task"], "set_point");
+    assert!(
+        !run["description"]["pipeline"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
     // The Editor refuses a seed that the page would round.
     let mut log = vg_core::ExperimentLog::from_json(text).unwrap();
     log.seed = 9_007_199_254_740_993;
@@ -1711,6 +1723,34 @@ async fn a_saved_log_with_a_setting_from_another_version_is_shown_with_a_note() 
     let again = serde_json::json!({ "config": config });
     let (status, body) = post_json(&app, "/api/run-config", again).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+/// A changed scenario is described by its settings, whatever its name says.
+#[tokio::test]
+async fn a_run_is_described_by_what_it_does() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(&app, "/api/scenarios?include=regression").await;
+    let scenarios: Value = serde_json::from_slice(&raw).unwrap();
+    let tags = |slug: &str| {
+        let all = scenarios.as_array().unwrap();
+        all.iter().find(|s| s["slug"] == slug).unwrap()["tags"].clone()
+    };
+    let (_, raw) = get_json(&app, "/api/scenarios/e0_pbvs_converge/config").await;
+    let mut config: Value = serde_json::from_slice(&raw).unwrap();
+    config["id"] = "e4_eye_in_hand_contour_follow".into();
+    let body = serde_json::json!({ "config": config });
+    let (status, run) = post_json(&app, "/api/run-config", body).await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["description"]["tags"], tags("e0_pbvs_converge"));
+    assert_ne!(
+        run["description"]["tags"],
+        tags("e4_eye_in_hand_contour_follow")
+    );
+    assert_eq!(
+        run["changes"][0],
+        "Task: set point (scenario: planar contour)"
+    );
+    assert_eq!(run.get("config"), None, "the log has it as it is");
 }
 
 /// The Editor's form gets only what this returns, so it must be complete even when the text the

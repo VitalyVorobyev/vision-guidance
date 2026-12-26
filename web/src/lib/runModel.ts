@@ -1,6 +1,6 @@
 import type { Band, Marker } from "@vitavision/charts";
 import type { RecoveryEventKind, RunSummary, ScenarioConfig, ScenarioDescriptor, ShownRun, StopCause } from "../types/api";
-import { configFamily } from "./runFamily";
+import { runConfig, runFamily } from "./runFamily";
 
 /** Pass/fail limits recorded in the run's own config. Every field is optional. */
 export interface RunGates {
@@ -28,6 +28,12 @@ export function verdictText(summary: Pick<RunSummary, "success" | "stop_not_judg
   return summary.stop_not_judged ? "passed, time of the stop not judged" : "passed";
 }
 
+/** Whether a run passed: every limit of its `gate`, and what the report of its task judges. */
+export function runPassed(run: ShownRun): boolean {
+  const reported = [run.pose_reach?.metrics, run.object_follow].every((r) => !r?.failure_reasons.length);
+  return run.log.summary.success && reported;
+}
+
 /** The reasons of a stop, as the reports name them. */
 export const STOP_CAUSE_TEXT: Record<StopCause, string> = {
   observation_lost: "lost observations",
@@ -43,12 +49,12 @@ export function seedText(seed: number): string {
 }
 
 export function gatesOf(run: ShownRun | null): RunGates {
-  const cfg = run?.log.config as
+  const cfg = (run && runConfig(run)) as
     | {
         gate?: Record<string, unknown>;
         contour?: { dls?: { manipulability_threshold?: unknown } };
       }
-    | undefined;
+    | null;
   const g = cfg?.gate;
   return {
     crossTrackRmsMm: num(g?.max_cross_track_rms_mm),
@@ -67,9 +73,9 @@ export function gatesOf(run: ShownRun | null): RunGates {
 
 /** Whether no wrist pair guides a planar contour run; as `ScenarioConfig::height_is_declared`. */
 export function heightIsDeclared(run: ShownRun): boolean {
-  const cfg = run.log.config as ScenarioConfig;
+  const cfg = runConfig(run);
   return (
-    configFamily(cfg) === "contour" &&
+    runFamily(run) === "contour" &&
     cfg.controller !== "pbvs" &&
     cfg.controller !== "ibvs" &&
     (cfg.fidelity === "analytical" || !["wrist_stereo", "dual_stereo"].includes(cfg.stereo_rig ?? "mono"))
@@ -80,15 +86,14 @@ export function heightIsDeclared(run: ShownRun): boolean {
  * Share of the steps with a usable observation (%), absent for an open-loop run: its controller
  * uses none. The log of an older version has 100 there.
  */
-export function trackingCoverage(run: Pick<ShownRun, "log">): number | undefined {
-  const { config, summary } = run.log;
-  const openLoop = config.controller === "open_loop_baseline" && configFamily(config as ScenarioConfig) === "contour";
-  return openLoop ? undefined : (summary.tracking_coverage_pct ?? undefined);
+export function trackingCoverage(run: Pick<ShownRun, "log" | "config">): number | undefined {
+  const openLoop = runConfig(run).controller === "open_loop_baseline" && runFamily(run) === "contour";
+  return openLoop ? undefined : (run.log.summary.tracking_coverage_pct ?? undefined);
 }
 
 /** A replay of recorded images moves no joint. Its configuration names no scenario. */
 export const isReplay = (run: Pick<ShownRun, "log">): boolean =>
-  (run.log.config as Partial<ScenarioConfig>).id == null;
+  (run.log.config as Partial<ScenarioConfig> | null)?.id == null;
 
 /**
  * Distance of the joints to their limits (rad) from a step or the summary of `run`, absent in a

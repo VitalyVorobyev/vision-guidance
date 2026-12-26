@@ -8,7 +8,6 @@ import {
   detectionTimes,
   feedforwardCounterpart,
   finiteOrNaN,
-  followKey,
   followSeries,
   heldPoses,
   hiddenAtEnd,
@@ -191,12 +190,12 @@ describe("geometry helpers", () => {
 });
 
 describe("feedforward comparison", () => {
-  function run(feedforward: boolean, rms: number, seed = 771): RunResponse {
+  function run(feedforward: boolean, rms: number, seed = 771, changed: object = {}): RunResponse {
     return {
       log: {
         scenario_id: "g7_dome_conveyor_wobble",
         seed,
-        config: { object_follow: { follow: { feedforward, fov: { enabled: true } } } },
+        config: { seed, ...changed, object_follow: { follow: { feedforward, fov: { enabled: true } } } },
         steps: Array.from({ length: 9 }, (_, k) => ({ true_world_se3_cam: iso(k, 0, 0.3) })),
       },
       object_follow: { feedforward, follow: { n: 10, rms_mm: rms, rms_deg: 0.1, p95_mm: 0, p95_deg: 0, max_mm: 0, max_deg: 0 } },
@@ -204,48 +203,63 @@ describe("feedforward comparison", () => {
   }
 
   it("finds the same scenario and seed with feedforward the other way", () => {
-    let h = recordFollow({}, run(true, 0.21));
+    let h = recordFollow([], run(true, 0.21));
     expect(feedforwardCounterpart(h, run(true, 0.21))).toBeNull();
     h = recordFollow(h, run(false, 7.6));
     expect(feedforwardCounterpart(h, run(true, 0.21))?.follow?.rms_mm).toBe(7.6);
     expect(feedforwardCounterpart(h, run(false, 7.6))?.follow?.rms_mm).toBe(0.21);
     expect(feedforwardCounterpart(h, run(true, 0.3, 5))).toBeNull();
+    // Under the same name, but with another setting it is another run. A title is no setting.
+    expect(feedforwardCounterpart(h, run(true, 0.3, 771, { duration_s: 3 }))).toBeNull();
+    expect(feedforwardCounterpart(h, run(true, 0.21, 771, { id: "x", custom_title: "Mine" }))?.follow?.rms_mm).toBe(7.6);
     // The camera path is kept every CAM_PATH_STRIDE steps, for the ghost path in 3D.
     expect(feedforwardCounterpart(h, run(true, 0.21))?.camPath).toEqual([
       [0, 0, 0.3],
       [CAM_PATH_STRIDE, 0, 0.3],
       [2 * CAM_PATH_STRIDE, 0, 0.3],
     ]);
-    expect(Object.keys(h)).toEqual([
-      followKey(undefined, "g7_dome_conveyor_wobble", 771, true, true),
-      followKey(undefined, "g7_dome_conveyor_wobble", 771, false, true),
-    ]);
+    // A repeat takes the place of the run before it.
+    expect(recordFollow(h, run(false, 7.5)).map((r) => [r.feedforward, r.follow?.rms_mm])).toEqual([[true, 0.21], [false, 7.5]]);
   });
 
   it("ignores runs without a report", () => {
-    expect(recordFollow({}, { log: { scenario_id: "e4", seed: 1, config: {} } } as unknown as RunResponse)).toEqual({});
+    expect(recordFollow([], { log: { scenario_id: "e4", seed: 1, config: {} } } as unknown as RunResponse)).toEqual([]);
   });
 });
 
 describe("cluttered showcases compared", () => {
-  const run = (scenario: string): RunResponse =>
+  const run = (scenario: string, proposals: string | null, over: object = {}): RunResponse =>
     ({
+      ...over,
       log: {
         scenario_id: scenario,
         seed: 776,
-        config: { object_follow: { follow: { feedforward: true, fov: { enabled: true } } } },
+        config: {
+          id: scenario,
+          object_follow: {
+            follow: { feedforward: true, fov: { enabled: true } },
+            ...(proposals && { scene: { proposals, survey_height_m: 0.55 } }),
+          },
+        },
         steps: [{ true_world_se3_cam: iso(0, 0, 0.5) }],
       },
       object_follow: { feedforward: true, follow: { n: 10, rms_mm: 1, rms_deg: 0.1, p95_mm: 0, p95_deg: 0, max_mm: 0, max_deg: 0 } },
     }) as unknown as RunResponse;
 
   it("points each showcase at the other and finds its run once it exists", () => {
-    const classical = run("g7_clutter_classical");
-    expect(sceneCounterpart({}, classical)).toEqual({ slug: "g7_clutter_proposals", record: null });
-    const h = recordFollow({}, run("g7_clutter_proposals"));
+    const classical = run("g7_clutter_classical", "none");
+    expect(sceneCounterpart([], classical)).toEqual({ slug: "g7_clutter_proposals", record: null });
+    const h = recordFollow([], run("g7_clutter_proposals", "simulated"));
     expect(sceneCounterpart(h, classical)?.record?.camPath).toEqual([[0, 0, 0.5]]);
-    expect(sceneCounterpart(h, run("g7_clutter_proposals"))?.slug).toBe("g7_clutter_classical");
-    expect(sceneCounterpart(h, run("g7_dome_conveyor_wobble"))).toBeNull();
+    expect(sceneCounterpart(h, run("g7_clutter_proposals", "simulated"))?.slug).toBe("g7_clutter_classical");
+    expect(sceneCounterpart(h, run("g7_dome_conveyor_wobble", null))).toBeNull();
+  });
+
+  it("goes by the scene and not by the name", () => {
+    const h = recordFollow([], run("g7_clutter_proposals", "simulated"));
+    const changed = { changes: ["Seed: 5 (scenario: 776)"] };
+    expect(sceneCounterpart(h, run("e4_x", "none", changed))?.slug).toBe("g7_clutter_proposals");
+    expect(sceneCounterpart([], run("g7_clutter_classical", "none", changed))).toBeNull();
   });
 });
 

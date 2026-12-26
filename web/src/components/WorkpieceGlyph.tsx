@@ -308,14 +308,20 @@ export function workpieceGlyph(assetId: string): WorkpieceShapeKind {
   return builtin ?? "generic_workpiece";
 }
 
-/** The workpiece thumbnail of a scenario. G7 has its own glyphs: dome fixture, bead snowflake or turned housing. */
-export function shapeFor(sc: Pick<ScenarioDescriptor, "slug" | "experiment">): WorkpieceShapeKind {
+/**
+ * The workpiece thumbnail of a scenario of the list. Only which 3D part and which kind of seam it
+ * has are read off the name of the shipped scenario.
+ */
+export function shapeFor(sc: Pick<ScenarioDescriptor, "slug" | "task" | "settings">): WorkpieceShapeKind {
   const slug = sc.slug;
-  const family = scenarioFamily(slug, sc);
+  const family = scenarioFamily(sc);
   if (family === "object_follow") {
     if (slug.includes("snowflake")) return "bead_snowflake";
     return slug.includes("housing") ? "turned_housing" : "dome_fixture";
   }
+  if (family === "pose_reach") return "bracket_l";
+  // Without images there is only a straight edge.
+  if (family !== "laser") return sc.settings.shape_preset ?? "straight_edge";
   return slug.includes("lap_joint")
     ? "lap_joint"
     : slug.includes("fillet_corner")
@@ -324,15 +330,7 @@ export function shapeFor(sc: Pick<ScenarioDescriptor, "slug" | "experiment">): W
         ? "curved_variable_gap"
         : slug.includes("curved")
           ? "cylindrical_fillet"
-          : family === "laser"
-            ? "tilted_plane"
-            : slug.startsWith("g1_")
-              ? "bracket_l"
-              : slug.startsWith("e6_")
-                ? "plate"
-                : slug.startsWith("e0_") || slug.startsWith("e1_")
-                  ? "straight_edge"
-                  : "kidney";
+          : "tilted_plane";
 }
 
 function sensorAndShapeFor(sc: ScenarioDescriptor): {
@@ -342,13 +340,13 @@ function sensorAndShapeFor(sc: ScenarioDescriptor): {
 } {
   const tags = sc.tags ?? [];
   const slug = sc.slug;
-  const sensor = tags.includes("overhead + laser") || slug.includes("overhead_guided") || slug.includes("watchdog")
+  const sensor = tags.includes("overhead + laser")
     ? "overhead_laser"
-    : tags.includes("laser stripe") || scenarioFamily(slug, sc) === "laser"
+    : tags.includes("laser stripe")
       ? "laser"
-      : tags.includes("external camera") || /^e[12]_/.test(slug)
+      : tags.includes("external camera")
         ? "ext"
-        : tags.includes("no image") || sc.fidelity === "analytical"
+        : tags.includes("no image")
           ? "analytical"
           : "wrist";
 
@@ -361,7 +359,7 @@ function sensorAndShapeFor(sc: ScenarioDescriptor): {
           ? "calib"
           : slug.includes("latency") || slug.includes("lag")
             ? "delay"
-            : tags.includes("moving part") || slug.startsWith("e3_") || slug.includes("moving")
+            : tags.includes("moving part") || slug.includes("moving")
               ? "motion"
               : null;
 

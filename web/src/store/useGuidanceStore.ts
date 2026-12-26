@@ -6,6 +6,7 @@ import { FrameScheduler } from "../lib/frameScheduler";
 import { frameStepFor } from "../lib/g7Story";
 import { otherCamera, primaryCamera, hasStereoPairForCamera, withRunOverlay } from "../lib/frameOverlay";
 import { Latest } from "../lib/latest";
+import { type RunFamily, configFamily, runConfig, runFamily, scenarioFamily } from "../lib/runFamily";
 import { type FollowRecord, recordFollow } from "../lib/objectFollow";
 import {
   type LiveStats,
@@ -43,7 +44,7 @@ import type { CameraId } from "../lib/frameOverlay";
 
 /** Sim step length in seconds, from the run's own config (falls back to the step spacing). */
 export function stepDtS(run: ShownRun | null): number {
-  const cfg = run?.log.config as { dt_s?: unknown } | undefined;
+  const cfg = run && (runConfig(run) as { dt_s?: unknown });
   if (typeof cfg?.dt_s === "number" && cfg.dt_s > 0) return cfg.dt_s;
   const st = run?.log.steps;
   if (st && st.length > 1) return Math.max(1e-6, st[1]!.sim_time_s - st[0]!.sim_time_s);
@@ -112,8 +113,8 @@ interface GuidanceState {
   made: { runId: string; asked: string | ScenarioConfig } | null;
   /** Id of the saved run that the server was started with. */
   savedRunId: string | null;
-  /** G7: follow statistics of this session's runs by scenario, seed and switches (`followKey`). */
-  followHistory: Record<string, FollowRecord>;
+  /** Follow statistics of the runs of this session that follow a 3D part. */
+  followHistory: readonly FollowRecord[];
 
   stepIndex: number;
   setStepIndex: (idx: number) => void;
@@ -258,6 +259,14 @@ function nextRun(s: GuidanceState): string | ScenarioConfig {
   return s.activeCustomConfig ?? JSON.stringify(scenarioRequest(s));
 }
 
+/** Family of the next run. */
+export function nextFamily(s: GuidanceState): RunFamily {
+  const config = s.activeCustomConfig;
+  if (!config) return scenarioFamily(s.scenarios.find((d) => d.slug === s.activeScenario));
+  // The configuration of an older log has no `task`; its run came with the server's reading of it.
+  return s.made?.asked === config ? runFamily(s.runData) : configFamily(config);
+}
+
 /** The chosen cell as a request field; the built-in one is not named. */
 function chosenCell(): Pick<RunRequest, "cell"> {
   const { selected } = useCellStore.getState();
@@ -338,7 +347,7 @@ function applyScenario(slug: string): void {
   const meta = get().scenarios.find((d) => d.slug === slug);
   setState({ activeScenario: slug, changes: {} });
   // Lead with the camera that drives perception; the other one goes to the inset.
-  get().setActiveCamera(primaryCamera(slug, meta?.tags));
+  get().setActiveCamera(primaryCamera(meta?.tags));
 }
 
 /** The cell is being chosen for a run that is on screen already: it needs no new one. */
@@ -353,7 +362,6 @@ function showWithItsSettings(run: ShownRun): void {
   // A saved log may hold anything; the server judges the configuration when it is run.
   const given: Partial<ScenarioConfig> | null = log.config;
   const config = typeof given?.id === "string" ? log.config : null;
-  const meta = useGuidanceStore.getState().scenarios.find((d) => d.slug === log.scenario_id);
   frameScheduler.reset();
   stereoScheduler.reset();
   insetScheduler.reset();
@@ -373,7 +381,7 @@ function showWithItsSettings(run: ShownRun): void {
     insetFrame: null,
     loadingFrame: false,
     made: config && { runId: run_id, asked: config },
-    activeCamera: primaryCamera(log.scenario_id, meta?.tags),
+    activeCamera: primaryCamera(run.description?.tags),
   });
   if (run.cell) {
     cellOfShownRun = true;
@@ -419,7 +427,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   activeCustomConfig: null,
   running: false,
   error: null,
-  followHistory: {},
+  followHistory: [],
 
   live: null,
 
@@ -434,7 +442,6 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     try {
       const data = await api.runConfig(config, useCellStore.getState().selected, signal);
       if (signal.aborted) return;
-      const meta = get().scenarios.find((d) => d.slug === config.id);
       frameScheduler.reset();
       stereoScheduler.reset();
       insetScheduler.reset();
@@ -452,7 +459,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         loadingFrame: false,
         made: { runId: data.run_id, asked: config },
         workspaceTab: "studio",
-        activeCamera: primaryCamera(config.id, meta?.tags),
+        activeCamera: primaryCamera(data.description.tags),
       });
       requestFrame();
     } catch (err) {
@@ -536,7 +543,6 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     es.addEventListener("start", (e) => {
       if (h !== liveHandle) return;
       const ev = json<LiveStartEvent>(e);
-      const meta = get().scenarios.find((d) => d.slug === ev.response.log.scenario_id);
       frameScheduler.reset();
       stereoScheduler.reset();
       insetScheduler.reset();
@@ -549,7 +555,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         insetFrame: null,
         loadingFrame: false,
         made: { runId: ev.response.run_id, asked },
-        activeCamera: primaryCamera(ev.response.log.scenario_id, meta?.tags),
+        activeCamera: primaryCamera(ev.response.description.tags),
         live: st.live ? onStart(st.live, ev) : st.live,
       }));
     });

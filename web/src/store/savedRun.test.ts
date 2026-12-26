@@ -38,6 +38,7 @@ const config = { id: "e4_eye_in_hand_contour_follow", seed: 77 };
 function logged(more: Partial<RunResponse> | Pick<LoggedRun, "no_scene">, cell?: CellId): ShownRun {
   return {
     run_id: "replay-0",
+    description: { tags: [], pipeline: [], fidelity_note: "" },
     log: { scenario_id: config.id, seed: 77, steps: [], config, ...(cell ? { cell } : {}) },
     ...more,
   } as unknown as ShownRun;

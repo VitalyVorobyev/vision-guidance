@@ -23,6 +23,7 @@ import { useFrame } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import * as THREE from "three";
 import { AtFrame } from "@vitavision/three-react";
+import { runConfig } from "../lib/runFamily";
 import { CAMERA_FRAME, EST_OBJECT_FRAME, GOAL_FRAME, OBJECT_FRAME, WORLD, type BakedRun, toolFrame } from "../lib/robotScene";
 import {
   TRACK_PHASE_COLOUR,
@@ -177,7 +178,7 @@ function ErrorArrow({ run }: { run: RunResponse }) {
 
 /** The occluder as a dark pane on the lens (camera frame), while it covers the image. */
 function OccluderPane({ run, borderRays }: { run: RunResponse; borderRays: number[] }) {
-  const o = run.log.config?.object_follow?.occluder;
+  const o = runConfig(run).object_follow?.occluder;
   const win = occluderWindow(run);
   const geom = useMemo(() => {
     if (!o) return null;
@@ -288,7 +289,7 @@ function SurveyTag({ run, portal }: { run: RunResponse; portal: TagPortal }) {
   const d = useGuidanceStore((s) => shownScene(steps, Math.min(s.stepIndex, steps.length - 1)));
   const rec = d >= 0 ? steps[d]!.object_pose?.scene : undefined;
   if (!rec) return null;
-  const h = run.log.config?.object_follow?.scene?.survey_height_m;
+  const h = runConfig(run).object_follow?.scene?.survey_height_m;
   return (
     <Tag at={[0, 0, 0.3]} colour={TRACK_PHASE_COLOUR.detecting} portal={portal}>
       {`survey${h ? ` · looking down from ${h.toFixed(2)} m` : ""} · ${sceneSourceLabel(rec)}`}

@@ -36,13 +36,14 @@ vi.mock("../api/client", () => ({
 }));
 
 const { api } = await import("../api/client");
-const { useGuidanceStore } = await import("./useGuidanceStore");
+const { nextFamily, useGuidanceStore } = await import("./useGuidanceStore");
 const { usePoseReachStore } = await import("./usePoseReachStore");
 
 function fakeRun(scenario: string): RunResponse {
   return {
     run_id: `run-${scenario}`,
     capture_stride_steps: 1,
+    description: { tags: [], pipeline: [], fidelity_note: "" },
     log: { scenario_id: scenario, steps: [] },
   } as unknown as RunResponse;
 }
@@ -129,6 +130,27 @@ describe("run requests are latest-wins", () => {
     expect(useGuidanceStore.getState().activeScenario).toBe(id);
     await runLatencySweep();
     expect(sweep.mock.lastCall).toEqual([id, expect.any(Array), undefined]);
+    useGuidanceStore.setState({ activeCustomConfig: null });
+    vi.restoreAllMocks();
+  });
+
+  it("knows what the next run does from its task, not from its name", async () => {
+    useGuidanceStore.setState({ scenarios: scenarioList, activeCustomConfig: null });
+    const next = () => nextFamily(useGuidanceStore.getState());
+    const { selectScenario, runCustomConfig } = useGuidanceStore.getState();
+    selectScenario("g1_pose_reach_nominal");
+    expect(next()).toBe("pose_reach");
+
+    const answer = fakeRun("g1_pose_reach_nominal");
+    answer.description.tags = ["external camera"];
+    // An older configuration has no task: the server reads it.
+    answer.config = { task: "part_following" } as ScenarioConfig;
+    vi.spyOn(api, "runConfig").mockResolvedValue(answer);
+    await runCustomConfig({ id: "g1_pose_reach_nominal" } as ScenarioConfig);
+    expect(next()).toBe("object_follow");
+    expect(useGuidanceStore.getState().activeCamera).toBe("ext");
+    useGuidanceStore.setState({ activeCustomConfig: { id: "g1_pose_reach_nominal", task: "seam" } as ScenarioConfig });
+    expect(next()).toBe("laser");
     useGuidanceStore.setState({ activeCustomConfig: null });
     vi.restoreAllMocks();
   });

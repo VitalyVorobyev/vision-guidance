@@ -1,64 +1,116 @@
 import { describe, expect, it } from "vitest";
+import e4 from "../types/__fixtures__/runResponse.e4";
+import g8 from "../types/__fixtures__/runResponse.g8";
 import scenarioList from "../types/__fixtures__/scenarioList";
-import type { RunResponse, ScenarioConfig } from "../types/api";
-import { configFamily, familyFlags, runFamily, scenarioFamily, staticCameraScenario, withTaskOfController } from "./runFamily";
+import type { RunResponse, ScenarioConfig, ScenarioDescriptor, Task } from "../types/api";
+import {
+  configFamily,
+  familyFlags,
+  runConfig,
+  runFamily,
+  scenarioFamily,
+  scenarioForTask,
+  withTaskOfController,
+  withheldTexts,
+  withholdForeign,
+} from "./runFamily";
 
-const run = (over: Record<string, unknown>, id = "e1_x") =>
-  ({ log: { scenario_id: id }, ...over }) as unknown as RunResponse;
+const run = (config: object, id = "e4_eye_in_hand_contour_follow", over: object = {}) =>
+  ({ log: { scenario_id: id, config }, ...over }) as unknown as RunResponse;
 
 describe("scenarioFamily", () => {
-  it("uses the server's descriptor, falling back to the slug prefix", () => {
-    expect(scenarioFamily("g7_dome_fast_motion")).toBe("object_follow");
-    expect(scenarioFamily("custom", { experiment: "G7" })).toBe("object_follow");
-    expect(scenarioFamily("g1_pose_reach_nominal")).toBe("pose_reach");
-    expect(scenarioFamily("custom", { guidance_laws: [{ id: "pbvs" }] as never })).toBe("pose_reach");
-    expect(scenarioFamily("e5_tilted_plane_laser")).toBe("laser");
-    expect(scenarioFamily("e1_external_line_open_loop", { experiment: "E1" })).toBe("contour");
-  });
-
-  it("runs G8 (static camera) as an object follower without the follower switches", () => {
-    expect(scenarioFamily("g8_static_guide_occluded")).toBe("object_follow");
-    expect(scenarioFamily("custom", { experiment: "G8" })).toBe("object_follow");
-    expect(staticCameraScenario("g8_static_measure")).toBe(true);
-    expect(staticCameraScenario("custom", { experiment: "G8" })).toBe(true);
-    expect(staticCameraScenario("g7_dome_conveyor_wobble", { experiment: "G7" })).toBe(false);
+  it("is what the scenario runs", () => {
+    const families = scenarioList.map((d) => [d.experiment, scenarioFamily(d)].join(" "));
+    expect([...new Set(families)].sort()).toEqual([
+      "E0 contour", "E0 set_point", "E1 contour", "E2 contour", "E3 contour", "E4 contour", "E5 laser", "E6 contour",
+      "G1 pose_reach", "G7 object_follow", "G8 object_follow",
+    ]);
+    expect(scenarioFamily(undefined)).toBe("contour");
   });
 });
 
-describe("configFamily", () => {
-  it("is the runner the server picks for the edited config", () => {
-    expect(configFamily({ id: "g8_static_guide", object_follow: {} as never })).toBe("object_follow");
-    expect(configFamily({ id: "e5_x", pose_reach: {} as never })).toBe("laser");
-    expect(configFamily({ id: "mine", pose_reach: {} as never })).toBe("pose_reach");
-    expect(configFamily({ id: "e5_curved_surface_seam" })).toBe("laser");
-    expect(configFamily({ id: "e4_x" })).toBe("contour");
-    expect(configFamily({ id: "e0_x", controller: "ibvs", fidelity: "analytical" })).toBe("set_point");
-    expect(configFamily({ id: "e4_x", controller: "ibvs", fidelity: "synthetic_image" })).toBe("contour");
+describe("configFamily and runFamily", () => {
+  it("follow from the task, whatever the scenario is called and whatever blocks there are", () => {
+    const family: [Task, string][] = [
+      ["planar_contour", "contour"],
+      ["set_point", "set_point"],
+      ["seam", "laser"],
+      ["pose_reach", "pose_reach"],
+      ["part_following", "object_follow"],
+    ];
+    for (const [task, expected] of family) {
+      for (const id of ["e5_tilted_plane_laser", "g1_pose_reach_nominal", "g7_dome_fast_motion"]) {
+        const config = { id, task, pose_reach: {}, object_follow: {}, controller: "pbvs", fidelity: "analytical" };
+        expect(configFamily(config as never), `${id} ${task}`).toBe(expected);
+        expect(runFamily(run(config, id)), `${id} ${task}`).toBe(expected);
+      }
+    }
   });
-});
 
-describe("runFamily", () => {
-  it("reads what the server put in the run", () => {
+  it("take the server's reading of the configuration in an older log", () => {
+    const older = run({ id: "e1_external_line_open_loop", external_prior_mode: { mode: "otsu" } }, "e1_external_line_open_loop", {
+      config: { task: "planar_contour", external_prior_mode: { mode: "straight_line" } },
+    });
+    expect(runConfig(older).external_prior_mode).toEqual({ mode: "straight_line" });
+    expect(runFamily(run({ id: "e5_tilted_plane_laser" }, "e5_tilted_plane_laser", { config: { task: "seam" } }))).toBe("laser");
+  });
+
+  it("take a run without a task that the page knows for contour following", () => {
     expect(runFamily(null)).toBe("contour");
-    expect(runFamily(run({ object_follow: {} }))).toBe("object_follow");
-    expect(runFamily(run({ object_asset: {} }))).toBe("object_follow");
-    expect(runFamily(run({ pose_reach: {} }))).toBe("pose_reach");
-    expect(runFamily(run({ surface_mesh: {} }))).toBe("laser");
-    expect(runFamily(run({}, "e5_tilted_plane_laser"))).toBe("laser");
     expect(runFamily(run({}))).toBe("contour");
+    expect(runFamily(run({ task: "of_a_later_version" }))).toBe("contour");
+    expect(runFamily({ log: { config: null } } as unknown as RunResponse)).toBe("contour");
   });
 });
 
-describe("a run without images", () => {
-  const e0 = (controller: string) => ({ log: { scenario_id: "e0", config: { controller, fidelity: "analytical" } } }) as never;
-  it("goes to a pose with a guidance law, and follows a line without one", () => {
-    expect(runFamily(e0("pbvs"))).toBe("set_point");
-    expect(runFamily(e0("contour_closed_loop"))).toBe("contour");
-    const meta = scenarioList.find((d) => d.slug === "e0_ibvs_converge");
-    expect(scenarioFamily("e0_ibvs_converge", meta)).toBe("set_point");
-    // The Studio does not list the regression scenarios, but it can show and sweep them.
-    for (const d of scenarioList) expect(scenarioFamily(d.slug), d.slug).toBe(scenarioFamily(d.slug, d));
-    expect(familyFlags("set_point").cameraPath).toBe(true);
+describe("scenarioForTask", () => {
+  const scenarios = scenarioList as ScenarioDescriptor[];
+  it("prefers the scenario that the configuration names, if it has that task", () => {
+    const g8Config = (g8 as unknown as RunResponse).log.config;
+    expect(scenarioForTask(scenarios, g8Config)?.slug).toBe("g8_static_guide_occluded");
+    expect(scenarioForTask(scenarios, { ...g8Config, task: "seam" })?.slug).toBe("e5_tilted_plane_laser");
+    expect(scenarioForTask([], g8Config)).toBeUndefined();
+  });
+});
+
+describe("withholdForeign", () => {
+  const line: ScenarioConfig = {
+    ...(e4 as unknown as RunResponse).log.config,
+    external_prior_mode: { mode: "straight_line" },
+    custom_scene: { shape: "x" },
+  };
+
+  it("takes out what the new task cannot have, says so, and gives it back", () => {
+    const { config, withheld } = withholdForeign({ ...line, task: "set_point" }, {});
+    expect(config.external_prior_mode).toEqual({ mode: "otsu" });
+    expect(config).not.toHaveProperty("custom_scene");
+    const texts = withheldTexts(withheld);
+    expect(texts).toHaveLength(2);
+    expect(texts[0]).toMatch(/custom_scene was taken out/);
+    expect(texts[1]).toMatch(/external_prior_mode is otsu, the default, instead of straight_line/);
+    // By way of a third task.
+    const seam = withholdForeign({ ...config, task: "seam", surface_3d: null }, withheld);
+    expect(withheldTexts(seam.withheld)).toEqual(texts);
+    expect(withholdForeign({ ...seam.config, task: "planar_contour" }, seam.withheld)).toEqual({
+      config: { ...line, surface_3d: null },
+      withheld: {},
+    });
+  });
+
+  it("does not put back what has another value by now", () => {
+    const { withheld } = withholdForeign({ ...line, task: "set_point" }, {});
+    const chosen: ScenarioConfig = { ...line, external_prior_mode: { mode: "coarse_mask_only" }, custom_scene: { shape: "y" } };
+    expect(withholdForeign(chosen, withheld)).toEqual({ config: chosen, withheld: {} });
+  });
+
+  it("knows the task of every block", () => {
+    const blocks = { pose_reach: {}, object_follow: {}, seam_kind: "lap_joint_seam", surface_3d: {}, custom_scene: {} };
+    const kept = (task: Task) => Object.keys(blocks).filter((b) => b in withholdForeign({ ...line, ...blocks, task } as never, {}).config);
+    expect(kept("planar_contour")).toEqual(["custom_scene"]);
+    expect(kept("set_point")).toEqual([]);
+    expect(kept("seam")).toEqual(["seam_kind", "surface_3d"]);
+    expect(kept("pose_reach")).toEqual(["pose_reach"]);
+    expect(kept("part_following")).toEqual(["object_follow"]);
   });
 });
 

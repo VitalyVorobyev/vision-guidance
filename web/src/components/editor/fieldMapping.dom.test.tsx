@@ -152,7 +152,7 @@ const moving = (object_motion: ObjectMotion): ScenarioConfig => ({ ...contour, o
 const at = { origin_world_m: [0.5, 0, 0.015] as [number, number, number], seam_half_length_m: 0.14 };
 const tilt = { ...at, tilt_x_deg: 7, tilt_y_deg: -8 };
 const seam = (surface_3d: Surface3D, sensor_mode: LaserSensorMode = "wrist_only"): ScenarioConfig => {
-  const cfg: ScenarioConfig = { ...contour, id: "e5_tilted_plane_laser", surface_3d };
+  const cfg: ScenarioConfig = { ...contour, task: "seam", surface_3d };
   return { ...cfg, laser: { ...defaultLaserConfig(cfg), sensor_mode } };
 };
 
@@ -172,7 +172,7 @@ const SCENARIOS: Record<string, ScenarioConfig> = {
   },
   "contour, no images": { ...contour, fidelity: "analytical" },
   "contour, with a tool": { ...contour, tool_gap_mm: 5 },
-  "pose reach": { ...contour, id: "g1_pose_reach_nominal", pose_reach: { law: "pbvs", use_estimator: true } as never },
+  "pose reach": { ...contour, task: "pose_reach", pose_reach: { law: "pbvs", use_estimator: true } as never },
   "3D part on a platform": platform,
   "laser, V-groove": seam(
     { kind: "tilted_plane_seam", ...tilt, groove_depth_m: 0.0035, groove_half_width_m: 0.0055 },

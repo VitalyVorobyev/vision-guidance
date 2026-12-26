@@ -93,8 +93,9 @@ export function unreadSettings(schema: JsonSchema, cfg: ScenarioConfig): string[
     [laser, "laser", "laser_mismatch", "seam_kind", "surface_3d"],
     [reads.laserSearch, "laser.control.search_enabled"],
     [reads.laserWatchdog, "laser.control.watchdog_max_residual_px", "laser.control.watchdog_fault_frames"],
-    [poseReach, "pose_reach"],
-    [object, "object_follow"],
+    // A block that is missing cannot be typed in: the message above the form offers that of a scenario.
+    [poseReach && cfg.pose_reach != null, "pose_reach"],
+    [object && cfg.object_follow != null, "object_follow"],
     [setPoint || poseReach, "pbvs", "ibvs"],
     [setPoint, "set_point_height_m"],
     [contour, "contour_offset_mm", "tool_gap_mm", "tool_error_mm_deg"],
@@ -188,8 +189,8 @@ export function isHidden(hidden: Record<string, FieldUi>, path: string): boolean
 
 /**
  * The schema with the values that this run can use: a choice keeps the one in use, whatever it is.
- * The block that makes a run a pose reach or an object follower cannot be switched off, because it
- * would take all its settings with it.
+ * The block that the task needs cannot be switched off, because it would take all its settings with
+ * it. One that belongs to another task can: the server refuses it.
  */
 export function schemaFor(schema: JsonSchema, cfg: ScenarioConfig): JsonSchema {
   const reads = runnerReads(cfg);
@@ -205,9 +206,9 @@ export function schemaFor(schema: JsonSchema, cfg: ScenarioConfig): JsonSchema {
   only("controller", reads.controllers);
   only("fidelity", ["analytical", "synthetic_image"]);
   only("stereo_rig", reads.stereoRigs);
-  for (const key of ["pose_reach", "object_follow"]) {
+  for (const [key, task] of [["pose_reach", "pose_reach"], ["object_follow", "part_following"]] as const) {
     const node = properties[key];
-    if (node) properties[key] = resolveSchema(node, schema).schema;
+    if (node && cfg.task === task) properties[key] = resolveSchema(node, schema).schema;
   }
   return { ...schema, properties };
 }
