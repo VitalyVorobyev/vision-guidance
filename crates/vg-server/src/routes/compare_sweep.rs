@@ -27,8 +27,8 @@ pub(crate) async fn compare_handler(
         .filter(|_| named)
         .or_else(|| req.cell.clone());
     let cand_cell = cell_of(&req.candidate).filter(|_| named).or(req.cell);
-    let base_cell = state.cell(base_cell).await?;
-    let cand_cell = state.cell(cand_cell).await?;
+    let base_cell = state.cell_of_run(base_cell, &base_cfg).await?;
+    let cand_cell = state.cell_of_run(cand_cell, &cand_cfg).await?;
     let base_cfg = fit_to_tool(&base_cell.cell, base_cfg);
     let cand_cfg = fit_to_tool(&cand_cell.cell, cand_cfg);
     let jobs = state.jobs.clone();
@@ -140,10 +140,10 @@ pub(crate) async fn sweep_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<SweepRequest>,
 ) -> Result<Json<Vec<SweepPoint>>, ApiError> {
-    state
-        .cells
-        .require_built_in(req.cell.as_ref(), "The latency sweep")?;
     let cfg = swept_config(&req)?;
+    let cell = state
+        .cells
+        .own(&cfg, req.cell.as_ref(), "A latency sweep")?;
     let delays = if req.delays_ms.is_empty() {
         vec![0.0, 20.0, 40.0, 80.0, 120.0]
     } else {
@@ -158,7 +158,7 @@ pub(crate) async fn sweep_handler(
             "`delays_ms` takes at most {MAX_SWEEP_DELAYS} values between 0 and {MAX_SWEEP_DELAY_MS}"
         )));
     }
-    check_config(&state, &state.cells.built_in().cell, &cfg)?;
+    check_config(&state, &cell.cell, &cfg)?;
     let points = state
         .jobs
         .run(move |cancel| run_sweep_with(&cfg, &delays, cancel).map_err(ApiError::internal))

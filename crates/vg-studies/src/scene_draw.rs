@@ -169,8 +169,12 @@ impl RobotErrorLevel {
 
     /// Draw this trial's error into `cfg`: constant joint offsets and a hand-eye error that the
     /// controller does not know.
+    ///
+    /// # Panics
+    /// If `cfg` names a cell that the program does not have. No preset does.
     pub fn draw(&self, cfg: &mut ScenarioConfig) {
-        let joints = vg_sim::Cell::built_in().robot().dof();
+        let cell = cfg.own_cell().expect("the cell of a preset");
+        let joints = cell.robot().dof();
         let mut rng = DeterministicRng::new(cfg.seed).fork(ROBOT_SALT);
         let mut n = |sigma: f64| rng.normal(0.0, sigma);
         cfg.actuator.joint_bias_rad = (0..joints).map(|_| n(self.joint_mrad * 1e-3)).collect();
@@ -290,7 +294,7 @@ mod tests {
                 let mut c = preset(ScenarioId::G7DomeConveyorWobble, seed);
                 level.draw(&mut c);
                 c.validate().expect("valid");
-                let cell = scenario_workcell(vg_sim::Cell::built_in(), &c).unwrap();
+                let cell = scenario_workcell(c.own_cell().unwrap(), &c).unwrap();
                 let q = cell.home_q();
                 let true_q: Vec<f64> = q
                     .iter()

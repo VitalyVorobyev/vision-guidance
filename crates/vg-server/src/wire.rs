@@ -76,7 +76,7 @@ pub struct RunRequest {
     /// (G7) scenarios only.
     #[serde(default)]
     pub asset: Option<WorkpieceRef>,
-    /// Cell to run in, one of `GET /api/cells`. Absent: the built-in cell.
+    /// Cell to run in, one of `GET /api/cells`. Absent: the one that the scenario names.
     #[serde(default)]
     pub cell: Option<CellId>,
 }
@@ -107,7 +107,7 @@ pub enum CellState {
 pub struct CellInfo {
     /// File name without its extension.
     pub name: String,
-    /// The cell that is part of the program.
+    /// The cell is part of the program.
     pub built_in: bool,
     /// Whether it can be chosen.
     pub state: CellState,
@@ -124,7 +124,8 @@ pub struct CellInfo {
 /// Response of `GET /api/cells`.
 #[derive(Clone, Debug, Serialize)]
 pub struct CellList {
-    /// The built-in cell first, then the files of the cell folder by name.
+    /// The built-in cells first, with the bench at the start, then the files of the cell folder by
+    /// name.
     pub cells: Vec<CellInfo>,
     /// What the user should know about the folder itself.
     pub notes: Vec<String>,
@@ -203,7 +204,7 @@ pub struct RunResponse {
     /// The cell the camera images are rendered in: floor, table, light, part material and
     /// robot pedestal (ADR 0012). The 3D view draws the same cell.
     pub cell: CellWire,
-    /// What the user should know about this run in its cell. For the built-in cell only what does
+    /// What the user should know about this run in its cell. For a built-in cell only what does
     /// not fit it.
     pub cell_notes: CellNotes,
     /// What the run does, from its settings.
@@ -593,8 +594,8 @@ pub struct CompareRequest {
     pub baseline: Option<RunRequest>,
     /// Explicit candidate config (when `preset` is omitted).
     pub candidate: Option<RunRequest>,
-    /// Cell of both runs. Absent: the built-in cell. `baseline.cell` or `candidate.cell`
-    /// replaces it for that run.
+    /// Cell of both runs. Absent: for each run the one that its scenario names. `baseline.cell` or
+    /// `candidate.cell` replaces it for that run.
     #[serde(default)]
     pub cell: Option<CellId>,
 }
@@ -619,7 +620,7 @@ pub struct SweepRequest {
     pub delays_ms: Vec<f64>,
     /// Optional RNG seed override.
     pub seed: Option<u64>,
-    /// A sweep runs in the built-in cell; naming another one is an error.
+    /// A sweep runs in the cell that the scenario names; stating another one is an error.
     #[serde(default)]
     pub cell: Option<CellId>,
 }
@@ -691,7 +692,7 @@ pub struct FrameResponse {
 pub struct ConfigPayloadRequest<C = ReadConfig> {
     /// The configuration as sent: well-formed, but not yet validated.
     pub config: C,
-    /// Cell to run in, one of `GET /api/cells`. Absent: the built-in cell.
+    /// Cell to run in, one of `GET /api/cells`. Absent: the one that the scenario names.
     #[serde(default)]
     pub cell: Option<CellId>,
     /// Leave out the settings that this version does not know, instead of refusing the request.

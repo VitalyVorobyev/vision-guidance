@@ -643,6 +643,11 @@ pub struct ScenarioConfig {
     /// The scenario that this configuration comes from. It only names the run: what the run does
     /// follows from the other settings.
     pub id: ScenarioId,
+    /// Name of the cell that the scenario is made for, one of the cells that are part of the
+    /// program. Without it the scenario is made for the bench. A cell that the user chooses for the
+    /// run takes the place of this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<String>,
     /// What the run does, with the settings that only this task has.
     pub task: Task,
     /// Deterministic RNG seed.

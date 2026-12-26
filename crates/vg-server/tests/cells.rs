@@ -199,10 +199,12 @@ async fn the_list_has_every_cell_and_everything_that_is_wrong_with_it() {
     let cells = list["cells"].as_array().unwrap();
     let names: Vec<&str> = cells.iter().map(|c| c["name"].as_str().unwrap()).collect();
     // The unchanged file of the built-in cell is not a second cell.
+    let built_in: Vec<_> = Cell::built_in_names().collect();
+    assert_eq!(names[..built_in.len()], built_in);
+    let cells = &cells[built_in.len() - 1..];
     assert_eq!(
-        names,
+        names[built_in.len()..],
         [
-            "ur5e-bench",
             "broken",
             "camera beside",
             NAME,
@@ -213,6 +215,7 @@ async fn the_list_has_every_cell_and_everything_that_is_wrong_with_it() {
     );
     let note = cells[2]["notes"][0].as_str().unwrap();
     assert!(note.contains("10.0 mm"), "{note}");
+    // The last of the built-in cells.
     assert_eq!(cells[0]["notes"], json!([]));
     assert_eq!(cells[0]["built_in"], true);
     assert_eq!(cells[0]["state"], "ready");

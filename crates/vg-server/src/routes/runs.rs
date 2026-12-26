@@ -80,7 +80,7 @@ pub(crate) async fn scenario_config_handler(
             ));
         }
     };
-    let cell = state.cell(cell).await?;
+    let cell = state.cell_of_run(cell, &ScenarioConfig::preset(id)).await?;
     let cfg = editable_preset(&cell.cell, id).map_err(|e| ApiError::from_run(&e))?;
     Ok(Json(cfg))
 }
@@ -90,7 +90,7 @@ pub(crate) async fn run_handler(
     ApiJson(req): ApiJson<RunRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     let cfg = build_config_from_request(&req)?;
-    let cell = state.cell(req.cell).await?;
+    let cell = state.cell_of_run(req.cell, &cfg).await?;
     let cfg = fit_to_tool(&cell.cell, cfg);
     run(state, cell, cfg).await
 }
@@ -113,7 +113,7 @@ pub(crate) async fn run_config_handler(
     ApiJson(req): ApiJson<ConfigPayloadRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     req.config.config.validate().map_err(ApiError::validation)?;
-    let cell = state.cell(req.cell).await?;
+    let cell = state.cell_of_run(req.cell, &req.config.config).await?;
     run(state, cell, req.config).await
 }
 
@@ -169,7 +169,7 @@ pub(crate) async fn read_config_handler(
     let left_out = req.config.notes();
     let cfg = req.config.config;
     check_seed("seed", cfg.seed)?;
-    let cell = state.cell(req.cell).await?;
+    let cell = state.cell_of_run(req.cell, &cfg).await?;
     let config = with_editable_fields(&cell.cell, cfg).map_err(|e| ApiError::from_run(&e))?;
     Ok(Json(ReadConfigResponse {
         notes: config.notes(),
@@ -184,8 +184,12 @@ pub(crate) async fn change_task_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<ChangeTaskRequest>,
 ) -> Result<Json<ChangeTaskResponse>, ApiError> {
-    let cell = state.cell(req.cell).await?;
-    let changed = change_task(&cell.cell, req.config, req.kept, req.change);
+    let cell = match req.cell {
+        Some(id) => Some(state.cell(id).await?),
+        None => None,
+    };
+    let cell = cell.as_ref().map(|c| &c.cell);
+    let changed = change_task(cell, req.config, req.kept, req.change);
     let (config, kept) = changed.map_err(|e| ApiError::from_run(&e))?;
     Ok(Json(ChangeTaskResponse { config, kept }))
 }
@@ -196,7 +200,7 @@ pub(crate) async fn preview_scene_handler(
 ) -> Result<Json<PreviewSceneResponse>, ApiError> {
     let cfg = req.config.config;
     cfg.validate().map_err(ApiError::validation)?;
-    let cell = state.cell(req.cell).await?;
+    let cell = state.cell_of_run(req.cell, &cfg).await?;
     check_config(&state, &cell.cell, &cfg)?;
     let previews = state.previews.clone();
     let resp = previews
@@ -251,7 +255,6 @@ mod request_compat_tests {
     use super::*;
     use crate::wire::ScenarioSettings;
     use vg_eval::scenario_workcell;
-    use vg_sim::Cell;
 
     fn request_battery() -> Vec<serde_json::Value> {
         let combos: Vec<serde_json::Value> = vec![
@@ -428,7 +431,8 @@ mod request_compat_tests {
                         req[*name] = (*value).clone();
                     }
                     let cfg = config(id, req.clone());
-                    let runs = cfg.filter(|cfg| scenario_workcell(Cell::built_in(), cfg).is_ok());
+                    let runs =
+                        cfg.filter(|cfg| scenario_workcell(cfg.own_cell().unwrap(), cfg).is_ok());
                     assert!(runs.is_some(), "{slug} refuses {req}");
                 };
                 let taken: Vec<_> = offered.iter().filter(|(name, _)| takes(name)).collect();

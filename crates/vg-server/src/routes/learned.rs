@@ -4,6 +4,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
 use vg_core::CellId;
+use vg_eval::{ScenarioConfig, ScenarioId};
 use vg_perception::{PriorProposal, TaskPrompt};
 use vg_sim::Shading;
 use vg_studies::{
@@ -48,7 +49,7 @@ pub(crate) struct RunLearnedGuidanceRequest {
     scene_id: String,
     method: Option<String>,
     proposal: Option<PriorProposal>,
-    /// The studies were made in the built-in cell; naming another one is an error.
+    /// The studies are made in the cell of their scenario; naming another one is an error.
     #[serde(default)]
     cell: Option<CellId>,
 }
@@ -191,9 +192,11 @@ pub(crate) async fn learned_run_guidance_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<RunLearnedGuidanceRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
-    state
+    // Every scene of the studies is made from this scenario.
+    let made_from = ScenarioConfig::preset(ScenarioId::E6PriorGuidedAcquisitionMoved);
+    let cell = state
         .cells
-        .require_built_in(req.cell.as_ref(), "A learned study")?;
+        .own(&made_from, req.cell.as_ref(), "A learned study")?;
     let (study_id, _label, opts) = learned_study_spec(&req.study)?;
     let priors_dir = state.learned_priors_dir.join(study_id);
     let proposal = match req.proposal {
@@ -221,7 +224,7 @@ pub(crate) async fn learned_run_guidance_handler(
 
     let jobs = state.jobs.clone();
     let resp = jobs
-        .run(move |cancel| execute_and_cache(&state, &state.cells.built_in().cell, cfg, cancel))
+        .run(move |cancel| execute_and_cache(&state, &cell.cell, cfg, cancel))
         .await?;
     Ok(Json(resp))
 }

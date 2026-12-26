@@ -252,7 +252,7 @@ struct Ctx {
 impl Ctx {
     fn new() -> Result<Self> {
         let cfg = ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation);
-        let cell = vg_eval::scenario_workcell(vg_sim::Cell::built_in(), &cfg)?;
+        let cell = vg_eval::scenario_workcell(cfg.own_cell()?, &cfg)?;
         let poses = cell.resolve_true_poses(cell.home_q());
         let ext_true = &cell.true_calibration().inner().external;
         let cache = RayCache::build(&ext_true.params, ext_true.resolution)?;

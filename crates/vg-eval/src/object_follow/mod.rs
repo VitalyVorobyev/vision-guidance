@@ -423,12 +423,12 @@ pub struct ScoredEstimate {
     pub camera_error: Option<Vector6<f64>>,
 }
 
-/// Run one object-follow scenario in the built-in cell. The task must be `part_following`.
+/// Run one object-follow scenario in the cell that it names. The task must be `part_following`.
 ///
 /// # Errors
 /// Invalid configuration, start pose out of reach, or a perception setup error.
 pub fn run_object_follow(cfg: &ScenarioConfig) -> Result<ObjectFollowOutcome> {
-    run_object_follow_with(Cell::built_in(), cfg, RunOptions::default())
+    run_object_follow_with(cfg.own_cell()?, cfg, RunOptions::default())
 }
 
 /// Same as [`run_object_follow`] in `cell` and with [`RunOptions`] (e.g. a passive frame sink for every

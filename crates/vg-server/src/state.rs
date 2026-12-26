@@ -19,7 +19,7 @@ use vg_eval::{
 use vg_program::PROGRAM;
 use vg_sim::{Cell, CellFolder, PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
 
-use crate::cells::{CellStore, StudioCell};
+use crate::cells::{CellStore, StudioCell, own_cell};
 use crate::error::ApiError;
 use crate::guard::{JobGate, LOOPBACK_HOSTS, check_content};
 use crate::saved_log::SavedLog;
@@ -386,12 +386,26 @@ impl AppState {
         self
     }
 
-    /// The cell a request names ([`CellStore::get`]).
-    pub(crate) async fn cell(&self, id: Option<CellId>) -> Result<Arc<StudioCell>, ApiError> {
+    /// The cell with this id ([`CellStore::get`]).
+    pub(crate) async fn cell(&self, id: CellId) -> Result<Arc<StudioCell>, ApiError> {
         let cells = Arc::clone(&self.cells);
-        tokio::task::spawn_blocking(move || cells.get(id.as_ref()))
+        tokio::task::spawn_blocking(move || cells.get(&id))
             .await
             .map_err(ApiError::internal)?
+    }
+
+    /// The cell for a run of `cfg`: `chosen`, which a request names, or the one that the scenario
+    /// is made for.
+    pub(crate) async fn cell_of_run(
+        &self,
+        chosen: Option<CellId>,
+        cfg: &ScenarioConfig,
+    ) -> Result<Arc<StudioCell>, ApiError> {
+        let id = match chosen {
+            Some(id) => id,
+            None => own_cell(cfg)?.clone(),
+        };
+        self.cell(id).await
     }
 
     /// A cached run, marked as used.

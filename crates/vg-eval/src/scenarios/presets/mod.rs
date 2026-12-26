@@ -37,6 +37,7 @@ fn base(
 ) -> ScenarioConfig {
     ScenarioConfig {
         id,
+        cell: None,
         task,
         seed,
         dt_s: 0.01,

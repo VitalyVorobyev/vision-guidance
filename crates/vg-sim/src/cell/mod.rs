@@ -36,7 +36,9 @@ use crate::appearance::{AreaLight, CellAppearance, TableMaterial};
 use crate::error::{Result, SimError};
 use crate::workcell::ExternalCameraOverride;
 
-pub use built_in::{BUILT_IN_CELL_JSON, BUILT_IN_ROBOT_JSON};
+pub use built_in::{
+    BUILT_IN_CELL_JSON, BUILT_IN_ROBOT_JSON, FIXED_CAMERA_CELL, GRAZING_LASER_CELL,
+};
 pub use folder::CellFolder;
 pub use tool::{TipView, ToolSpec, ToolUncertainties, ToolUncertainty};
 pub use validate::pixel_in_view;

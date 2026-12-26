@@ -258,7 +258,7 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
         .and_then(|s| s.static_camera.as_ref())
         .with_context(|| format!("`{}` is not a static-camera scenario", base.id.slug()))?
         .clone();
-    let n_joints = vg_sim::Cell::built_in().robot().dof();
+    let n_joints = base.own_cell()?.robot().dof();
     let mut trials = Vec::with_capacity(config.trials);
     for k in 0..config.trials {
         let seed = config.base_seed + k as u64;

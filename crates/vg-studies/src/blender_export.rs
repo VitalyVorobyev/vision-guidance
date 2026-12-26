@@ -123,7 +123,7 @@ pub fn export_blender_trajectory(
         .with_context(|| format!("failed to create export dir {}", out_dir.display()))?;
 
     let log = run_scenario(cfg)?;
-    let cell = scenario_workcell(vg_sim::Cell::built_in(), cfg)?;
+    let cell = scenario_workcell(cfg.own_cell()?, cfg)?;
     let true_cal = cell.true_calibration().inner();
     let eih = &true_cal.eye_in_hand;
     let eih_cache = RayCache::build(&eih.params, eih.resolution)?;

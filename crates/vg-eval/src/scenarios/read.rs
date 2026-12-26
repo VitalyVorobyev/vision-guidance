@@ -161,6 +161,8 @@ macro_rules! written {
         pub(super) struct Written {
             id: ScenarioId,
             #[serde(default, skip_serializing_if = "Option::is_none")]
+            cell: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
             task: Option<WrittenTask>,
             seed: u64,
             dt_s: f64,
@@ -432,6 +434,7 @@ impl Written {
     fn with_task(self, task: Task) -> ScenarioConfig {
         ScenarioConfig {
             id: self.id,
+            cell: self.cell,
             task,
             seed: self.seed,
             dt_s: self.dt_s,

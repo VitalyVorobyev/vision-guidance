@@ -85,7 +85,7 @@ pub(crate) async fn start_live_handler(
         }
         LiveRequest::Run(r) => (build_config_from_request(&r)?.into(), r.cell),
     };
-    let cell = state.cell(cell).await?;
+    let cell = state.cell_of_run(cell, &read.config).await?;
     if from_preset {
         read = fit_to_tool(&cell.cell, read.config).into();
     }

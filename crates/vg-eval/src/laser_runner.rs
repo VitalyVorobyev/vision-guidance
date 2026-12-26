@@ -186,10 +186,10 @@ pub struct E5RunDiagnostics {
     pub surface_pos_3d_rms_mm: f64,
 }
 
-/// Run an E5 3D laser-stripe surface following scenario deterministically in the built-in cell
-/// and return the log with the laser diagnostics (`normal_flip_count`, `grazing_rejected`, ...).
+/// Run an E5 3D laser-stripe surface following scenario deterministically in the cell that
+/// it names and return the log with the laser diagnostics (`normal_flip_count`, `grazing_rejected`, ...).
 pub fn run_laser_scenario(cfg: &ScenarioConfig) -> Result<E5RunDiagnostics> {
-    run_laser_scenario_with(Cell::built_in(), cfg, RunOptions::default())
+    run_laser_scenario_with(cfg.own_cell()?, cfg, RunOptions::default())
 }
 
 /// Same as [`run_laser_scenario`] in `cell` and with [`RunOptions`] (e.g. a passive frame sink for every

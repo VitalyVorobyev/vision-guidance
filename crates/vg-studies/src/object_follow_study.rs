@@ -167,7 +167,7 @@ pub fn run_cold_start_study(
         bail!("object following needs a rigid6_dof object motion");
     };
     let model = &*workpieces.model(&spec.asset)?;
-    let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg)?;
+    let cell = scenario_workcell(cfg.own_cell()?, &cfg)?;
     let eih = cell.true_calibration().inner().eye_in_hand.clone();
     let cache = RayCache::build(&eih.params, eih.resolution)?;
 

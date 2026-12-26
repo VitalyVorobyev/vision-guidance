@@ -30,7 +30,7 @@ pub(crate) async fn pose_reach_compare_handler(
         ));
     }
 
-    let cell = state.cell(req.run.cell).await?;
+    let cell = state.cell_of_run(req.run.cell, &base_cfg).await?;
     let jobs = state.jobs.clone();
     let resp = jobs
         .run(
@@ -92,9 +92,6 @@ pub(crate) async fn pose_reach_monte_carlo_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<PoseReachMonteCarloRequest>,
 ) -> Result<Json<MonteCarloReport>, ApiError> {
-    state
-        .cells
-        .require_built_in(req.run.cell.as_ref(), "A Monte Carlo study")?;
     if req.run.seed.is_some() {
         return Err(ApiError::bad_request(
             "`seed` has no effect in a Monte Carlo study: trial k has the seed `base_seed` + k. \
@@ -102,6 +99,9 @@ pub(crate) async fn pose_reach_monte_carlo_handler(
         ));
     }
     let (cfg, _) = pose_reach_config(&req.run)?;
+    state
+        .cells
+        .own(&cfg, req.run.cell.as_ref(), "A Monte Carlo study")?;
     let max_trials = if cfg.fidelity() == vg_core::FidelityTier::SyntheticImage {
         MAX_MC_TRIALS_TIER_B
     } else {
