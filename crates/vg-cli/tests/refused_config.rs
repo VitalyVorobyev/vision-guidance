@@ -57,6 +57,21 @@ fn a_changed_controller_runs_and_says_what_it_does() {
         "{text}"
     );
 
+    // What the task of the file does not use stays out if the new task would have used it.
+    let mut old = older_form::without_task(&ScenarioConfig::preset(ScenarioId::E0PbvsConverge));
+    old["contour"]["nominal_speed_m_s"] = 0.031.into();
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("old-point.json");
+    std::fs::write(&file, old.to_string()).expect("written");
+    let file = file.to_str().expect("text");
+    let left_out = "note: contour.nominal_speed_m_s is left out: this configuration has the form of \
+                    an older version, and as it is written its run is of the task set_point, which \
+                    does not use it.\n";
+    let stays = "note: what the file has for the task planar_contour stays left out";
+    let text = run(&["--config", file]);
+    assert!(text.contains(left_out) && !text.contains(stays), "{text}");
+    let text = run(&["--config", file, "--controller", "contour_closed_loop"]);
+    assert!(text.contains(left_out) && text.contains(stays), "{text}");
+
     let text = run(&["e4_eye_in_hand_contour_follow", "--controller", "ibvs"]);
     assert!(text.contains("take no picture"), "{text}");
     assert_eq!(run(&["e0_pbvs_converge"]), "");

@@ -75,8 +75,8 @@ impl ReadConfig {
             };
             let task = self.config.task.kind().slug();
             notes.push(format!(
-                "{names} {are} left out: this configuration has the form of an older version, its \
-                 run is of the task {task}, and such a run never used {them}."
+                "{names} {are} left out: this configuration has the form of an older version, and \
+                 as it is written its run is of the task {task}, which does not use {them}."
             ));
         }
         notes.extend(self.replaced_prior.map(|mode| {
