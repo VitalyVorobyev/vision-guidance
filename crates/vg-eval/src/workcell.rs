@@ -11,7 +11,7 @@ use crate::image_runner::external_render_config;
 use crate::laser_runner::seam_surface;
 use crate::runner::{RunnerKind, runner_kind};
 use crate::scenarios::{
-    LaserSensorMode, PlanarContourSpec, ScenarioConfig, SeamKind, list_scenarios,
+    LaserSensorMode, PlanarContourSpec, ScenarioConfig, SeamKind, check_survey, list_scenarios,
 };
 use crate::tip::{check_tool, follows_edge, no_controller, tool_notes, unknown_tool_note};
 
@@ -51,6 +51,7 @@ pub fn scenario_workcell(cell: &Cell, cfg: &ScenarioConfig) -> Result<Workcell> 
     } else {
         Workcell::from_cell(cell, &deviations)?
     };
+    check_survey(cfg, workcell.assumed_calibration())?;
     let scale = follow.map_or(1.0, |f| f.eih_scale);
     Ok(workcell.with_eye_in_hand_scale(scale)?)
 }

@@ -216,6 +216,16 @@ pub struct ObjectFollowSpec {
     pub static_camera: Option<StaticCameraSpec>,
 }
 
+impl ObjectFollowSpec {
+    /// `tracker` as a cold start uses it: for the image scale of a static camera, if there is one.
+    pub(crate) fn scaled(&self, tracker: &ObjectTrackerConfig) -> ObjectTrackerConfig {
+        match &self.static_camera {
+            Some(camera) if camera.scale_thresholds => tracker.for_image_scale(camera.px_per_mm()),
+            _ => *tracker,
+        }
+    }
+}
+
 impl Default for ObjectFollowSpec {
     fn default() -> Self {
         Self {

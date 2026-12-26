@@ -8,6 +8,7 @@ use vg_sim::{
 };
 
 use super::config::{AcceptanceGate, PlanarContourSpec, ScenarioConfig, SeamKind};
+use super::search_limits::search_errors;
 use super::unread::unread_notes;
 use crate::runner::{RunnerKind, runner_kind};
 use serde::{Deserialize, Serialize};
@@ -597,6 +598,7 @@ impl ScenarioConfig {
             if !of.eih_scale.is_finite() || !(0.5..=4.0).contains(&of.eih_scale) {
                 errors.push(ConfigError::at("task.eih_scale", "must be within [0.5, 4]"));
             }
+            errors.extend(search_errors(of));
             let g = &of.goal;
             if !(0.15..=0.6).contains(&g.standoff_m)
                 || !(30.0..=90.0).contains(&g.elevation_deg)

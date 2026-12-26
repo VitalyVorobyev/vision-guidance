@@ -342,8 +342,7 @@ pub(super) fn search_hypotheses(
     let samples = detection_samples(model, 3e-3);
     let centre_obj = model.center_obj_m().coords;
 
-    let nx = ((2.0 * half[0] / cfg.detect_step_m).floor() as usize) + 1;
-    let ny = ((2.0 * half[1] / cfg.detect_step_m).floor() as usize) + 1;
+    let [nx, ny] = cfg.search_grid(half);
     let mut scored: Vec<(f32, f64, f64, f64)> = Vec::with_capacity(nx * ny * cfg.detect_yaw_steps);
     for k in 0..cfg.detect_yaw_steps {
         let yaw = hint.axes_yaw_rad + period * k as f64 / cfg.detect_yaw_steps as f64;

@@ -63,11 +63,7 @@ impl<'a> ObjectFollowMode<'a> {
             Some(sc) => {
                 let true_cal = cell.true_calibration().inner().external.clone();
                 let assumed_cal = cell.assumed_calibration().inner().external.clone();
-                let mut tracker = if sc.scale_thresholds {
-                    spec.tracker.for_image_scale(sc.px_per_mm())
-                } else {
-                    spec.tracker
-                };
+                let mut tracker = spec.scaled(&spec.tracker);
                 tracker.detect_hidden_lines = true;
                 let mask_margin_rad =
                     sc.mask.margin_px / CameraProjection::new(&assumed_cal)?.focal_px();

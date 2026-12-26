@@ -25,6 +25,7 @@ mod read;
 mod registry;
 #[cfg(feature = "schema")]
 mod schema;
+mod search_limits;
 mod stop_event;
 mod task;
 mod unknown;
@@ -50,6 +51,7 @@ pub use read::ReadConfig;
 pub use registry::{SCENARIOS, ScenarioSpec};
 #[cfg(feature = "schema")]
 pub use schema::scenario_schema;
+pub(crate) use search_limits::check_survey;
 pub use stop_event::{StopEvent, TravelLimit, UnknownStop};
 pub use task::{Task, TaskKind};
 #[cfg(feature = "schema")]
