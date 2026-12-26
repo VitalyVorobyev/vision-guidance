@@ -269,6 +269,6 @@ Version 0.5 finds the stripe in another way. Both versions got the same 1,042 im
 
 `max_jump_px` 32 and `min_lead` 3 were chosen on the 371 runs above and confirmed on the same runs. This is the check on scenes that nobody had used. The rule was written down before the runs:
 
-- **Scenes:** `scripts/seam_scenes.py` with base seed 80000, 20 of each of the 12 kinds, so N = 240. Both versions get the same scenes. The 11 presets run too and do not count. The test runs once.
+- **Scenes:** `scripts/seam_scenes.py` with base seed 50000, 20 of each of the 12 kinds, so N = 240. Both versions get the same scenes. The 11 presets run too and do not count. The test runs once.
 - **Rule:** the settings hold if 0.5.0 does not pass significantly fewer scenes than 0.4.2: exact McNemar test on the scenes that pass with one version only, two-sided, 5 %.
 - **What N can show:** significance needs at least 6 scenes that fail only after, which is 2.5 % of them.
