@@ -36,9 +36,9 @@ pub struct StopEvent {
     /// `lost_s`: a robot that stops earlier does so for an old image and not for the lost view.
     ///
     /// Without jitter it is three control steps wide, but not for a slow camera. With the default
-    /// limits a robot holds for every image of a camera with less than about 4 images/s, and from
-    /// 1.9 to 3 images/s these holds can add up to almost a stop. How much of them is left when the
-    /// view is lost is not computed, so there a stop that comes 0.1 to 0.4 s too early passes.
+    /// limits a robot holds for every image of a camera with less than about 4 images/s, and these
+    /// holds can add up to almost a stop. How much of them is left when the view is lost is not
+    /// computed, so there a stop that comes up to about 0.5 s too early or 0.25 s too late can pass.
     pub stop_window_s: Result<[f64; 2], UnknownStop>,
     /// Limit of the way of the tool from the loss to standstill. Absent for a task without a
     /// commanded speed, for a part that moves and for a stop whose time is not judged.

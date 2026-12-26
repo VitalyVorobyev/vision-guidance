@@ -26,7 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Every hold ends in a stop (#221).** Too few points, a failed look, a degenerate view or a joint velocity that cannot be computed held the robot without a time limit. Now the safety monitor judges the command itself, and the stop comes after `max_dropout_s` (0.5 s).
 - **A view that is lost again and again ends in a stop (#224).** Time on hold adds up, and motion takes it away only while the newest image shows the target and is used; before, one good image cleared the count. Motion on a prediction changes nothing. A robot whose view is current at least as long as it holds does not stop. No scenario changes. Runs with an image delay at the age limit, which failed before too, now stop earlier or stop at all: the contour run from 220 ms, the pose run from 230 ms. The seam search ignores positions that are less certain than `max_pos_sigma_mm`.
 - **Only an image whose edge the delay filter accepts ends a hold (#296).** With a slow camera and a long prediction, the filter moved a robot that already held by up to 29.7 mm, and the stop could come 0.25 s late.
-- **A stop before the view is lost fails a scenario that expects a stop for the lost view,** also when the exact time of the stop cannot be computed.
+- **A stop before the view is lost fails a scenario that expects a stop for the lost view,** also when the exact time of the stop cannot be computed. This does not cover images that are lost at random, or a gap that hides no image.
 - **`max_dropout_s` has to be positive.** A configuration with 0, a negative value or NaN is refused, and the message names the field.
 
 ## [0.2.0] - 2026-12-24
