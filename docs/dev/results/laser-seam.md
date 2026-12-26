@@ -264,3 +264,11 @@ Version 0.5 finds the stripe in another way. Both versions got the same 1,042 im
 - **The seam scenes pass in 194 of 371 runs, before and after,** and they are the same runs. With spatter and a part that stands still, the median cross-track RMS falls from 0.092 to 0.080 mm and the largest from 0.246 to 0.167 mm.
 - **A very weak stripe is found less often.** With the contrast of the images scaled down to 8 % (about 17 grey levels), 95.6 % of the rows are right instead of 98.3 %; 4.1 % are missed instead of 0.9 %. Fewer are wrong (0.29 % instead of 0.79 %) and fewer are false (0.17 % instead of 0.19 %). At 5 % both miss most rows: 10.3 % are right instead of 19.3 %. At 15 % of the contrast 0.5.0 is better in all of these. No scenario has such a weak stripe; the true one has about 208 grey levels. `min_score` 5 instead of 6 would find 99.2 % at 8 % of the contrast, and report more false stripes with spatter (3.675 %).
 - **The preset `e5_spatter_and_moving_seam` still fails, a little less:** cross-track RMS 2.966 → 2.944 mm, rotation RMS 8.64 → 8.47° (limits 1.65 mm and 3.5°), mean NEES 0.548 → 0.490. The other E5 presets move by 0.001 mm and 0.001° at most.
+
+### The settings on new scenes
+
+`max_jump_px` 32 and `min_lead` 3 were chosen on the 371 runs above and confirmed on the same runs. This is the check on scenes that nobody had used. The rule was written down before the runs:
+
+- **Scenes:** `scripts/seam_scenes.py` with base seed 80000, 20 of each of the 12 kinds, so N = 240. Both versions get the same scenes. The 11 presets run too and do not count. The test runs once.
+- **Rule:** the settings hold if 0.5.0 does not pass significantly fewer scenes than 0.4.2: exact McNemar test on the scenes that pass with one version only, two-sided, 5 %.
+- **What N can show:** significance needs at least 6 scenes that fail only after, which is 2.5 % of them.
