@@ -63,9 +63,9 @@ use routes::{
     live::{cancel_live_handler, live_events_handler, start_live_handler},
     pose_reach::{pose_reach_compare_handler, pose_reach_monte_carlo_handler},
     runs::{
-        frame_handler, health, preview_scene_handler, read_config_handler, run_config_handler,
-        run_handler, run_response_handler, saved_run_handler, scenario_config_handler,
-        scenario_schema_handler, scenarios, stereo_frame_handler,
+        change_task_handler, frame_handler, health, preview_scene_handler, read_config_handler,
+        run_config_handler, run_handler, run_response_handler, saved_run_handler,
+        scenario_config_handler, scenario_schema_handler, scenarios, stereo_frame_handler,
     },
     workpieces::{workpiece_asset_handler, workpieces_handler},
 };
@@ -135,6 +135,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/api/saved-run", get(saved_run_handler))
         .route("/api/runs/{run_id}", get(run_response_handler))
         .route("/api/read-config", post(read_config_handler))
+        .route("/api/change-task", post(change_task_handler))
         .route("/api/preview-scene", post(preview_scene_handler))
         .route("/api/compare", post(compare_handler))
         .route("/api/sweep", post(sweep_handler))

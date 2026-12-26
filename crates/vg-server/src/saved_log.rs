@@ -95,6 +95,7 @@ impl AppState {
         let left_out = read.as_ref().map(ReadConfig::notes).unwrap_or_default();
         let cfg = read.as_ref().map(|read| &read.config);
         let events = cfg.map(ScenarioConfig::scheduled_events);
+        let notes = cfg.map(ScenarioConfig::notes).unwrap_or_default();
         let made_in = log.cell.as_ref();
         let made_in = made_in.and_then(|id| self.cells.with_content_of(id));
         let cell = made_in.as_ref().map(|c| &c.cell);
@@ -169,6 +170,7 @@ impl AppState {
                     config,
                     changes,
                     left_out,
+                    notes,
                     no_scene: no_scene.clone(),
                     no_repeat,
                     program_note,

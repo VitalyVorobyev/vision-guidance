@@ -46,6 +46,7 @@ pub use config::{
 };
 pub use content::ContentRef;
 pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
+pub(crate) use overrides::set_controller;
 pub use overrides::{OverrideError, ScenarioOverrides};
 pub use read::ReadConfig;
 pub use registry::{SCENARIOS, ScenarioSpec};

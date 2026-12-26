@@ -4,7 +4,7 @@
  */
 
 import { type FieldUi, type JsonSchema, diffPaths, fieldAt, fieldsAt, getAtPath, resolveSchema, setAtPath } from "@vitavision/forms";
-import type { ConfigError, ScenarioConfig } from "../types/api";
+import type { ConfigError, ScenarioConfig, TaskKind } from "../types/api";
 import { configFamily, controllerOf, fidelityOf } from "./runFamily";
 import { UNMEASURED_LIMIT, runnerReads, unmeasuredLimits } from "./runnerReads";
 
@@ -12,20 +12,47 @@ export interface SettingsGroup {
   id: string;
   title: string;
   /** Dot paths of its settings, in the order of the form. */
-  fields: string[];
+  fields: readonly string[];
+  /** It also has the settings of this task that no group names, in the order of the schema. */
+  restOf?: TaskKind;
 }
 
-/** From what a run is, over what it sees, to how it is judged. */
+/** The choice of the task. The other settings in `task` belong to one task each. */
+export const KIND = "task.kind";
+
+/** From what a run is, over what it sees and does, to how it is judged. */
 export const GROUPS: readonly SettingsGroup[] = [
-  { id: "run", title: "Run", fields: ["custom_title", "task", "seed", "duration_s", "dt_s"] },
-  { id: "part", title: "Motion of the part", fields: ["object_motion"] },
+  { id: "run", title: "Run", fields: ["custom_title", KIND, "task.fidelity", "task.controller", "seed", "duration_s", "dt_s"] },
+  {
+    id: "part",
+    title: "Part and its motion",
+    fields: [
+      ...["shape_preset", "custom_scene", "initial_object_pose", "part_elevation_mm", "part_tilt_deg", "seam_kind", "surface_3d"].map((key) => `task.${key}`),
+      "object_motion",
+    ],
+  },
   { id: "timing", title: "Frame rate, delay and lost frames", fields: ["timing", "render_occlusion_window"] },
-  { id: "images", title: "Images", fields: ["render"] },
+  { id: "images", title: "Images", fields: ["render", "task.reject_glare_stations"] },
   {
     id: "calibration",
     title: "Stereo and calibration errors",
-    fields: ["stereo_rig", "stereo_mismatch", "calibration_mismatch"],
+    fields: ["stereo_rig", "stereo_mismatch", "calibration_mismatch", "task.laser_mismatch", "task.tool_error_mm_deg"],
   },
+  {
+    id: "finding",
+    title: "Finding the contour",
+    fields: ["external_prior_mode", "global_reloc_fps", "global_reloc_delay_s", "inject_false_proposals", "false_proposal_times_s"].map((key) => `task.${key}`),
+  },
+  {
+    id: "contour",
+    title: "Contour following",
+    fields: ["task.contour_offset_mm", "task.tool_gap_mm", "task.initial_offset_mm_deg", "task.contour"],
+    restOf: "planar_contour",
+  },
+  { id: "laser", title: "Laser seam following", fields: ["task.laser"], restOf: "seam" },
+  { id: "target", title: "Point target", fields: ["task.height_m", "task.initial_offset_mm_deg", "task.pbvs", "task.ibvs"], restOf: "set_point" },
+  { id: "pose_reach", title: "Pose reach", fields: [], restOf: "pose_reach" },
+  { id: "part_following", title: "Object following", fields: [], restOf: "part_following" },
   { id: "arm", title: "Arm", fields: ["actuator"] },
   { id: "gate", title: "Limits for a passed run", fields: ["gate"] },
 ];
@@ -35,7 +62,6 @@ export const LEFT_OUT: readonly string[] = ["id", "task.ibvs.assumed_depth_m"];
 
 /** Choices whose few names are too long to stand side by side in the column of the form. */
 const LONG_NAMES = [
-  "task",
   "task.controller",
   "task.fidelity",
   "stereo_rig",
@@ -46,11 +72,19 @@ const LONG_NAMES = [
 ];
 export const AS_LIST: Record<string, FieldUi> = Object.fromEntries(LONG_NAMES.map((path) => [path, { widget: "select" }]));
 
-/** The groups, and one more with the settings that no group names, so that none is missing. */
-export function settingsGroups(schema: JsonSchema): SettingsGroup[] {
-  const placed = new Set([...LEFT_OUT, ...GROUPS.flatMap((g) => g.fields)]);
-  const rest = fieldsAt(schema, "").map((f) => f.key).filter((key) => !placed.has(key));
-  return rest.length === 0 ? [...GROUPS] : [...GROUPS, { id: "other", title: "Other settings", fields: rest }];
+/**
+ * The groups of the form of `cfg`, with the settings that it can have, and one more with those that
+ * no group names, so that none is missing.
+ */
+export function settingsGroups(schema: JsonSchema, cfg: ScenarioConfig): SettingsGroup[] {
+  const mine = GROUPS.filter(({ restOf }) => restOf === undefined || restOf === cfg.task.kind);
+  const placed = new Set([...LEFT_OUT, "task", ...mine.flatMap((g) => g.fields)]);
+  const topLevel = fieldsAt(schema, "", schema, cfg).map((f) => f.key);
+  const ofTask = fieldsAt(schema, "task", schema, cfg).map((f) => `task.${f.key}`);
+  const known = new Set([KIND, ...topLevel, ...ofTask]);
+  const rest = (paths: string[]) => paths.filter((path) => !placed.has(path));
+  const groups = mine.map((g) => ({ ...g, fields: [...g.fields.filter((path) => known.has(path)), ...(g.restOf ? rest(ofTask) : [])] }));
+  return [...groups, { id: "other", title: "Other settings", fields: rest(topLevel) }].filter((g) => g.fields.length > 0);
 }
 
 /** The settings that the run of `cfg` does not read, as dot paths of settings or whole blocks. */
@@ -59,13 +93,12 @@ export function unreadSettings(cfg: ScenarioConfig): string[] {
   const family = configFamily(cfg);
   const [contour, laser] = [family === "contour", family === "laser"];
   const object = family === "object_follow";
-  const ofContour = (...names: string[]) => names.map((name) => `task.${name}`);
+  const onImages = ["shape_preset", "custom_scene", "part_elevation_mm", "part_tilt_deg", "reject_glare_stations", "external_prior_mode"];
+  const relocation = ["global_reloc_fps", "global_reloc_delay_s", "inject_false_proposals", "false_proposal_times_s"];
 
   const table: [read: boolean, ...paths: string[]][] = [
-    [!contour || reads.image, ...ofContour("shape_preset", "custom_scene", "reject_glare_stations", "external_prior_mode")],
-    [!contour || reads.image, ...ofContour("global_reloc_fps", "global_reloc_delay_s", "inject_false_proposals", "false_proposal_times_s")],
-    [!contour || reads.image, ...ofContour("part_elevation_mm", "part_tilt_deg")],
-    [!contour || !reads.image, ...ofContour("initial_offset_mm_deg")],
+    [!contour || reads.image, ...[...onImages, ...relocation].map((key) => `task.${key}`)],
+    [!contour || !reads.image, "task.initial_offset_mm_deg"],
     [!laser || reads.laserSearch, "task.laser.control.search_enabled"],
     [!laser || reads.laserWatchdog, "task.laser.control.watchdog_max_residual_px", "task.laser.control.watchdog_fault_frames"],
     [reads.stereoRigs.length > 1, "stereo_rig", "stereo_mismatch"],
@@ -126,12 +159,15 @@ export function withoutDefaults(
   preset: ScenarioConfig | null,
   edited: unknown,
 ): ScenarioConfig {
-  const known = [...leftOut(schema, cfg), ...(preset ? leftOut(schema, preset) : [])];
+  // Another task has other settings, also under the same name.
+  const { task } = edited as ScenarioConfig;
+  const base = preset && preset.task.kind !== task.kind ? { ...preset, task } : preset;
+  const known = [...leftOut(schema, cfg), ...(base ? leftOut(schema, base) : [])];
   const same = known.filter(([path, value]) => JSON.stringify(getAtPath(edited, path)) === JSON.stringify(value)).map(([path]) => path);
   // Without a default of its own, an absent setting is one that is switched off.
   const isOff = (path: string) =>
-    getAtPath(edited, path) === null && getAtPath(preset, path) === undefined && !known.some(([at]) => at === path);
-  const off = preset ? diffPaths(edited, preset).filter(isOff) : [];
+    getAtPath(edited, path) === null && getAtPath(base, path) === undefined && !known.some(([at]) => at === path);
+  const off = base ? diffPaths(edited, base).filter(isOff) : [];
   return [...same, ...off].reduce((next, path) => setAtPath(next, path, undefined), edited) as ScenarioConfig;
 }
 
@@ -167,7 +203,13 @@ export function schemaFor(schema: JsonSchema, cfg: ScenarioConfig): JsonSchema {
     return { ...block, properties: { ...block.properties, [key]: property } };
   };
   const $defs = { ...schema.$defs };
-  for (const name of ["PlanarContourSpec", "PoseReachSpec"]) {
+  // The other values lead to a contour run.
+  const target = $defs.SetPointSpec;
+  if (target?.properties?.controller && $defs.ControllerMode) {
+    const { description } = target.properties.controller;
+    $defs.SetPointSpec = { ...target, properties: { ...target.properties, controller: { description, $ref: "#/$defs/ControllerMode" } } };
+  }
+  for (const name of ["PlanarContourSpec", "SetPointSpec", "PoseReachSpec"]) {
     const spec = $defs[name];
     if (spec) $defs[name] = only(only(spec, "controller", reads.controllers, controllerOf(cfg)), "fidelity", ["analytical", "synthetic_image"], fidelityOf(cfg));
   }
@@ -186,6 +228,9 @@ export function fieldMessages(
 ): Record<string, string> {
   const messages: Record<string, string> = {};
   const shown = (path: string) => {
+    if (path === KIND) return true;
+    // The block of the task has no frame of its own.
+    if (path === "task") return false;
     if (fieldAt(schema, path, schema, cfg) === undefined) return false;
     if (isHidden(hidden, path)) return false;
     // Nothing is shown inside a block that is switched off.
@@ -194,10 +239,22 @@ export function fieldMessages(
   };
   for (const { path, text } of problems) {
     let at = path;
-    while (at !== "" && !shown(at)) at = at.split(".").slice(0, -1).join(".");
+    while (at !== "" && !shown(at)) at = at === "task" ? KIND : at.split(".").slice(0, -1).join(".");
     if (at !== "") messages[at] = messages[at] === undefined ? text : `${messages[at]} ${text}`;
   }
   return messages;
+}
+
+/** The choice of the task as a setting of its own: with the block it would be several hundred. */
+export function kindSchema(schema: JsonSchema): JsonSchema {
+  const block = schema.properties?.task;
+  const kinds = block ? resolveSchema(block, schema).schema.oneOf : undefined;
+  const choice: JsonSchema = {
+    title: "Task",
+    description: "What the run does. Each task has settings of its own, which come from a scenario of that task.",
+    oneOf: (kinds ?? []).map(({ description, properties }) => ({ type: "string", const: properties?.kind?.const, description })),
+  };
+  return { type: "object", properties: { kind: choice }, required: ["kind"] };
 }
 
 /** How many of the dot paths lie in the settings of a group. */

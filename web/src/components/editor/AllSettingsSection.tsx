@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type JsonSchema, SchemaValueForm, diffPaths, fieldAt, getAtPath, setAtPath } from "@vitavision/forms";
+import { type FieldUi, type JsonSchema, SchemaValueForm, type UiSchema, diffPaths, fieldAt, getAtPath, setAtPath } from "@vitavision/forms";
 import { Badge, Button } from "@vitavision/ui";
 import { api } from "../../api/client";
 import {
   AS_LIST,
+  KIND,
   type SettingsGroup,
   countIn,
   fieldMessages,
   hiddenFields,
   isHidden,
+  kindSchema,
   limitRemarks,
   schemaFor,
   settingsGroups,
@@ -17,9 +19,10 @@ import {
   withoutDefaults,
 } from "../../lib/allSettings";
 import { errorMessages } from "../../lib/apiError";
+import { keptNames } from "../../lib/runFamily";
 import { useCellStore } from "../../store/useCellStore";
 import { useEditorStore } from "../../store/useEditorStore";
-import type { ConfigError, ScenarioConfig } from "../../types/api";
+import type { ConfigError, ControllerMode, FidelityTier, ScenarioConfig, TaskKind } from "../../types/api";
 import { ErrorCallout } from "../ErrorCallout";
 import type { SectionProps } from "./shared";
 
@@ -75,13 +78,13 @@ function isEmptied(field: EventTarget): boolean {
  * `preset` for a comparison with `draft`: with the draft's name, which is no setting, and with an
  * absent value written as the draft writes it (`null` or no key).
  */
-function comparable(preset: ScenarioConfig, draft: ScenarioConfig): unknown {
-  let base = setAtPath(preset, "custom_title", draft.custom_title);
+function comparable(preset: ScenarioConfig, draft: ScenarioConfig): ScenarioConfig {
+  let base: unknown = setAtPath(preset, "custom_title", draft.custom_title);
   for (const path of diffPaths(draft, base)) {
     const value = getAtPath(draft, path);
     if (value == null && getAtPath(base, path) == null) base = setAtPath(base, path, value);
   }
-  return base;
+  return base as ScenarioConfig;
 }
 
 /** Every setting that the run reads, in groups, against the values of the scenario it was made from. */
@@ -102,7 +105,8 @@ export function AllSettingsSection({
   onUnread: (paths: string[]) => void;
 }) {
   const cell = useCellStore((s) => s.selected);
-  const isWithheld = useEditorStore((s) => Object.keys(s.withheld).length > 0);
+  const isKept = useEditorStore((s) => keptNames(s.kept).length > 0);
+  const changeTask = useEditorStore((s) => s.changeTask);
   const schema = useAnswer(
     () => api.scenarioSchema().then((s) => (loadedSchema = s)),
     "schema",
@@ -127,10 +131,14 @@ export function AllSettingsSection({
   }, [unread]);
 
   const draft = useMemo(() => (schema.value ? withDefaults(schema.value, written) : written), [schema.value, written]);
-  const baseline = useMemo(() => {
+  /** The scenario as a whole, for a reset. */
+  const original = useMemo(() => {
     if (!preset.value) return undefined;
     return comparable(schema.value ? withDefaults(schema.value, preset.value) : preset.value, draft);
   }, [schema.value, preset.value, draft]);
+  const isOtherTask = original !== undefined && original.task.kind !== draft.task.kind;
+  /** The settings of another task cannot be compared, so the form marks none of them. */
+  const baseline = useMemo(() => (isOtherTask ? { ...original, task: draft.task } : original), [isOtherTask, original, draft]);
 
   if (schema.errors) {
     return (
@@ -151,9 +159,10 @@ export function AllSettingsSection({
   const messages = fieldMessages(schema.value, draft, hidden, problems);
   if (refused) messages[refused.path] = refused.text;
   const form = schemaFor(schema.value, draft);
-  const changed = baseline ? diffPaths(draft, baseline) : [];
+  const kinds = kindSchema(schema.value);
+  const changed = [...(isOtherTask ? [KIND] : []), ...(baseline ? diffPaths(draft, baseline) : [])];
   const seen = changed.filter((path) => !isHidden(hidden, path));
-  const groups = settingsGroups(schema.value).filter((g) => g.fields.some((path) => !hidden[path]));
+  const groups = settingsGroups(schema.value, draft).filter((g) => g.fields.some((path) => !hidden[path]));
 
   const change = (next: unknown) => {
     const edited = diffPaths(next, draft);
@@ -166,6 +175,9 @@ export function AllSettingsSection({
       if (text) return setRefused({ source, path, text });
     }
     setRefused(null);
+    // These can lead to other settings, which the server knows.
+    if (edited.includes("task.controller")) return void changeTask({ controller: getAtPath(next, "task.controller") as ControllerMode });
+    if (edited.includes("task.fidelity")) return void changeTask({ fidelity: getAtPath(next, "task.fidelity") as FidelityTier });
     update(() => withoutDefaults(schema.value!, written, preset.value, next));
   };
 
@@ -185,7 +197,7 @@ export function AllSettingsSection({
           {baseline
             ? changed.length === 0
               ? `As in the scenario ${draft.id}.`
-              : `${changed.length} ${changed.length === 1 ? "value differs" : "values differ"} from the scenario ${draft.id}.`
+              : `${changed.length} ${changed.length === 1 ? "value differs" : "values differ"} from the scenario ${draft.id}.${isOtherTask ? " Its task is another one, so the settings of the task are not compared." : ""}`
             : preset.errors
               ? `Changes are not marked: ${preset.errors.join(" ")}`
               : "Loading the values of the scenario…"}{" "}
@@ -200,12 +212,12 @@ export function AllSettingsSection({
           <Button
             size="sm"
             variant="secondary"
-            disabled={!baseline || (changed.length === 0 && unread === "" && !isWithheld)}
+            disabled={!baseline || (changed.length === 0 && unread === "" && !isKept)}
             onClick={() => {
-              if (!baseline) return;
+              if (!original) return;
               setRefused(null);
               setResets((n) => n + 1);
-              reset(withoutDefaults(schema.value!, written, preset.value, baseline));
+              reset(withoutDefaults(schema.value!, written, preset.value, original));
             }}
           >
             Reset all
@@ -229,7 +241,20 @@ export function AllSettingsSection({
             onRefusedChange={(paths) => setHeld((h) => ({ ...h, [group.id]: paths }))}
             baseline={baseline}
             messages={messages}
-            ui={{ fields: { ...AS_LIST, ...hidden, ...limitRemarks(draft), ...othersHidden(form, group), ...unframed(group) }, order: group.fields }}
+            renderField={({ path }) =>
+              path === "task" ? (
+                <SchemaValueForm
+                  schema={kinds}
+                  value={{ kind: draft.task.kind }}
+                  onValueChange={(next) => void changeTask({ kind: (next as { kind: TaskKind }).kind })}
+                  baseline={original && { kind: original.task.kind }}
+                  messages={messages[KIND] === undefined ? undefined : { kind: messages[KIND] }}
+                  ui={{ fields: { kind: { widget: "select" } } }}
+                  columns={1}
+                />
+              ) : undefined
+            }
+            ui={layout(form, group, { ...AS_LIST, ...hidden, ...limitRemarks(draft) })}
           />
         </Group>
       ))}
@@ -237,15 +262,20 @@ export function AllSettingsSection({
   );
 }
 
-/** The form of one group shows no setting of the others. */
-function othersHidden(schema: JsonSchema, group: SettingsGroup) {
-  const others = Object.keys(schema.properties ?? {}).filter((key) => !group.fields.includes(key));
-  return Object.fromEntries(others.map((key) => [key, { hidden: true }]));
-}
-
-/** A block that is the whole group has its name in the heading of the group. */
-function unframed(group: SettingsGroup) {
-  return group.fields.length === 1 ? { [group.fields[0]!]: { frame: false } } : {};
+/** The form of one group, without the settings of the others. */
+function layout(schema: JsonSchema, group: SettingsGroup, ui: Record<string, FieldUi>): UiSchema {
+  const fields = group.fields.map((path) => (path === KIND ? "task" : path));
+  const others = Object.keys(schema.properties ?? {}).filter((key) => !fields.includes(key));
+  return {
+    groups: [{ id: group.id, fields }],
+    fields: {
+      ...ui,
+      ...Object.fromEntries(others.map((key) => [key, { hidden: true }])),
+      task: { hidden: !fields.includes("task"), span: 1 },
+      // A block that is the whole group has its name in the heading of the group.
+      ...(fields.length === 1 && { [fields[0]!]: { frame: false } }),
+    },
+  };
 }
 
 function Group({

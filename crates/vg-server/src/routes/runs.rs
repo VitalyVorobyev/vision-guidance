@@ -7,8 +7,8 @@ use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use vg_core::CellId;
 use vg_eval::{
-    ReadConfig, ScenarioCategory, ScenarioConfig, ScenarioId, editable_preset, fit_to_tool,
-    list_scenarios, scenario_schema, with_editable_fields,
+    ReadConfig, ScenarioCategory, ScenarioConfig, ScenarioId, change_task, editable_preset,
+    fit_to_tool, list_scenarios, scenario_schema, with_editable_fields,
 };
 
 use crate::cells::StudioCell;
@@ -18,9 +18,9 @@ use crate::saved_log::SavedLog;
 use crate::scene::build_preview_scene;
 use crate::state::{AppState, FrameCamera, check_config, check_seed, execute_and_cache};
 use crate::wire::{
-    CellQuery, ConfigPayloadRequest, DrawnRun, FrameQuery, FrameResponse, LoggedRun,
-    PreviewSceneResponse, ReadConfigResponse, RunRequest, RunResponse, SavedRun, ScenarioEntry,
-    ScenarioSettings, StereoFrameQuery, StereoFrameResponse,
+    CellQuery, ChangeTaskRequest, ChangeTaskResponse, ConfigPayloadRequest, DrawnRun, FrameQuery,
+    FrameResponse, LoggedRun, PreviewSceneResponse, ReadConfigResponse, RunRequest, RunResponse,
+    SavedRun, ScenarioEntry, StereoFrameQuery, StereoFrameResponse,
 };
 
 /// The preset that the request names, with its changes. The caller fits it to the tool of the cell
@@ -52,10 +52,7 @@ pub(crate) async fn scenarios(Query(q): Query<ScenarioListQuery>) -> Json<Vec<Sc
         list_scenarios()
             .into_iter()
             .filter(|d| with_regression || d.category == ScenarioCategory::Showcase)
-            .map(|scenario| ScenarioEntry {
-                settings: ScenarioSettings::of(&ScenarioConfig::preset(scenario.id)),
-                scenario,
-            })
+            .map(ScenarioEntry::new)
             .collect(),
     )
 }
@@ -174,7 +171,23 @@ pub(crate) async fn read_config_handler(
     check_seed("seed", cfg.seed)?;
     let cell = state.cell(req.cell).await?;
     let config = with_editable_fields(&cell.cell, cfg).map_err(|e| ApiError::from_run(&e))?;
-    Ok(Json(ReadConfigResponse { config, left_out }))
+    Ok(Json(ReadConfigResponse {
+        notes: config.notes(),
+        config,
+        left_out,
+    }))
+}
+
+/// `POST /api/change-task`: the configuration of the Editor after the user has chosen another task,
+/// controller or fidelity, see [`change_task`]. Not validated, like [`read_config_handler`].
+pub(crate) async fn change_task_handler(
+    State(state): State<AppState>,
+    ApiJson(req): ApiJson<ChangeTaskRequest>,
+) -> Result<Json<ChangeTaskResponse>, ApiError> {
+    let cell = state.cell(req.cell).await?;
+    let changed = change_task(&cell.cell, req.config, req.kept, req.change);
+    let (config, kept) = changed.map_err(|e| ApiError::from_run(&e))?;
+    Ok(Json(ChangeTaskResponse { config, kept }))
 }
 
 pub(crate) async fn preview_scene_handler(
@@ -236,6 +249,9 @@ mod request_compat_tests {
     //! of the resulting configuration JSON, or of the error status and message.
 
     use super::*;
+    use crate::wire::ScenarioSettings;
+    use vg_eval::scenario_workcell;
+    use vg_sim::Cell;
 
     fn request_battery() -> Vec<serde_json::Value> {
         let combos: Vec<serde_json::Value> = vec![
@@ -330,7 +346,7 @@ mod request_compat_tests {
             let settings = serde_json::to_value(ScenarioSettings::of(&preset)).unwrap();
             for (field, value) in settings.as_object().unwrap() {
                 // A text for the reader, and what a request cannot give back.
-                if field == "motion" || value.is_null() {
+                if ["motion", "takes_step"].contains(&field.as_str()) || value.is_null() {
                     continue;
                 }
                 let cfg = config(d.id, serde_json::json!({ field: value }))
@@ -345,6 +361,92 @@ mod request_compat_tests {
     }
 
     /// The Studio offers the height and the tilt of the part by these values.
+    /// The ends and the choices of what the Studio offers for each setting.
+    fn offered() -> Vec<(&'static str, Vec<serde_json::Value>)> {
+        use serde_json::json;
+        let on_off = || vec![json!(false), json!(true)];
+        let shapes = "kidney bracket_l plate_with_hole plate plate_variant straight_edge";
+        let words = |words: &str| words.split(' ').map(|w| json!(w)).collect();
+        vec![
+            ("seed", vec![json!(0), json!(99_999)]),
+            ("shape_preset", words(shapes)),
+            (
+                "disturbance_mm",
+                vec![json!(-10.0), json!(0.0), json!(10.0)],
+            ),
+            (
+                "disturbance_yaw_deg",
+                vec![json!(-6.0), json!(0.0), json!(6.0)],
+            ),
+            ("delay_ms", vec![json!(0.0), json!(150.0)]),
+            ("dropout_enabled", on_off()),
+            ("calib_mismatch_mm", vec![json!(-5.0), json!(5.0)]),
+            ("calib_mismatch_deg", vec![json!(-3.0), json!(3.0)]),
+            ("calib_mismatch_z_mm", vec![json!(-6.0), json!(6.0)]),
+            (
+                "stereo_rig",
+                words("mono wrist_stereo ceiling_stereo dual_stereo"),
+            ),
+            ("part_elevation_mm", vec![json!(-20.0), json!(120.0)]),
+            (
+                "part_tilt_deg",
+                vec![json!([-15.0, 15.0]), json!([0.0, 0.0])],
+            ),
+            ("bound_mpc", on_off()),
+            (
+                "guidance_law",
+                words("look_then_move pbvs ibvs hybrid_2_5d"),
+            ),
+            ("use_estimator", on_off()),
+            ("fov_governor", on_off()),
+            ("feedforward", on_off()),
+        ]
+    }
+
+    /// The page sends the settings that the entry of the scenario has with the chosen controller.
+    /// For every scenario and controller the server accepts any two of them together.
+    #[test]
+    fn a_request_can_have_the_settings_that_the_list_names_with_its_controller() {
+        let offered = offered();
+        for d in list_scenarios() {
+            let (id, slug) = (d.id, d.slug.clone());
+            let entry = ScenarioEntry::new(d);
+            assert!([0, 4].contains(&entry.with_controller.len()), "{slug}");
+            let own = std::iter::once((None, &entry.settings));
+            let chosen = entry.with_controller.iter().map(|s| (s.controller, s));
+            for (controller, settings) in own.chain(chosen) {
+                let step = settings.takes_step;
+                let settings = serde_json::to_value(settings).unwrap();
+                let takes = |name: &str| {
+                    !settings[name].is_null() || (step && name.starts_with("disturbance_"))
+                };
+                let request = |fields: &[(&str, &serde_json::Value)]| {
+                    let mut req = serde_json::json!({});
+                    if let Some(controller) = controller {
+                        req["controller"] = serde_json::to_value(controller).unwrap();
+                    }
+                    for (name, value) in fields {
+                        req[*name] = (*value).clone();
+                    }
+                    let cfg = config(id, req.clone());
+                    let runs = cfg.filter(|cfg| scenario_workcell(Cell::built_in(), cfg).is_ok());
+                    assert!(runs.is_some(), "{slug} refuses {req}");
+                };
+                let taken: Vec<_> = offered.iter().filter(|(name, _)| takes(name)).collect();
+                for (i, (a, first)) in taken.iter().enumerate() {
+                    for x in first {
+                        request(&[(a, x)]);
+                        for (b, second) in &taken[i + 1..] {
+                            for y in second {
+                                request(&[(a, x), (b, y)]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_scenario_that_refuses_a_raised_or_tilted_part_has_no_such_setting() {
         for d in list_scenarios() {

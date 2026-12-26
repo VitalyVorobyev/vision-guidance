@@ -27,7 +27,7 @@ export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
   return (
     <Section title="Planar Workpiece & Start Pose">
       <div className="flex flex-col gap-3">
-        {reads.contourPart ? (
+        {reads.image ? (
           <div role="radiogroup" aria-label="Workpiece shape" onKeyDown={onRadioKeyDown} className="grid grid-cols-3 gap-1.5">
             {SHAPE_CHOICES.map((opt) => {
               const active = opt.value === shape;
@@ -58,9 +58,9 @@ export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
           </p>
         )}
         <PartPoseFields draft={draft} update={update} />
-        {(reads.contourPart || raised) && <PartPlaneFields draft={draft} update={update} />}
+        {(reads.image || raised) && <PartPlaneFields draft={draft} update={update} />}
         <div className="grid grid-cols-2 gap-2">
-          {contour?.contour && (
+          {contour && (
             <NumberField
               label="Contour offset (mm)"
               value={contour.contour_offset_mm}
@@ -75,7 +75,7 @@ export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
               }
             />
           )}
-          {reads.startOffset && target?.initial_offset_mm_deg && (
+          {!reads.image && target && (
             <NumberField
               label="Start ΔZ (mm)"
               value={target.initial_offset_mm_deg[2]}

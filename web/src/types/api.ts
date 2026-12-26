@@ -121,6 +121,11 @@ export interface ScenarioDescriptor {
   pose_tolerance?: PoseTolerance | null;
   /** Its values for the settings that a run request can change. */
   settings: ScenarioSettings;
+  /**
+   * The same after a request for each controller, which can lead to another task with other settings.
+   * Empty if a request cannot name a controller.
+   */
+  with_controller: ScenarioSettings[];
 }
 
 /** Answer of `GET /api/scenarios`. */
@@ -128,7 +133,8 @@ export type ScenarioList = ScenarioDescriptor[];
 
 /**
  * What a scenario has for the fields of a `RunRequest`, under the same names. `null`: the scenario
- * refuses the setting, has no use for it or, for a step of the part, moves the part in another way.
+ * refuses the setting or has no use for it, so a request leaves it out. Only a step of the part can be
+ * `null` and still be asked for, see `takes_step`.
  */
 export interface ScenarioSettings {
   seed: number;
@@ -136,6 +142,8 @@ export interface ScenarioSettings {
   controller: ControllerMode | null;
   disturbance_mm: number | null;
   disturbance_yaw_deg: number | null;
+  /** Whether a request can ask for a step of the part, which replaces another motion. Not a setting. */
+  takes_step: boolean;
   /** How the part moves, in words; null at rest. Not a setting. */
   motion: string | null;
   /** The mean, if the latency of the scenario has stages. */
@@ -900,6 +908,11 @@ export interface RunResponse {
    * setting: the blocks that were left out, and an `external_prior_mode` that was replaced. Absent if none.
    */
   left_out?: string[];
+  /**
+   * What a reader of the configuration may take for something else, one sentence each, such as a
+   * changed setting that the run did not read (`vg_eval::ScenarioConfig::notes`). Absent if none.
+   */
+  notes?: string[];
   /** Active stereo rig extrinsics and baseline geometry (`F22`). Absent on older servers. */
   stereo_rig?: StereoRigWire;
   /** G7 object-follow runs only: the 3D workpiece (display mesh, tracking edges, platform, goal). */
@@ -922,13 +935,13 @@ export interface RunResponse {
   scene_note?: string;
 }
 
-type InBothRuns = "run_id" | "log" | "description" | "config" | "changes" | "left_out" | "events" | "no_repeat" | "program_note" | "no_scene";
+type InBothRuns = "run_id" | "log" | "description" | "config" | "changes" | "left_out" | "notes" | "events" | "no_repeat" | "program_note" | "no_scene";
 
 /**
  * A saved run of which only the log can be shown (`vg_server::LoggedRun`): its cell or its
  * configuration is not to be had. The server has no images of it.
  */
-export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "config" | "changes" | "left_out" | "events" | "no_repeat" | "program_note"> & {
+export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "config" | "changes" | "left_out" | "notes" | "events" | "no_repeat" | "program_note"> & {
   /** Absent if the server cannot read the configuration in the log. */
   description?: RunDescription;
   /** Why nothing is drawn, and what to do about it. */
@@ -1998,6 +2011,30 @@ export interface ReadConfigResponse {
   config: ScenarioConfig;
   /** As in `RunResponse`, but always there. */
   left_out: string[];
+  /** As in `RunResponse`, but always there. */
+  notes: string[];
+}
+
+/** What the user has chosen in the form of a configuration (`vg_eval::TaskChange`). */
+export type TaskChange = { kind: TaskKind } | { controller: ControllerMode } | { fidelity: FidelityTier };
+
+/**
+ * Settings of the user that the task of the configuration has no place for (`vg_eval::KeptSettings`).
+ * They come back with the task that has one.
+ */
+export interface KeptSettings {
+  /** The blocks of the tasks that the user has left. */
+  tasks: Task[];
+  /** The motion of the part, or that of its platform. */
+  object_motion?: ObjectMotion;
+  /** The `render.shading` that a seam run cannot have. */
+  shading?: ScenarioConfig["render"]["shading"];
+}
+
+/** `POST /api/change-task`. */
+export interface ChangeTaskResponse {
+  config: ScenarioConfig;
+  kept: KeptSettings;
 }
 
 export interface PreviewSceneResponse {
@@ -2017,6 +2054,8 @@ export interface PreviewSceneResponse {
   cell_notes: CellNotes;
   /** As in `RunResponse`. */
   changes: string[];
+  /** As in `RunResponse`, but always there. */
+  notes: string[];
   /** The place of the scenario's laser panel on this cell's table, when `surface_3d` puts it elsewhere. */
   panel_place?: PanelPlace;
   eih_png_base64?: string | null;

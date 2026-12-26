@@ -1,15 +1,9 @@
-import { useState } from "react";
 import { NumberField, type SectionProps } from "./shared";
 import { Button, Section } from "@vitavision/ui";
-import { api } from "../../api/client";
-import { errorMessages } from "../../lib/apiError";
 import { PLATFORM_FIELDS, motionChoices, sceneKind } from "../../lib/editorScene";
 import type { Motion6Dof, ObjectMotion, ScenarioConfig } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
-import { scenarioForTask } from "../../lib/runFamily";
-import { useCellStore } from "../../store/useCellStore";
 import { useEditorStore } from "../../store/useEditorStore";
-import { useGuidanceStore } from "../../store/useGuidanceStore";
 import { ErrorCallout } from "../ErrorCallout";
 
 type MotionType = ObjectMotion["type"];
@@ -53,31 +47,17 @@ function PlatformMotionFields({ motion, update }: { motion: Motion6Dof; update: 
   );
 }
 
-/** A 3D part whose motion is not a platform motion cannot run: offer the motion of a scenario. */
+/** A 3D part whose motion is not a platform motion cannot run. */
 function RestoreMotion({ draft }: { draft: ScenarioConfig }) {
-  const takeSettings = useEditorStore((s) => s.takeSettings);
-  const from = scenarioForTask(useGuidanceStore((s) => s.scenarios), draft)?.slug ?? draft.id;
-  const [problem, setProblem] = useState<string[] | null>(null);
-  const restore = async () => {
-    setProblem(null);
-    try {
-      const { object_motion } = await api.scenarioConfig(from, useCellStore.getState().selected);
-      if (object_motion.type !== "rigid6_dof") {
-        throw new Error(`The preset ${from} has no platform motion. Set object_motion in the JSON section.`);
-      }
-      takeSettings((c) => (c.id === draft.id ? { object_motion } : {}));
-    } catch (err) {
-      setProblem(errorMessages(err));
-    }
-  };
+  const changeTask = useEditorStore((s) => s.changeTask);
   return (
     <ErrorCallout
       tone="warning"
       title="This motion does not work for a 3D part"
-      messages={problem ?? [`A 3D part moves with its platform, but this configuration says "${draft.object_motion.type}".`]}
+      messages={[`A 3D part moves with its platform, but this configuration says "${draft.object_motion.type}".`]}
       actions={
-        <Button size="sm" variant="secondary" onClick={() => void restore()}>
-          Use the motion of the scenario {from}
+        <Button size="sm" variant="secondary" onClick={() => void changeTask({ kind: "part_following" })}>
+          Use the motion of a platform
         </Button>
       }
     />

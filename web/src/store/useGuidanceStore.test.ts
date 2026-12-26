@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
 import scenarioList from "../types/__fixtures__/scenarioList";
+import type { Changes } from "../lib/settings";
 import type { CompareResponse, RunRequest, RunResponse, ScenarioConfig } from "../types/api";
 
 /** Run requests the test answers by hand, in any order. */
@@ -186,6 +187,52 @@ describe("run requests are latest-wins", () => {
     expect(asked()).toEqual({ scenario, part_tilt_deg: [3, 0] });
     resetSettings();
     expect(asked()).toEqual({ scenario });
+  });
+
+  it("sends only settings that the run with the chosen controller has, whatever was changed before", () => {
+    useGuidanceStore.setState({ scenarios: scenarioList });
+    const { selectScenario, changeSettings, runSimulation } = useGuidanceStore.getState();
+    const asked = () => {
+      void runSimulation();
+      const { scenario: _, seed: __, ...sent } = pending[pending.length - 1]!.req;
+      return sent;
+    };
+    /** A change of every setting but the controller, also of those that the page does not offer. */
+    const all = {
+      ...{ shape_preset: "plate", disturbance_mm: 7, disturbance_yaw_deg: 5, delay_ms: 145, calib_mismatch_mm: 3.5 },
+      ...{ calib_mismatch_deg: 2.25, calib_mismatch_z_mm: 5.5, stereo_rig: "dual_stereo", part_elevation_mm: 115 },
+      ...{ part_tilt_deg: [14, 13], guidance_law: "ibvs", use_estimator: true, fov_governor: true, feedforward: false },
+      ...{ bound_mpc: true, dropout_enabled: true },
+    } as Changes;
+    for (const { slug, settings, with_controller } of scenarioList) {
+      for (const run of [settings, ...with_controller]) {
+        selectScenario(slug);
+        changeSettings({ ...all, controller: "contour_closed_loop" });
+        if (run.controller) changeSettings({ controller: run.controller });
+        for (const [name, value] of Object.entries(asked())) {
+          const mine = run[name as keyof typeof run];
+          const isStep = name.startsWith("disturbance_") && run.takes_step;
+          expect(name === "controller" || isStep || mine !== null, `${slug} ${run.controller} ${name}: ${String(value)}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("drops the governor of the contour follower with the controller, and with the way back to it", () => {
+    useGuidanceStore.setState({ scenarios: scenarioList });
+    const { selectScenario, changeSettings, resetSettings } = useGuidanceStore.getState();
+    const changes = () => useGuidanceStore.getState().changes;
+    selectScenario("e0_line_follow_disturbance");
+    changeSettings({ bound_mpc: true });
+    changeSettings({ controller: "pbvs" });
+    expect(changes()).toEqual({ controller: "pbvs" });
+    selectScenario("e0_pbvs_converge");
+    for (const bound_mpc of [true, false]) {
+      changeSettings({ controller: "contour_closed_loop" });
+      changeSettings({ bound_mpc });
+      resetSettings("controller");
+      expect(changes()).toEqual({});
+    }
   });
 
   it("sends every delay that differs from the scenario's, whatever the slider showed before", () => {

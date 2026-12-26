@@ -1812,7 +1812,7 @@ async fn read_config_returns_every_preset_unchanged() {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{slug}");
-        let unchanged = serde_json::json!({ "config": preset, "left_out": [] });
+        let unchanged = serde_json::json!({ "config": preset, "left_out": [], "notes": [] });
         assert_eq!(same, unchanged, "{slug}");
     }
 }
@@ -2298,5 +2298,40 @@ async fn a_saved_log_with_an_unusable_configuration_shows_only_the_log() {
             log.steps.len()
         );
         assert!(run.get("cell").is_none());
+    }
+}
+
+/// What the run does not read is said wherever the configuration is read, drawn, run or opened.
+#[tokio::test]
+async fn a_setting_without_effect_is_named_in_every_answer() {
+    let app = build_router(AppState::new(), None);
+    let mut cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E4EyeInHandContourFollow);
+    let config = |cfg: &vg_eval::ScenarioConfig| serde_json::json!({ "config": cfg });
+    let (_, plain) = post_json(&app, "/api/preview-scene", config(&cfg)).await;
+    assert_eq!(plain["notes"], serde_json::json!([]));
+
+    cfg.render.lit_lens_psf = true;
+    let notes = serde_json::json!(cfg.notes());
+    let note = notes[0].as_str().unwrap();
+    assert!(
+        note.starts_with("render.lit_lens_psf has no effect"),
+        "{note}"
+    );
+    for uri in ["/api/read-config", "/api/preview-scene", "/api/run-config"] {
+        let (status, answer) = post_json(&app, uri, config(&cfg)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["notes"], notes, "{uri}");
+    }
+
+    let mut log = vg_eval::run_scenario(&cfg).unwrap();
+    for is_drawn in [true, false] {
+        if !is_drawn {
+            log.cell.as_mut().unwrap().content_hash = "0".repeat(16);
+        }
+        let mut state = AppState::new();
+        assert_eq!(state.open_log(log.clone()).is_none(), is_drawn);
+        let (_, run) = get_json(&build_router(state, None), "/api/saved-run").await;
+        let run: Value = serde_json::from_slice(&run).unwrap();
+        assert_eq!(run["notes"], notes);
     }
 }

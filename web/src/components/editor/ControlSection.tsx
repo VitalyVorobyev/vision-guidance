@@ -1,6 +1,7 @@
-import { configFamily, familyFlags, controllerOf, taskOf, withChoice, withTask } from "../../lib/runFamily";
+import { configFamily, familyFlags, controllerOf, taskOf, withTask } from "../../lib/runFamily";
 import { Field, Section, Switch } from "@vitavision/ui";
 import type { ControllerMode, ExternalPriorMode, PlanarContourSpec, Surface3dControlConfig } from "../../types/api";
+import { useEditorStore } from "../../store/useEditorStore";
 import { runnerReads } from "../../lib/runnerReads";
 import { ChoiceGroup } from "../ChoiceGroup";
 import { NumberField, RangeField, laserOf, type SectionProps } from "./shared";
@@ -118,6 +119,8 @@ function PoseReachControl({ draft, update }: SectionProps) {
 
 function ContourControl({ draft, update }: SectionProps) {
   const run = taskOf(draft, "planar_contour");
+  const target = taskOf(draft, "set_point");
+  const changeTask = useEditorStore((s) => s.changeTask);
   const set = (patch: Partial<PlanarContourSpec["contour"]>) =>
     update((c) => withTask(c, { contour: { ...taskOf(c, "planar_contour")?.contour, ...patch } }));
   return (
@@ -128,10 +131,22 @@ function ContourControl({ draft, update }: SectionProps) {
         options={CONTROLLER_CHOICES.filter(
           ({ value }) => runnerReads(draft).controllers.includes(value) || value === controllerOf(draft),
         )}
-        onValueChange={(v) => update((c) => withChoice(c, { controller: v }))}
+        onValueChange={(v) => void changeTask({ controller: v })}
         columns={2}
       />
-      {run?.contour && (<>
+      {target && (
+        <RangeField
+          label="Stand-off"
+          value={target.height_m}
+          scale={1000}
+          min={180}
+          max={550}
+          step={10}
+          unit="mm"
+          onChange={(v) => update((c) => withTask(c, { height_m: v }))}
+        />
+      )}
+      {run && (<>
       <div className="grid grid-cols-2 gap-2">
         <RangeField
           label="Speed"
@@ -201,7 +216,7 @@ function ContourControl({ draft, update }: SectionProps) {
         label="Delay-compensating edge filter"
       />
       </>)}
-      {runnerReads(draft).externalPrior && run?.external_prior_mode && (
+      {runnerReads(draft).image && run && (
         <Field as="group" label="External prior mode">
           <ChoiceGroup<ExternalPriorMode["mode"]>
             ariaLabel="External prior mode"

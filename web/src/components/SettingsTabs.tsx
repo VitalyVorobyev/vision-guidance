@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Badge, Button, Field, NumberInput, Section, Slider, Switch, Tooltip } from "@vitavision/ui";
 import { Info, Shuffle, SlidersHorizontal } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
@@ -47,9 +48,11 @@ function useScenarioContext() {
   return { meta, laws, isPoseReach, isLaser, isImageRun, isObjectFollow, isStaticCamera };
 }
 
-/** The scenario's own values. */
+/** The scenario's own values, for a run with the chosen controller. */
 function useOwn(): ScenarioSettings | undefined {
-  return useGuidanceStore((s) => settingsOf(s.scenarios, s.activeScenario));
+  const { meta } = useScenarioContext();
+  const controller = useGuidanceStore((s) => s.changes.controller);
+  return useMemo(() => settingsOf(meta, controller), [meta, controller]);
 }
 
 /** The value of a setting for the next run: what the user chose, else that of the scenario. */
@@ -588,8 +591,8 @@ export function SetupTab() {
               />
               <ChangedMark name="controller" />
               <ToggleRow
-                checked={boundMpc && controller === "contour_closed_loop"}
-                disabled={controller !== "contour_closed_loop"}
+                checked={boundMpc}
+                disabled={own?.bound_mpc == null}
                 onChange={(v) => changeSettings({ bound_mpc: v })}
                 label="BoundMPC speed governor"
                 about="Slows down before corners so the cross-track error stays inside a corridor, with anti-windup integral action (LIT-009; 30/30 wins, −51 % cross-track RMS at 65 mm/s)."

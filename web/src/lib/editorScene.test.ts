@@ -57,7 +57,7 @@ describe("the Editor's Scene section", () => {
   it("says what is wrong with a 3D part that has a table-plane motion", () => {
     const html = scene({ ...moving, object_motion: { type: "static" } });
     expect(html).toContain("does not work for a 3D part");
-    expect(html).toContain("Use the motion of the scenario");
+    expect(html).toContain("Use the motion of a platform");
   });
 
   it("offers the seam for the task of a seam", () => {

@@ -10,7 +10,11 @@ import { configFamily, controllerOf, fidelityOf, taskOf } from "./runFamily";
 export interface RunnerReads {
   /** `timing.pixel_noise_std_px`: noise on projected features, only where no image is rendered. */
   pixelNoise: boolean;
-  /** An image is rendered: `render`, `render_occlusion_window`. */
+  /**
+   * An image is rendered: `render`, `render_occlusion_window`. A contour run without images does not
+   * search the contour and follows a flat straight edge; one with images starts from the path that
+   * the overhead camera found, and not from `initial_offset_mm_deg`.
+   */
   image: boolean;
   /** `render.noise_std_dn`; the photometric model has its own sensor noise. */
   readoutNoise: boolean;
@@ -20,12 +24,6 @@ export interface RunnerReads {
   textures: boolean;
   /** `calibration_mismatch.eih_*`: nothing in a static-camera run uses the wrist camera. */
   handEyeError: boolean;
-  /** Shape, height and tilt of a contour run's part; without images it is a flat straight edge. */
-  contourPart: boolean;
-  /** `initial_offset_mm_deg`: an image run starts from the path that the overhead camera found. */
-  startOffset: boolean;
-  /** `external_prior_mode`: how the contour is found in the overhead image. */
-  externalPrior: boolean;
   /** `task.laser.control.search_enabled`: a start guided from above always approaches on its own. */
   laserSearch: boolean;
   /** `task.laser.control.watchdog_max_residual_px`. */
@@ -38,7 +36,7 @@ export interface RunnerReads {
   normalGate: boolean;
   /** The values of `stereo_rig` that make a difference; one or none means there is no choice. */
   stereoRigs: readonly StereoRigMode[];
-  /** The values of `controller` with which the arm moves; none where the run has its own. */
+  /** The values of `controller` with which the arm moves, for a contour run and a set point. */
   controllers: readonly ControllerMode[];
 }
 
@@ -73,9 +71,6 @@ export function runnerReads(cfg: ScenarioConfig): RunnerReads {
     partAlbedo: image && !laser && !object && !photometric,
     textures: image && !laser && !object,
     handEyeError: taskOf(cfg, "part_following")?.static_camera == null,
-    contourPart: image,
-    startOffset: !image,
-    externalPrior: image && family === "contour",
     laserSearch: laser && sensors !== "overhead_guided",
     laserWatchdog: laser && sensors === "overhead_watchdog",
     yawGate: !object,
@@ -91,10 +86,8 @@ export function runnerReads(cfg: ScenarioConfig): RunnerReads {
           : [],
     // The point targets of `pbvs` and `ibvs` exist only without images: on images such a run takes
     // no picture, and the arm stands still.
-    controllers: laser || object || family === "pose_reach"
-      ? []
-      : image
-        ? ["contour_closed_loop", "open_loop_baseline"]
-        : ["contour_closed_loop", "open_loop_baseline", "pbvs", "ibvs"],
+    controllers: image
+      ? ["contour_closed_loop", "open_loop_baseline"]
+      : ["contour_closed_loop", "open_loop_baseline", "pbvs", "ibvs"],
   };
 }

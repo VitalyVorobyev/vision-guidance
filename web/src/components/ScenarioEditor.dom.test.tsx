@@ -4,9 +4,8 @@ import { type Root, createRoot } from "react-dom/client";
 import { Toaster, TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
-import { withChoice, withTask } from "../lib/runFamily";
-import scenarioList from "../types/__fixtures__/scenarioList";
-import type { ControllerMode, PreviewSceneResponse, ReadConfigResponse, RunResponse, ScenarioConfig, ScenarioDescriptor, SeamSpec, Surface3D, Task, TaskKind } from "../types/api";
+import { withTask } from "../lib/runFamily";
+import type { ChangeTaskResponse, ControllerMode, KeptSettings, PreviewSceneResponse, ReadConfigResponse, RunResponse, ScenarioConfig, ScenarioDescriptor, SeamSpec, Surface3D, Task, TaskChange, TaskKind } from "../types/api";
 import { laserOf } from "./editor/shared";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
@@ -39,6 +38,7 @@ const accepted = {
   cell: { id: { name: "built-in", content_hash: "0" } },
   cell_notes: { mismatch: [], ignored: [], unused: [] },
   changes: [],
+  notes: [],
 } as unknown as PreviewSceneResponse;
 
 /** Requests the tests answer by hand. */
@@ -51,6 +51,7 @@ const reads: Pending<ReadConfigResponse>[] = [];
 const previews: Pending<PreviewSceneResponse>[] = [];
 const runs: Pending<RunResponse>[] = [];
 const presets: Pending<ScenarioConfig>[] = [];
+const changes: Pending<ChangeTaskResponse>[] = [];
 const ask = <T,>(queue: Pending<T>[]) => (sent: unknown) =>
   new Promise<T>((resolve, reject) => queue.push({ sent, resolve, reject }));
 
@@ -60,6 +61,7 @@ vi.mock("../api/client", () => ({
     previewScene: ask(previews),
     runConfig: ask(runs),
     scenarioConfig: ask(presets),
+    changeTask: (config: ScenarioConfig, change: TaskChange, kept: KeptSettings) => ask(changes)({ config, change, kept }),
     scenarioSchema: async () => schema,
     workpieces: () => new Promise(() => {}),
     robot: () => new Promise(() => {}),
@@ -118,7 +120,9 @@ async function openEditor(draft: ScenarioConfig, section: "task" | "scene" | "se
     rawJson: JSON.stringify(draft, null, 2),
     entry: null,
     notes: [],
-    withheld: {},
+    remarks: [],
+    kept: { tasks: [] },
+    changeError: null,
     loadError: null,
     saveError: null,
     activeSection: section,
@@ -129,7 +133,7 @@ async function openEditor(draft: ScenarioConfig, section: "task" | "scene" | "se
 
 beforeEach(() => {
   vi.useFakeTimers();
-  for (const queue of [reads, previews, runs, presets]) queue.length = 0;
+  for (const queue of [reads, previews, runs, presets, changes]) queue.length = 0;
   useGuidanceStore.setState({ running: false, error: null, runData: null });
   page = document.body.appendChild(document.createElement("div"));
   root = createRoot(page);
@@ -311,7 +315,7 @@ describe("the badge and the actions follow the text on screen", () => {
   it("says what the server changed, until the text is what runs", async () => {
     await openEditor(planar, "json");
     await edit(JSON.stringify({ ...planar, seed: 0 }).replace('"seed":0', '"seed":1e999'));
-    await act(async () => reads[0]!.resolve({ config: planar, left_out: [] }));
+    await act(async () => reads[0]!.resolve({ config: planar, left_out: [], notes: [] }));
     await act(async () => previews[0]!.resolve(accepted));
     expect(badge()).toBe("Valid, see note");
     expect(page.textContent).toContain("instead of 1e999");
@@ -492,13 +496,16 @@ describe("the choices of the form", () => {
     expect(radio("Tier A").disabled).toBe(false);
   });
 
-  it("give a 3D part with a table-plane motion the motion of a scenario", async () => {
-    await openEditor({ ...platform, object_motion: { type: "static" } }, "scene");
-    await act(async () => button(`Use the motion of the scenario ${platform.id}`).click());
-    expect(presets[0]!.sent).toBe(platform.id);
-    await act(async () => presets[0]!.resolve(platform));
+  it("give a 3D part with a table-plane motion the motion of a platform", async () => {
+    const part: ScenarioConfig = { ...platform, object_motion: { type: "static" } };
+    await openEditor(part, "scene");
+    await act(async () => button("Use the motion of a platform").click());
+    expect(changes[0]!.sent).toEqual({ config: part, change: { kind: "part_following" }, kept: { tasks: [] } });
+    const kept: KeptSettings = { tasks: [], object_motion: { type: "static" } };
+    await act(async () => changes[0]!.resolve({ config: platform, kept }));
     expect(useEditorStore.getState().draft).toEqual(platform);
-    expect(useEditorStore.getState().withheld).toEqual({ object_motion: { type: "static" } });
+    expect(page.textContent).toContain("Kept while the task is part_following");
+    expect(page.textContent).toContain("object_motion static: task part_following needs rigid6_dof");
   });
 
   it("refuse a seed the page cannot hold, with the reason", async () => {
@@ -556,7 +563,7 @@ describe("a configuration from elsewhere is read by the server first", () => {
 
     await act(async () => button("Open without them").click());
     expect(reads).toHaveLength(2);
-    await act(async () => reads[1]!.resolve({ config: planar, left_out: [] }));
+    await act(async () => reads[1]!.resolve({ config: planar, left_out: [], notes: [] }));
     await act(async () => previews[0]!.resolve(accepted));
     expect(useEditorStore.getState().draft).toEqual(planar);
     expect(badge()).toBe("Valid, see note");
@@ -603,62 +610,98 @@ describe("a configuration from elsewhere is read by the server first", () => {
   });
 });
 
-describe("after a change of the task", () => {
-  it("by the tier and the controller, no hidden setting of the old task stays", async () => {
-    const line = withTask(planar, { controller: "open_loop_baseline", external_prior_mode: { mode: "straight_line" }, custom_scene: { shape: "x" } });
-    const analytical = withTask(line, { fidelity: "analytical" });
-    await openEditor(line);
-    const choose = (name: string) =>
-      act(async () => [...page.querySelectorAll<HTMLElement>('[role="radio"]')].find((r) => r.textContent!.includes(name))!.click());
-    await choose("Tier A");
-    expect(useEditorStore.getState().draft).toEqual(analytical);
-    await act(async () => useEditorStore.setState({ activeSection: "control" }));
-    await choose("PBVS");
-    expect(useEditorStore.getState().draft).toEqual(withChoice(analytical, { controller: "pbvs" }));
-    expect(useEditorStore.getState().draft!.task).not.toHaveProperty("custom_scene");
-    expect(page.textContent).toContain("Held back while the task is set_point");
-    expect(page.textContent).toContain("The settings of task planar_contour were taken out");
-    await choose("Open loop");
-    expect(useEditorStore.getState().draft).toEqual(analytical);
-  });
-
+describe("another task", () => {
+  const own = withTask(planar, { external_prior_mode: { mode: "straight_line" }, custom_scene: { shape: "x" } });
+  const line = withTask(own, { fidelity: "analytical" });
+  const point: ScenarioConfig = { ...planar, task: { kind: "set_point", controller: "pbvs", height_m: 0.35 } as Task };
+  const kept: KeptSettings = { tasks: [line.task] };
+  const last = <T,>(queue: Pending<T>[]) => queue[queue.length - 1]!;
+  const answer = (config: ScenarioConfig, k: KeptSettings = { tasks: [] }) => act(async () => last(changes).resolve({ config, kept: k }));
+  const choose = (name: string) =>
+    act(async () => [...page.querySelectorAll<HTMLElement>('[role="radio"]')].find((r) => r.textContent!.includes(name))!.click());
   /** The form of all settings of `draft`, whose scenario is `planar`. */
   async function openAll(draft: ScenarioConfig) {
     await openEditor(draft, "all");
-    await act(async () => presets[presets.length - 1]!.resolve(planar));
+    await act(async () => last(presets).resolve(planar));
   }
-  const toSetPoint = () =>
-    act(async () =>
-      useEditorStore.getState().updateDraft((c) => withChoice(c, { fidelity: "analytical", controller: "pbvs" })),
-    );
-  const own = withTask(planar, { external_prior_mode: { mode: "straight_line" }, custom_scene: { shape: "x" } });
+  const toSetPoint = async () => {
+    await act(async () => void useEditorStore.getState().changeTask({ controller: "pbvs" }));
+    await answer(point, kept);
+  };
 
-  it("a reset of all settings gives the scenario and not what was held back", async () => {
-    await openAll(own);
-    await toSetPoint();
-    expect(page.textContent).toContain("Held back while the task is set_point");
-    await act(async () => button("Reset all").click());
-    expect(useEditorStore.getState().draft).toEqual(planar);
-    expect(page.textContent).not.toContain("Held back");
-    // Nor does it come back later.
-    await toSetPoint();
-    await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: { kind: "planar_contour" } as Task })));
-    expect(useEditorStore.getState().draft!.task).not.toHaveProperty("custom_scene");
+  it("by the tier and the controller comes from the server, which hears of the settings that were kept", async () => {
+    await openEditor(own);
+    await choose("Tier A");
+    expect(changes[0]!.sent).toEqual({ config: own, change: { fidelity: "analytical" }, kept: { tasks: [] } });
+    await answer(line);
+    await act(async () => useEditorStore.setState({ activeSection: "control" }));
+    await choose("PBVS");
+    expect(changes[1]!.sent).toEqual({ config: line, change: { controller: "pbvs" }, kept: { tasks: [] } });
+    await answer(point, kept);
+    expect(useEditorStore.getState().draft).toEqual(point);
+    expect(page.textContent).toContain("Kept while the task is set_point");
+    expect(page.textContent).toContain("The settings of task planar_contour come back with it.");
+    await choose("Open loop");
+    expect(changes[2]!.sent).toEqual({ config: point, change: { controller: "open_loop_baseline" }, kept });
+    await answer(line);
+    expect(page.textContent).not.toContain("Kept while");
   });
 
-  it("a reset clears what is held back also when nothing else differs", async () => {
+  it("that the server refuses is said, and the draft stays", async () => {
+    await openEditor(line, "control");
+    await choose("PBVS");
+    await act(async () => changes[0]!.reject(new ApiRequestError(null, ["Cannot reach the Studio server."])));
+    const alert = page.querySelector("[role=alert]")!;
+    expect(alert.textContent).toContain("This choice could not be made");
+    expect(alert.textContent).toContain("Cannot reach the Studio server.");
+    expect(useEditorStore.getState().draft).toEqual(line);
+    await choose("PBVS");
+    await answer(point, kept);
+    expect(page.textContent).not.toContain("This choice could not be made");
+  });
+
+  it("in the form of all settings by its name, its controller and its fidelity", async () => {
     await openAll(planar);
-    await act(async () => useEditorStore.setState({ withheld: { tasks: { set_point: { kind: "set_point" } as Task } } }));
+    const pick = async (label: string, option: string) => {
+      await act(async () => page.querySelector<HTMLElement>(`[role=combobox][aria-label="${label}"]`)!.click());
+      const options = [...document.querySelectorAll<HTMLElement>("[role=option]")];
+      await act(async () => options.find((o) => o.textContent!.toLowerCase().startsWith(option))!.click());
+      await act(async () => vi.advanceTimersByTime(1000));
+      return (last(changes).sent as { change: TaskChange }).change;
+    };
+    expect(await pick("Task", "set")).toEqual({ kind: "set_point" });
+    await answer(point, kept);
+    expect(page.textContent).toContain("Its task is another one, so the settings of the task are not compared.");
+    expect(page.textContent).toContain("1 value differs");
+    expect(await pick("Controller", "open")).toEqual({ controller: "open_loop_baseline" });
+    await answer(line);
+    expect(page.textContent).not.toContain("Its task is another one");
+    expect(await pick("Fidelity", "synthetic")).toEqual({ fidelity: "synthetic_image" });
+    await answer(own);
+  });
+
+  it("a reset of all settings gives the scenario, and nothing is kept", async () => {
+    await openAll(own);
+    await toSetPoint();
     await act(async () => button("Reset all").click());
-    expect(useEditorStore.getState().withheld).toEqual({});
+    expect(useEditorStore.getState().draft).toEqual(planar);
+    expect(useEditorStore.getState().kept).toEqual({ tasks: [] });
     expect(button("Reset all").disabled).toBe(true);
   });
 
-  it("a reset of the task alone gives back the user's own settings", async () => {
+  it("a reset clears what is kept also when nothing else differs", async () => {
+    await openAll(planar);
+    await act(async () => useEditorStore.setState({ kept }));
+    await act(async () => button("Reset all").click());
+    expect(useEditorStore.getState().kept).toEqual({ tasks: [] });
+  });
+
+  it("a reset of the task alone asks for the one of the scenario, with the user's own settings", async () => {
     await openAll(own);
-    await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: { kind: "set_point" } as Task })));
+    await toSetPoint();
     await act(async () => page.querySelector<HTMLElement>('button[aria-label^="Reset Task"]')!.click());
-    expect(useEditorStore.getState().draft).toEqual(own);
+    expect(last(changes).sent).toEqual({ config: point, change: { kind: "planar_contour" }, kept });
+    await answer(own);
   });
 
   it("saving says which settings are not in the saved scenario", async () => {
@@ -669,63 +712,22 @@ describe("after a change of the task", () => {
     expect(document.body.textContent).not.toContain(text);
     await toSetPoint();
     await act(async () => button("Save").click());
-    expect(document.body.textContent).toContain(
-      `What is held back while the task is set_point ${text}: the settings of task planar_contour.`,
-    );
-  });
-
-  const scenarios = scenarioList as ScenarioDescriptor[];
-  const refused = (message: string) =>
-    act(async () => useEditorStore.setState({ check: { state: "invalid", messages: [message], problems: [] } }));
-
-  it("the block that is missing comes from a scenario of the new task, with the motion that it needs", async () => {
-    useGuidanceStore.setState({ scenarios });
-    await openEditor({ ...planar, task: { kind: "part_following" } as Task, seed: 5 }, "all");
-    await refused("a part_following run needs a rigid6_dof object_motion");
-    const slug = scenarios.find((d) => d.task === "part_following")!.slug;
-    const take = () => button(`Take task and object_motion from the scenario ${slug}`);
-    const wanted = presets.length;
-    await act(async () => take().click());
-    expect(presets[wanted]!.sent).toBe(slug);
-    await act(async () => presets[wanted]!.reject(new ApiRequestError(null, ["no server"])));
-    expect(page.querySelector("[role=alert]")!.textContent).toContain("no server");
-    await act(async () => take().click());
-    await act(async () => presets[wanted + 1]!.resolve(platform));
-    const { task, object_motion } = platform;
-    expect(useEditorStore.getState().draft).toEqual({ ...planar, task, seed: 5, object_motion });
-    // The motion of the user is not lost, and neither is the one that was taken.
-    expect(page.textContent).toContain(`object_motion ${planar.object_motion.type} was taken out: task part_following needs rigid6_dof`);
-    const to = (kind: TaskKind) => act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, task: { kind } as Task })));
-    await to("planar_contour");
-    expect(useEditorStore.getState().draft).toEqual({ ...planar, task: { kind: "planar_contour" }, seed: 5 });
-    await to("set_point");
-    await to("part_following");
-    expect(useEditorStore.getState().draft).toEqual({ ...planar, task, seed: 5, object_motion });
-    // A motion that the user has chosen since then stays.
-    await act(async () => useEditorStore.getState().updateDraft((c) => ({ ...c, object_motion: { type: "static" } })));
-    await to("planar_contour");
-    expect(useEditorStore.getState().draft!.object_motion).toEqual({ type: "static" });
-  });
-
-  it("nothing is offered for a problem of another kind", async () => {
-    useGuidanceStore.setState({ scenarios });
-    await openEditor(planar, "all");
-    await refused("duration_s must be positive");
-    expect(page.textContent).toContain("duration_s must be positive");
-    expect(page.textContent).not.toMatch(/from the scenario/);
+    expect(document.body.textContent).toContain(`What is kept while the task is set_point ${text}: the settings of task planar_contour.`);
   });
 });
 
-describe("a laser configuration that limits only the rotation", () => {
-  it("has a note until the normal error has a limit too", async () => {
-    const note = "The normal error has no limit";
-    await openEditor({ ...laser, gate: { ...laser.gate, max_yaw_rms_deg: 4.5, max_normal_rms_deg: null } });
-    expect(page.textContent).toContain(note);
-    await act(async () =>
-      useEditorStore.getState().updateDraft((c) => ({ ...c, gate: { ...c.gate, max_normal_rms_deg: 4.5 } })),
-    );
-    expect(page.textContent).not.toContain(note);
-  });
+it("a remark of the server about the configuration stands above the form until it is about another one", async () => {
+  const note = "render.lit_lens_psf has no effect in this run";
+  await openEditor(planar);
+  await type(byLabel("Duration (s)"), "7");
+  await act(async () => vi.advanceTimersByTime(1000));
+  await act(async () => previews[0]!.resolve({ ...accepted, notes: [note] }));
+  expect(page.textContent).toContain("This may not be what you want");
+  expect(page.textContent).toContain(note);
+  await type(byLabel("Duration (s)"), "99");
+  await act(async () => vi.advanceTimersByTime(1000));
+  await act(async () => previews[1]!.reject(new ApiRequestError(400, ["duration_s must be within [0.2, 30.0] s"])));
+  expect(page.textContent).not.toContain(note);
 });
 
 describe("the result of a run", () => {

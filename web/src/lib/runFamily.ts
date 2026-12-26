@@ -4,7 +4,7 @@
  * configuration has. Pure.
  */
 
-import type { ControllerMode, FidelityTier, PlanarContourSpec, ScenarioConfig, ScenarioDescriptor, ShownRun, Task, TaskKind } from "../types/api";
+import type { ControllerMode, FidelityTier, KeptSettings, PlanarContourSpec, ScenarioConfig, ScenarioDescriptor, ShownRun, Task, TaskKind } from "../types/api";
 
 /**
  * `object_follow` is a moving part under the wrist camera, and also a part that a static camera sees
@@ -69,102 +69,32 @@ export function familyFlags(family: RunFamily): FamilyFlags {
   return { laser: family === "laser", poseReach, objectFollow, cameraPath };
 }
 
-/** What a contour run and a run to a set point both have. */
-const SHARED = ["fidelity", "controller", "initial_offset_mm_deg", "initial_object_pose"] as const;
-
-/**
- * `cfg` with another fidelity or controller. Without images the controller decides between following
- * a contour and moving to a set point, so the task can change with it. The new one has only what both
- * have, until its other settings are taken from a scenario.
- */
-export function withChoice(cfg: ScenarioConfig, choice: { fidelity?: FidelityTier; controller?: ControllerMode }): ScenarioConfig {
-  if (cfg.task.kind !== "planar_contour" && cfg.task.kind !== "set_point") return "fidelity" in cfg.task ? withTask(cfg, choice) : cfg;
-  const { fidelity, controller } = { fidelity: fidelityOf(cfg), controller: controllerOf(cfg), ...choice };
-  const kind = fidelity === "analytical" && (controller === "pbvs" || controller === "ibvs") ? "set_point" : "planar_contour";
-  const own = kind === "set_point" ? { controller } : { fidelity, controller };
-  if (kind === cfg.task.kind) return withTask(cfg, own);
-  const { initial_offset_mm_deg, initial_object_pose } = cfg.task;
-  return { ...cfg, task: { kind, ...own, initial_offset_mm_deg, initial_object_pose } as Task };
-}
-
-/**
- * Settings that a form holds back, because the task cannot have them. `object_motion` is the motion
- * of the user while a 3D part has the one of a scenario, and after that the one of the part. `tasks`
- * has the settings of the tasks that the user has left.
- */
-export type Withheld = Partial<Pick<ScenarioConfig, "object_motion">> & {
-  tasks?: Partial<Record<TaskKind, Task>>;
-};
-
-/** Whether `task` has settings of its own. */
-const hasSettings = (task: Task) => Object.keys(task).length > 1;
-
-/** A 3D part moves only with its platform. */
-export const isPlatformMotion = (motion: ScenarioConfig["object_motion"]) => motion.type === "rigid6_dof";
-
-/**
- * `cfg`, whose task a form has changed from `was`, with the settings that the user had for the new
- * task before, and without a motion that it cannot have. What was `withheld` comes back if the new
- * task can have it. In a cell with a tool, the settings of a tool stay as they were, and the server
- * refuses them if they do not fit.
- */
-export function withholdForeign(cfg: ScenarioConfig, before: Withheld, was: Task): { config: ScenarioConfig; withheld: Withheld } {
-  const config = { ...cfg };
-  const withheld: Withheld = {};
-  const tasks: Withheld["tasks"] = { ...before.tasks };
-  const kept = tasks[cfg.task.kind];
-  if (kept) {
-    const chosen = Object.entries(cfg.task).filter(([name]) => (SHARED as readonly string[]).includes(name));
-    const between = [was.kind, cfg.task.kind].every((kind) => kind === "planar_contour" || kind === "set_point");
-    config.task = { ...kept, ...(between ? Object.fromEntries(chosen) : {}) } as Task;
-  }
-  delete tasks[cfg.task.kind];
-  if (was.kind !== cfg.task.kind && hasSettings(was)) tasks[was.kind] = was;
-  if (Object.keys(tasks).length > 0) withheld.tasks = tasks;
-  if (before.object_motion) {
-    const platform = cfg.task.kind === "part_following";
-    if (isPlatformMotion(before.object_motion) !== platform) withheld.object_motion = before.object_motion;
-    else if (isPlatformMotion(cfg.object_motion) !== platform) {
-      config.object_motion = before.object_motion;
-      withheld.object_motion = cfg.object_motion;
-    }
-  }
-  return { config, withheld };
-}
-
-/** One sentence for each setting that is `withheld`. */
-export function withheldTexts(withheld: Withheld): string[] {
+/** What is kept until a task has a place for it, in sentences. */
+export function keptTexts({ tasks, object_motion: motion, shading }: KeptSettings): string[] {
+  const kinds = tasks.map(({ kind }) => kind);
   const texts: string[] = [];
-  for (const kind of Object.keys(withheld.tasks ?? {})) texts.push(`The settings of task ${kind} were taken out with it.`);
-  const motion = withheld.object_motion;
+  if (kinds.length === 1) texts.push(`The settings of task ${kinds[0]} come back with it.`);
+  if (kinds.length > 1) texts.push(`The settings of each of these tasks come back with it: ${kinds.join(", ")}.`);
   if (motion) {
     texts.push(
-      isPlatformMotion(motion)
-        ? `object_motion ${motion.type} was taken out: it is the motion of the 3D part of task part_following.`
-        : `object_motion ${motion.type} was taken out: task part_following needs rigid6_dof, the motion of a platform.`,
+      motion.type === "rigid6_dof"
+        ? "object_motion rigid6_dof is the motion of the 3D part of task part_following."
+        : `object_motion ${motion.type}: task part_following needs rigid6_dof, the motion of a platform.`,
     );
   }
+  if (shading) texts.push(`render.shading ${shading}: task seam has a renderer of its own.`);
   return texts;
 }
 
-/** The names of what is `withheld`. */
-export const withheldNames = ({ tasks, ...settings }: Withheld): string[] => [
-  ...Object.keys(settings),
-  ...Object.keys(tasks ?? {}).map((kind) => `the settings of task ${kind}`),
+/** The names of what is kept. */
+export const keptNames = ({ tasks, ...settings }: KeptSettings): string[] => [
+  ...tasks.map(({ kind }) => `the settings of task ${kind}`),
+  ...Object.keys(settings).map((name) => (name === "shading" ? "render.shading" : name)),
 ];
 
 /** Family of a scenario of the list; one that is not listed counts as contour following. */
 export function scenarioFamily(scenario: Pick<ScenarioDescriptor, "task"> | undefined): RunFamily {
   return scenario ? FAMILY_OF[scenario.task] : "contour";
-}
-
-/** A scenario with values that fit the task of `cfg`: the one that it names, or else the first of that task. */
-export function scenarioForTask(
-  scenarios: readonly ScenarioDescriptor[],
-  cfg: Pick<ScenarioConfig, "id" | "task">,
-): ScenarioDescriptor | undefined {
-  const fitting = scenarios.filter((sc) => sc.task === cfg.task.kind);
-  return fitting.find((sc) => sc.slug === cfg.id) ?? fitting[0];
 }
 
 /**
