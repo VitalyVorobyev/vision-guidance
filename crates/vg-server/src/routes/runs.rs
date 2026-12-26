@@ -161,7 +161,9 @@ pub(crate) async fn saved_run_handler(
 /// `POST /api/read-config`: the configuration as the server reads it, with every omitted
 /// optional field at its default and the geometry the runner would choose written out, as
 /// [`scenario_config_handler`] does for a preset. Not validated: the Editor's form needs a complete
-/// configuration, also one it is about to repair. Only a seed that the page would round is refused.
+/// configuration, also one it is about to repair. Only settings that this version does not know and a
+/// seed that the page would round are refused. The Editor takes a problem with a path for the former
+/// and offers to read the configuration without them.
 pub(crate) async fn read_config_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<ConfigPayloadRequest>,

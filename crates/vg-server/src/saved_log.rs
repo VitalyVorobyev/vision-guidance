@@ -7,12 +7,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result as AnyResult, bail};
-use serde::Deserialize;
-use serde_json::{Value, json};
 use vg_core::{CellId, ExperimentLog};
 use vg_eval::{
     ConfigError, ContentRef, ExternalPriorMode, FileDoubt, MAX_RUN_STEPS, RunFiles, ScenarioConfig,
-    UPSTREAM_PINS, doubtful_files, file_note, program_note, run_memory,
+    UPSTREAM_PINS, UnknownFields, doubtful_files, file_note, program_note, run_memory,
+    unknown_fields,
 };
 use vg_program::PROGRAM;
 use vg_sim::Cell;
@@ -37,9 +36,6 @@ const RUN_ID: &str = "replay-0";
 /// the marks of one image. A run whose tracker keeps more candidates than any
 /// scenario asks for (a `detect_refine_top` of 9 or more) can write a log over this limit.
 pub const MAX_LOG_BYTES: u64 = 64 * 1024 * MAX_RUN_STEPS as u64;
-
-/// Most fields that are named as unknown.
-const MAX_NAMED_FIELDS: usize = 20;
 
 /// Read the log of a run from a file.
 ///
@@ -258,18 +254,16 @@ fn no_repeat(
     if !ignored.is_empty() {
         reasons.push(refusal(cfg, &ConfigError::join(&ignored)));
     }
-    let unknown = unknown_fields(&log.config);
-    if !unknown.is_empty() {
-        let more = if unknown.len() == MAX_NAMED_FIELDS {
-            " and perhaps more"
-        } else {
-            ""
-        };
-        reasons.push(format!(
-            "This version does not know these fields in the configuration of the log, and the next \
-             run is made without them: `{}`{more}.",
-            unknown.join("`, `")
-        ));
+    let UnknownFields { fields, more } = unknown_fields(&log.config);
+    if !fields.is_empty() {
+        let names: Vec<_> = fields.iter().map(|f| format!("`{}`", f.name)).collect();
+        let more = if more { " and more" } else { "" };
+        let why = format!(
+            "this version does not know these fields in the configuration of the log: {}{more}. \
+             The Editor can open it without them",
+            names.join(", ")
+        );
+        reasons.push(refusal(cfg, &why));
     }
     reasons
 }
@@ -305,62 +299,6 @@ fn scene_note(cfg: &ScenarioConfig, files: &[(ContentRef<'_>, FileDoubt)]) -> Op
     };
     let notes: Vec<_> = files.iter().filter_map(|(f, d)| note(f, d)).collect();
     (!notes.is_empty()).then(|| notes.join(" "))
-}
-
-/// The fields of a readable `config` that have no meaning in this version, by their paths, at
-/// most [`MAX_NAMED_FIELDS`].
-///
-/// Such a field can be told from the others without a list of names: the configuration can be
-/// read whatever its value is. No known field takes both an empty object and `true`.
-fn unknown_fields(config: &Value) -> Vec<String> {
-    fn readable(config: &Value) -> bool {
-        ScenarioConfig::deserialize(config).is_ok()
-    }
-    fn look_into(config: &mut Value, at: &str, name: &str, found: &mut Vec<String>) {
-        let inner: Vec<(String, String, bool)> = match config.pointer(at) {
-            Some(Value::Object(fields)) => fields
-                .keys()
-                .map(|key| {
-                    let escaped = key.replace('~', "~0").replace('/', "~1");
-                    let dot = if name.is_empty() { "" } else { "." };
-                    (format!("{at}/{escaped}"), format!("{name}{dot}{key}"), true)
-                })
-                .collect(),
-            Some(Value::Array(items)) => (0..items.len())
-                .filter(|&i| items[i].is_object() || items[i].is_array())
-                .map(|i| (format!("{at}/{i}"), format!("{name}[{i}]"), false))
-                .collect(),
-            _ => return,
-        };
-        for (at, name, is_field) in inner {
-            if found.len() == MAX_NAMED_FIELDS {
-                return;
-            }
-            let unknown = is_field && {
-                let value = config.pointer(&at).cloned().unwrap_or_default();
-                let any_value = [json!({}), json!(true)].into_iter().all(|other| {
-                    if let Some(field) = config.pointer_mut(&at) {
-                        *field = other;
-                    }
-                    readable(config)
-                });
-                if let Some(field) = config.pointer_mut(&at) {
-                    *field = value;
-                }
-                any_value
-            };
-            if unknown {
-                found.push(name);
-            } else {
-                look_into(config, &at, &name, found);
-            }
-        }
-    }
-    let mut found = Vec::new();
-    if readable(config) {
-        look_into(&mut config.clone(), "", "", &mut found);
-    }
-    found
 }
 
 /// A log edited by hand may have joint values that are not those of the robot.

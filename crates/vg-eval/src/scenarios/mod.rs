@@ -9,6 +9,7 @@
 //! | `validate` | [`ScenarioConfig::validate`] |
 //! | `overrides` | [`ScenarioOverrides`]: the run-request knobs shared by the server, CLI and wasm |
 //! | `schema` | `scenario_schema`: JSON Schema of the configuration, behind the feature `schema` |
+//! | `unknown` | [`unknown_fields`]: fields of a configuration that this version does not know |
 //! | `stop_event` | [`ScenarioConfig::stop_event`]: when a run that loses its view has to stop |
 //! | `catalog` | [`list_scenarios`], descriptors, pipeline and [`ScenarioConfig::scheduled_events`] |
 
@@ -22,6 +23,7 @@ mod registry;
 #[cfg(feature = "schema")]
 mod schema;
 mod stop_event;
+mod unknown;
 mod validate;
 
 #[cfg(test)]
@@ -42,6 +44,9 @@ pub use registry::{SCENARIOS, ScenarioSpec};
 #[cfg(feature = "schema")]
 pub use schema::scenario_schema;
 pub use stop_event::{StopEvent, TravelLimit};
+#[cfg(feature = "schema")]
+pub use unknown::refuse_unknown_fields;
+pub use unknown::{UnknownField, UnknownFields, unknown_fields};
 pub(crate) use validate::gate_errors;
 pub use validate::{ConfigError, MAX_RUN_STEPS};
 

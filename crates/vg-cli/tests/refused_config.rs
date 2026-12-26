@@ -3,7 +3,22 @@
 use std::path::Path;
 use std::process::Command;
 
+use serde_json::{Value, json};
 use vg_eval::{ScenarioConfig, ScenarioId};
+
+/// What `vg-cli run --config` prints on standard error for a file with this text, and whether it
+/// ran.
+fn run(name: &str, text: &str) -> (bool, String) {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.json"));
+    std::fs::write(&file, text).expect("written");
+    let output = Command::new(env!("CARGO_BIN_EXE_vg-cli"))
+        .args(["run", "--config"])
+        .arg(&file)
+        .output()
+        .expect("runs");
+    let text = String::from_utf8(output.stderr).expect("text");
+    (output.status.success(), text.trim_end().to_owned())
+}
 
 /// Every problem, in the words of `ScenarioConfig::validate`, in one line.
 #[test]
@@ -12,20 +27,68 @@ fn every_problem_is_printed_with_its_setting_and_the_allowed_range() {
     config.dt_s = 1.0;
     config.timing.jitter_s = -1.0;
     config.part_elevation_mm = 10.0;
-    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("refused.json");
-    std::fs::write(&file, serde_json::to_string(&config).expect("JSON")).expect("written");
-    let program = env!("CARGO_BIN_EXE_vg-cli");
-    let output = Command::new(program)
-        .args(["run", "--config"])
-        .arg(&file)
-        .output()
-        .expect("runs");
-    assert_eq!(output.status.code(), Some(1));
-    let text = String::from_utf8(output.stderr).expect("text");
+    let (ran, text) = run("refused", &serde_json::to_string(&config).expect("JSON"));
+    assert!(!ran);
     let expected = "Error: invalid ScenarioConfig: \
         dt_s must be finite and within [0.001, 0.1] s; \
         timing.jitter_s must be finite and >= 0; \
         part_elevation_mm and part_tilt_deg have no effect in an analytical run, whose part lies \
         flat on the table: contour runs with fidelity synthetic_image and pose reach use them";
-    assert_eq!(text.trim_end(), expected);
+    assert_eq!(text, expected);
+}
+
+/// A setting that nothing reads would change nothing, and the user would not notice.
+#[test]
+fn a_setting_that_does_not_exist_is_refused_by_its_path() {
+    let preset = |id| serde_json::to_value(ScenarioConfig::preset(id)).expect("JSON");
+    let start = preset(ScenarioId::E0PbvsConverge);
+    let (ran, text) = run("known", &start.to_string());
+    assert!(ran, "{text}");
+    let refused = |name: &str, edit: &dyn Fn(&mut Value)| {
+        let mut config = start.clone();
+        edit(&mut config);
+        let (ran, text) = run(name, &config.to_string());
+        assert!(!ran, "{name} was run");
+        let start = "Error: invalid ScenarioConfig: ";
+        text.strip_prefix(start).expect(&text).to_owned()
+    };
+    let unknown = "is not a setting that this version knows";
+    assert_eq!(
+        refused("top-level", &|c| c["tool_gap"] = 5.0.into()),
+        format!("tool_gap {unknown} (did you mean tool_gap_mm?)")
+    );
+    assert_eq!(
+        refused("nested", &|c| c["gate"]["max_tilt_rms_dg"] = 1.0.into()),
+        format!("gate.max_tilt_rms_dg {unknown} (did you mean max_tilt_rms_deg?)")
+    );
+    let spot = json!({ "center_obj_mm": [0, 0], "radius_mm": 5, "peak_dn": 90 });
+    let mut wrong = spot.clone();
+    wrong["specular_lobe_deg"] = 10.into();
+    assert_eq!(
+        refused("list", &|c| c["render"]["glare_spots"] =
+            json!([spot, wrong])),
+        format!(
+            "render.glare_spots[1].specular_lobe_deg {unknown} (did you mean specular_lobe_rad?)"
+        )
+    );
+    assert_eq!(
+        refused("two", &|c| {
+            c["warp_drive"] = Value::Null;
+            c["timing"]["clock_ofset_s"] = 0.1.into();
+        }),
+        format!(
+            "timing.clock_ofset_s {unknown} (did you mean clock_offset_s?); warp_drive {unknown}"
+        )
+    );
+    // The object of this scenario stands still, so it has no velocity.
+    assert_eq!(
+        refused("other-kind", &|c| c["object_motion"]["vx_mm_s"] = 9.into()),
+        format!("object_motion.vx_mm_s {unknown}")
+    );
+    let many = refused("many", &|c| {
+        let fields = c.as_object_mut().expect("fields");
+        fields.extend((0..21).map(|i| (format!("zz{i:02}"), i.into())));
+    });
+    assert_eq!(many.matches(unknown).count(), 20, "{many}");
+    assert!(many.contains("only the first 20"), "{many}");
 }

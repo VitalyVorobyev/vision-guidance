@@ -1564,6 +1564,74 @@ async fn a_config_with_a_wrong_field_is_refused_naming_the_field() {
     }
 }
 
+/// A setting that nothing reads would change nothing, and the user would not notice.
+#[tokio::test]
+async fn a_setting_that_does_not_exist_is_refused_wherever_a_configuration_is_sent() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(&app, "/api/scenarios/e4_eye_in_hand_contour_follow/config").await;
+    let mut config: Value = serde_json::from_slice(&raw).unwrap();
+    config["part_elevation"] = 60.into();
+    let spot =
+        serde_json::json!({ "center_obj_mm": [0, 0], "radius_mm": 5, "peak_dn": 90, "r": 1 });
+    config["render"]["glare_spots"] = serde_json::json!([spot]);
+    for uri in [
+        "/api/run-config",
+        "/api/preview-scene",
+        "/api/live",
+        "/api/read-config",
+    ] {
+        let (status, body) = post_json(&app, uri, serde_json::json!({ "config": config })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+        let errors = body["validation_errors"].as_array().unwrap();
+        let paths: Vec<_> = errors.iter().map(|e| e["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["part_elevation", "render.glare_spots.0.r"], "{uri}");
+        let text = errors[0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("did you mean part_elevation_mm?"),
+            "{uri}: {text}"
+        );
+        assert!(body["error"].as_str().unwrap().contains(text), "{uri}");
+    }
+
+    // The Editor can open it without them, and only when it says so.
+    let without =
+        |ignore: bool| serde_json::json!({ "config": config, "ignore_unknown_fields": ignore });
+    let (status, read) = post_json(&app, "/api/read-config", without(true)).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert!(read.get("part_elevation").is_none());
+    assert_eq!(read["render"]["glare_spots"][0]["radius_mm"], 5.0);
+    let (status, _) = post_json(&app, "/api/read-config", without(false)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// The log of a run of version 0.2.0, cut to two steps, with a setting in it that later versions
+/// do not have.
+#[tokio::test]
+async fn a_saved_log_with_a_setting_from_another_version_is_shown_with_a_note() {
+    let text = include_str!("fixtures/log_v0.2.0_old_setting.json");
+    let log = vg_core::ExperimentLog::from_json(text).unwrap();
+    let config = log.config.clone();
+    let mut state = AppState::new();
+    assert_eq!(state.open_log(log), None);
+    let run = saved_run(state).await;
+    assert_eq!(run["log"]["steps"].as_array().unwrap().len(), 2);
+    let notes: Vec<_> = run["no_repeat"].as_array().unwrap().iter().collect();
+    let note = notes.iter().filter_map(|n| n.as_str());
+    let note: Vec<_> = note
+        .filter(|n| n.contains("`timing.old_delay_s`"))
+        .collect();
+    assert!(
+        note.len() == 1 && note[0].contains("refuses to repeat"),
+        "{notes:?}"
+    );
+
+    // The note is true.
+    let app = build_router(AppState::new(), None);
+    let again = serde_json::json!({ "config": config });
+    let (status, body) = post_json(&app, "/api/run-config", again).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
 /// The Editor's form gets only what this returns, so it must be complete even when the text the
 /// user wrote is not, and must not refuse a configuration that is merely invalid.
 #[tokio::test]

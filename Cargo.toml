@@ -44,9 +44,11 @@ nalgebra = { version = "0.34", features = ["serde-serialize"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 serde_path_to_error = "0.1"
-# Only behind the feature `schema`, which `vg-server` switches on. Without `preserve_order`: it would
+# Only behind the feature `schema`, which `vg-server` and `vg-cli` switch on. Without `preserve_order`: it would
 # also change the order of the fields in `serde_json`, and with it the logs and their hashes.
 schemars = "1.2"
+# Finds the setting that a misspelled one may mean; the version that `clap` uses.
+strsim = "0.11"
 # The XML reader of `urdf-rs`, to check a URDF with the parser that will read it.
 RustyXML = "0.3"
 thiserror = "2"

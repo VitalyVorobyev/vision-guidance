@@ -125,6 +125,34 @@ async fn every_preset_fits_the_schema_and_has_no_key_outside_it() {
     }
 }
 
+/// `unknown_fields` of vg-eval tells an unknown field by this.
+#[tokio::test]
+async fn no_setting_takes_both_an_empty_object_and_true() {
+    fn settings<'a>(schema: &'a Value, found: &mut Vec<(&'a String, &'a Value)>) {
+        match schema {
+            Value::Object(keys) => {
+                found.extend(schema["properties"].as_object().into_iter().flatten());
+                keys.values().for_each(|inner| settings(inner, found));
+            }
+            Value::Array(items) => items.iter().for_each(|inner| settings(inner, found)),
+            _ => {}
+        }
+    }
+    let root = schema().await;
+    let mut found = Vec::new();
+    settings(&root, &mut found);
+    let takes = |setting, value: Value| misfits(&root, setting, &value, "").is_empty();
+    let (mut switches, mut blocks) = (0, 0);
+    for (key, setting) in found {
+        let switch = takes(setting, true.into());
+        let block = takes(setting, serde_json::json!({}));
+        assert!(!(switch && block), "{key}");
+        switches += usize::from(switch);
+        blocks += usize::from(block);
+    }
+    assert!(switches > 10 && blocks > 5, "{switches} {blocks}");
+}
+
 /// Adds to `value` every setting that it leaves out, with the default of the schema. Returns the
 /// paths of those whose value nobody states.
 fn add_defaults(root: &Value, schema: &Value, value: &mut Value, at: &str) -> Vec<String> {
