@@ -86,6 +86,19 @@ impl ScenarioConfig {
                 ));
             }
         }
+        // Accepted for the same reason.
+        if runner_kind(self) == RunnerKind::Analytical && self.task == Task::PlanarContour {
+            let ignored = [
+                ("custom_scene", self.custom_scene.is_some()),
+                ("external_prior_mode straight_line", self.traces_a_line()),
+            ];
+            for (setting, _) in ignored.into_iter().filter(|(_, is_set)| *is_set) {
+                notes.push(format!(
+                    "{setting} has no effect with fidelity analytical: that run follows a computed \
+                     straight line. Choose synthetic_image to use it."
+                ));
+            }
+        }
         notes
     }
 

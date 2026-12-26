@@ -189,20 +189,14 @@ fn insert_opt(m: &mut BTreeMap<String, f64>, key: &str, v: Option<f64>) {
     }
 }
 
-/// The second part of the case `e2_unknown_contour_suite`. Its run shows that the outline of one
-/// part is found and traced; here the same extraction has to find the outlines of the four parts of
-/// `vg-cli e2-suite`.
-fn finds_the_other_outlines(cell: &Cell, seed: u64) -> Result<bool> {
-    Ok(run_e2_contour_suite(cell, seed)?.success)
-}
-
-/// Metrics of one preset run and its golden log hashes.
+/// Metrics of one preset run in `cell` and its golden log hashes.
 fn scenario_case(
+    cell: &Cell,
     id: ScenarioId,
     category: ScenarioCategory,
 ) -> Result<(RegressionCase, RunHashes)> {
     let cfg = ScenarioConfig::preset(id);
-    let run = ScenarioRun::run(Cell::built_in(), &cfg)?;
+    let run = ScenarioRun::run(cell, &cfg)?;
     let summary = &run.log().summary;
     let mut metrics = BTreeMap::new();
     let mut passed = summary.success;
@@ -286,7 +280,9 @@ fn scenario_case(
         insert_opt(&mut metrics, "normal_rms_deg", s.laser.normal_rms_deg);
     }
     if id == ScenarioId::E2UnknownContourSuite {
-        passed &= finds_the_other_outlines(Cell::built_in(), cfg.seed)?;
+        // The run traces the outline of one part, the kidney. The case also needs the outlines of
+        // all four parts of `vg-cli e2-suite`, of which the kidney is one.
+        passed &= run_e2_contour_suite(cell, cfg.seed)?.success;
     }
     let case = RegressionCase {
         id: id.slug().to_owned(),
@@ -367,7 +363,8 @@ impl Job {
         if self.monte_carlo {
             return Ok((monte_carlo_case(self.scenario)?, None));
         }
-        let (case, hash) = scenario_case(self.scenario, self.scenario.category())?;
+        let (case, hash) =
+            scenario_case(Cell::built_in(), self.scenario, self.scenario.category())?;
         Ok((case, Some(hash)))
     }
 }
@@ -636,10 +633,12 @@ mod tests {
         assert_eq!(compare_regression(&base, &none, &tol, &only("b")).len(), 1);
     }
 
-    /// The E2 case fails if the outlines are not found well enough, here because the overhead camera
-    /// hangs so high that a pixel covers several times as much of the table.
+    /// The E2 case fails if the outlines of the suite are not accurate enough, although its run
+    /// passes. Here the overhead camera hangs so high that a pixel covers several times as much of
+    /// the table.
     #[test]
-    fn the_e2_case_needs_the_outlines_of_the_other_parts() {
+    fn the_e2_case_needs_the_outlines_of_all_four_parts() {
+        let id = ScenarioId::E2UnknownContourSuite;
         let cell = Cell::built_in();
         let set = cell.assumed_calibration().unwrap();
         let camera = &set.external;
@@ -653,8 +652,13 @@ mod tests {
             })
             .unwrap()
         };
-        assert!(finds_the_other_outlines(&raised(1.0), 202).unwrap());
-        assert!(!finds_the_other_outlines(&raised(4.0), 202).unwrap());
+        for (factor, passes) in [(1.0, true), (3.0, false)] {
+            let cell = raised(factor);
+            let run = ScenarioRun::run(&cell, &ScenarioConfig::preset(id)).unwrap();
+            assert!(run.log().summary.success, "the run, at {factor}");
+            let (case, _) = scenario_case(&cell, id, id.category()).unwrap();
+            assert_eq!(case.passed, passes, "the case, at {factor}");
+        }
     }
 
     /// Measuring a slow case again must not hide what its first run found.

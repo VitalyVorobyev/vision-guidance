@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::{Value, json};
 use vg_eval::golden::{GoldenHashes, RunHashes, ScenarioRun};
 use vg_eval::{
-    ExternalPriorMode, ReadConfig, RunnerKind, ScenarioConfig, ScenarioId, SeamKind, Task,
-    editable_preset, list_scenarios, runner_kind, unknown_fields,
+    ControllerMode, ExternalPriorMode, ReadConfig, RunnerKind, ScenarioConfig, ScenarioId,
+    ScenarioOverrides, SeamKind, Task, editable_preset, list_scenarios, runner_kind,
+    unknown_fields,
 };
 use vg_sim::Cell;
 
@@ -124,8 +125,9 @@ fn every_preset_of_version_0_2_0_is_read_as_the_preset_of_today() {
     let mut names = Vec::new();
     for line in old.lines() {
         assert!(!line.contains("\"task\""));
-        let ReadConfig { config, left_out } = serde_json::from_str(line).unwrap();
-        assert_eq!(left_out, [""; 0], "{}", config.id.slug());
+        let read: ReadConfig = serde_json::from_str(line).unwrap();
+        assert_eq!(read.notes(), [""; 0], "{}", read.config.id.slug());
+        let config = read.config;
         let today = serde_json::to_string(&preset(config.id)).unwrap();
         assert_eq!(serde_json::to_string(&config).unwrap(), today);
         // Written and read again, it stays what it is.
@@ -230,6 +232,12 @@ fn an_older_file_keeps_what_its_name_and_its_controller_meant() {
         let expected = ExternalPriorMode::StraightLine { use_render };
         assert_eq!(read.external_prior_mode, expected);
     }
+    // Written by hand into a file without a task, the search for a line is what it says.
+    for use_render in [false, true] {
+        let mode = json!({ "mode": "straight_line", "use_render": use_render });
+        let read = with(line, "external_prior_mode", mode).external_prior_mode;
+        assert_eq!(read, ExternalPriorMode::StraightLine { use_render });
+    }
     // The name meant nothing in another kind of run.
     let mode = with(ScenarioId::E4OpenLoopBaseline, "seed", 1.into()).external_prior_mode;
     assert_eq!(mode, ExternalPriorMode::Otsu);
@@ -281,6 +289,151 @@ fn an_older_file_keeps_what_its_name_and_its_controller_meant() {
         let read = read(old_form(&full)).config;
         assert_eq!((read.seam_kind, &read.surface_3d), (None, &full.surface_3d));
     }
+}
+
+/// The search for a line replaces what the file says, so the file no longer says what the run does.
+#[test]
+fn a_replaced_way_to_find_the_path_is_named() {
+    let notes = |id, mode: Value| {
+        let mut config = old_form(&preset(id));
+        config["external_prior_mode"] = mode;
+        read(config).notes()
+    };
+    let line = ScenarioId::E1ExternalLineOpenLoop;
+    let proposal = preset(ScenarioId::E6PriorGuidedAcquisitionScaled).external_prior_mode;
+    let proposal = serde_json::to_value(proposal).unwrap();
+    for mode in [
+        json!({ "mode": "coarse_mask_only" }),
+        json!({ "mode": "hybrid_subpixel_from_prior" }),
+        proposal,
+    ] {
+        let name = mode["mode"].as_str().unwrap().to_owned();
+        let notes = notes(line, mode.clone());
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        let start = format!("external_prior_mode {name} is replaced by straight_line");
+        assert!(notes[0].starts_with(&start), "{notes:?}");
+    }
+    // Nobody chose these: the first is the mode of the preset.
+    assert_eq!(notes(line, json!({ "mode": "otsu" })), [""; 0]);
+    assert_eq!(notes(line, json!({ "mode": "straight_line" })), [""; 0]);
+    let other = ScenarioId::E4OpenLoopBaseline;
+    assert_eq!(notes(other, json!({ "mode": "coarse_mask_only" })), [""; 0]);
+}
+
+/// `--controller` names one setting. Another one that does not fit the new task must not stop the
+/// run.
+#[test]
+fn a_changed_controller_takes_out_what_its_task_cannot_have() {
+    let scene = json!({
+        "primary": { "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 },
+        "distractors": [],
+    });
+    let analytical = |id, field: &str, value: Value| {
+        let mut config = serde_json::to_value(preset(id)).unwrap();
+        config["fidelity"] = "analytical".into();
+        config[field] = value;
+        read(config).config
+    };
+    let line = ScenarioId::E1ExternalLineOpenLoop;
+    let line = analytical(
+        line,
+        "external_prior_mode",
+        json!({ "mode": "straight_line" }),
+    );
+    let scene = analytical(ScenarioId::E0LineFollowDisturbance, "custom_scene", scene);
+    let height = analytical(ScenarioId::E0PbvsConverge, "set_point_height_m", 0.4.into());
+    for (cfg, controller, task, left_out) in [
+        (
+            &line,
+            ControllerMode::Pbvs,
+            Task::SetPoint,
+            "external_prior_mode",
+        ),
+        (&scene, ControllerMode::Ibvs, Task::SetPoint, "custom_scene"),
+        (
+            &height,
+            ControllerMode::ContourClosedLoop,
+            Task::PlanarContour,
+            "set_point_height_m",
+        ),
+    ] {
+        let mut changed = cfg.clone();
+        let overrides = ScenarioOverrides {
+            controller: Some(controller),
+            ..ScenarioOverrides::default()
+        };
+        let notes = overrides
+            .apply(&mut changed)
+            .expect("the user named only the controller");
+        assert_eq!(changed.task, task);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with(left_out), "{notes:?}");
+        assert_eq!(changed.external_prior_mode, ExternalPriorMode::Otsu);
+        assert!(changed.custom_scene.is_none() && changed.set_point_height_m.is_none());
+
+        // Nothing is taken out where the task stays, also if only the seed changes.
+        for overrides in [
+            ScenarioOverrides {
+                controller: Some(cfg.controller),
+                ..Default::default()
+            },
+            ScenarioOverrides {
+                seed: Some(3),
+                ..Default::default()
+            },
+        ] {
+            let mut same = cfg.clone();
+            assert_eq!(overrides.apply(&mut same).unwrap(), [""; 0]);
+            same.seed = cfg.seed;
+            let json = |c| serde_json::to_string(c).unwrap();
+            assert_eq!(json(&same), json(cfg));
+        }
+    }
+}
+
+/// `ScenarioOverrides::build` has no place for a note, so no preset may need one.
+#[test]
+fn every_preset_takes_every_controller_without_losing_a_setting() {
+    for id in ids() {
+        for controller in [
+            ControllerMode::Pbvs,
+            ControllerMode::Ibvs,
+            ControllerMode::ContourClosedLoop,
+            ControllerMode::OpenLoopBaseline,
+        ] {
+            let mut cfg = preset(id);
+            if cfg.task == Task::PartFollowing {
+                continue;
+            }
+            let overrides = ScenarioOverrides {
+                controller: Some(controller),
+                ..ScenarioOverrides::default()
+            };
+            assert_eq!(overrides.apply(&mut cfg).unwrap(), [""; 0], "{}", id.slug());
+        }
+    }
+}
+
+/// What a run without images does not read, and what `validate` accepts all the same.
+#[test]
+fn a_run_without_images_says_that_it_finds_no_path_in_one() {
+    let mut cfg = preset(ScenarioId::E0LineFollowDisturbance);
+    assert_eq!(cfg.notes(), [""; 0]);
+    cfg.external_prior_mode = ExternalPriorMode::StraightLine { use_render: false };
+    let scene = json!({
+        "primary": { "kind": "straight_edge", "half_length_mm": 40, "half_width_mm": 9 },
+        "distractors": [],
+    });
+    cfg.custom_scene = serde_json::from_value(scene).unwrap();
+    assert_eq!(cfg.validate(), Ok(()));
+    let notes = cfg.notes();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(
+        notes[0].starts_with("custom_scene has no effect"),
+        "{notes:?}"
+    );
+    let second = "external_prior_mode straight_line has no effect";
+    assert!(notes[1].starts_with(second), "{notes:?}");
 }
 
 /// Each refusal names the setting that has to change.

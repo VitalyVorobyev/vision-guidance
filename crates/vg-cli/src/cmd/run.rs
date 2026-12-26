@@ -80,7 +80,7 @@ pub fn run(args: RunArgs) -> Result<()> {
         if let Err(errs) = checked.and_then(|()| read.config.validate()) {
             bail!("invalid ScenarioConfig: {}", ConfigError::join(&errs));
         }
-        for note in read.notes().into_iter().chain(read.config.notes()) {
+        for note in read.notes() {
             eprintln!("note: {note}");
         }
         read.config
@@ -91,7 +91,7 @@ pub fn run(args: RunArgs) -> Result<()> {
     // delay-compensating edge filter on a contour scenario.
     let pose_reach = runner_kind(&cfg) == RunnerKind::PoseReach;
     let estimator = args.estimator.map(bool::from);
-    ScenarioOverrides {
+    let left_out = ScenarioOverrides {
         seed: args.seed,
         delay_ms: args.delay_ms,
         controller: args.controller.map(Into::into),
@@ -107,6 +107,9 @@ pub fn run(args: RunArgs) -> Result<()> {
     .apply(&mut cfg)?;
     if args.config.is_none() {
         cfg = fit_to_tool(&cell, cfg);
+    }
+    for note in left_out.into_iter().chain(cfg.notes()) {
+        eprintln!("note: {note}");
     }
     let notes = cell_notes(&cell, &cfg);
     for note in &notes.mismatch {

@@ -24,10 +24,13 @@ pub struct ReadConfig {
     /// The blocks of an older file that its run never read, by the names of their fields. In a file
     /// with a `task` they are refused by [`ScenarioConfig::validate`].
     pub left_out: Vec<&'static str>,
+    /// The `external_prior_mode` of an older file that `straight_line` replaces, because its scenario
+    /// searched for a line in every mode.
+    pub replaced_prior: Option<&'static str>,
 }
 
 impl ReadConfig {
-    /// One sentence for each block that was left out.
+    /// One sentence for each block that was left out, and for a mode that was replaced.
     #[must_use]
     pub fn notes(&self) -> Vec<String> {
         let task = self.config.task.slug();
@@ -37,7 +40,15 @@ impl ReadConfig {
                  `task`, its run is of the task {task}, and such a run never used {block}."
             )
         };
-        self.left_out.iter().map(note).collect()
+        let blocks = self.left_out.iter().map(note);
+        let prior = self.replaced_prior.map(|mode| {
+            format!(
+                "external_prior_mode {mode} is replaced by straight_line: this configuration is \
+                 from a version without the setting `task`, in which this scenario searched for a \
+                 straight line whatever the mode."
+            )
+        });
+        blocks.chain(prior).collect()
     }
 }
 
@@ -46,6 +57,7 @@ impl From<ScenarioConfig> for ReadConfig {
         Self {
             config,
             left_out: Vec::new(),
+            replaced_prior: None,
         }
     }
 }
@@ -101,11 +113,23 @@ fn from_older(mut cfg: ScenarioConfig) -> ReadConfig {
             _ => SeamKind::TiltedPlaneSeam,
         });
     }
+    let mut replaced_prior = None;
     if cfg.task == Task::PlanarContour && cfg.id == ScenarioId::E1ExternalLineOpenLoop {
-        // The scenario looked for a line in every mode. The mode only chose the look of the image.
-        cfg.external_prior_mode = ExternalPriorMode::StraightLine {
-            use_render: !matches!(cfg.external_prior_mode, ExternalPriorMode::Otsu),
+        // The scenario searched for a line in every mode. The mode only chose the look of the image.
+        // `otsu` is that of the preset, so nobody has to hear of it. No older version wrote
+        // `straight_line`: who has added it means it as it is.
+        replaced_prior = match cfg.external_prior_mode {
+            ExternalPriorMode::Otsu | ExternalPriorMode::StraightLine { .. } => None,
+            ExternalPriorMode::CoarseMaskOnly => Some("coarse_mask_only"),
+            ExternalPriorMode::HybridSubpixelFromPrior => Some("hybrid_subpixel_from_prior"),
+            ExternalPriorMode::FrozenJsonPrior { .. } => Some("frozen_json_prior"),
+            ExternalPriorMode::InlinePrior { .. } => Some("inline_prior"),
         };
+        if !cfg.traces_a_line() {
+            cfg.external_prior_mode = ExternalPriorMode::StraightLine {
+                use_render: replaced_prior.is_some(),
+            };
+        }
     }
     let mut left_out = Vec::new();
     // Both blocks together were refused. They still are, and the message names one of them.
@@ -125,6 +149,7 @@ fn from_older(mut cfg: ScenarioConfig) -> ReadConfig {
     ReadConfig {
         config: cfg,
         left_out,
+        replaced_prior,
     }
 }
 
