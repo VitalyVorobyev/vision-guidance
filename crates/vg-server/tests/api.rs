@@ -1658,6 +1658,16 @@ async fn a_live_request_with_a_configuration_is_never_read_as_a_named_run() {
         let error = body["error"].as_str().unwrap();
         assert!(error.contains(expected), "{expected}: {error}");
     }
+
+    // Two configurations, of which a reader may take either.
+    let good = good.to_string();
+    let body = format!(
+        r#"{{"config": {good}, "config": {{"tool_gap": 5, {}, "scenario": "e0_pbvs_converge"}}"#,
+        &good[1..]
+    );
+    let (status, text) = post_raw(&app, "/api/live", Some("application/json"), &body).await;
+    assert!(status.is_client_error(), "{status} {text}");
+    assert!(text.contains("duplicate field `config`"), "{text}");
 }
 
 /// The log of a run of version 0.2.0, cut to two steps, with a setting in it that later versions
