@@ -4,12 +4,13 @@ use std::fmt;
 
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Error as _, MapAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use super::config::{
     ControllerMode, LaserSensorMode, PlanarContourSpec, ScenarioConfig, SeamSpec, SetPointSpec,
 };
+use super::older_cell::{self, OlderCell, WithoutCell};
 use crate::object_follow::ObjectFollowSpec;
 use crate::pose_reach::PoseReachSpec;
 use vg_control::GuidanceLawKind;
@@ -252,7 +253,10 @@ impl ScenarioConfig {
 impl<'de> Deserialize<'de> for Task {
     fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
         match WrittenTask::deserialize(de)? {
-            WrittenTask::Block(task) => Ok(task),
+            WrittenTask::Block { task, older } if older.is_empty() => Ok(task),
+            WrittenTask::Block { .. } => Err(D::Error::custom(
+                "the settings of the camera belong to the cell, not to the task",
+            )),
             WrittenTask::Word(_) => Err(D::Error::custom("the settings of the task are missing")),
         }
     }
@@ -262,11 +266,19 @@ impl<'de> Deserialize<'de> for Task {
 const KIND: &str = "kind";
 
 /// The `task` of a file: a block, or the word of an older file, whose settings stand beside it.
-#[derive(Clone, Debug, Serialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug)]
 pub(super) enum WrittenTask {
     Word(TaskKind),
-    Block(Task),
+    Block { task: Task, older: OlderCell },
+}
+
+impl Serialize for WrittenTask {
+    fn serialize<S: Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Word(kind) => kind.serialize(ser),
+            Self::Block { task, older } => older_cell::written(task, older).serialize(ser),
+        }
+    }
 }
 
 /// A tagged enum of `serde` copies the block before it reads it, and its errors then have neither
@@ -298,9 +310,15 @@ impl<'de> Deserialize<'de> for WrittenTask {
                         continue;
                     }
                     let kind = map.next_value()?;
+                    let mut older = OlderCell::default();
                     if before.is_empty() {
-                        return Task::read(kind, MapAccessDeserializer::new(map))
-                            .map(WrittenTask::Block);
+                        let task = if kind == TaskKind::PartFollowing {
+                            let map = WithoutCell::new(map, "task", &mut older);
+                            Task::read(kind, MapAccessDeserializer::new(map))
+                        } else {
+                            Task::read(kind, MapAccessDeserializer::new(map))
+                        };
+                        return task.map(|task| WrittenTask::Block { task, older });
                     }
                     while let Some(key) = map.next_key::<String>()? {
                         if key == KIND || before.contains_key(&key) {
@@ -308,11 +326,15 @@ impl<'de> Deserialize<'de> for WrittenTask {
                         }
                         before.insert(key, map.next_value()?);
                     }
+                    if kind == TaskKind::PartFollowing {
+                        let taken = older.take_from_task(&mut before);
+                        taken.map_err(|e| A::Error::custom(format!("task.{e}")))?;
+                    }
                     let block = Value::Object(before);
                     let mut track = serde_path_to_error::Track::new();
                     let block = serde_path_to_error::Deserializer::new(block, &mut track);
                     return Task::read(kind, block)
-                        .map(WrittenTask::Block)
+                        .map(|task| WrittenTask::Block { task, older })
                         .map_err(|e| {
                             let at = format!("task.{}", track.path());
                             // The path of the block itself is a dot.

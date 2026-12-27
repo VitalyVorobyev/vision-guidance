@@ -128,15 +128,11 @@ impl ObjectFollowMode<'_> {
             )?,
             Some(st) => {
                 // Task knowledge of a static camera: the part lies somewhere in the camera's
-                // working area around the aim point (not where the simulator put it).
-                let aim = assumed.world_se3_table
-                    * nalgebra::Point3::new(
-                        st.spec.aim_mm[0] * 1e-3,
-                        st.spec.aim_mm[1] * 1e-3,
-                        0.0,
-                    );
+                // working area (not where the simulator put it).
+                let [x, y, _] = st.spec.search_center_mm.map(|v| v * 1e-3);
+                let center = assumed.world_se3_table * nalgebra::Point3::new(x, y, 0.0);
                 let half = st.spec.search_half_extent_mm * 1e-3;
-                hint.search_center_m = [aim.x, aim.y];
+                hint.search_center_m = [center.x, center.y];
                 hint.search_half_extent_m = [half, half];
                 // A (re-)search must not match the robot's edges either: the predicted arm and
                 // plate are masked in the chamfer search, the refinement and the verification.

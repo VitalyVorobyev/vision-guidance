@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use vg_eval::{SCENARIOS, ScenarioConfig, editable_preset};
-use vg_sim::Cell;
 
 /// The dot paths of the numbers, switches, words and absent settings below `value`.
 fn leaves(value: &Value, at: &str, out: &mut Vec<String>) {
@@ -39,7 +38,12 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
     // With the surface of a laser run written out, as the Editor gets it.
     let presets: Vec<Value> = SCENARIOS
         .iter()
-        .map(|s| serde_json::to_value(editable_preset(Cell::built_in(), s.id).unwrap()).unwrap())
+        .map(|s| {
+            serde_json::to_value(
+                editable_preset(ScenarioConfig::preset(s.id).own_cell().unwrap(), s.id).unwrap(),
+            )
+            .unwrap()
+        })
         .collect();
     let mut try_one = |at: &str, config: Value| {
         // A value of the wrong type is refused when the configuration is read.

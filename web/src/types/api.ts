@@ -1089,7 +1089,7 @@ export interface ObjectFrameError {
   tilt_deg: number;
   /** Rotation about the object `+Z` after the tilt is removed (deg, signed). */
   yaw_deg: number;
-  /** Reported 1σ of the position, filter plus declared systematic, per world axis (mm). */
+  /** Reported 1σ of the position, filter plus the calibration that the cell states, per world axis (mm). */
   sigma_pos_mm: [number, number, number];
   /** Position-block NEES (3 DoF), filter plus declared calibration covariance. */
   nees_pos_with_calibration: number | null;
@@ -1366,17 +1366,14 @@ export interface StaticGates {
   require_hidden_at_end?: boolean;
 }
 
-/** A static (eye-to-hand) camera and the tool goal of a G8 run (`vg_eval::StaticCameraSpec`). */
+/**
+ * Tracking by the external camera of the cell, and the tool goal of a G8 run
+ * (`vg_eval::StaticCameraSpec`). The cell states the camera and its uncertainty;
+ * `calibration_mismatch.ext_*` is its simulated error.
+ */
 export interface StaticCameraSpec {
-  /** Aim point in the table frame (mm; `z` above the work plane). */
-  aim_mm: [number, number, number];
-  /** About the table `+Z`, from the table `+X` (deg). */
-  azimuth_deg: number;
-  /** Above the table plane (deg, 90 = straight down). */
-  elevation_deg: number;
-  range_m: number;
-  resolution: [number, number];
-  focal_px: number;
+  /** Centre of the search in the table frame (mm; `z` above the work plane). */
+  search_center_mm: [number, number, number];
   search_half_extent_mm: number;
   scale_thresholds: boolean;
   /** Drive the tool to the goal (`false`: the robot stays parked; measurement only). */
@@ -1387,10 +1384,6 @@ export interface StaticCameraSpec {
   object_se3_tool: PoseMmDeg;
   /** A plate held on the flange, drawn and predicted as an occluder. */
   held_tool?: HeldToolSpec;
-  /** Eye-to-hand calibration error: translation along the camera's own axes (mm) ... */
-  ext_mismatch_mm: [number, number, number];
-  /** ... and rotation vector in its own frame (deg). */
-  ext_mismatch_deg: [number, number, number];
   /** Parked start joints (rad); empty = the presets' parked posture. */
   start_q: number[];
   mask: {
@@ -1399,9 +1392,6 @@ export interface StaticCameraSpec {
     margin_px: number;
     min_visible_fraction: number;
   };
-  /** Declared 1σ of the eye-to-hand calibration (mm per camera axis, deg per camera axis). */
-  ext_sigma_mm: number;
-  ext_sigma_deg: number;
   gates: StaticGates;
 }
 

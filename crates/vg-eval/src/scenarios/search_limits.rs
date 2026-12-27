@@ -56,43 +56,51 @@ pub(super) fn search_errors(run: &ObjectFollowSpec) -> Vec<ConfigError> {
     if !errors.is_empty() {
         return errors;
     }
-    let half_mm = run
-        .static_camera
-        .as_ref()
-        .map_or(half_mm, |camera| camera.search_half_extent_mm);
-    // A larger area of the static camera has its own error.
-    let too_fine = (half_mm <= 500.0).then(|| too_fine_step(run, [half_mm * 1e-3; 2]));
-    errors.extend(too_fine.flatten().map(|text| ConfigError::new(STEP, text)));
+    // The step under the static camera depends on the cell.
+    if run.static_camera.is_none() {
+        let too_fine = too_fine_step(run, [half_mm * 1e-3; 2], |tracker| *tracker);
+        errors.extend(too_fine.map(|text| ConfigError::new(STEP, text)));
+    }
     errors
 }
 
-/// Refuses a survey whose search has too many positions. Its area is what the wrist camera of the
-/// cell sees, so a configuration alone does not tell.
-pub(crate) fn check_survey(
+/// Refuses a search that has too many positions in this cell, or that the static camera does not
+/// see. A survey searches what the wrist camera of the cell sees, and the step under a static camera
+/// is scaled to its image, so a configuration alone does not tell.
+pub(crate) fn check_search(
     cfg: &ScenarioConfig,
     assumed: &AssumedCalibration,
 ) -> Result<(), SimError> {
-    let Some(run) = cfg.object_follow().filter(|run| run.scene.is_some()) else {
+    let Some(run) = cfg.object_follow() else {
         return Ok(());
     };
-    // Without an area there is no search either; the run says why.
-    let Ok(hint) = survey_hint(cfg, assumed) else {
-        return Ok(());
+    let too_fine = if let Some(camera) = &run.static_camera {
+        let view = camera.view(assumed).map_err(|e| refusal(e.text))?;
+        let half_m = [camera.search_half_extent_mm * 1e-3; 2];
+        too_fine_step(run, half_m, |tracker| view.scaled(camera, tracker))
+    } else if run.scene.is_some() {
+        // Without an area there is no search either; the run says why.
+        let hint = survey_hint(cfg, assumed).ok();
+        hint.and_then(|hint| too_fine_step(run, hint.search_half_extent_m, |tracker| *tracker))
+    } else {
+        None
     };
-    match too_fine_step(run, hint.search_half_extent_m) {
-        Some(text) => Err(refusal(text)),
-        None => Ok(()),
-    }
+    too_fine.map_or(Ok(()), |text| Err(refusal(text)))
 }
 
-/// Why the step is too small for a search over `half_m` around its centre, if it is.
-fn too_fine_step(run: &ObjectFollowSpec, half_m: [f64; 2]) -> Option<String> {
+/// Why the step is too small for a search over `half_m` around its centre, if it is. `scaled` gives
+/// the tracker as the search uses it.
+fn too_fine_step(
+    run: &ObjectFollowSpec,
+    half_m: [f64; 2],
+    scaled: impl Fn(&ObjectTrackerConfig) -> ObjectTrackerConfig,
+) -> Option<String> {
     let fits = |step_m: f64| {
         let tracker = ObjectTrackerConfig {
             detect_step_m: step_m,
             ..run.tracker
         };
-        run.scaled(&tracker).search_positions(half_m) <= MAX_SEARCH_POSITIONS
+        scaled(&tracker).search_positions(half_m) <= MAX_SEARCH_POSITIONS
     };
     if fits(run.tracker.detect_step_m) {
         return None;
@@ -114,14 +122,13 @@ mod tests {
     use super::*;
     use crate::scenario_workcell;
     use crate::scenarios::{ScenarioId, list_scenarios};
-    use vg_sim::Cell;
 
     /// The refusal of `cfg` before it runs, for which no search is made.
     fn refused(cfg: &ScenarioConfig) -> Option<String> {
         if let Err(errors) = cfg.validate() {
             return Some(ConfigError::join(&errors));
         }
-        let cell = scenario_workcell(Cell::built_in(), cfg);
+        let cell = scenario_workcell(cfg.own_cell().unwrap(), cfg);
         cell.err().map(|why| format!("{why:#}"))
     }
 
@@ -139,16 +146,20 @@ mod tests {
             let Some(run) = cfg.object_follow() else {
                 continue;
             };
-            let camera = run.static_camera.as_ref();
-            let half_mm = camera.map_or(run.detect_half_extent_mm, |c| c.search_half_extent_mm);
+            let cell = scenario_workcell(cfg.own_cell().unwrap(), &cfg).unwrap();
+            let assumed = cell.assumed_calibration();
+            let (mut half_mm, mut tracker) = (run.detect_half_extent_mm, run.tracker);
+            if let Some(camera) = &run.static_camera {
+                half_mm = camera.search_half_extent_mm;
+                tracker = camera.view(assumed).unwrap().scaled(camera, &tracker);
+            }
             let mut areas = vec![[half_mm * 1e-3; 2]];
             if run.scene.is_some() {
-                let cell = scenario_workcell(Cell::built_in(), &cfg).unwrap();
-                let hint = survey_hint(&cfg, cell.assumed_calibration()).unwrap();
+                let hint = survey_hint(&cfg, assumed).unwrap();
                 areas.push(hint.search_half_extent_m);
             }
             for area in areas {
-                largest = largest.max(run.scaled(&run.tracker).search_positions(area));
+                largest = largest.max(tracker.search_positions(area));
             }
         }
         assert_eq!(largest, 97_200);

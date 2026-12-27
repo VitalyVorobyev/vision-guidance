@@ -71,10 +71,10 @@ fn a_step_sink_sees_every_step_and_leaves_the_log_unchanged() {
     ] {
         let cfg = short(id, 0.4);
         let plain =
-            run_scenario_with(vg_sim::Cell::built_in(), &cfg, RunOptions::default()).unwrap();
+            run_scenario_with(cfg.own_cell().unwrap(), &cfg, RunOptions::default()).unwrap();
         let mut sink = Counter::default();
         let live = run_scenario_with(
-            vg_sim::Cell::built_in(),
+            cfg.own_cell().unwrap(),
             &cfg,
             RunOptions::with_step_sink(&mut sink),
         )
@@ -119,7 +119,7 @@ fn watching_a_run_never_changes_it() {
         }),
     ];
     for (cfg, reached) in &late {
-        let log = run_scenario_with(vg_sim::Cell::built_in(), cfg, RunOptions::default()).unwrap();
+        let log = run_scenario_with(cfg.own_cell().unwrap(), cfg, RunOptions::default()).unwrap();
         assert!(log.steps.iter().any(reached), "{:?} too short", cfg.id);
         cases.push(cfg.clone());
     }
@@ -141,7 +141,7 @@ fn watching_a_run_never_changes_it() {
     let mut changed = Vec::new();
     for cfg in &cases {
         let plain = canonical(
-            &run_scenario_with(vg_sim::Cell::built_in(), cfg, RunOptions::default()).unwrap(),
+            &run_scenario_with(cfg.own_cell().unwrap(), cfg, RunOptions::default()).unwrap(),
         );
         let mut frames: Vec<CapturedEihFrame> = Vec::new();
         let mut steps = Counter::default();
@@ -149,7 +149,7 @@ fn watching_a_run_never_changes_it() {
             (
                 "frame sink",
                 run_scenario_with(
-                    vg_sim::Cell::built_in(),
+                    cfg.own_cell().unwrap(),
                     cfg,
                     RunOptions::with_frame_sink(&mut frames),
                 ),
@@ -157,7 +157,7 @@ fn watching_a_run_never_changes_it() {
             (
                 "step sink",
                 run_scenario_with(
-                    vg_sim::Cell::built_in(),
+                    cfg.own_cell().unwrap(),
                     cfg,
                     RunOptions::with_step_sink(&mut steps),
                 ),
@@ -181,7 +181,7 @@ fn breaking_from_the_sink_cancels_the_run() {
             ..Counter::default()
         };
         let err = run_scenario_with(
-            vg_sim::Cell::built_in(),
+            cfg.own_cell().unwrap(),
             &cfg,
             RunOptions::with_step_sink(&mut sink),
         )

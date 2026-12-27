@@ -2,7 +2,7 @@
 //! tool to a pose relative to it, while the robot hides the part ([ADR 0018]).
 //!
 //! [`StaticCameraSpec`] turns an object-follow run (`ObjectFollowSpec::static_camera`) into a
-//! static-camera run: the image comes from a camera fixed on the cell instead of the wrist,
+//! static-camera run: the image comes from the external camera of the cell instead of the wrist,
 //! the robot arm and a held plate are drawn into it from the **true** joints, and perception
 //! predicts where they are from the **measured** joints, the nominal robot model and the
 //! **assumed** camera calibration ([`predicted_occluders`]). The pose measured in the camera
@@ -15,14 +15,11 @@ use anyhow::{Result, ensure};
 use nalgebra::{Isometry3, Matrix3, Matrix6, Point3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::{
-    CameraProjection, LINE_OF_SIGHT_END_CLEARANCE_M, ObjectModel, OccluderBox, OccluderCapsule,
-    Occluders, visible_model_edge_samples,
+    AssumedCalibration, CalibrationSet, CameraProjection, LINE_OF_SIGHT_END_CLEARANCE_M,
+    ObjectModel, OccluderBox, OccluderCapsule, Occluders, visible_model_edge_samples,
 };
 use vg_perception::ObjectTrackerConfig;
-use vg_sim::{
-    ActuatorLimits, CalibrationMismatch, ExternalCameraOverride, HeldPlateSpec, OccluderSurface,
-    Workcell, default_camera_params, look_at, robot_occluders,
-};
+use vg_sim::{ActuatorLimits, HeldPlateSpec, OccluderSurface, Workcell, robot_occluders};
 
 use crate::metrics::exceeds;
 use crate::scenarios::ConfigError;
@@ -142,30 +139,26 @@ pub struct StaticGates {
     pub require_hidden_at_end: bool,
 }
 
-/// A static (eye-to-hand) camera and the tool goal of a G8 run (ADR 0018).
+/// What a run with a static (eye-to-hand) camera measures and where it brings the tool (ADR 0018).
+///
+/// The camera itself, with its pose, lens, resolution and uncertainty, is the external camera of the
+/// cell (`roles.external_camera`). `calibration_mismatch.ext_d_mm` and `ext_drot_deg` of the scenario
+/// say how far the true camera is from there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct StaticCameraSpec {
-    /// Aim point of the camera in the table frame (mm; `z` above the table's work plane).
-    pub aim_mm: [f64; 3],
-    /// Direction from the aim point to the camera, seen from above, from the +X axis of the table
-    /// (deg). No effect when the camera looks straight down.
-    pub azimuth_deg: f64,
-    /// Camera elevation above the table plane (deg, 90 = straight down).
-    pub elevation_deg: f64,
-    /// Distance from the camera to the aim point (m).
-    pub range_m: f64,
-    /// Width and height of the image (px).
-    pub resolution: [u32; 2],
-    /// Focal length (px). The lens has a fixed mild distortion, whatever the cell.
-    pub focal_px: f64,
-    /// Half extent of the cold-start search on the support plane around the aim point (mm):
+    /// Middle of the area in which the part is searched for at the start, in the frame of the table
+    /// (mm; `z` above the work plane, about the middle of the part). The external camera of the cell
+    /// must see it.
+    pub search_center_mm: [f64; 3],
+    /// Half extent of the search at the start, on the support plane around `search_center_mm` (mm):
     /// the camera's working area, task knowledge.
     pub search_half_extent_mm: f64,
-    /// Adapt the search distances of the tracker to the image scale of this camera.
+    /// Adapt the search distances of the tracker to the image scale of the camera at
+    /// `search_center_mm`.
     ///
-    /// `ObjectTrackerConfig::for_image_scale` at the aim point.
+    /// By `ObjectTrackerConfig::for_image_scale`.
     pub scale_thresholds: bool,
     /// Drive the tool to the goal (`false`: the robot stays parked; measurement only).
     pub guide: bool,
@@ -176,12 +169,6 @@ pub struct StaticCameraSpec {
     /// A plate held on the flange, drawn and predicted as an occluder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_tool: Option<HeldToolSpec>,
-    /// True position of the camera relative to the assumed one, along the X, Y, Z of the assumed
-    /// camera (mm). Perception does not know it.
-    pub ext_mismatch_mm: [f64; 3],
-    /// True rotation of the camera relative to the assumed one, as a rotation vector about its X,
-    /// Y, Z (deg). Perception does not know it.
-    pub ext_mismatch_deg: [f64; 3],
     /// Joint angles at the start (rad). Empty: the home pose with the first joint turned aside by
     /// 1.1 rad.
     ///
@@ -189,15 +176,6 @@ pub struct StaticCameraSpec {
     pub start_q: Vec<f64>,
     /// How the parts of the image that the robot hides are predicted and left out.
     pub mask: OcclusionMaskSpec,
-    /// Declared uncertainty (1σ) of the position of the camera, per axis (mm). It is added to the
-    /// reported covariance of the measured object.
-    ///
-    /// Repeated frames of a static scene cannot average it out, so it is never fused: it is
-    /// propagated through the lever arm from the camera to the part and added at the end.
-    pub ext_sigma_mm: f64,
-    /// Declared uncertainty (1σ) of the rotation of the camera, per axis (deg). It is added to the
-    /// reported covariance of the measured object.
-    pub ext_sigma_deg: f64,
     /// Limits that the run has to meet.
     pub gates: StaticGates,
 }
@@ -210,12 +188,7 @@ pub const PARKED_TURN_RAD: f64 = 1.1;
 impl Default for StaticCameraSpec {
     fn default() -> Self {
         Self {
-            aim_mm: [0.0, 0.0, 40.0],
-            azimuth_deg: 180.0,
-            elevation_deg: 70.0,
-            range_m: 0.85,
-            resolution: [1920, 1200],
-            focal_px: 2730.0,
+            search_center_mm: [0.0, 0.0, 40.0],
             search_half_extent_mm: 70.0,
             scale_thresholds: true,
             guide: true,
@@ -225,59 +198,46 @@ impl Default for StaticCameraSpec {
                 rpy_deg: [180.0, 0.0, 0.0],
             },
             held_tool: None,
-            ext_mismatch_mm: [0.0; 3],
-            ext_mismatch_deg: [0.0; 3],
             start_q: Vec::new(),
             mask: OcclusionMaskSpec::default(),
-            ext_sigma_mm: 0.3,
-            ext_sigma_deg: 0.02,
             gates: StaticGates::default(),
         }
     }
 }
 
 impl StaticCameraSpec {
-    /// Assumed camera pose in the assumed table frame.
-    #[must_use]
-    pub fn table_se3_camera(&self) -> Isometry3<f64> {
-        let target = Point3::from(self.aim_mm.map(|v| v * 1e-3));
-        let (e, a) = (
-            self.elevation_deg.to_radians(),
-            self.azimuth_deg.to_radians(),
-        );
-        let dir = Vector3::new(e.cos() * a.cos(), e.cos() * a.sin(), e.sin());
-        // Image +X along +Z × dir: the far side of the table is up in the image.
-        let right = Vector3::z()
-            .cross(&dir)
-            .try_normalize(1e-9)
-            .unwrap_or_else(Vector3::y);
-        look_at(&(target + dir * self.range_m), &target, &right)
-    }
-
-    /// Image scale at the aim point (px per mm).
-    #[must_use]
-    pub fn px_per_mm(&self) -> f64 {
-        self.focal_px / (self.range_m * 1e3)
-    }
-
-    /// The cell's external camera replaced by this one.
-    #[must_use]
-    pub fn external_override(&self) -> ExternalCameraOverride {
-        ExternalCameraOverride {
-            params: default_camera_params(self.focal_px, self.resolution),
-            resolution: self.resolution,
-            table_se3_camera: self.table_se3_camera(),
-        }
-    }
-
-    /// `base` with this spec's eye-to-hand error.
-    #[must_use]
-    pub fn calibration_mismatch(&self, base: &CalibrationMismatch) -> CalibrationMismatch {
-        CalibrationMismatch {
-            ext_d_mm: self.ext_mismatch_mm,
-            ext_drot_deg: self.ext_mismatch_deg,
-            ..*base
-        }
+    /// How the external camera of the cell sees `search_center_mm`, by the calibration that
+    /// perception has.
+    ///
+    /// # Errors
+    /// The camera does not see that point.
+    pub fn view(&self, assumed: &AssumedCalibration) -> Result<StaticView, ConfigError> {
+        let set = assumed.inner();
+        let camera = &set.external;
+        let table_se3_camera = set.world_se3_table.inverse() * camera.parent_se3_camera;
+        let center = Point3::from(self.search_center_mm.map(|v| v * 1e-3));
+        let in_camera = table_se3_camera.inverse() * center;
+        let seen = CameraProjection::new(camera).ok().filter(|camera| {
+            let pixel = camera.project(&in_camera.coords);
+            pixel.is_some_and(|pixel| camera.inside(pixel, 0.0))
+        });
+        let Some(seen) = seen else {
+            return Err(ConfigError::at(
+                "task.static_camera.search_center_mm",
+                "must be in the image of the external camera of the cell (roles.external_camera)",
+            ));
+        };
+        let focal_px = seen.focal_px();
+        let from_center = table_se3_camera.translation.vector - center.coords;
+        let range_m = from_center.norm();
+        Ok(StaticView {
+            resolution: camera.resolution,
+            focal_px,
+            px_per_mm: focal_px / (range_m * 1e3),
+            range_m,
+            elevation_deg: (from_center.z / range_m).asin().to_degrees(),
+            azimuth_deg: from_center.y.atan2(from_center.x).to_degrees(),
+        })
     }
 
     /// The held plate for the renderer and the occluder prediction.
@@ -329,36 +289,11 @@ impl StaticCameraSpec {
             }
         };
         check(
-            self.aim_mm
+            self.search_center_mm
                 .iter()
                 .all(|v| v.is_finite() && v.abs() <= 400.0),
-            ".aim_mm",
-            "aim_mm within ±400 mm",
-        );
-        check(
-            self.azimuth_deg.is_finite() && (-360.0..=360.0).contains(&self.azimuth_deg),
-            ".azimuth_deg",
-            "azimuth_deg within [-360, 360]",
-        );
-        check(
-            (30.0..=90.0).contains(&self.elevation_deg),
-            ".elevation_deg",
-            "elevation_deg within [30, 90]",
-        );
-        check(
-            (0.3..=1.5).contains(&self.range_m),
-            ".range_m",
-            "range_m within [0.3, 1.5]",
-        );
-        check(
-            self.resolution.iter().all(|r| (64..=4096).contains(r)),
-            ".resolution",
-            "resolution within 64..4096 px per side",
-        );
-        check(
-            (200.0..=10_000.0).contains(&self.focal_px),
-            ".focal_px",
-            "focal_px within [200, 10000]",
+            ".search_center_mm",
+            "search_center_mm within ±400 mm",
         );
         check(
             (5.0..=200.0).contains(&self.search_half_extent_mm),
@@ -379,12 +314,6 @@ impl StaticCameraSpec {
             "held_tool half extents within [0.5, 300] mm",
         );
         check(
-            self.ext_mismatch_mm.iter().all(|v| v.abs() <= 50.0)
-                && self.ext_mismatch_deg.iter().all(|v| v.abs() <= 5.0),
-            "",
-            "ext_mismatch within ±50 mm / ±5 deg",
-        );
-        check(
             self.start_q
                 .iter()
                 .all(|q| q.is_finite() && q.abs() <= 2.0 * std::f64::consts::TAU),
@@ -399,16 +328,75 @@ impl StaticCameraSpec {
             ".mask",
             "mask margins within [0, 100] mm, [0, 200] px; min_visible_fraction within [0, 1]",
         );
-        check(
-            (0.0..=10.0).contains(&self.ext_sigma_mm) && (0.0..=5.0).contains(&self.ext_sigma_deg),
-            "",
-            "ext_sigma within [0, 10] mm and [0, 5] deg",
-        );
         e
     }
+}
 
-    /// Covariance the declared calibration uncertainty adds to an object pose measured at
-    /// `world_p_object` through the camera at `world_se3_camera` (world frame, `[δp; δθ]`).
+/// How the external camera of the cell sees the middle of the search of a static-camera run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StaticView {
+    /// Image size (px).
+    pub resolution: [u32; 2],
+    /// Focal length (px).
+    pub focal_px: f64,
+    /// Image scale at that point (px/mm).
+    pub px_per_mm: f64,
+    /// Distance from the camera to that point (m).
+    pub range_m: f64,
+    /// Elevation of the camera above the plane of the table, seen from that point (deg).
+    pub elevation_deg: f64,
+    /// Direction to the camera, seen from above, from the +X axis of the table (deg).
+    pub azimuth_deg: f64,
+}
+
+impl StaticView {
+    /// `tracker` for the image scale of this view, if `spec` asks for that.
+    pub(crate) fn scaled(
+        &self,
+        spec: &StaticCameraSpec,
+        tracker: &ObjectTrackerConfig,
+    ) -> ObjectTrackerConfig {
+        if spec.scale_thresholds {
+            tracker.for_image_scale(self.px_per_mm)
+        } else {
+            *tracker
+        }
+    }
+}
+
+/// Uncertainty of the pose of the static camera, as the cell states it: independent axes with one
+/// sigma for the position and one for the rotation.
+///
+/// Repeated frames of a static scene cannot average such an error out, so it is never fused: it is
+/// propagated through the lever arm from the camera to the part and added to the covariance of the
+/// filter at the end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StaticCameraError {
+    /// Variance of the position per axis (m²).
+    position_m2: f64,
+    /// Variance of the rotation per axis (rad²).
+    rotation_rad2: f64,
+}
+
+impl StaticCameraError {
+    /// What `assumed` states about its external camera. `None` if that is nothing.
+    #[must_use]
+    pub fn stated(assumed: &CalibrationSet) -> Option<Self> {
+        let stated = assumed.calibration_covariance.as_ref()?;
+        let variance = |axis: &str| {
+            let is_axis =
+                |label: &String| label.strip_prefix("external_camera.pose.") == Some(axis);
+            let i = stated.labels().iter().position(is_axis)?;
+            Some(stated.matrix()[i][i])
+        };
+        Some(Self {
+            position_m2: variance("tx")?,
+            rotation_rad2: variance("rx")?,
+        })
+    }
+
+    /// Covariance that it adds to an object pose measured at `world_p_object` through the camera at
+    /// `world_se3_camera` (world frame, `[δp; δθ]`).
     ///
     /// With the true camera at `assumed · Δ`, `Δ = (t_c, δθ_c)` in the camera frame, the
     /// measured object is moved by `δp = −R·t_c + [r]×·δθ_w` and turned by `−δθ_w`, where
@@ -416,13 +404,12 @@ impl StaticCameraSpec {
     /// `t_c ~ N(0, σ_t²I)`, `δθ_c ~ N(0, σ_r²I)` give `Σ_pp = σ_t²I + σ_r²[r]×[r]×ᵀ`,
     /// `Σ_pθ = −σ_r²[r]×`, `Σ_θθ = σ_r²I`.
     #[must_use]
-    pub fn systematic_covariance(
+    pub fn covariance(
         &self,
         world_se3_camera: &Isometry3<f64>,
         world_p_object: &nalgebra::Vector3<f64>,
     ) -> Matrix6<f64> {
-        let st = (self.ext_sigma_mm * 1e-3).powi(2);
-        let sr = self.ext_sigma_deg.to_radians().powi(2);
+        let (st, sr) = (self.position_m2, self.rotation_rad2);
         let rx = (world_p_object - world_se3_camera.translation.vector).cross_matrix();
         let mut c = Matrix6::zeros();
         c.fixed_view_mut::<3, 3>(0, 0)
@@ -773,13 +760,13 @@ pub struct StaticGuideReport {
     pub resolution: [u32; 2],
     /// Focal length (px).
     pub focal_px: f64,
-    /// Image scale at the aim point (px/mm).
+    /// Image scale at the middle of the search (px/mm).
     pub px_per_mm: f64,
-    /// Range to the aim point (m).
+    /// Distance from the camera to the middle of the search (m).
     pub range_m: f64,
-    /// Elevation (deg).
+    /// Elevation of the camera, seen from there (deg).
     pub elevation_deg: f64,
-    /// Azimuth (deg).
+    /// Direction to the camera, from the +X axis of the table (deg).
     pub azimuth_deg: f64,
     /// Assumed camera pose (world) — what perception and control use.
     pub assumed_world_se3_camera: Isometry3<f64>,
@@ -923,9 +910,13 @@ impl StaticGuideReport {
 
 #[cfg(test)]
 mod tests {
-    use vg_sim::{Cell, CellDeviations};
+    use vg_sim::{CalibrationMismatch, Cell, CellDeviations, FIXED_CAMERA_CELL};
 
     use super::*;
+
+    fn fixed_camera() -> &'static Cell {
+        Cell::built_in_with_name(FIXED_CAMERA_CELL).unwrap()
+    }
 
     #[test]
     fn a_limit_fails_on_a_missing_or_undefined_value() {
@@ -1050,48 +1041,37 @@ mod tests {
     /// external camera chain (the error the G8 study draws).
     #[test]
     fn systematic_covariance_matches_the_calibration_chain() {
-        let spec = StaticCameraSpec::default();
+        let cell = fixed_camera();
+        let stated = cell.spec().uncertainty.external_camera.flatten().unwrap();
+        let set = cell.assumed_calibration().unwrap();
+        let assumed_cam = set.external.parent_se3_camera;
+        let aim = set.world_se3_table * Point3::new(0.0, 0.0, 0.04);
+        let obj = Isometry3::from_parts(Translation3::from(aim.coords), UnitQuaternion::identity());
         let mut rng = vg_core::DeterministicRng::new(7);
         let n = 600;
         let mut acc = Matrix6::<f64>::zeros();
-        let mut assumed_cam = Isometry3::identity();
-        let mut obj = Isometry3::identity();
-        for k in 0..n {
-            let mut s = spec.clone();
-            s.ext_mismatch_mm = [0; 3].map(|_| rng.normal(0.0, s.ext_sigma_mm));
-            s.ext_mismatch_deg = [0; 3].map(|_| rng.normal(0.0, s.ext_sigma_deg));
-            let cell = Cell::built_in()
-                .with_external_camera(&s.external_override())
-                .unwrap();
+        for _ in 0..n {
+            let cameras = CalibrationMismatch {
+                ext_d_mm: [0; 3].map(|_| rng.normal(0.0, stated.position_sigma_mm)),
+                ext_drot_deg: [0; 3].map(|_| rng.normal(0.0, stated.rotation_sigma_deg)),
+                ..CalibrationMismatch::default()
+            };
             let deviations = CellDeviations {
-                cameras: s.calibration_mismatch(&CalibrationMismatch::default()),
+                cameras,
                 ..CellDeviations::default()
             };
-            let cell = Workcell::from_cell(&cell, &deviations).unwrap();
-            let a = cell
-                .assumed_calibration()
-                .inner()
-                .external
-                .parent_se3_camera;
+            let cell = Workcell::from_cell(cell, &deviations).unwrap();
             let t = cell.true_calibration().inner().external.parent_se3_camera;
-            if k == 0 {
-                assumed_cam = a;
-                let aim = cell.assumed_calibration().inner().world_se3_table
-                    * Point3::from(spec.aim_mm.map(|v| v * 1e-3));
-                obj = Isometry3::from_parts(
-                    Translation3::from(aim.coords),
-                    UnitQuaternion::identity(),
-                );
-            }
-            // The camera measures the true object exactly; perception maps it with `a`.
-            let est = a * (t.inverse() * obj);
+            // The camera measures the true object exactly; perception maps it with the assumed pose.
+            let est = assumed_cam * (t.inverse() * obj);
             let dp = obj.translation.vector - est.translation.vector;
             let dth = (obj.rotation * est.rotation.inverse()).scaled_axis();
             let v = nalgebra::Vector6::new(dp.x, dp.y, dp.z, dth.x, dth.y, dth.z);
             acc += v * v.transpose();
         }
         let mc = acc / f64::from(n);
-        let want = spec.systematic_covariance(&assumed_cam, &obj.translation.vector);
+        let error = StaticCameraError::stated(&set).unwrap();
+        let want = error.covariance(&assumed_cam, &obj.translation.vector);
         for i in 0..6 {
             for j in 0..6 {
                 let scale = (want[(i, i)] * want[(j, j)]).sqrt();
@@ -1105,33 +1085,15 @@ mod tests {
         }
     }
 
-    /// Two stated sigmas as a labelled covariance give the same matrix, through the general
-    /// call that every observer uses.
+    /// The formula for the static camera gives the matrix of the general call that every observer
+    /// uses.
     #[test]
-    fn stated_sigmas_as_a_labelled_covariance_give_the_same_matrix() {
+    fn the_covariance_of_the_static_camera_is_that_of_the_general_call() {
         use nalgebra::{Const, Dyn};
-        use vg_core::{CalibrationCovariance, Jacobian, Observer, Source, pose_effect};
-        let spec = StaticCameraSpec::default();
-        let cell = Cell::built_in()
-            .with_external_camera(&spec.external_override())
-            .unwrap();
-        let cell = Workcell::nominal(&cell).unwrap();
-        let mut set = cell.assumed_calibration().inner().clone();
+        use vg_core::{Jacobian, Observer, Source, pose_effect};
+        let set = fixed_camera().assumed_calibration().unwrap();
         let camera = set.external.parent_se3_camera;
-        let object = set.world_se3_table * Point3::from(spec.aim_mm.map(|v| v * 1e-3));
-        let sigmas = ["rx", "ry", "rz", "tx", "ty", "tz"].map(|axis| {
-            let sigma = if axis.starts_with('r') {
-                spec.ext_sigma_deg.to_radians()
-            } else {
-                spec.ext_sigma_mm * 1e-3
-            };
-            (format!("external_camera.pose.{axis}"), sigma)
-        });
-        set.calibration_covariance = Some(CalibrationCovariance::independent(sigmas).unwrap());
-        let lens = ["fx", "fy", "cx", "cy", "k1", "k2", "k3", "p1", "p2"]
-            .map(|p| format!("external_camera.{p}"));
-        let lens: Vec<&str> = lens.iter().map(String::as_str).collect();
-        set.assume_exact(&lens).unwrap();
+        let object = set.world_se3_table * Point3::new(0.0, 0.0, 0.04);
 
         let seen = set
             .covariance_seen_by(Observer::ExternalCamera, |source| match source {
@@ -1140,7 +1102,8 @@ mod tests {
                 _ => unreachable!("a static camera has no {source:?}"),
             })
             .unwrap();
-        let want = spec.systematic_covariance(&camera, &object.coords);
+        let error = StaticCameraError::stated(&set).unwrap();
+        let want = error.covariance(&camera, &object.coords);
         for i in 0..6 {
             for j in 0..6 {
                 let scale = (want[(i, i)] * want[(j, j)]).sqrt();
@@ -1219,16 +1182,40 @@ mod tests {
         assert_eq!(covered.recall(), Some(1.0), "{covered:?}");
     }
 
+    /// The camera of the cell was placed by these numbers, which the file has as a pose.
     #[test]
-    fn default_camera_looks_at_the_aim_point_from_the_given_angles() {
+    fn the_view_of_the_built_in_camera_has_the_numbers_that_it_was_placed_by() {
+        let cell = Workcell::nominal(fixed_camera()).unwrap();
+        let assumed = cell.assumed_calibration();
         let spec = StaticCameraSpec::default();
-        let t = spec.table_se3_camera();
-        let aim = Point3::from(spec.aim_mm.map(|v| v * 1e-3));
-        let p = t.inverse() * aim;
-        assert!(p.x.abs() < 1e-9 && p.y.abs() < 1e-9);
-        assert!((p.z - spec.range_m).abs() < 1e-9);
-        let up = t.translation.vector.z - aim.z;
-        assert!((up - spec.range_m * spec.elevation_deg.to_radians().sin()).abs() < 1e-9);
-        assert!((spec.px_per_mm() - 2730.0 / 850.0).abs() < 1e-12);
+        let by_design = StaticView {
+            resolution: [1920, 1200],
+            focal_px: 2730.0,
+            px_per_mm: 2730.0 / 850.0,
+            range_m: 0.85,
+            elevation_deg: 70.0,
+            azimuth_deg: 180.0,
+        };
+        assert_eq!(spec.view(assumed), Ok(by_design));
+        // The search is where it looks, and its scale is that of the place.
+        let beside = StaticCameraSpec {
+            search_center_mm: [100.0, 0.0, 40.0],
+            ..spec.clone()
+        };
+        let beside = beside.view(assumed).unwrap();
+        assert!(
+            beside.range_m > 0.88 && beside.px_per_mm < 3.11,
+            "{beside:?}"
+        );
+        // It does not see that far, and nothing is behind it.
+        for outside in [[400.0, 0.0, 40.0], [-350.0, 0.0, 400.0]] {
+            let search_center_mm = outside;
+            let spec = StaticCameraSpec {
+                search_center_mm,
+                ..spec.clone()
+            };
+            let error = spec.view(assumed).unwrap_err();
+            assert_eq!(error.path, "task.static_camera.search_center_mm");
+        }
     }
 }

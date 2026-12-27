@@ -912,8 +912,8 @@ impl Cell {
     ///   holds;
     /// - an uncertainty that perception needs is `null`, or the two cameras differ in the
     ///   uncertainty of their lenses, for which there is one value;
-    /// - the uncertainty of the robot, of the external camera's pose or of the laser plane
-    ///   differ from the built-in cell: nothing reads these fields yet;
+    /// - the uncertainty of the robot or of the laser plane is stated: nothing reads these fields
+    ///   yet;
     /// - the scene has a laser, which nothing draws or reads yet.
     pub fn assumed_calibration(&self) -> Result<CalibrationSet> {
         support::check_supported(self).map_err(SimError::UnsupportedCell)?;

@@ -37,8 +37,8 @@ use crate::run_files::RunFiles;
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{LoopKernel, ObsChannel, run_loop};
 use crate::static_camera::{
-    ObjectFrameError, OcclusionScore, StaticCameraSpec, StaticColdStart, StaticGuideReport,
-    ToolWithoutJointError,
+    ObjectFrameError, OcclusionScore, StaticCameraError, StaticCameraSpec, StaticColdStart,
+    StaticGuideReport, StaticView, ToolWithoutJointError,
 };
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
@@ -210,20 +210,10 @@ pub struct ObjectFollowSpec {
     /// its station, detected from the start pose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<SceneSpec>,
-    /// A fixed camera that measures the object and guides a tool to a goal relative to it. Absent:
-    /// the wrist camera follows the object.
+    /// The external camera of the cell measures the object and guides a tool to a goal relative to
+    /// it. Absent: the wrist camera follows the object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub static_camera: Option<StaticCameraSpec>,
-}
-
-impl ObjectFollowSpec {
-    /// `tracker` as a cold start uses it: for the image scale of a static camera, if there is one.
-    pub(crate) fn scaled(&self, tracker: &ObjectTrackerConfig) -> ObjectTrackerConfig {
-        match &self.static_camera {
-            Some(camera) if camera.scale_thresholds => tracker.for_image_scale(camera.px_per_mm()),
-            _ => *tracker,
-        }
-    }
 }
 
 impl Default for ObjectFollowSpec {
@@ -520,6 +510,10 @@ struct SceneState {
 /// tracker scaled to its image, the held plate, and the run's static-view bookkeeping.
 struct StaticState {
     spec: StaticCameraSpec,
+    /// How the assumed camera sees the middle of the search.
+    seen: StaticView,
+    /// What the cell states about the error of the assumed camera pose.
+    error: Option<StaticCameraError>,
     cache: RayCache,
     /// True camera pose: renders the image, never reaches perception or control.
     true_world_se3_cam: Isometry3<f64>,

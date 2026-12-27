@@ -37,7 +37,7 @@ impl ConfigError {
     }
 
     /// The setting `path` breaks `rule`: "`path` `rule`".
-    fn at(path: impl Into<String>, rule: impl AsRef<str>) -> Self {
+    pub(crate) fn at(path: impl Into<String>, rule: impl AsRef<str>) -> Self {
         let path = path.into();
         let text = format!("{path} {}", rule.as_ref());
         Self { path, text }
@@ -558,6 +558,8 @@ impl ScenarioConfig {
         if ![m.eih_dx_mm, m.eih_dy_mm, m.eih_dz_mm, m.eih_dyaw_deg]
             .iter()
             .chain(&m.eih_dtilt_deg)
+            .chain(&m.ext_d_mm)
+            .chain(&m.ext_drot_deg)
             .all(|v| v.is_finite())
         {
             errors.push(ConfigError::at(
@@ -647,15 +649,17 @@ impl ScenarioConfig {
             }
             if let Some(sc) = &of.static_camera {
                 errors.extend(sc.validation_errors());
-                // The static camera's error is `static_camera.ext_mismatch_*`; the config-level
-                // one would be overwritten silently, so it is refused instead.
-                if self.calibration_mismatch.has_external() {
-                    errors.push(ConfigError::new(
-                        "calibration_mismatch",
-                        "calibration_mismatch.ext_d_mm / ext_drot_deg must be zero with \
-                         task.static_camera (set task.static_camera.ext_mismatch_mm / \
-                         ext_mismatch_deg instead)",
-                    ));
+                for (name, error, most, unit) in [
+                    ("ext_d_mm", m.ext_d_mm, 50.0, "mm"),
+                    ("ext_drot_deg", m.ext_drot_deg, 5.0, "deg"),
+                ] {
+                    if error.iter().any(|v| v.abs() > most) {
+                        let rule = format!("must be within ±{most} {unit} with task.static_camera");
+                        errors.push(ConfigError::at(
+                            format!("calibration_mismatch.{name}"),
+                            rule,
+                        ));
+                    }
                 }
                 if of.scene.is_some() {
                     errors.push(ConfigError::new(

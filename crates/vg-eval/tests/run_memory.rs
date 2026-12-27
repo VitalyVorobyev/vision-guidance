@@ -5,11 +5,11 @@ use vg_eval::{
     CapturedEihFrame, RunOptions, ScenarioConfig, ScenarioId, run_memory, run_object_follow_with,
     run_scenario_with, scenario_workcell,
 };
-use vg_sim::{Cell, RayCache};
+use vg_sim::RayCache;
 
 /// Rays of all cameras that a run or a view of it can use (bytes).
 fn rays_of_all_cameras(cfg: &ScenarioConfig) -> usize {
-    let cell = scenario_workcell(Cell::built_in(), cfg).unwrap();
+    let cell = scenario_workcell(cfg.own_cell().unwrap(), cfg).unwrap();
     let set = cell.true_calibration().inner();
     let pairs = [&set.stereo_eih, &set.stereo_ext].map(|rig| rig.as_ref().unwrap());
     let cameras = [&set.eye_in_hand, &set.external]
@@ -43,14 +43,14 @@ fn no_run_keeps_more_images_and_rays_than_the_bound() {
         let mut cfg = ScenarioConfig::preset(id);
         cfg.stereo_rig = rig;
         cfg.duration_s = 0.5;
-        let bound = run_memory(Cell::built_in(), &cfg).unwrap();
+        let bound = run_memory(cfg.own_cell().unwrap(), &cfg).unwrap();
 
         let mut kept: Vec<CapturedEihFrame> = Vec::new();
         let opts = RunOptions::with_frame_sink(&mut kept);
         if cfg.object_follow().is_some() {
-            run_object_follow_with(Cell::built_in(), &cfg, opts).unwrap();
+            run_object_follow_with(cfg.own_cell().unwrap(), &cfg, opts).unwrap();
         } else {
-            run_scenario_with(Cell::built_in(), &cfg, opts).unwrap();
+            run_scenario_with(cfg.own_cell().unwrap(), &cfg, opts).unwrap();
         }
         let images: usize = kept.iter().map(|f| f.image.data().len()).sum();
         assert!(

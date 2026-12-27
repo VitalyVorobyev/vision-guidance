@@ -1,6 +1,5 @@
-//! Which valid cells the simulator can run. Some values of a cell file are not read yet: the
-//! program uses those of the built-in cell in their place, or nothing at all. A cell that says
-//! something else there is refused, so that no value is ignored in silence.
+//! Which valid cells the simulator can run. Some values of a cell file are not read yet. A cell
+//! that states one of them is refused, so that no value is ignored in silence.
 
 use super::validate::Issues;
 use super::{CameraUncertainty, Cell, Checked};
@@ -8,7 +7,7 @@ use super::{CameraUncertainty, Cell, Checked};
 /// Refuse a cell that lacks something the simulator needs, or that states a value which the
 /// simulator would not use.
 pub(super) fn check_supported(cell: &Cell) -> Checked<()> {
-    let (spec, bench) = (cell.spec(), Cell::built_in().spec());
+    let spec = cell.spec();
     let mut issues = Issues::default();
 
     for (path, there) in [
@@ -43,37 +42,14 @@ pub(super) fn check_supported(cell: &Cell) -> Checked<()> {
         );
     }
 
-    let mut unread = |same: bool, path: &str, value: String| {
-        let message = format!(
-            "must be {value}: the simulator does not read this field yet and uses the value of the \
-             built-in cell"
-        );
-        issues.require(same, path, message);
+    let mut unread = |unknown: bool, path: &str| {
+        let message = "must be null: the simulator does not read this field yet";
+        issues.require(unknown, path, message);
     };
-    if let (Some(Some(external)), Some(Some(known))) =
-        (u.external_camera, bench.uncertainty.external_camera)
-    {
-        let path = "uncertainty.external_camera";
-        for (name, value, used) in [
-            (
-                "position_sigma_mm",
-                external.position_sigma_mm,
-                known.position_sigma_mm,
-            ),
-            (
-                "rotation_sigma_deg",
-                external.rotation_sigma_deg,
-                known.rotation_sigma_deg,
-            ),
-        ] {
-            unread(value == used, &format!("{path}.{name}"), used.to_string());
-        }
-    }
-    unread(u.robot.is_none(), "uncertainty.robot", "null".to_owned());
+    unread(u.robot.is_none(), "uncertainty.robot");
     unread(
         !matches!(u.laser_plane, Some(Some(_))),
         "uncertainty.laser_plane",
-        "null".to_owned(),
     );
 
     if let (Some(Some(wrist)), Some(Some(external))) = (u.wrist_camera, u.external_camera) {

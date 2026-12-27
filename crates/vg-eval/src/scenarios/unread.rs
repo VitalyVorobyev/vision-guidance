@@ -173,7 +173,10 @@ fn stereo(cfg: &ScenarioConfig, notes: &mut Vec<String>) {
 fn overhead(cfg: &ScenarioConfig, notes: &mut Vec<String>) {
     let mismatch = &cfg.calibration_mismatch;
     let wrist_only = match runner_kind(cfg) {
-        RunnerKind::Analytical | RunnerKind::PoseReach | RunnerKind::ObjectFollow => true,
+        RunnerKind::Analytical | RunnerKind::PoseReach => true,
+        RunnerKind::ObjectFollow => cfg
+            .object_follow()
+            .is_some_and(|f| f.static_camera.is_none()),
         RunnerKind::Laser => cfg.laser_sensor_mode() == Some(LaserSensorMode::WristOnly),
         RunnerKind::Image => false,
     };

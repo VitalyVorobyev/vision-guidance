@@ -18,13 +18,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use vg_eval::golden::{GoldenHashes, PlatformHashes, ScenarioRun};
 use vg_eval::{ScenarioConfig, ScenarioId, list_scenarios};
-use vg_sim::Cell;
 
 fn golden_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/log_hashes.json")
 }
 
-fn hash_all(cell: &Cell) -> PlatformHashes {
+/// Each preset in the cell that it is made for.
+fn hash_all() -> PlatformHashes {
     let ids: Vec<ScenarioId> = list_scenarios().into_iter().map(|d| d.id).collect();
     let next = AtomicUsize::new(0);
     let out = Mutex::new(PlatformHashes::new());
@@ -35,7 +35,8 @@ fn hash_all(cell: &Cell) -> PlatformHashes {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&id) = ids.get(i) else { break };
-                    let h = ScenarioRun::run(cell, &ScenarioConfig::preset(id))
+                    let cfg = ScenarioConfig::preset(id);
+                    let h = ScenarioRun::run(cfg.own_cell().unwrap(), &cfg)
                         .and_then(|run| run.golden_hashes())
                         .expect("preset runs");
                     out.lock().unwrap().insert(id.slug().to_owned(), h);
@@ -49,7 +50,7 @@ fn hash_all(cell: &Cell) -> PlatformHashes {
 #[test]
 #[ignore = "refactor guard: runs every preset; use --release and --ignored"]
 fn every_preset_reproduces_its_golden_log_hash() {
-    let current = hash_all(Cell::built_in());
+    let current = hash_all();
     let path = golden_path();
     let golden = GoldenHashes::load(&path).unwrap();
     let key = GoldenHashes::platform_key();

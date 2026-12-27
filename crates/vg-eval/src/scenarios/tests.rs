@@ -167,23 +167,19 @@ fn validation_rejects_bad_intervals_bounds_and_surface() {
     assert!(errs.iter().any(|e| e.text.contains("radius_m")));
 }
 
-/// A static camera's calibration error lives in `static_camera.ext_mismatch_*`; a config-level
-/// eye-to-hand error would be overwritten by it, so it is refused (ADR 0018 amendment).
 #[test]
-fn validation_refuses_a_config_level_external_error_with_a_static_camera() {
-    let mut cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideOccluded);
-    assert!(cfg.validate().is_ok());
-    cfg.calibration_mismatch.ext_drot_deg = [0.0, 0.05, 0.0];
-    let errs = cfg
-        .validate()
-        .expect_err("config-level ext error with a static camera");
-    assert!(
-        errs.iter().any(|e| e.text.contains("ext_mismatch_mm")),
-        "{errs:?}"
-    );
-    cfg.calibration_mismatch.ext_drot_deg = [0.0; 3];
-    cfg.calibration_mismatch.ext_d_mm = [0.5, 0.0, 0.0];
-    assert!(cfg.validate().is_err());
+fn validation_limits_the_error_of_a_static_camera() {
+    let refused = |mm: f64, deg: f64| {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideOccluded);
+        cfg.calibration_mismatch.ext_d_mm = [0.0, mm, 0.0];
+        cfg.calibration_mismatch.ext_drot_deg = [0.0, 0.0, -deg];
+        let errors = cfg.validate().err().unwrap_or_default();
+        errors.into_iter().map(|e| e.path).collect::<Vec<_>>()
+    };
+    assert!(refused(50.0, 5.0).is_empty());
+    assert_eq!(refused(50.1, 5.0), ["calibration_mismatch.ext_d_mm"]);
+    assert_eq!(refused(0.0, 5.1), ["calibration_mismatch.ext_drot_deg"]);
+    assert_eq!(refused(f64::NAN, 0.0), ["calibration_mismatch"]);
 }
 
 /// The tier is copied into the log, so a configuration must not name one that its runner does

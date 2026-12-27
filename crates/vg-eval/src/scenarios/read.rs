@@ -19,6 +19,7 @@ use vg_sim::{
 };
 
 use super::config::default_false_proposal_times_s;
+use super::older_cell::{OlderCell, OlderFollow};
 use super::task::{Task, TaskKind, WrittenTask};
 use super::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, PlanarContourSpec,
@@ -147,7 +148,7 @@ macro_rules! older_settings {
             laser: LaserRunConfig => [Seam] "task.laser",
             laser_mismatch: LaserCalibrationMismatch => [Seam] "task.laser_mismatch",
             pose_reach: PoseReachSpec => [PoseReach] "task",
-            object_follow: ObjectFollowSpec => [PartFollowing] "task",
+            object_follow: OlderFollow => [PartFollowing] "task",
         }
     };
 }
@@ -212,7 +213,7 @@ fn unread<T: Serialize>(name: &str, setting: Option<T>) -> Option<(String, Value
 impl Written {
     fn current(mut self) -> Result<ReadConfig, String> {
         let word = match self.task.take() {
-            Some(WrittenTask::Block(task)) => return self.of_today(task),
+            Some(WrittenTask::Block { task, older }) => return self.of_today(task, older),
             Some(WrittenTask::Word(word)) => Some(word),
             None => None,
         };
@@ -220,11 +221,13 @@ impl Written {
     }
 
     /// With a block `task`, a setting that belongs into it must not stand beside it.
-    fn of_today(self, task: Task) -> Result<ReadConfig, String> {
+    fn of_today(self, task: Task, older: OlderCell) -> Result<ReadConfig, String> {
         if let Some((name, _)) = self.beside().into_iter().flatten().next() {
             return Err(beside_the_task(&name, task.kind()));
         }
-        Ok(self.with_task(task).into())
+        let mut config = self.with_task(task);
+        older.name_the_cell(&mut config, false)?;
+        Ok(config.into())
     }
 
     /// The configuration of today that gives the run which the version of this form made of it.
@@ -246,6 +249,7 @@ impl Written {
             replaced_prior = self.state_what_its_name_meant(kind);
         }
         let mut dropped = Vec::new();
+        let mut older = OlderCell::default();
         let task = match kind {
             TaskKind::PlanarContour => Task::PlanarContour(Box::new(self.planar_contour()?)),
             TaskKind::Seam => Task::Seam(Box::new(self.seam(&mut dropped)?)),
@@ -264,9 +268,10 @@ impl Written {
                 self.has_fidelity(FidelityTier::SyntheticImage, kind)?;
                 let spec = needed("object_follow", self.object_follow.take(), kind)?;
                 let start = self.initial_object_pose.take();
+                older = spec.older;
                 Task::PartFollowing(Box::new(ObjectFollowSpec {
                     initial_object_pose: needed("initial_object_pose", start, kind)?,
-                    ..spec
+                    ..spec.spec
                 }))
             }
             TaskKind::SetPoint => Task::SetPoint(Box::new(self.set_point()?)),
@@ -277,8 +282,10 @@ impl Written {
         for (name, value) in dropped.into_iter().flatten() {
             name_chosen(&name, &value, &usual_values(), &mut left_out);
         }
+        let mut config = self.with_task(task);
+        older.name_the_cell(&mut config, true)?;
         Ok(ReadConfig {
-            config: self.with_task(task),
+            config,
             left_out,
             replaced_prior,
         })

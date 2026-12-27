@@ -1365,8 +1365,8 @@ fn an_uncertainty_without_its_item_is_rejected() {
 }
 
 /// The built-in cell states its uncertainties, equal to the values used so far. The external
-/// camera has the values that a static-camera scenario declares by default. Nobody has measured
-/// or modelled the uncertainty of the laser plane.
+/// camera has the values of the fixed camera of part following. Nobody has measured or modelled the
+/// uncertainty of the laser plane.
 #[test]
 fn the_built_in_cell_states_its_uncertainties() {
     let camera = |position_sigma_mm, rotation_sigma_deg| {
@@ -1411,23 +1411,15 @@ fn unsupported_by_the_simulator(edit: impl FnOnce(&mut Value)) -> Vec<Issue> {
     }
 }
 
-/// These fields are valid, but the program still uses the values of the built-in cell.
+/// These fields are valid, but no run uses them.
 #[test]
 fn a_value_that_nothing_reads_yet_is_refused_by_name() {
     assert!(unsupported_by_the_simulator(|_| {}).is_empty());
+    let sigma = "/uncertainty/external_camera/position_sigma_mm";
+    assert!(unsupported_by_the_simulator(set(sigma, json!(0.31))).is_empty());
     let laser_sigma = json!({"offset_sigma_mm": 0.1, "normal_sigma_deg": 0.05});
     for (at, path, value) in [
         ("/uncertainty/robot", "uncertainty.robot", robot_sigma()),
-        (
-            "/uncertainty/external_camera/position_sigma_mm",
-            "uncertainty.external_camera.position_sigma_mm",
-            json!(0.31),
-        ),
-        (
-            "/uncertainty/external_camera/rotation_sigma_deg",
-            "uncertainty.external_camera.rotation_sigma_deg",
-            json!(0.03),
-        ),
         (
             "/uncertainty/laser_plane",
             "uncertainty.laser_plane",

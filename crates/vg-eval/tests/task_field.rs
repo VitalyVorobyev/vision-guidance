@@ -15,7 +15,7 @@ use vg_eval::{
 };
 use vg_sim::Cell;
 
-use older_form::{TASK_AS_WORD, WITHOUT_TASK, with_word, without_task as old_form};
+use older_form::{CELL_IN_TASK, TASK_AS_WORD, WITHOUT_TASK, with_word, without_task as old_form};
 
 fn ids() -> Vec<ScenarioId> {
     list_scenarios().into_iter().map(|d| d.id).collect()
@@ -32,7 +32,7 @@ fn read(config: Value) -> ReadConfig {
 /// Hashes of a run of `cfg` with the name of `id` in its log and in its report, where a run states
 /// the scenario that it comes from.
 fn hashes_named(cfg: &ScenarioConfig, id: ScenarioId) -> RunHashes {
-    let mut run = ScenarioRun::run(Cell::built_in(), cfg).expect("the run is made");
+    let mut run = ScenarioRun::run(cfg.own_cell().unwrap(), cfg).expect("the run is made");
     let name = id.slug().to_owned();
     match &mut run {
         ScenarioRun::PoseReach(out) => {
@@ -114,7 +114,11 @@ fn a_preset_under_another_name_has_its_golden_log_hash() {
 /// a list here.
 #[test]
 fn every_preset_of_an_older_form_is_read_as_the_preset_of_today() {
-    for (old, has_word) in [(WITHOUT_TASK, false), (TASK_AS_WORD, true)] {
+    for (old, has_word) in [
+        (WITHOUT_TASK, false),
+        (TASK_AS_WORD, true),
+        (CELL_IN_TASK, false),
+    ] {
         let mut names = Vec::new();
         for line in old.lines() {
             assert_eq!(line.contains("\"task\":\""), has_word);
@@ -129,7 +133,12 @@ fn every_preset_of_an_older_form_is_read_as_the_preset_of_today() {
             assert_eq!(serde_json::to_string(&again.config).unwrap(), today);
             names.push(config.id);
         }
-        assert_eq!(names, ids());
+        let mut all = ids();
+        if old == CELL_IN_TASK {
+            let is_older = |id: &ScenarioId| preset(*id).cell.is_some();
+            all.retain(is_older);
+        }
+        assert_eq!(names, all);
     }
 }
 
@@ -699,6 +708,10 @@ fn an_older_file_keeps_every_number_that_a_user_has_chosen() {
         let mut changed = 0;
         change(&mut config["task"], &mut changed);
         assert!(changed > 20, "{id:?}: {changed}");
+        if let Some(camera) = config["task"].get_mut("static_camera") {
+            // It was a part of the place of the camera, which is that of the cell.
+            camera["search_center_mm"] = json!([0.0, 0.0, 40.0]);
+        }
         let config: ScenarioConfig = serde_json::from_value(config).unwrap();
         for write in [with_word, old_form] {
             let read = read(write(&config));
@@ -797,6 +810,8 @@ fn a_setting_of_today_in_the_block_of_an_older_form_is_found() {
         .iter()
         .map(|(block, key, _)| format!("{block}.{key}"))
         .collect();
+    // Beside the older name of this one it is refused (`older_cell.rs`).
+    assert!(added.remove("object_follow.static_camera.search_center_mm"));
     assert_eq!(added.into_iter().collect::<Vec<_>>(), names);
 
     for (block, key, id) in expected {
