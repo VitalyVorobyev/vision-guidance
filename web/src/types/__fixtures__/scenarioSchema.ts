@@ -370,7 +370,6 @@ export default {
     },
     "LaserCalibrationMismatch": {
       "properties": {
-        "force_grazing_incidence": {"default":false,"type":"boolean"},
         "normal_tilt_deg": {"format":"double","title":"Normal tilt","type":"number","x-unit":"°"},
         "offset_mm": {"format":"double","title":"Offset","type":"number","x-unit":"mm"}
       },
@@ -1410,10 +1409,7 @@ export default {
             "sensor_mode": "wrist_only"
           }
         },
-        "laser_mismatch": {
-          "$ref": "#/$defs/LaserCalibrationMismatch",
-          "default": {"force_grazing_incidence":false,"normal_tilt_deg":0.0,"offset_mm":0.0}
-        },
+        "laser_mismatch": {"$ref":"#/$defs/LaserCalibrationMismatch","default":{"normal_tilt_deg":0.0,"offset_mm":0.0}},
         "seam_kind": {"anyOf":[{"$ref":"#/$defs/SeamKind"},{"type":"null"}]},
         "surface_3d": {"anyOf":[{"$ref":"#/$defs/Surface3D"},{"type":"null"}]}
       },

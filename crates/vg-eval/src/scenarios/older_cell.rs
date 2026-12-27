@@ -1,7 +1,9 @@
 //! What a configuration of an older version states about the cell. Until the static camera became the
 //! external camera of the cell, its place, its lens and its uncertainty were settings of
-//! `static_camera`. They are read here, and [`OlderCell::name_the_cell`] puts the name of the cell in
-//! their place.
+//! `static_camera`, and a setting of `laser_mismatch` put the laser light almost parallel to the viewing
+//! rays. They are read here, and [`OlderCell::name_the_cell`] puts the name of the cell in their place.
+
+use std::mem::take;
 
 use nalgebra::{Isometry3, Point3, Vector3};
 use serde::de::value::MapAccessDeserializer;
@@ -10,15 +12,18 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 use vg_core::mm_to_m;
 use vg_sim::{
-    CameraUncertainty, Cell, ExternalCameraOverride, FIXED_CAMERA_CELL, default_camera_params,
-    look_at,
+    CameraUncertainty, Cell, ExternalCameraOverride, FIXED_CAMERA_CELL, GRAZING_LASER_CELL,
+    default_camera_params, look_at,
 };
 
-use super::ScenarioConfig;
+use super::{ScenarioConfig, TaskKind};
 use crate::object_follow::ObjectFollowSpec;
 
 /// The block that had them.
 const CAMERA_BLOCK: &str = "static_camera";
+/// The block that had the setting [`GRAZING`].
+const LASER_BLOCK: &str = "laser_mismatch";
+const GRAZING: &str = "force_grazing_incidence";
 /// The setting of today that `aim_mm` was.
 const CENTER: &str = "search_center_mm";
 
@@ -75,19 +80,36 @@ older_camera!(camera_type);
 #[derive(Clone, Debug, Default)]
 pub(super) struct OlderCell {
     camera: Option<Box<OlderCamera>>,
+    /// Whether the laser is that of the cell [`GRAZING_LASER_CELL`]. The error of the laser had no
+    /// effect then.
+    pub(super) grazing: Option<bool>,
+}
+
+/// The block of a task that had settings which belong to the cell today.
+pub(super) const fn older_block(kind: TaskKind) -> Option<&'static str> {
+    match kind {
+        TaskKind::PartFollowing => Some(CAMERA_BLOCK),
+        TaskKind::Seam => Some(LASER_BLOCK),
+        TaskKind::PlanarContour | TaskKind::PoseReach | TaskKind::SetPoint => None,
+    }
 }
 
 impl OlderCell {
     /// Whether the file states nothing about the cell.
     pub(super) const fn is_empty(&self) -> bool {
-        self.camera.is_none()
+        self.camera.is_none() && self.grazing.is_none()
     }
 
-    /// Takes the settings of the older camera out of `block`, the setting `key` of a task.
+    /// Takes them out of `block`, the setting `key` of a task.
     fn take_from(&mut self, key: &str, block: &mut Value) -> Result<(), InBlock> {
-        let Some(fields) = block.as_object_mut().filter(|_| key == CAMERA_BLOCK) else {
+        let Some(fields) = block.as_object_mut() else {
             return Ok(());
         };
+        if key == LASER_BLOCK {
+            let grazing = fields.remove(GRAZING).map(bool::deserialize).transpose();
+            self.grazing = grazing.map_err(|e| InBlock(GRAZING.to_owned(), e.to_string()))?;
+            return Ok(());
+        }
         let names = CAMERA_SETTINGS.iter();
         let taken = names.filter_map(|name| fields.remove_entry(*name));
         let taken: Map<String, Value> = taken.collect();
@@ -104,12 +126,16 @@ impl OlderCell {
     }
 
     /// Takes them out of the settings of a task.
-    pub(super) fn take_from_task(&mut self, task: &mut Map<String, Value>) -> Result<(), String> {
-        let Some(block) = task.get_mut(CAMERA_BLOCK) else {
+    pub(super) fn take_from_task(
+        &mut self,
+        kind: TaskKind,
+        task: &mut Map<String, Value>,
+    ) -> Result<(), String> {
+        let Some((key, block)) = older_block(kind).and_then(|key| Some((key, task.get_mut(key)?)))
+        else {
             return Ok(());
         };
-        self.take_from(CAMERA_BLOCK, block)
-            .map_err(|e| e.at(CAMERA_BLOCK))
+        self.take_from(key, block).map_err(|e| e.at(key))
     }
 
     /// Writes them back into the settings of a task, in place of the name of today.
@@ -123,20 +149,47 @@ impl OlderCell {
             }
             block.extend(camera);
         }
+        let block = task.get_mut(LASER_BLOCK).and_then(Value::as_object_mut);
+        if let (Some(block), Some(grazing)) = (block, self.grazing) {
+            block.insert(GRAZING.to_owned(), grazing.into());
+        }
     }
 
     /// Names the cell in `config` that has what the file states, and moves the rest to where it
     /// belongs today. `had_no_cell`: the form of the file is from a time in which every static camera
     /// was the scenario's, also one without a word about it. The result is what the file states about
-    /// the cell, which can be another one.
+    /// the cell, which can be another one. The settings that had no effect are added to `left_out`.
     ///
     /// # Errors
-    /// The file states two cameras or two errors of one.
+    /// The file states two cameras or two errors of one, or two lasers.
     pub(super) fn name_the_cell(
         self,
         config: &mut ScenarioConfig,
         had_no_cell: bool,
+        left_out: &mut Vec<String>,
     ) -> Result<Option<StatedCell>, String> {
+        if self.grazing == Some(true) && config.seam().is_some() {
+            let block = if had_no_cell { "" } else { "task." };
+            if let Some(cell) = &config.cell {
+                return Err(format!(
+                    "{block}{LASER_BLOCK}.{GRAZING}: leave this out, because the laser is that of the \
+                     cell {cell}"
+                ));
+            }
+            let seam = config.seam_mut();
+            let error = seam.map(|seam| take(&mut seam.laser_mismatch));
+            let error = error.unwrap_or_default();
+            for (setting, value) in [
+                ("normal_tilt_deg", error.normal_tilt_deg),
+                ("offset_mm", error.offset_mm),
+            ] {
+                if value != 0.0 {
+                    left_out.push(format!("{block}{LASER_BLOCK}.{setting}"));
+                }
+            }
+            config.cell = Some(GRAZING_LASER_CELL.to_owned());
+            return Ok(Some(StatedCell::GrazingLaser));
+        }
         let camera = match (self.camera, &config.cell) {
             (Some(camera), None) => *camera,
             (None, None) if had_no_cell => OlderCamera::default(),
@@ -156,7 +209,7 @@ impl OlderCell {
         if let Some(aim_mm) = camera.aim_mm {
             task.search_center_mm = aim_mm;
         }
-        let of_the_file = StatedCell {
+        let of_the_file = StatedCamera {
             block: if had_no_cell { "object_follow" } else { "task" },
             names: camera.stated(),
             camera: camera.complete(),
@@ -177,14 +230,58 @@ impl OlderCell {
             mismatch.ext_drot_deg = of_the_file.camera.ext_mismatch_deg;
         }
         config.cell = Some(FIXED_CAMERA_CELL.to_owned());
-        Ok(Some(of_the_file))
+        Ok(Some(StatedCell::Camera(Box::new(of_the_file))))
     }
 }
 
-/// The part of its cell that a configuration of an older version stated itself: the static camera,
-/// in the place of the external camera of the cell that the run was made in.
+/// The part of its cell that a configuration of an older version stated itself. The run was made in
+/// another cell, in which it took the place of what this cell has.
 #[derive(Clone, Debug, PartialEq)]
-pub struct StatedCell {
+pub enum StatedCell {
+    /// The static camera, in the place of the external camera.
+    Camera(Box<StatedCamera>),
+    /// The laser of the built-in cell with a grazing laser.
+    GrazingLaser,
+}
+
+impl StatedCell {
+    /// `cell`, in which the run was made, with what the configuration stated. A camera that is not
+    /// that of a built-in cell keeps the uncertainty of the one that it replaces.
+    ///
+    /// # Errors
+    /// The camera is not valid, or the cell has no laser or no external camera.
+    pub fn in_cell(&self, cell: &Cell) -> vg_sim::Result<Cell> {
+        let is_bench = cell.id() == Cell::built_in().id();
+        match self {
+            Self::Camera(camera) => match Cell::built_in_with_name(FIXED_CAMERA_CELL) {
+                Some(fixed) if is_bench && camera.is_built_in() => Ok(fixed.clone()),
+                _ => camera.in_cell(cell),
+            },
+            Self::GrazingLaser => {
+                let grazing = Cell::built_in_with_name(GRAZING_LASER_CELL);
+                match grazing.and_then(|grazing| Some((grazing, grazing.spec().laser_plane?))) {
+                    Some((grazing, _)) if is_bench => Ok(grazing.clone()),
+                    Some((_, plane)) => cell.with_laser_plane(plane),
+                    None => Ok(cell.clone()),
+                }
+            }
+        }
+    }
+
+    /// Why this version cannot make the run as the configuration is, and how to write a cell and the
+    /// configuration for it. `None` if it can, in the cell that the configuration names now.
+    #[must_use]
+    pub fn way_to_run(&self) -> Option<String> {
+        match self {
+            Self::Camera(camera) if !camera.is_built_in() => Some(camera.way_to_run()),
+            Self::Camera(_) | Self::GrazingLaser => None,
+        }
+    }
+}
+
+/// The static camera of a configuration of an older version.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatedCamera {
     /// The block of the file that had the camera.
     block: &'static str,
     /// The settings of the camera that the file states.
@@ -194,10 +291,9 @@ pub struct StatedCell {
     center_mm: [f64; 3],
 }
 
-impl StatedCell {
-    /// Whether the configuration names a cell that has all this, so that its run is the same there.
-    #[must_use]
-    pub fn is_built_in(&self) -> bool {
+impl StatedCamera {
+    /// Whether it is the one of the cell [`FIXED_CAMERA_CELL`].
+    fn is_built_in(&self) -> bool {
         let usual = OlderCamera::default().complete();
         // Its error and the place of the part are settings of today.
         let camera = CompleteCamera {
@@ -208,18 +304,8 @@ impl StatedCell {
         camera == usual
     }
 
-    /// `cell`, in which the run was made, with what the configuration stated. A camera that is not
-    /// that of a built-in cell keeps the uncertainty of the one that it replaces.
-    ///
-    /// # Errors
-    /// The camera is not valid.
-    pub fn in_cell(&self, cell: &Cell) -> vg_sim::Result<Cell> {
-        if let Some(fixed) = Cell::built_in_with_name(FIXED_CAMERA_CELL)
-            && self.is_built_in()
-            && cell.id() == Cell::built_in().id()
-        {
-            return Ok(fixed.clone());
-        }
+    /// `cell` with this camera in the place of its external one.
+    fn in_cell(&self, cell: &Cell) -> vg_sim::Result<Cell> {
         cell.with_external_camera(&ExternalCameraOverride {
             params: default_camera_params(self.camera.focal_px, self.camera.resolution),
             resolution: self.camera.resolution,
@@ -227,13 +313,8 @@ impl StatedCell {
         })
     }
 
-    /// Why this version cannot make the run as the configuration is, and how to write a cell and the
-    /// configuration for it. `None` if it can.
-    #[must_use]
-    pub fn way_to_run(&self) -> Option<String> {
-        if self.is_built_in() {
-            return None;
-        }
+    /// See [`StatedCell::way_to_run`].
+    fn way_to_run(&self) -> String {
         let camera = &self.camera;
         let start = format!(
             "{}.{CAMERA_BLOCK}.{}: the static camera is the external camera of the cell now, and that of \
@@ -242,7 +323,7 @@ impl StatedCell {
         );
         let settings = match self.settings_of_the_cell() {
             Ok(settings) => settings,
-            Err(e) => return Some(format!("{start}. No cell can have this camera: {e}")),
+            Err(e) => return format!("{start}. No cell can have this camera: {e}"),
         };
         let line = |(setting, value): (String, Value)| format!("\n  {setting} = {value}");
         let settings: String = settings.into_iter().map(line).collect();
@@ -266,13 +347,13 @@ impl StatedCell {
             };
             line((format!("{block}{setting}"), value))
         });
-        Some(format!(
+        format!(
             "{start}. For the same run, copy the file assets/cells/{FIXED_CAMERA_CELL}.json to a new one \
              beside it and set there{settings}\nIn this configuration, leave the named settings out and \
              set{}\nThen run `vg-cli run --config <this configuration> --cell <the new cell file>`, or \
              choose the new cell in the Studio",
             of_today.concat()
-        ))
+        )
     }
 
     /// The settings of a cell file that differ from the cell with the fixed camera.
@@ -357,15 +438,17 @@ pub(super) struct WithoutCell<'a, A> {
     map: A,
     /// The path of the settings in the file.
     at: &'static str,
+    kind: TaskKind,
     older: &'a mut OlderCell,
     key: String,
 }
 
 impl<'a, A> WithoutCell<'a, A> {
-    pub(super) fn new(map: A, at: &'static str, older: &'a mut OlderCell) -> Self {
+    pub(super) fn new(map: A, at: &'static str, kind: TaskKind, older: &'a mut OlderCell) -> Self {
         Self {
             map,
             at,
+            kind,
             older,
             key: String::new(),
         }
@@ -388,7 +471,7 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for WithoutCell<'_, A> {
     }
 
     fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, A::Error> {
-        if self.key != CAMERA_BLOCK {
+        if older_block(self.kind) != Some(self.key.as_str()) {
             return self.map.next_value_seed(seed);
         }
         let mut block = self.map.next_value()?;
@@ -398,6 +481,15 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for WithoutCell<'_, A> {
             .and_then(|()| in_block(block, |de| seed.deserialize(de)));
         read.map_err(|e| A::Error::custom(e.at(&format!("{}.{}", self.at, self.key))))
     }
+}
+
+/// The block `laser_mismatch` of an older file.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub(super) struct OlderLaserError {
+    pub(super) normal_tilt_deg: f64,
+    pub(super) offset_mm: f64,
+    #[serde(default)]
+    pub(super) force_grazing_incidence: bool,
 }
 
 /// The block `object_follow` of an older file.
@@ -419,7 +511,8 @@ impl<'de> Deserialize<'de> for OlderFollow {
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<OlderFollow, A::Error> {
                 let mut older = OlderCell::default();
-                let map = WithoutCell::new(map, "object_follow", &mut older);
+                let map =
+                    WithoutCell::new(map, "object_follow", TaskKind::PartFollowing, &mut older);
                 let spec = ObjectFollowSpec::deserialize(MapAccessDeserializer::new(map))?;
                 Ok(OlderFollow { spec, older })
             }

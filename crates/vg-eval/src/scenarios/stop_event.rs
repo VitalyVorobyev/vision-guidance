@@ -1174,7 +1174,7 @@ mod tests {
                 (event.stop_window_s.unwrap()[1] - 0.51).abs() < 1e-9,
                 "{event:?}"
             );
-            let log = crate::golden::ScenarioRun::run(vg_sim::Cell::built_in(), &cfg).unwrap();
+            let log = crate::golden::ScenarioRun::run(cfg.own_cell().unwrap(), &cfg).unwrap();
             assert!(log.log().summary.success, "{id:?}");
             let mut steps = log.log().steps.clone();
             for s in steps.iter_mut().filter(|s| s.sim_time_s < 1.5) {

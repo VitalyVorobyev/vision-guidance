@@ -110,6 +110,8 @@ export interface ScenarioDescriptor {
   /** One-paragraph statement of what the guidance is trying to achieve. */
   goal?: string;
   success_criteria?: string[];
+  /** The built-in cell that the scenario is made for. Absent: the bench. */
+  cell?: string;
   /** Why the scenario fails as it is, for one that does. */
   known_failure?: KnownFailure;
   pipeline?: PipelineStageMeta[];
@@ -1756,7 +1758,6 @@ export interface SeamSpec {
   laser_mismatch: {
     normal_tilt_deg: number;
     offset_mm: number;
-    force_grazing_incidence: boolean;
   };
 }
 

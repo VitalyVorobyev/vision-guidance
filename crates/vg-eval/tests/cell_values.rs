@@ -164,23 +164,17 @@ fn a_start_pose_outside_the_joint_limits_is_an_error_that_names_the_joint() {
     }
 }
 
+/// The laser plane of the cell decides whether the stripe can be measured, and the scenario passes only
+/// if it cannot.
 #[test]
-fn the_grazing_scenario_refuses_another_laser_plane() {
-    let cfg = short(ScenarioId::E5GrazingRayGuard, 0.1);
-    run(Cell::built_in(), &cfg).expect("runs in the built-in cell");
-    for offset in [0.10, 0.215] {
-        let cell = edited(&format!("laser-{offset}"), |d| {
-            d["laser_plane"]["offset_m"] = json!(offset);
-        });
-        let error = format!(
-            "{:#}",
-            run(&cell, &cfg).map(|_| ()).expect_err("another plane")
-        );
-        for part in ["e5_grazing_ray_guard", "laser_plane"] {
-            assert!(error.contains(part), "{error}");
-        }
-        run(&cell, &short(ScenarioId::E5TiltedPlaneLaser, 0.1)).expect("uses the plane");
-    }
+fn the_grazing_scenario_stops_with_the_laser_of_its_cell_only() {
+    let cfg = ScenarioConfig::preset(ScenarioId::E5GrazingRayGuard);
+    let own = run(cfg.own_cell().unwrap(), &cfg).expect("runs").summary;
+    assert!(own.success, "{:?}", own.failure_reasons);
+    let bench = run(Cell::built_in(), &cfg).expect("runs").summary;
+    assert!(!bench.success);
+    let reasons = bench.failure_reasons.join(", ");
+    assert!(reasons.contains("did not stop"), "{reasons}");
 }
 
 /// Median of the stated lateral uncertainty over a run.

@@ -15,7 +15,7 @@ use crate::workcell::{CellDeviations, ExternalCameraOverride, Workcell};
 /// A joint state away from the home pose.
 const Q: [f64; 6] = [0.31, -1.42, 1.23, -1.71, -1.48, 0.27];
 
-/// Every field of every deviation set, except `force_grazing_incidence`, which is none.
+/// Every field of every deviation set.
 fn every_deviation() -> CellDeviations {
     CellDeviations {
         cameras: CalibrationMismatch {
@@ -30,7 +30,6 @@ fn every_deviation() -> CellDeviations {
         laser: LaserCalibrationMismatch {
             normal_tilt_deg: 1.3,
             offset_mm: 2.1,
-            force_grazing_incidence: false,
         },
         stereo: StereoCalibrationMismatch {
             eih_baseline_mm: 0.8,
@@ -291,16 +290,6 @@ fn no_deviation_leaves_a_close_laser_plane_where_it_is() {
     let cell = Workcell::from_cell(&cell, &CellDeviations::default()).unwrap();
     let truth = cell.true_calibration().inner().laser_plane.unwrap();
     assert!((truth.offset_m - 0.012).abs() < 1e-15, "{truth:?}");
-}
-
-#[test]
-fn grazing_incidence_is_another_cell_and_not_a_deviation() {
-    let mut deviations = CellDeviations::default();
-    deviations.laser.force_grazing_incidence = true;
-    let error = Workcell::from_cell(Cell::built_in(), &deviations)
-        .err()
-        .unwrap();
-    assert!(error.to_string().contains("force_grazing_incidence"));
 }
 
 /// Each has the hash of its files, so that a run in one and a run in its file have the same cell.
@@ -1935,23 +1924,6 @@ fn a_stereo_deviation_is_applied_in_full_or_refused() {
             assert!(error.contains("+X side"), "{error}");
         }
     }
-    // The other way to a workcell has the same check.
-    let grazing = LaserCalibrationMismatch {
-        force_grazing_incidence: true,
-        ..LaserCalibrationMismatch::default()
-    };
-    let swapped = StereoCalibrationMismatch {
-        eih_baseline_mm: -200.0,
-        ..StereoCalibrationMismatch::default()
-    };
-    let deviations = CellDeviations {
-        laser: grazing,
-        stereo: swapped,
-        ..CellDeviations::default()
-    };
-    let error = Workcell::with_known_laser_mounting(bench, &deviations);
-    let error = error.err().unwrap().to_string();
-    assert!(error.contains("stereo_mismatch.eih_baseline_mm"), "{error}");
 }
 
 /// Another external camera takes the place of the first one on its mount.

@@ -1,5 +1,5 @@
 import { taskOf, withTask } from "../../lib/runFamily";
-import { Section, Switch } from "@vitavision/ui";
+import { Section } from "@vitavision/ui";
 import type { LaserSensorMode } from "../../types/api";
 import { runnerReads } from "../../lib/runnerReads";
 import { ChoiceGroup } from "../ChoiceGroup";
@@ -68,15 +68,6 @@ export function MismatchSection({ draft, update }: SectionProps) {
                 update((c) => withTask(c, { laser_mismatch: { ...taskOf(c, "seam")?.laser_mismatch, offset_mm: v } }))
               }
             />
-            <div className="col-span-2">
-              <Switch
-                checked={seam.laser_mismatch.force_grazing_incidence}
-                onCheckedChange={(v) =>
-                  update((c) => withTask(c, { laser_mismatch: { ...taskOf(c, "seam")?.laser_mismatch, force_grazing_incidence: v } }))
-                }
-                label="Force grazing ray incidence"
-              />
-            </div>
             <div className="col-span-2 mt-1 flex flex-col gap-2 border-t border-line pt-2">
               <ChoiceGroup<LaserSensorMode>
                 ariaLabel="Laser sensor architecture"

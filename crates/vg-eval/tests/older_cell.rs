@@ -1,5 +1,6 @@
-//! The static camera was a part of the scenario before it became the external camera of the cell. A
-//! file from that time gives the same run, in the cell that has this camera.
+//! The static camera was a part of the scenario before it became the external camera of the cell, and
+//! so was the laser that is almost parallel to the viewing rays. A file from that time gives the same
+//! run, in the cell that has this camera or this laser.
 
 mod older_form;
 
@@ -7,7 +8,7 @@ use older_form::{CELL_IN_TASK, with_cell_in_task, with_word, without_task};
 use serde_json::{Value, json};
 use vg_eval::golden::ScenarioRun;
 use vg_eval::{LoggedConfig, ReadConfig, ScenarioConfig, ScenarioId, unknown_fields};
-use vg_sim::{Cell, FIXED_CAMERA_CELL};
+use vg_sim::{Cell, FIXED_CAMERA_CELL, GRAZING_LASER_CELL};
 
 /// `value` at the path `at` of `document`, as the text of an error writes it.
 fn set(document: &mut Value, at: &str, value: Value) {
@@ -233,4 +234,49 @@ fn an_older_file_with_a_camera_of_its_own_says_how_to_make_its_run() {
         assert_ne!(run.golden_hashes().unwrap().motion, usual.motion);
     }
     assert!(runs.iter().all(|run| *run == runs[0]), "{runs:?}");
+}
+
+/// With a grazing laser the older versions took nothing else from `laser_mismatch`.
+#[test]
+fn an_older_file_with_a_grazing_laser_gets_its_cell() {
+    let cfg = ScenarioConfig::preset(ScenarioId::E5GrazingRayGuard);
+    assert_eq!(cfg.cell.as_deref(), Some(GRAZING_LASER_CELL));
+    for form in [with_cell_in_task, with_word, without_task] {
+        let mut file = form(&cfg);
+        let (block, prefix) = if file["task"].is_object() {
+            ("/task/laser_mismatch", "task.laser_mismatch")
+        } else {
+            ("/laser_mismatch", "laser_mismatch")
+        };
+        assert_eq!(text(&read(&file).unwrap()), text(&cfg));
+        file.pointer_mut(block).unwrap()["offset_mm"] = json!(3.0);
+        assert_eq!(unknown_fields(&file).fields, []);
+        let LoggedConfig(logged) = serde_json::from_value(file.clone()).unwrap();
+        assert_eq!(text(&logged.config), text(&cfg));
+        assert_eq!(logged.left_out, [format!("{prefix}.offset_mm")]);
+        let stated = logged.stated_cell.unwrap();
+        assert_eq!(stated.way_to_run(), None);
+        let drawn = stated.in_cell(Cell::built_in()).unwrap();
+        assert_eq!(drawn.id(), cfg.own_cell().unwrap().id());
+
+        // The laser of the bench keeps its error, and the cell that the file names.
+        file.pointer_mut(block).unwrap()["force_grazing_incidence"] = json!(false);
+        let bench = read(&file).unwrap();
+        assert_eq!(bench.cell, None);
+        assert_eq!(bench.seam().unwrap().laser_mismatch.offset_mm, 3.0);
+        file["cell"] = json!(GRAZING_LASER_CELL);
+        assert_eq!(read(&file).unwrap().cell, cfg.cell);
+
+        // Two lasers, and a value of another type.
+        for value in [json!(true), json!("yes")] {
+            let is_flag = value == json!(true);
+            file.pointer_mut(block).unwrap()["force_grazing_incidence"] = value;
+            let why = read(&file).unwrap_err();
+            // The older form has the place of a wrong type only in the text of the file.
+            assert!(
+                why.contains(if is_flag { prefix } else { "boolean" }),
+                "{why}"
+            );
+        }
+    }
 }

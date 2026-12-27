@@ -989,7 +989,6 @@ mod deviation_tests {
         cfg.seam_mut().unwrap().laser_mismatch = LaserCalibrationMismatch {
             normal_tilt_deg: 1.0,
             offset_mm: 2.0,
-            ..Default::default()
         };
         cfg.stereo_mismatch = StereoCalibrationMismatch {
             eih_baseline_mm: 1.0,
