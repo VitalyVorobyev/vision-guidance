@@ -404,7 +404,7 @@ describe("the form offers nothing that the scenario's runner never reads", () =>
       [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /^gate\.max_yaw/],
     ],
     "3D part, static camera": [
-      lit(staticCamera), "render.noise_std_dn", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /^calibration_mismatch/],
+      lit(staticCamera), "calibration_mismatch.ext_drot_deg.2", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /^calibration_mismatch\.eih/],
     ],
     "pose reach, images": [lit(SCENARIOS["pose reach"]!), "render.fg_dn", [CONTOUR_FOLLOWER, PIXELS]],
     "pose reach, no images": [

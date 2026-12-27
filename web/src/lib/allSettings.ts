@@ -72,6 +72,19 @@ const LONG_NAMES = [
 ];
 export const AS_LIST: Record<string, FieldUi> = Object.fromEntries(LONG_NAMES.map((path) => [path, { widget: "select" }]));
 
+const axes = (path: string, unit: string) =>
+  ["X", "Y", "Z"].map((label, i): [string, FieldUi] => [`${path}.${i}`, { label, unit }]);
+
+/** Names for settings whose own ones say too little. */
+export const NAMES: Record<string, FieldUi> = {
+  "calibration_mismatch.ext_d_mm": { label: "Shift of the external camera" },
+  "calibration_mismatch.ext_drot_deg": { label: "Turn of the external camera" },
+  ...Object.fromEntries([
+    ...axes("calibration_mismatch.ext_d_mm", "mm"),
+    ...axes("calibration_mismatch.ext_drot_deg", "°"),
+  ]),
+};
+
 /**
  * The groups of the form of `cfg`, with the settings that it can have, and one more with those that
  * no group names, so that none is missing.

@@ -70,7 +70,7 @@ export function familyFlags(family: RunFamily): FamilyFlags {
 }
 
 /** What is kept until a task has a place for it, in sentences. */
-export function keptTexts({ tasks, object_motion: motion, shading }: KeptSettings): string[] {
+export function keptTexts({ tasks, object_motion: motion, shading, at_tool }: KeptSettings): string[] {
   const kinds = tasks.map(({ kind }) => kind);
   const texts: string[] = [];
   if (kinds.length === 1) texts.push(`The settings of task ${kinds[0]} come back with it.`);
@@ -83,13 +83,16 @@ export function keptTexts({ tasks, object_motion: motion, shading }: KeptSetting
     );
   }
   if (shading) texts.push(`render.shading ${shading}: task seam has a renderer of its own.`);
+  if (at_tool) texts.push(`task.tool_gap_mm ${at_tool[0]} comes back with task planar_contour in a cell with a tool.`);
   return texts;
 }
 
 /** The names of what is kept. */
-export const keptNames = ({ tasks, ...settings }: KeptSettings): string[] => [
+export const keptNames = ({ tasks, object_motion, shading, at_tool }: KeptSettings): string[] => [
   ...tasks.map(({ kind }) => `the settings of task ${kind}`),
-  ...Object.keys(settings).map((name) => (name === "shading" ? "render.shading" : name)),
+  ...(object_motion ? ["object_motion"] : []),
+  ...(shading ? ["render.shading"] : []),
+  ...(at_tool ? ["task.tool_gap_mm"] : []),
 ];
 
 /** Family of a scenario of the list; one that is not listed counts as contour following. */

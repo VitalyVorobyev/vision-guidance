@@ -46,16 +46,27 @@ function takes(own: ScenarioSettings, key: SettingKey): boolean {
   return own[key] !== null || (own.takes_step && (key === "disturbance_mm" || key === "disturbance_yaw_deg"));
 }
 
-/**
- * `changes` with `patch`. A setting that has the value of the scenario again is not changed, and one
- * that the run with the chosen controller does not have goes.
- */
-export function withChanges(changes: Changes, patch: Changes, scenario: ScenarioDescriptor | undefined): Changes {
-  const next: Record<string, unknown> = { ...changes, ...patch };
+/** What the user has changed of a scenario. */
+export interface Changed {
+  /** The part that the next run has. */
+  changes: Changes;
+  /** The rest, which a run with the chosen controller does not have. It comes back with a controller that has it. */
+  setAside: Changes;
+}
+
+export const NOTHING_CHANGED: Changed = { changes: {}, setAside: {} };
+
+/** `changed` with `patch`. A setting that has the value of the scenario again is not changed. */
+export function withChanges(changed: Changed, patch: Changes, scenario: ScenarioDescriptor | undefined): Changed {
+  const next: Record<string, unknown> = { ...changed.setAside, ...changed.changes, ...patch };
   const own = settingsOf(scenario, next.controller as ControllerMode | undefined);
-  const isChange = (k: SettingKey) => next[k] !== undefined && !(own && (!takes(own, k) || sameValue(next[k], own[k])));
   // One order, so that equal requests have equal texts.
-  return Object.fromEntries(KEYS.filter(isChange).map((k) => [k, next[k]]));
+  const pick = (is: (k: SettingKey) => boolean) =>
+    Object.fromEntries(KEYS.filter((k) => next[k] !== undefined && is(k)).map((k) => [k, next[k]]));
+  return {
+    changes: pick((k) => !own || (takes(own, k) && !sameValue(next[k], own[k]))),
+    setAside: pick((k) => own !== undefined && !takes(own, k)),
+  };
 }
 
 /**

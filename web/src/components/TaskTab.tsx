@@ -23,6 +23,7 @@ import { shownStaticView } from "../lib/g7Story";
 import { PITCH_CHECK_TEXT, pitchCheckText } from "../lib/stereoPitch";
 import { hasNotes, ranInChosenCell } from "../lib/cells";
 import { CellNotesList } from "./CellMenu";
+import { CopyMessages, Message } from "./ErrorCallout";
 import type {
   ControllerStatus,
   ObservationStatus,
@@ -563,12 +564,22 @@ function StaticGuideResult({ run }: { run: ShownRun }) {
             hint={m ? `Tilt of the object +Z ${fmtN(m.tilt_deg, 3)}°, yaw about it ${fmtN(m.yaw_deg, 3)}°.` : undefined}
           />
           <InfoRow label="Tilt · yaw" value={m ? `${fmtN(m.tilt_deg, 3)}° · ${fmtN(m.yaw_deg, 3)}°` : "—"} hint="Angle between the true and the estimated object +Z, then the rotation about +Z (signed)." />
-          <InfoRow label="Claimed 1σ (x / y / z)" value={sigma} hint="Reported 1σ of the position per world axis: the filter's plus the declared eye-to-hand calibration uncertainty, which repeated frames cannot average out. Not known if the cell leaves the size of an error of the camera open; the notes about the cell name it." />
+          <InfoRow label="Claimed 1σ (x / y / z)" value={sigma} hint="Reported 1σ of the position per world axis: the filter's plus the declared eye-to-hand calibration uncertainty, which repeated frames cannot average out." />
           <InfoRow
             label="NEES with declared calibration"
-            value={m ? `${fmtN(m.nees_pos_with_calibration)} (3 DoF) · ${fmtN(m.nees_6_with_calibration)} (6 DoF)` : "—"}
+            value={
+              !m ? "—" : m.sigma_pos_mm ? `${fmtN(m.nees_pos_with_calibration)} (3 DoF) · ${fmtN(m.nees_6_with_calibration)} (6 DoF)` : "not known"
+            }
             hint="Normalised estimation error squared at the last visible frame. The covariance is the filter's plus the declared calibration uncertainty. Over many scenes the mean is about 3 (or 6) when it is right; one run does not show that."
           />
+          {m && !m.sigma_pos_mm && (
+            <tr>
+              <td colSpan={4} className="pb-1.5 text-fg">
+                Not known, because the cell does not state how large an error of the camera can be. The notes under
+                “Cell” name what is missing.
+              </td>
+            </tr>
+          )}
           <InfoRow
             label="NEES of the filter alone"
             value={`${fmtN(rep.nees_mean)} (6 DoF) · 95 % coverage ${fmtN(rep.coverage_95_pct, 0)} %`}
@@ -856,11 +867,16 @@ function GoalCard({ run }: { run: ShownRun }) {
           </p>
         )}
         {stale === "saved" && (
-          <ul className="flex list-disc flex-col gap-1 pl-4 text-[11px] break-words text-fg-muted">
-            {savedRunNotes(run).map((note) => (
-              <li key={note}>{note}</li>
-            ))}
-          </ul>
+          <div className="flex flex-col items-start gap-1.5">
+            <ul className="flex list-disc flex-col gap-1 pl-4 text-[11px] text-fg-muted">
+              {savedRunNotes(run).map((note) => (
+                <li key={note}>
+                  <Message text={note} />
+                </li>
+              ))}
+            </ul>
+            <CopyMessages messages={savedRunNotes(run)} />
+          </div>
         )}
         {run.program_note && (
           <p className="border-l-2 border-line pl-2 text-[11px] break-words text-fg-muted">{run.program_note}</p>

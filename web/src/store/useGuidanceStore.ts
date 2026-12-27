@@ -15,7 +15,7 @@ import {
   onStart,
   reduceStep,
 } from "../lib/liveRun";
-import { type Changes, type SettingKey, withChanges } from "../lib/settings";
+import { type Changes, NOTHING_CHANGED, type SettingKey, withChanges } from "../lib/settings";
 import { cellKey, ownCell, ranInChosenCell } from "../lib/cells";
 import { checkSelectedCell, useCellStore } from "./useCellStore";
 import { useViewStore } from "./useViewStore";
@@ -79,6 +79,8 @@ interface GuidanceState {
   activeScenario: string;
   /** What the user has changed of the chosen scenario; only this is sent with its name. */
   changes: Changes;
+  /** What the user has changed and the run with the chosen controller does not have. */
+  setAside: Changes;
   /** Change settings. One that gets the value of the scenario again is no longer changed. */
   changeSettings: (patch: Changes) => void;
   /** Give the settings, or the one named, back to the scenario. */
@@ -273,10 +275,10 @@ export function nextFamily(s: GuidanceState): RunFamily {
 }
 
 /**
- * Name of the built-in cell that the scenario of the next run is made for; undefined for the bench.
+ * Name of the built-in cell that the scenario of the next run is made for; none for the bench.
  * The configuration of an older log does not have it; its run came with the server's reading of it.
  */
-export function ownCellName(s: GuidanceState): string | undefined {
+export function ownCellName(s: GuidanceState): string | null | undefined {
   const config = s.activeCustomConfig;
   if (!config) return activeOf(s)?.cell;
   const read = s.runData && s.made?.asked === config ? runConfig(s.runData) : config;
@@ -361,7 +363,7 @@ function scheduleFlush(h: LiveHandle): void {
 function applyScenario(slug: string): void {
   const { getState: get, setState } = useGuidanceStore;
   const meta = get().scenarios.find((d) => d.slug === slug);
-  setState({ activeScenario: slug, changes: {} });
+  setState({ activeScenario: slug, ...NOTHING_CHANGED });
   // Lead with the camera that drives perception; the other one goes to the inset.
   get().setActiveCamera(primaryCamera(meta?.tags));
 }
@@ -384,7 +386,7 @@ function showWithItsSettings(run: ShownRun): void {
   useGuidanceStore.setState({
     activeScenario: log.scenario_id,
     // The settings on screen belonged to the scenario that was chosen before.
-    changes: {},
+    ...NOTHING_CHANGED,
     activeCustomConfig: config,
     runData: run,
     live: null,
@@ -427,13 +429,13 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 
   scenarios: [],
   activeScenario: "e4_eye_in_hand_contour_follow",
-  changes: {},
+  ...NOTHING_CHANGED,
 
   made: null,
   savedRunId: null,
   changeSettings: (patch) =>
-    set((s) => ({ changes: withChanges(s.changes, patch, activeOf(s)) })),
-  resetSettings: (key) => set((s) => ({ changes: key ? withChanges(s.changes, { [key]: undefined }, activeOf(s)) : {} })),
+    set((s) => withChanges(s, patch, activeOf(s))),
+  resetSettings: (key) => set((s) => (key ? withChanges(s, { [key]: undefined }, activeOf(s)) : NOTHING_CHANGED)),
 
   selectScenario: (slug) => {
     applyScenario(slug);
@@ -465,7 +467,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       insetScheduler.reset();
       set({
         activeScenario: config.id,
-        changes: {},
+        ...NOTHING_CHANGED,
         activeCustomConfig: config,
         runData: data,
         followHistory: recordFollow(get().followHistory, data),

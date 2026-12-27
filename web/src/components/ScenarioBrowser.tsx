@@ -45,6 +45,7 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
   // The reasons for a failure are known of the cell of the scenario only: its name while another is chosen.
   const isOther = useOtherCell(sc.cell);
   const own = useCellStore((s) => ownCell(s.list, sc.cell)?.name);
+  const chosen = useCellStore((s) => s.selected?.name);
   return (
     <div className="flex flex-col gap-3 text-[12px] leading-snug">
       <div>
@@ -61,6 +62,12 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
         <h4 className="text-[11px] font-semibold tracking-wide text-fg-muted uppercase">Goal</h4>
         <p className="mt-0.5 line-clamp-4 text-fg">{sc.goal || sc.description}</p>
       </section>
+
+      {sc.cell && isOther && (
+        <p className="border-l-2 border-amber-500 pl-2 text-xs text-fg">
+          Made for the cell {sc.cell}. The run would be made in {chosen}, the chosen one, where its limits may not fit.
+        </p>
+      )}
 
       {sc.known_failure && (
         <p className="border-l-2 border-amber-500 pl-2 text-xs text-fg">

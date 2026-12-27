@@ -218,7 +218,7 @@ describe("run requests are latest-wins", () => {
     }
   });
 
-  it("drops the governor of the contour follower with the controller, and with the way back to it", () => {
+  it("takes the governor of the contour follower out with the controller, and brings it back with it", () => {
     useGuidanceStore.setState({ scenarios: scenarioList });
     const { selectScenario, changeSettings, resetSettings } = useGuidanceStore.getState();
     const changes = () => useGuidanceStore.getState().changes;
@@ -226,6 +226,13 @@ describe("run requests are latest-wins", () => {
     changeSettings({ bound_mpc: true });
     changeSettings({ controller: "pbvs" });
     expect(changes()).toEqual({ controller: "pbvs" });
+    resetSettings("controller");
+    expect(changes()).toEqual({ bound_mpc: true });
+    changeSettings({ controller: "open_loop_baseline" });
+    resetSettings();
+    changeSettings({ controller: "contour_closed_loop" });
+    expect(changes()).toEqual({});
+    // The scenario itself does not have it, and it does not follow the user to another one.
     selectScenario("e0_pbvs_converge");
     for (const bound_mpc of [true, false]) {
       changeSettings({ controller: "contour_closed_loop" });

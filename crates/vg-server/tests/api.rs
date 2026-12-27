@@ -1998,6 +1998,17 @@ async fn a_saved_log_with_a_camera_of_its_own_is_drawn_with_it() {
             "object_follow"
         };
         older.config[block]["static_camera"]["focal_px"] = serde_json::json!(1365.0);
+        // The Editor shows the refusal to the user, so it starts with the settings.
+        let body = serde_json::json!({ "config": older.config });
+        let (status, refused) = post_json(
+            &build_router(AppState::new(), None),
+            "/api/read-config",
+            body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let why = refused["error"].as_str().unwrap();
+        assert!(why.starts_with(&format!("{block}.static_camera.")), "{why}");
         let run = opened(older.clone()).await;
         assert_eq!(run["external_camera_pose"], today["external_camera_pose"]);
         // Half the focal length: twice as wide.

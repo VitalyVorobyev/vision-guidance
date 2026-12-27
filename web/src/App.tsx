@@ -271,7 +271,8 @@ export function App() {
         right={workspaceTab === "studio" && !DEMO ? <Inspector /> : undefined}
         bottom={<StatusBar start={DEMO ? DEMO_STATUS : statusStart} end={statusEnd} />}
       />
-      <Toaster />
+      {/* A file name or a command has no spaces. */}
+      <Toaster className="wrap-anywhere" />
     </TooltipProvider>
   );
 }

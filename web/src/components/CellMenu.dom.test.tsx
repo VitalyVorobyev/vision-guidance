@@ -13,8 +13,9 @@ vi.mock("../api/client", () => ({
 }));
 
 const { useCellStore } = await import("../store/useCellStore");
+const { useEditorStore } = await import("../store/useEditorStore");
 const { useGuidanceStore } = await import("../store/useGuidanceStore");
-const { CellButton, CellNotesList, CellNotice } = await import("./CellMenu");
+const { CellButton, CellNotesList, CellNotice, NotItsCell } = await import("./CellMenu");
 const { MonteCarloPanel } = await import("./MonteCarloPanel");
 const { SweepPanel } = await import("./SweepPanel");
 
@@ -76,7 +77,35 @@ it("without a choice names the cell of the scenario", async () => {
   const config = { id: "g8_static_guide" } as unknown as ScenarioConfig;
   await act(async () => useGuidanceStore.setState({ activeCustomConfig: config }));
   expect(trigger.textContent).toContain(list.cells[0]!.name);
+  await act(async () => useGuidanceStore.setState({ activeCustomConfig: { ...config, cell: null } }));
+  expect(trigger.textContent).toContain(list.cells[0]!.name);
+  // The Editor has a draft of its own.
+  await act(async () => {
+    useEditorStore.setState({ draft: { ...config, cell: fixed.name } });
+    useGuidanceStore.setState({ workspaceTab: "editor" });
+  });
+  expect(trigger.textContent).toContain(fixed.name);
+  useEditorStore.setState({ draft: null });
   useGuidanceStore.setState({ activeScenario, activeCustomConfig });
+});
+
+it("says before the run that the chosen cell is not the one of the scenario", async () => {
+  const { activeScenario } = useGuidanceStore.getState();
+  useGuidanceStore.setState({ scenarios: scenarioList, activeScenario: "g8_static_guide", runData: null });
+  await show(<><CellButton /><NotItsCell isShownWithRun={false} /></>);
+  expect(page.textContent).not.toContain("next run");
+  await act(async () => useCellStore.setState({ selected: file.id }));
+  expect(page.textContent).toContain(`The next run is made in the cell ${file.name}`);
+  expect(page.textContent).toContain("made for the cell ur5e-fixed-camera");
+  expect(page.querySelector('[aria-label="Not the cell of the scenario"]')).not.toBeNull();
+  // One that names no cell is at home in every one.
+  await act(async () => useGuidanceStore.setState({ activeScenario: "e4_eye_in_hand_contour_follow" }));
+  expect(page.textContent).not.toContain("next run");
+  await act(async () => useGuidanceStore.setState({ activeScenario: "g8_static_guide" }));
+  await click(button("Use the cell of the scenario"));
+  expect(useCellStore.getState().selected).toBeNull();
+  expect(page.textContent).not.toContain("next run");
+  useGuidanceStore.setState({ activeScenario });
 });
 
 it("says in the list what to know about a usable cell", async () => {
