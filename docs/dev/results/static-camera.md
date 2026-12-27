@@ -138,3 +138,18 @@ The filter's mean 6-DoF NEES (6 is consistent) counts each camera frame of the s
 - In the occluded presets the control steps after the part is hidden no longer count.
 - `g8_static_guide_calib_error` passes although its covariance does not contain the error: its limits do not include the covariance. It claims only that the tool ends within 1.5 mm with the part hidden, at a camera error of 1 to 2 declared sigma per axis. With the declared calibration term the NEES at the last visible frame is 9.1 for the position (3 values) and 13.4 for the pose (6 values); with the filter alone the position gives 199.6. One draw cannot judge a covariance: the study above does (3 DoF, one value per run), and gate N6 of [ADR 0021](../adr/0021-constant-calibration-error.md) will over 60 scenes.
 - The images of the robot now show it at its true joint angles, also in the Studio. The presets' values do not change.
+
+## The camera comes from the cell (2026-12-27, tier B)
+
+The fixed camera and its uncertainty were settings of the scenario. They are now the external camera of the cell `ur5e-fixed-camera` ([ADR 0020](../adr/0020-cell-file-and-task-type.md), decision 9). **No result moves:** the golden hashes of all five presets are the old ones. How exactly the file has to state the pose, measured with changed files (aarch64-macos, release, one run per preset at its seed):
+
+| Pose in the cell file | Presets with another hash | Largest change at the tool |
+|---|---:|---:|
+| all digits (the file) | 0 of 5 | 0 |
+| last digit changed | 5 of 5 | 1e-11 mm |
+| nine decimals | 5 of 5 | 8e-6 mm |
+| six decimals | 5 of 5 | 0.045 mm |
+
+In the bench, whose overhead camera has 640 × 480 pixels, all five presets fail, because the camera never finds the part.
+
+A run now reports the uncertainty that its cell states. If the cell leaves an error of the lens open, sigma and the NEES with the calibration are empty. The gate for the mean NEES of the study passes only if every trial has a value; before, a trial without one was left out of the mean.

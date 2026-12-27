@@ -544,7 +544,7 @@ send a second robot to a position estimated this way.
 Everything above uses the wrist camera. Many cells have the other arrangement: a camera
 fixed above the table (eye-to-hand) measures the part once, and the robot brings a tool,
 or something it holds, to a pose relative to it. The G8 scenarios run that task in the same
-loop as the G7 scenarios, with the static camera as the cell's external camera. Two things change, and
+loop as the G7 scenarios, with the external camera of the cell as the static camera. Two things change, and
 both are about the robot.
 
 **The chain.** The camera measures ${}^{C}\mathbf{T}_{O}$. Perception and control know
@@ -572,7 +572,7 @@ with $\mathbf{r}$ the part's position relative to the camera. Nothing in the cam
 image reveals $\boldsymbol\Delta$, and repeating the measurement does not average it out:
 the part and the camera are both static. A wrist camera re-observes the part from the
 goal and corrects part of its hand-eye error; a static camera cannot. So the reported
-covariance of the measured pose adds the *declared* calibration uncertainty, propagated by
+covariance of the measured pose adds the calibration uncertainty that the cell file *declares*, propagated by
 (13.6): with isotropic $\sigma_t$ and $\sigma_r$ per camera axis,
 $\boldsymbol\Sigma_{pp} = \sigma_t^{2}\mathbf{I} + \sigma_r^{2}[\mathbf{r}]_{\times}[\mathbf{r}]_{\times}^{\top}$.
 At 0.85 m, $\sigma_r = 0.02°$ contributes 0.30 mm, as much as $\sigma_t = 0.3$ mm. It is

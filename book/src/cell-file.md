@@ -1,16 +1,30 @@
 # The cell file
 
-A cell file describes a robot cell as the guidance system knows it: the robot, the table, the cameras, the laser and how well they are calibrated. It is a JSON file of the format `vg-cell/1`. The built-in cell, [`assets/cells/ur5e-bench.json`](https://github.com/VitalyVorobyev/vision-guidance/blob/main/assets/cells/ur5e-bench.json), is a complete example.
+A cell file describes a robot cell as the guidance system knows it: the robot, the table, the cameras, the laser and how well they are calibrated. It is a JSON file of the format `vg-cell/1`. The bench, `assets/cells/ur5e-bench.json`, is a complete example. It is one of the [built-in cells](#the-built-in-cells).
 
 The file holds the values that the system is *told*. How the real cell deviates from them belongs to the scenario, never to the cell file.
 
-`cargo run -p vg-cli -- cell my-cell.json` checks a file: it prints the first errors, or `valid` and whether the simulator can run the cell. `cargo run --release -p vg-cli -- run g1_pose_reach_nominal --cell my-cell.json` runs a scenario in it. It first says what does not fit: a value of the scenario that belongs to another cell, an uncertainty that the file states and this run does not use, and a camera of the scenario that takes the place of the cell's. Part following takes its wrist images at a multiple of the resolution that the file states (`task.eih_scale`, 2 in the scenarios that come with the program), and says so too. Then it lists all values of the file that the run does not use. It names a value of a camera or a rig by its role, such as `roles.wrist_camera.resolution`, and a name stands for everything below it. The log of a run names the cell and a hash of its content. The path of a file, its layout, comments in the URDF and the way a number is written do not change the hash. `export-config <scenario> --cell my-cell.json` writes a scenario for this cell; the panel of a laser scenario is stated in the world and therefore fits one cell. A Rust program loads a file with `vg_sim::Cell::load` and gives it to a runner of `vg_eval`.
+## The built-in cells
+
+| Cell | What differs from the bench | Made for |
+|---|---|---|
+| [`ur5e-bench`](https://github.com/VitalyVorobyev/vision-guidance/blob/main/assets/cells/ur5e-bench.json) | | every scenario that names no cell |
+| [`ur5e-fixed-camera`](https://github.com/VitalyVorobyev/vision-guidance/blob/main/assets/cells/ur5e-fixed-camera.json) | The external camera has 1920 × 1200 pixels and looks at the table from 0.85 m at an elevation of 70°. Its distortion is taken as exact | the scenarios `g8_*`, in which a fixed camera guides the robot |
+| [`ur5e-grazing-laser`](https://github.com/VitalyVorobyev/vision-guidance/blob/main/assets/cells/ur5e-grazing-laser.json) | The light sheet is almost parallel to the viewing rays of the wrist camera, so the stripe cannot be measured safely | `e5_grazing_ray_guard` |
+
+A scenario can name one of them in its field `cell`. A run is then made in this cell, unless you choose another one with `--cell` or in the Studio; a note says for which cell the scenario is made. A cell file of your own cannot be named in a scenario, because the program would not know where the file is.
+
+The pose of the fixed camera is written with all its digits. It was computed from the point it looks at, a distance and two angles, and the images depend on it: with nine decimals the final position of the tool changes by up to 8 nm, with six by up to 0.05 mm. For a file of your own six decimals (1 µm) are enough, because no calibration is better.
+
+## Check and use a file
+
+`cargo run -p vg-cli -- cell my-cell.json` checks a file: it prints the first errors, or `valid` and whether the simulator can run the cell. `cargo run --release -p vg-cli -- run g1_pose_reach_nominal --cell my-cell.json` runs a scenario in it. It first says what does not fit: a value of the scenario that belongs to another cell, and an uncertainty that the file states and this run does not use. Part following takes its wrist images at a multiple of the resolution that the file states (`task.eih_scale`, 2 in the scenarios that come with the program), and says so too. Then it lists all values of the file that the run does not use. It names a value of a camera or a rig by its role, such as `roles.wrist_camera.resolution`, and a name stands for everything below it. The log of a run names the cell and a hash of its content. The path of a file, its layout, comments in the URDF and the way a number is written do not change the hash. `export-config <scenario> --cell my-cell.json` writes a scenario for this cell; the panel of a laser scenario is stated in the world and therefore fits one cell. A Rust program loads a file with `vg_sim::Cell::load` and gives it to a runner of `vg_eval`.
 
 **A camera that does not look along the tool.** In a cell that states its [tool](#tool), contour following brings the tip to the edge, wherever the camera is. Without a tool, contour and seam following bring the *camera* there. A contour run is then refused if the camera is beside the axis of the tool link or turned about its own axis against it, because the tool would be beside the edge or turned against it. If the camera is only tilted, the run starts and the tool leans by that angle. A contour run reports this as the tilt of the tool and fails if it exceeds the limit; the score of a seam run does not show it. Seam runs start in all three cases. The program says which of the three applies, and by how much, both for a cell file and for a run, from a tenth of the run's limits on. A limit that is wider than any of the presets counts as the widest of them.
 
 ## In the Studio
 
-The button *Cell* in the header lists the cells of one folder. A run, a live run, a comparison, the preview in the Editor and the 3D view then use the chosen cell. The parameter sweeps, the Monte Carlo trials and the studies of the Vision Lab always use the built-in cell, and say so.
+The button *Cell* in the header lists the cells of one folder. A run, a live run, a comparison, the preview in the Editor and the 3D view then use the chosen cell. *As the scenario says*, the first entry, takes the cell that each scenario names, or the bench. The parameter sweeps, the Monte Carlo trials and the studies of the Vision Lab always do that, and say so.
 
 `vg-server --cell-dir <folder>` names the folder; without the option it is the `assets` that come with the program. It is laid out like `assets`: cell files in `cells/`, and the robots they name anywhere else in it. A manifest, a URDF or a mesh outside the folder is refused. Whoever can open the page can read parts of what lies in the folder, so do not name your home folder.
 
@@ -21,7 +35,7 @@ The button *Cell* in the header lists the cells of one folder. A run, a live run
 - A URDF has at most 256 links and 10,000 elements, and 64 elements inside each other.
 - A run, a comparison or a study ends in the server when you close the page or start a newer one in its place. The server finishes the step that it computes, which can take some seconds with the static camera.
 - A run that can need more than 4 GB for its camera images and pixel rays is refused before it starts. The message names the size and what to reduce: the duration, the image rate, the resolution of the cameras or, for part following, `task.eih_scale`.
-- After a reload the page is in the built-in cell again.
+- After a reload the page runs each scenario in its own cell again.
 - `vg-server --log run.json` opens the page with a saved run, in the cell that made it. The server finds the cell by the hash in the log, so its file may have another name. If the server does not have that cell, the page names it and shows what the log alone holds: the result, the curves and the events, without the 3D view and the camera images. It never draws the run in another cell. *Run simulation* repeats the run with the configuration from the log. If its cell is not there, or the log does not name one, the new run is made in the chosen cell, and its values differ. The page says when the log shows that a new run can differ from the saved one, and why. The log holds a hash of every local workpiece and frozen file that the run read. If the file here has another content, the page names it. The hash finds a file that changed by accident, not one that somebody changed so that the hash stays the same. The log also names the version of the program, the commit it was built from and the platform. A repeat with another version can differ, and a repeat on another platform can differ in the last digits; the page says so. An older log has none of this, and the page says that it is not known. `vg-cli replay run.json` prints the same notes about files and version.
 - Large images need memory: one run took 1.0 GB with images of 3200 × 2400 pixels and 1.65 GB with 4096 × 3072 (measured). The server computes at most two runs at the same time, keeps up to six more waiting and refuses others with a message. A comparison or a Monte Carlo study counts as one run, but a Monte Carlo study uses all processor cores. Live runs have their own limit of two.
 
@@ -103,7 +117,7 @@ The roles say what guidance uses each item for. A role that is absent means that
 | `roles.robot` | The robot | its id |
 | `roles.table` | The frame at the centre of the work plane | a level frame, `+Z` up, fixed to the world |
 | `roles.wrist_camera` | Camera on the robot (optional) | fixed to the robot's tool link |
-| `roles.external_camera` | Camera beside or above the table (optional) | fixed to the world |
+| `roles.external_camera` | Camera beside or above the table (optional). In part following with a fixed camera it measures the part | fixed to the world |
 | `roles.wrist_stereo.left` | Left camera of the pair on the robot (optional) | fixed to the robot's tool link |
 | `roles.wrist_stereo.right` | Right camera of that pair | on the `+X` side of the left one |
 | `roles.external_stereo.left` | Left camera of the fixed pair (optional) | fixed to the world |
@@ -184,7 +198,7 @@ Every number is one standard deviation between 0 and 100. There is one block for
 
 `joint_noise_sigma_deg` is not the repeatability of a data sheet: that (ISO 9283) is a distance at the flange in mm, a different quantity.
 
-The distortion of a camera has no uncertainty in the file, and counts as not known. If you accept a parameter as exact all the same, name it in `assumed_exact`, one name for each parameter, for example `["wrist_camera.k3"]`. The simulator then refuses a run in which that parameter has an error. A name starts with the role, `wrist_camera`, `external_camera`, `wrist_stereo.left` or `wrist_stereo.right`. Then follows the parameter: `fx`, `fy`, `cx`, `cy`, `k1`, `k2`, `k3`, `p1`, `p2`, or `pose.rx`, `pose.ry`, `pose.rz`, `pose.tx`, `pose.ty`, `pose.tz` for the pose on the tool link or in the world. A parameter that has an uncertainty in the file cannot be in the list.
+The distortion of a camera has no uncertainty in the file, and counts as not known. If you accept a parameter as exact all the same, name it in `assumed_exact`, one name for each parameter, for example `["wrist_camera.k3"]`. The simulator then refuses a run in which that parameter has an error. A run in which a fixed camera guides the robot states the uncertainty of the part from the pose of this camera alone. It therefore needs all other parameters of the camera to be exact: those of the distortion in this list, and 0 for `focal_sigma_px` and `principal_sigma_px`. Otherwise its result has no uncertainty of the part, and a note names the parameters. Names of the other cameras have no effect on a run yet, and a note says so. A name starts with the role, `wrist_camera`, `external_camera`, `wrist_stereo.left` or `wrist_stereo.right`. Then follows the parameter: `fx`, `fy`, `cx`, `cy`, `k1`, `k2`, `k3`, `p1`, `p2`, or `pose.rx`, `pose.ry`, `pose.rz`, `pose.tx`, `pose.ty`, `pose.tz` for the pose on the tool link or in the world. A parameter that has an uncertainty in the file cannot be in the list.
 
 For a stereo pair the file states only the baseline and the vergence. How well the pair's pose on its mount and the lenses of its cameras are known cannot be stated yet, and counts as not known.
 
@@ -251,7 +265,6 @@ A file can be valid and still describe a cell that the simulator cannot run. It 
 - Two robots have been checked: the UR5e and, in [`assets/cells/irb1200-bench.json`](https://github.com/VitalyVorobyev/vision-guidance/blob/main/assets/cells/irb1200-bench.json), an ABB IRB 1200. The table of the ABB cell is turned by 180° about the robot's base, because joint 1 of this robot turns by only ±170°; without the turn contour and part following fail. The [results](https://github.com/VitalyVorobyev/vision-guidance/blob/main/docs/dev/results/other-robots.md) say what passes. The robot's files are not in the repository: `python3 scripts/fetch_robot.py abb_irb1200_5_90` copies them. Another robot is accepted, but no result with one has been checked.
 - It needs numbers for the uncertainty of the table, the cameras and the stereo pairs. A `null` is accepted for the robot, the laser plane and the tool.
 - `focal_sigma_px` and `principal_sigma_px` must be the same for the wrist camera and the external camera.
-- These values must be those of the built-in cell: the position and rotation uncertainty of the external camera, and `null` for the uncertainty of the robot and of the laser plane.
-- The scenario `e5_grazing_ray_guard` has a laser plane of its own, which fits the built-in cell. It needs the `laser_plane` of that cell.
+- The uncertainty of the robot and of the laser plane must be `null`.
 
 The limits on sizes and image resolutions bound the memory of a run: at most 256 MB for the texture of the tabletop and 4 GB for the camera rays, or 1.3 GB with the usual 2 × 2 samples per pixel.
