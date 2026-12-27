@@ -1313,6 +1313,10 @@ fn no_run_starts_differently_in_a_turned_or_moved_cell() {
 
 /// Turns of the cell by 1e-9 to 0.01 deg change a whole run by rounding alone: the RMS error by
 /// up to 0.013 mm and the RMS yaw error by up to 0.23 deg. The limits are near twice that.
+///
+/// `e6_prior_guided_acquisition_moved` has a limit of its own. Its run has exactly two results,
+/// 0.2053 mm with 3.601 deg and 0.1674 mm with 3.432 deg, which are 0.038 mm apart. Turns of a few
+/// 1e-9 deg already switch between them, and there is no trend up to 217 deg.
 #[test]
 #[ignore = "runs every preset, before a release; use --release and --ignored"]
 fn no_whole_run_differs_in_a_turned_or_moved_cell() {
@@ -1328,7 +1332,9 @@ fn no_whole_run_differs_in_a_turned_or_moved_cell() {
             (None, None) => 0.0,
             _ => f64::INFINITY,
         };
-        (by_mm > 0.025 || by_deg > 0.5).then(|| format!("{by_mm:.4} mm, {by_deg:.3} deg"))
+        let has_two_results = here.scenario_id == ScenarioId::E6PriorGuidedAcquisitionMoved.slug();
+        let limit_mm = if has_two_results { 0.05 } else { 0.025 };
+        (by_mm > limit_mm || by_deg > 0.5).then(|| format!("{by_mm:.4} mm, {by_deg:.3} deg"))
     });
 }
 
