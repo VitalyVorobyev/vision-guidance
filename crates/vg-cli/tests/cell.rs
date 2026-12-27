@@ -189,6 +189,55 @@ fn run(name: &str, cell: Option<&Path>) -> Result<Value, String> {
     Ok(serde_json::from_str(&text).expect("JSON"))
 }
 
+/// Without `--cell`, every command takes the cell that the scenario names. `sweep` prints no cell, but
+/// this scenario stops as it must in its own cell only.
+#[test]
+fn every_command_runs_a_scenario_in_the_cell_that_it_names() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let bench = Path::new(CELLS).join("ur5e-bench.json");
+    let [bench, log, config] = [
+        bench,
+        folder.join("own-cell.log.json"),
+        folder.join("own-cell.config.json"),
+    ]
+    .map(|p| p.to_str().expect("text").to_owned());
+    let cell_of_log = || {
+        let text = std::fs::read_to_string(&log).expect("log");
+        let log: Value = serde_json::from_str(&text).expect("JSON");
+        log["cell"]["name"].as_str().expect("a name").to_owned()
+    };
+    let mut others = 0;
+    for descriptor in vg_eval::list_scenarios() {
+        let cfg = vg_eval::ScenarioConfig::preset(descriptor.id);
+        let Some(own) = &cfg.cell else {
+            continue;
+        };
+        others += 1;
+        output(&["export-config", cfg.id.slug(), "--out", &config]);
+        let text = std::fs::read_to_string(&config).expect("a configuration");
+        let mut short: Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(short["cell"], json!(own));
+        short["duration_s"] = json!(0.2);
+        std::fs::write(&config, short.to_string()).expect("written");
+        output(&["run", "--config", &config, "--out", &log]);
+        assert_eq!(cell_of_log(), *own, "{}", cfg.id.slug());
+    }
+    assert_eq!(others, 6);
+
+    let guard = "e5_grazing_ray_guard";
+    output(&["run", guard, "--out", &log]);
+    assert_eq!(cell_of_log(), "ur5e-grazing-laser");
+    let (_, notes) = output(&["run", guard, "--cell", &bench, "--out", &log]);
+    assert_eq!(cell_of_log(), "ur5e-bench");
+    assert!(notes.contains("is made for"), "{notes}");
+
+    let (sweep, _) = output(&["sweep", guard, "--delays-ms", "0"]);
+    assert!(sweep.contains("success=true"), "{sweep}");
+    let (compare, _) = output(&["compare", guard, "g1_pose_reach_nominal"]);
+    assert!(compare.contains("cell=ur5e-grazing-laser "), "{compare}");
+    assert!(compare.contains("cell=ur5e-bench "), "{compare}");
+}
+
 /// The joints of every step of a log.
 fn joints(log: &Value) -> Vec<&Value> {
     let steps = log["steps"].as_array().expect("steps");
