@@ -14,6 +14,7 @@ use crate::scenarios::{
     ConfigError, LaserSensorMode, PlanarContourSpec, ScenarioConfig, SeamKind, check_search,
     list_scenarios,
 };
+use crate::static_camera::StaticCameraError;
 use crate::tip::{check_tool, follows_edge, no_controller, tool_notes, unknown_tool_note};
 
 impl ScenarioConfig {
@@ -140,10 +141,14 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
         ("uncertainty.tools", cell.tool().is_none() || edge),
         ("uncertainty", edge || laser || any_pair || static_camera),
         ("uncertainty.pixel_noise_floor_px", !static_camera),
-        // Only the covariance of the whole calibration uses it, and no run asks for that.
+        // Whether the error of a camera is known counts only where the camera guides from a fixed
+        // place. The covariance of the whole calibration uses it too, and no run asks for that.
         (
             "uncertainty.assumed_exact",
-            spec.uncertainty.assumed_exact.is_empty(),
+            spec.uncertainty
+                .assumed_exact
+                .iter()
+                .all(|name| static_camera && name.starts_with("external_camera.")),
         ),
         ("uncertainty.table", edge),
         ("uncertainty.wrist_camera", edge || laser),
@@ -151,8 +156,12 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
         ("uncertainty.wrist_camera.principal_sigma_px", edge && image),
         ("uncertainty.external_camera", static_camera),
         // The simulator has one value for the lenses of both cameras, that of the wrist camera.
-        ("uncertainty.external_camera.focal_sigma_px", false),
-        ("uncertainty.external_camera.principal_sigma_px", false),
+        // A run with a fixed camera reports no sigma if this one is not zero.
+        ("uncertainty.external_camera.focal_sigma_px", static_camera),
+        (
+            "uncertainty.external_camera.principal_sigma_px",
+            static_camera,
+        ),
         // Only in a diagnostic of the stereo trackers that no run records.
         (
             "uncertainty.wrist_stereo",
@@ -242,6 +251,19 @@ pub struct CellNotes {
     /// Every field of the cell file that the run does not use, with those of `ignored`. A name
     /// stands for everything below it.
     pub unused: Vec<String>,
+}
+
+/// Why a run with a fixed camera states no uncertainty of the part, if it does not.
+fn unknown_camera_note(cell: &Cell, cfg: &ScenarioConfig) -> Option<String> {
+    cfg.object_follow()?.static_camera.as_ref()?;
+    let unknown = StaticCameraError::stated(&cell.assumed_calibration().ok()?).err()?;
+    Some(format!(
+        "uncertainty.external_camera: the uncertainty of the part that this run measures is not \
+         known, and its sigma and NEES with the calibration stay empty, because the run cannot \
+         account for an error of: {}. A run knows it if focal_sigma_px and principal_sigma_px are \
+         0 and uncertainty.assumed_exact names every other parameter of the lens",
+        unknown.join(", ")
+    ))
 }
 
 /// Position limit (mm) that stands in for a run without one, for [`CameraMount::findings`].
@@ -572,6 +594,7 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
         )),
     }
     notes.ignored.extend(unknown_tool_note(cell, cfg));
+    notes.ignored.extend(unknown_camera_note(cell, cfg));
     if let Some(follow) = cfg.object_follow()
         && follow.static_camera.is_none()
         && (follow.eih_scale - 1.0).abs() > 1e-12
@@ -597,9 +620,15 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
     }
 
     let floor = |field: &str| field == "floor_z_m" || field == "appearance.floor_albedo";
-    let texts = unused.into_iter().map(|field| match floor(field) {
-        true => format!("{field} (shows only if a camera sees past the table)"),
-        false => field.to_owned(),
+    let fixed_camera = cfg
+        .object_follow()
+        .is_some_and(|f| f.static_camera.is_some());
+    let texts = unused.into_iter().map(|field| match field {
+        _ if floor(field) => format!("{field} (shows only if a camera sees past the table)"),
+        "uncertainty.assumed_exact" if fixed_camera => {
+            format!("{field} (the names of the other cameras)")
+        }
+        _ => field.to_owned(),
     });
     notes.unused = texts.collect();
     notes

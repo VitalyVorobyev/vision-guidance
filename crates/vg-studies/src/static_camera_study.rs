@@ -455,7 +455,8 @@ fn summarize(
             name: "mean position NEES (3 DoF)".into(),
             threshold: "[1.5, 6]".into(),
             measured: format!("{:.2} (n = {})", r.nees_pos_mean, nees.len()),
-            pass: (1.5..=6.0).contains(&r.nees_pos_mean),
+            // A trial without a value is one whose uncertainty nobody knows, not a good one.
+            pass: nees.len() == n && (1.5..=6.0).contains(&r.nees_pos_mean),
         },
         StaticStudyGate {
             name: "part hidden by the robot at the end (truth)".into(),
@@ -790,10 +791,13 @@ mod tests {
         };
         let mut good = trial(1, 1.0, Some(0.5));
         good.cold_error_mm_deg = Some([0.5, 0.1]);
+        good.nees_pos = Some(3.0);
         let mut ambiguous = trial(2, 1.0, Some(0.5));
         ambiguous.cold_ambiguous = true;
         let r = report(vec![good.clone(), ambiguous], false);
         assert!(gate(&r, "cold start") && gate(&r, "joint"));
+        assert!(!gate(&r, "NEES"), "one of two has no NEES");
+        assert!(gate(&report(vec![good.clone(); 2], false), "NEES"));
         let r = report(vec![good.clone(), trial(2, 1.0, Some(0.5))], false);
         assert!(!gate(&r, "cold start"));
         let mut held = good.clone();

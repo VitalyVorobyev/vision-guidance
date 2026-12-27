@@ -79,7 +79,7 @@ impl<'a> ObjectFollowMode<'a> {
                     tracker,
                     mask_margin_rad,
                     seen: view,
-                    error: StaticCameraError::stated(cell.assumed_calibration().inner()),
+                    error: StaticCameraError::stated(cell.assumed_calibration().inner()).ok(),
                     tool0_se3_tool: sc.tool0_se3_tool.isometry(),
                     object_se3_tool: sc.object_se3_tool.isometry(),
                     spec: sc.clone(),
