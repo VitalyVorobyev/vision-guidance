@@ -29,7 +29,7 @@ pub(crate) struct StudioCell {
 }
 
 impl StudioCell {
-    fn new(cell: Cell) -> Arc<Self> {
+    pub(crate) fn new(cell: Cell) -> Arc<Self> {
         Arc::new(Self {
             cell,
             textures: OnceLock::new(),

@@ -1966,6 +1966,67 @@ async fn a_saved_log_without_a_cell_still_opens() {
     assert!(note.contains("does not name the cell"), "{note}");
 }
 
+/// The versions in which a scenario stated its static camera made the run in the bench and put this
+/// camera into it. The log is drawn with it, and the log is repeated only if a cell has it.
+#[tokio::test]
+async fn a_saved_log_with_a_camera_of_its_own_is_drawn_with_it() {
+    let mut cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::G8StaticGuideCalibError);
+    cfg.duration_s = 0.2;
+    let log = vg_eval::run_scenario(&cfg).unwrap();
+    let opened = async |log: vg_core::ExperimentLog| {
+        let mut state = AppState::new();
+        assert_eq!(state.open_log(log), None);
+        saved_run(state).await
+    };
+    let today = opened(log.clone()).await;
+    for form in [older_form::with_cell_in_task, older_form::with_word] {
+        let mut older = log.clone();
+        older.cell = Some(vg_sim::Cell::built_in().id().clone());
+        older.config = form(&cfg);
+        let run = opened(older.clone()).await;
+        assert_eq!(run["external_camera_pose"], today["external_camera_pose"]);
+        assert_eq!(run["ext_border_rays_z1"], today["ext_border_rays_z1"]);
+        assert_eq!(run["cell"]["id"]["name"], vg_sim::FIXED_CAMERA_CELL);
+        assert_eq!(run["config"], today["log"]["config"]);
+        assert_eq!(run["cell_notes"]["mismatch"], serde_json::json!([]));
+        assert_eq!(run["no_repeat"], Value::Null);
+
+        // A camera that no built-in cell has.
+        let block = if older.config["task"].is_object() {
+            "task"
+        } else {
+            "object_follow"
+        };
+        older.config[block]["static_camera"]["focal_px"] = serde_json::json!(1365.0);
+        let run = opened(older.clone()).await;
+        assert_eq!(run["external_camera_pose"], today["external_camera_pose"]);
+        // Half the focal length: twice as wide.
+        let ray = |run: &Value| run["ext_border_rays_z1"][0].as_f64().unwrap();
+        assert!(
+            ray(&run) / ray(&today) > 1.8,
+            "{} {}",
+            ray(&run),
+            ray(&today)
+        );
+        assert_eq!(run["cell_notes"]["mismatch"], serde_json::json!([]));
+        let why = run["no_repeat"][0].as_str().unwrap();
+        for part in [
+            "refuses to repeat",
+            "focal_px",
+            "scene.cameras[1].params = ",
+        ] {
+            assert!(why.contains(part), "{why}");
+        }
+
+        // Its cell is not here, so the log has no scene. The reason is said all the same.
+        older.cell.as_mut().unwrap().content_hash = "0".repeat(16);
+        let mut state = AppState::new();
+        assert!(state.open_log(older).is_some());
+        let run = saved_run(state).await;
+        assert!(run["no_repeat"][0].as_str().unwrap().contains("focal_px"));
+    }
+}
+
 /// What the page must know before it calls a saved run "up to date".
 #[tokio::test]
 async fn a_saved_log_says_why_its_run_cannot_be_repeated() {

@@ -7,7 +7,9 @@ use anyhow::Result;
 use clap::Args;
 use serde::Deserialize;
 use vg_core::{ExperimentLog, WorkpieceLibrary};
-use vg_eval::{ReadConfig, content_hash_here, doubtful_files, file_note, program_note};
+use vg_eval::{
+    LoggedConfig, StatedCell, content_hash_here, doubtful_files, file_note, program_note,
+};
 use vg_program::PROGRAM;
 
 use crate::print::print_summary;
@@ -38,11 +40,12 @@ pub fn run(args: ReplayArgs) -> Result<()> {
 fn repeat_notes(log: &ExperimentLog, workpieces: &WorkpieceLibrary) -> Vec<String> {
     let mut notes = Vec::new();
     // The log of a dataset has no scenario configuration, and its files are not in the log.
-    if let Ok(read) = ReadConfig::deserialize(&log.config) {
+    if let Ok(LoggedConfig(read)) = LoggedConfig::deserialize(&log.config) {
         let here = |r: &_| content_hash_here(r, workpieces).map_err(|e| format!("{e:#}"));
         let doubts = doubtful_files(log, &read.config, here);
         notes.extend(doubts.iter().map(|(file, doubt)| file_note(file, doubt)));
         notes.extend(read.notes());
+        notes.extend(read.stated_cell.as_ref().and_then(StatedCell::way_to_run));
     }
     notes.extend(program_note(log, PROGRAM));
     notes
@@ -81,5 +84,20 @@ mod tests {
         let notes = repeat_notes(&log, &workpieces);
         assert_eq!(notes.len(), 3, "{notes:?}");
         assert!(notes[1].starts_with("seam_kind is left out"), "{notes:?}");
+
+        // With a static camera of its own, for which there has to be a cell.
+        let mut cfg = ScenarioConfig::preset(ScenarioId::G8StaticMeasure);
+        cfg.duration_s = 0.1;
+        let mut log = run_scenario(&cfg).unwrap();
+        log.program = Some("0.0.1 (0123456789ab)".to_owned());
+        log.config = older_form::with_cell_in_task(&cfg);
+        assert_eq!(repeat_notes(&log, &workpieces).len(), 1);
+        log.config["task"]["static_camera"]["range_m"] = 0.8.into();
+        let notes = repeat_notes(&log, &workpieces);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(
+            notes[0].contains("range_m") && notes[0].contains("--cell"),
+            "{notes:?}"
+        );
     }
 }

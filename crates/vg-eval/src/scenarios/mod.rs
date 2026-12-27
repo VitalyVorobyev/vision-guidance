@@ -47,9 +47,10 @@ pub use config::{
 };
 pub use content::ContentRef;
 pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
+pub use older_cell::StatedCell;
 pub(crate) use overrides::set_controller;
 pub use overrides::{OverrideError, ScenarioOverrides};
-pub use read::ReadConfig;
+pub use read::{LoggedConfig, ReadConfig};
 pub use registry::{SCENARIOS, ScenarioSpec};
 #[cfg(feature = "schema")]
 pub use schema::scenario_schema;
