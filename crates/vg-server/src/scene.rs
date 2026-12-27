@@ -345,8 +345,11 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
     let stereo_rig = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig);
     let mut made_for = cached.cfg.clone();
     if cached.states_its_cell {
-        // The cell that it names now has the camera of the log, and so has the one here.
-        made_for.cell = None;
+        // It brought its camera or its laser along, so it is made for the cell of the log.
+        let here = cached.cell.cell().id();
+        let built_in = Cell::built_in_with_name(&here.name);
+        let built_in = built_in.filter(|cell| cell.id() == here);
+        made_for.cell = built_in.map(|cell| cell.id().name.clone());
     }
     let mut run_notes = cell_notes(cached.cell.cell(), &made_for);
     if cached.log.cell.is_none() {

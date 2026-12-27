@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import cellList from "../types/__fixtures__/cellList";
 import type { CellList } from "../types/api";
-import { cellKey, hasNotes, notesOfRuns, ownCell, ranInChosenCell, standingOf } from "./cells";
+import { cellKey, hasNotes, notesOfRuns, otherCellText, ownCell, ranInChosenCell, standingOf } from "./cells";
 
 const list = cellList as CellList;
 const file = list.cells.find((c) => !c.built_in && c.id)!.id!;
@@ -46,6 +46,24 @@ it("a note says which runs it is about, unless it is about all", () => {
   expect(notesOfRuns(runs)).toEqual(notes(["all", "PBVS, Hybrid: two", "IBVS: one"]));
   expect(hasNotes(notesOfRuns(runs))).toBe(true);
   expect(hasNotes({ mismatch: [], ignored: [], unused: [] })).toBe(false);
+});
+
+it("another cell than that of the scenario is worth a word, and a user's own one if the scenario names a cell", () => {
+  const [bench, fixed] = list.cells.filter((c) => c.built_in).map((c) => c.id!);
+  const about = (chosen: typeof file | null, named?: string | null) => otherCellText(list, chosen, named);
+  expect(about(null, fixed!.name)).toBeUndefined();
+  expect(about(fixed!, fixed!.name)).toBeUndefined();
+  expect(about(file, fixed!.name)).toContain(`made for the cell ${fixed!.name}. Its limits may not fit in the cell ${file.name}`);
+  // A scenario that names none is made for the bench, or for the user's own cell.
+  for (const none of [undefined, null]) {
+    expect(about(bench!, none)).toBeUndefined();
+    expect(about(file, none)).toBeUndefined();
+    expect(about({ ...bench!, content_hash: "0" }, none)).toBeUndefined();
+    expect(about(fixed!, none)).toContain(`made for the cell ${bench!.name}`);
+  }
+  // The same name twice would say nothing.
+  const sameName = about({ ...fixed!, content_hash: "0" }, fixed!.name);
+  expect(sameName).toContain("the same name, but other content");
 });
 
 it("a run was made in the cell of the next one, which is the chosen cell or that of the scenario", () => {

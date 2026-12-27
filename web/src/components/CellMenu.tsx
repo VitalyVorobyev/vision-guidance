@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Badge, Button, Callout, Listbox, Popover, cn } from "@vitavision/ui";
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { cellKey, hasNotes, ownCell } from "../lib/cells";
+import { cellKey, hasNotes, otherCellText, ownCell } from "../lib/cells";
 import { useCellStanding, useCellStore } from "../store/useCellStore";
 import { useEditorStore } from "../store/useEditorStore";
 import { ownCellName, useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
@@ -13,12 +13,14 @@ import { ErrorCallout } from "./ErrorCallout";
 /** The cell of a scenario that names `own`, once the list has arrived. */
 const useOwnCell = (own: string | null | undefined) => useCellStore((s) => ownCell(s.list, own));
 
-/** The cell that the scenario of the workspace on screen names; none for the bench. */
+/** The cell that the scenario of the workspace on screen names, null for the bench; undefined without a scenario. */
 function useNamedCell(): string | null | undefined {
   const tab = useGuidanceStore((s) => s.workspaceTab);
-  const ofRun = useGuidanceStore(ownCellName);
-  const ofDraft = useEditorStore((s) => s.draft?.cell);
-  return tab === "editor" ? ofDraft : tab === "vision" ? undefined : ofRun;
+  const ofRun = useGuidanceStore((s) => ownCellName(s) ?? null);
+  const ofDraft = useEditorStore((s) => s.draft && (s.draft.cell ?? null));
+  const hasDraft = useEditorStore((s) => s.draft !== null);
+  if (tab === "editor") return hasDraft ? ofDraft : undefined;
+  return tab === "vision" ? undefined : ofRun;
 }
 
 /** Whether the workspace on screen runs several scenarios, each of which can name another cell. */
@@ -133,19 +135,19 @@ export function CellNotesCallout({
 export const useOtherCell = (own: string | null | undefined) =>
   useCellStore((s) => s.selected !== null && cellKey(s.selected) !== cellKey(ownCell(s.list, own)?.id));
 
-/**
- * The next run is not made in the cell that its scenario names. Nothing is said about a scenario
- * that names none, as in the notes of the server on a run.
- */
+/** What to say if another cell is chosen than the one that a scenario is made for, which names `named`. */
+export const useOtherCellText = (named: string | null | undefined) =>
+  useCellStore((s) => otherCellText(s.list, s.selected, named));
+
+/** The next run is not made in the cell that its scenario is made for. */
 export function NotItsCell({ isShownWithRun, className }: { isShownWithRun: boolean; className?: string }) {
-  const own = useGuidanceStore(ownCellName);
   const chosen = useCellStore((s) => s.selected);
-  const isOther = useOtherCell(own);
+  const text = useOtherCellText(useGuidanceStore(ownCellName));
   const stale = useStaleReason();
   const running = useGuidanceStore((s) => s.running);
   // The run on screen has the note of the server.
   const isSaid = isShownWithRun && !stale && !running;
-  if (!own || !chosen || !isOther || isSaid) return null;
+  if (!chosen || !text || isSaid) return null;
   return (
     <Callout
       tone="warning"
@@ -153,7 +155,7 @@ export function NotItsCell({ isShownWithRun, className }: { isShownWithRun: bool
       className={cn("text-xs", className)}
       actions={<UseOwnCell />}
     >
-      The scenario is made for the cell {own}. Its limits may not fit in another one.
+      {text}
     </Callout>
   );
 }
@@ -180,7 +182,12 @@ export function OwnCellOnly({
       actions={<UseOwnCell />}
     >
       The chosen cell is {chosen.name}
-      {made ? `; the scenario is made for ${made.name}` : ""}.
+      {made?.name === chosen.name
+        ? ", but with other content than the built-in cell of the scenario"
+        : made
+          ? `; the scenario is made for ${made.name}`
+          : ""}
+      .
     </Callout>
   );
 }
@@ -283,7 +290,7 @@ export function CellButton() {
   const named = useNamedCell();
   const made = useOwnCell(named);
   const several = useSeveralScenarios();
-  const isOther = useOtherCell(named) && named != null && !several;
+  const isOther = useOtherCellText(named) !== undefined && named !== undefined && !several;
   const loadList = useCellStore((s) => s.loadList);
   const standing = useCellStanding();
   return (

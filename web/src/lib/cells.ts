@@ -32,6 +32,26 @@ export function ownCell(list: CellList | null, name: string | null | undefined):
 }
 
 /**
+ * What to say if `chosen` is another cell than the one that a scenario is made for, which names
+ * `named`. A scenario that names none may well be made for the user's own cell, so only another
+ * built-in one is worth a word then. The notes of the server on a run follow the same rule.
+ */
+export function otherCellText(
+  list: CellList | null,
+  chosen: CellId | null,
+  named: string | null | undefined,
+): string | undefined {
+  const own = ownCell(list, named);
+  if (!chosen || cellKey(chosen) === cellKey(own?.id)) return undefined;
+  const isBuiltIn = list?.cells.some((c) => c.built_in && cellKey(c.id) === cellKey(chosen));
+  if (named == null && !isBuiltIn) return undefined;
+  const made = named ?? own?.name;
+  return made === chosen.name
+    ? `The scenario is made for the built-in cell ${made}. The chosen cell has the same name, but other content, and the limits of the scenario may not fit there.`
+    : `The scenario is made for the cell ${made}. Its limits may not fit in the cell ${chosen.name}.`;
+}
+
+/**
  * Whether a run was made in the cell that the next one gets: the chosen one, or the built-in cell
  * `own` that its scenario names. `ran` is the cell of the run. A log without one is from the time
  * when there was only the bench.
