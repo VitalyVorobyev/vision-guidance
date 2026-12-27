@@ -512,7 +512,8 @@ struct StaticState {
     spec: StaticCameraSpec,
     /// How the assumed camera sees the middle of the search.
     seen: StaticView,
-    /// What the cell states about the error of the assumed camera pose.
+    /// What the cell states about the error of the assumed camera pose. `None` if it leaves an
+    /// error of the camera open; [`crate::cell_notes`] names it.
     error: Option<StaticCameraError>,
     cache: RayCache,
     /// True camera pose: renders the image, never reaches perception or control.

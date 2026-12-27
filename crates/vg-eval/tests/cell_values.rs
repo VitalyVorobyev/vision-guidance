@@ -848,8 +848,16 @@ struct Changed {
 }
 
 impl Changed {
+    /// A sigma of the lenses changes for both cameras, so it is unused if neither uses it.
     fn is_named(&self, unused: &[String]) -> bool {
-        is_named(unused, &self.names)
+        let camera = |of| format!("uncertainty.{of}_camera");
+        let lens = self.leaf.path.starts_with("uncertainty.") && self.leaf.edits.len() > 1;
+        let other = lens.then(|| {
+            self.leaf
+                .path
+                .replace(&camera("wrist"), &camera("external"))
+        });
+        is_named(unused, &self.names) && other.is_none_or(|o| is_named(unused, &[o]))
     }
 }
 
@@ -1349,9 +1357,64 @@ fn a_run_with_a_fixed_camera_reports_the_uncertainty_of_its_cell() {
     let turned = measured(&cell("sigma-turned", 0.3, 0.2));
     for other in [larger, turned] {
         assert_eq!(other.pos_mm, same.pos_mm, "the measurement itself");
-        for (other, same) in other.sigma_pos_mm.iter().zip(same.sigma_pos_mm) {
-            assert!(*other > 1.5 * same, "{other} {same}");
+        let sigmas = other.sigma_pos_mm.unwrap().into_iter();
+        for (other, same) in sigmas.zip(same.sigma_pos_mm.unwrap()) {
+            assert!(other > 1.5 * same, "{other} {same}");
         }
         assert!(other.nees_pos_with_calibration < same.nees_pos_with_calibration);
+    }
+}
+
+/// Without the size of an error of the camera the run measures the same part, says which error it
+/// is and states no uncertainty. An `ignored` note is about exactly this cell and this scenario.
+#[test]
+fn a_run_states_no_uncertainty_that_leaves_out_an_error_of_its_camera() {
+    let cfg = short(ScenarioId::G8StaticMeasure, 0.5);
+    let note = |cell: &Cell, cfg: &ScenarioConfig| {
+        let mut notes = cell_notes(cell, cfg).ignored.into_iter();
+        notes.find(|n| n.starts_with("uncertainty.external_camera: "))
+    };
+    let measured = |cell: &Cell| {
+        let out = run_object_follow_with(cell, &cfg, RunOptions::default()).expect("runs");
+        let report = out.report.static_guide.expect("a static camera");
+        report.measured.expect("a measurement")
+    };
+    let known = cfg.own_cell().unwrap();
+    assert_eq!(note(known, &cfg), None);
+    let known = measured(known);
+    assert!(known.sigma_pos_mm.is_some() && known.nees_6_with_calibration.is_some());
+
+    let not_exact = |d: &mut Value| {
+        let names = d["uncertainty"]["assumed_exact"].as_array_mut().unwrap();
+        names.retain(|name| name != "external_camera.k2");
+    };
+    let lens = |d: &mut Value| {
+        for camera in ["wrist_camera", "external_camera"] {
+            d["uncertainty"][camera]["principal_sigma_px"] = json!(0.4);
+        }
+    };
+    let cells = [
+        (
+            load_edited(own(&cfg), "not-exact", not_exact),
+            ": external_camera.k2. ",
+        ),
+        (
+            load_edited(own(&cfg), "lens", lens),
+            ": external_camera.cx, external_camera.cy. ",
+        ),
+    ];
+    for (cell, names) in cells {
+        let cell = cell.expect("a valid cell");
+        let text = note(&cell, &cfg).expect("a note");
+        assert!(text.contains(names), "{text}");
+        let unknown = measured(&cell);
+        assert_eq!(unknown.sigma_pos_mm, None);
+        assert_eq!(unknown.nees_pos_with_calibration, None);
+        assert_eq!(unknown.nees_6_with_calibration, None);
+        assert_eq!(unknown.pos_mm, known.pos_mm);
+        assert_eq!(unknown.nees_pos_filter_alone, known.nees_pos_filter_alone);
+        // The camera guides nothing in the other runs.
+        let wrist = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        assert_eq!(note(&cell, &wrist), None);
     }
 }

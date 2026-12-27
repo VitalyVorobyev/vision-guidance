@@ -521,7 +521,7 @@ function StaticGuideResult({ run }: { run: ShownRun }) {
   const cs = sg.cold_start;
   const fr = rep.frames;
   const le = (v: number, lim: number | null | undefined) => (lim != null ? v <= lim : null);
-  const sigma = m ? m.sigma_pos_mm.map((v) => fmtN(v)).join(" / ") : "—";
+  const sigma = m?.sigma_pos_mm ? `± ${m.sigma_pos_mm.map((v) => fmtN(v)).join(" / ")} mm` : m ? "not known" : "—";
   // Logs from before ADR 0018's amendment carry only the tracker's own verdict.
   const { hidden: hiddenAtEnd, onTruth, label: hiddenAtEndLabel } = hiddenAtEndOf(sg);
   return (
@@ -563,7 +563,7 @@ function StaticGuideResult({ run }: { run: ShownRun }) {
             hint={m ? `Tilt of the object +Z ${fmtN(m.tilt_deg, 3)}°, yaw about it ${fmtN(m.yaw_deg, 3)}°.` : undefined}
           />
           <InfoRow label="Tilt · yaw" value={m ? `${fmtN(m.tilt_deg, 3)}° · ${fmtN(m.yaw_deg, 3)}°` : "—"} hint="Angle between the true and the estimated object +Z, then the rotation about +Z (signed)." />
-          <InfoRow label="Claimed 1σ (x / y / z)" value={m ? `± ${sigma} mm` : "—"} hint="Reported 1σ of the position per world axis: the filter's plus the declared eye-to-hand calibration uncertainty, which repeated frames cannot average out." />
+          <InfoRow label="Claimed 1σ (x / y / z)" value={sigma} hint="Reported 1σ of the position per world axis: the filter's plus the declared eye-to-hand calibration uncertainty, which repeated frames cannot average out. Not known if the cell leaves the size of an error of the camera open; the notes about the cell name it." />
           <InfoRow
             label="NEES with declared calibration"
             value={m ? `${fmtN(m.nees_pos_with_calibration)} (3 DoF) · ${fmtN(m.nees_6_with_calibration)} (6 DoF)` : "—"}

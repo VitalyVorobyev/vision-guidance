@@ -14,8 +14,6 @@ use crate::static_camera::{
 
 use super::{ObjectFollowMode, StaticState};
 
-type Matrix6Ext = nalgebra::Matrix6<f64>;
-
 /// The predicted-robot mask of a static-camera capture (G8): the arm and plate at the
 /// **encoder** joints through the nominal model, in the **assumed** camera frame. `None` when
 /// the scenario turns the prediction off (the ablation).
@@ -80,8 +78,7 @@ impl ObjectFollowMode<'_> {
             && st.cold_start.is_none()
         {
             let err = est.map(|e| {
-                let cov = Matrix6Ext::identity();
-                object_frame_error(s.t_sim, &e, &cov, None, &s.true_world_se3_object, &symmetry)
+                object_frame_error(s.t_sim, &e, None, None, &s.true_world_se3_object, &symmetry)
             });
             st.cold_start = Some(StaticColdStart {
                 ambiguous,
@@ -122,17 +119,17 @@ impl ObjectFollowMode<'_> {
             )
         );
         if fused && let Some((est, truth)) = est_truth {
-            let of_the_camera = st.error.map_or_else(Matrix6Ext::zeros, |error| {
+            let of_the_camera = st.error.map(|error| {
                 error.covariance(
                     &st.assumed_world_se3_cam,
                     &est.world_se3_object.translation.vector,
                 )
             });
-            let cov = est.pose_covariance() + of_the_camera;
+            let cov = of_the_camera.map(|c| est.pose_covariance() + c);
             st.measured = Some(object_frame_error(
                 est.t_s,
                 &est.world_se3_object,
-                &cov,
+                cov.as_ref(),
                 Some(&est.pose_covariance()),
                 &truth,
                 &symmetry,

@@ -16,7 +16,8 @@ use nalgebra::{Isometry3, Matrix3, Matrix6, Point3, Translation3, UnitQuaternion
 use serde::{Deserialize, Serialize};
 use vg_core::{
     AssumedCalibration, CalibrationSet, CameraProjection, LINE_OF_SIGHT_END_CLEARANCE_M,
-    ObjectModel, OccluderBox, OccluderCapsule, Occluders, visible_model_edge_samples,
+    ObjectModel, Observer, OccluderBox, OccluderCapsule, Occluders, camera_parameters,
+    visible_model_edge_samples,
 };
 use vg_perception::ObjectTrackerConfig;
 use vg_sim::{ActuatorLimits, HeldPlateSpec, OccluderSurface, Workcell, robot_occluders};
@@ -379,20 +380,37 @@ pub struct StaticCameraError {
 }
 
 impl StaticCameraError {
-    /// What `assumed` states about its external camera. `None` if that is nothing.
-    #[must_use]
-    pub fn stated(assumed: &CalibrationSet) -> Option<Self> {
-        let stated = assumed.calibration_covariance.as_ref()?;
-        let variance = |axis: &str| {
-            let is_axis =
-                |label: &String| label.strip_prefix("external_camera.pose.") == Some(axis);
-            let i = stated.labels().iter().position(is_axis)?;
+    /// What `assumed` states about its external camera.
+    ///
+    /// # Errors
+    /// The parameters of the camera whose error [`Self::covariance`] would leave out: those
+    /// without a stated error that are not taken as exact either, and those of the lens with a
+    /// stated error other than zero.
+    pub fn stated(assumed: &CalibrationSet) -> Result<Self, Vec<String>> {
+        let camera = Observer::ExternalCamera;
+        let parameters = camera_parameters(camera, &assumed.external.params)
+            .map_err(|e| vec![format!("external_camera: {e}")])?;
+        let stated = assumed.calibration_covariance.as_ref();
+        let variance = |name: &String| {
+            let stated = stated?;
+            if stated.assumed_exact().contains(name) {
+                return Some(0.0);
+            }
+            let i = stated.labels().iter().position(|label| label == name)?;
             Some(stated.matrix()[i][i])
         };
-        Some(Self {
-            position_m2: variance("tx")?,
-            rotation_rad2: variance("rx")?,
-        })
+        // In the order of `Source::CameraPose`: the rotation, then the position.
+        let (pose, lens) = parameters.split_at(6);
+        let unknown = pose.iter().filter(|p| variance(p).is_none());
+        let unknown = unknown.chain(lens.iter().filter(|p| variance(p) != Some(0.0)));
+        let unknown: Vec<String> = unknown.cloned().collect();
+        match (variance(&pose[3]), variance(&pose[0])) {
+            (Some(position_m2), Some(rotation_rad2)) if unknown.is_empty() => Ok(Self {
+                position_m2,
+                rotation_rad2,
+            }),
+            _ => Err(unknown),
+        }
     }
 
     /// Covariance that it adds to an object pose measured at `world_p_object` through the camera at
@@ -640,8 +658,10 @@ pub struct ObjectFrameError {
     pub tilt_deg: f64,
     /// Rotation about the object `+Z` axis after the tilt is removed (deg, signed).
     pub yaw_deg: f64,
-    /// Reported 1σ of the position, filter plus declared systematic, per world axis (mm).
-    pub sigma_pos_mm: [f64; 3],
+    /// Reported 1σ of the position, filter plus declared systematic, per world axis (mm). `None`,
+    /// with both NEES of this covariance, if the cell does not say how large the error of its
+    /// camera is.
+    pub sigma_pos_mm: Option<[f64; 3]>,
     /// Position-block NEES (3 DoF) with the reported covariance, filter plus declared calibration.
     #[serde(alias = "nees_pos")]
     pub nees_pos_with_calibration: Option<f64>,
@@ -658,13 +678,14 @@ pub struct ObjectFrameError {
     pub nees_6_with_calibration: Option<f64>,
 }
 
-/// [`ObjectFrameError`] of `est` (with its reported world covariance `cov`) against `truth`;
+/// [`ObjectFrameError`] of `est` (with its reported world covariance `cov`, if that is known)
+/// against `truth`;
 /// with `filter_cov` (the filter's covariance alone) also the position NEES on it.
 #[must_use]
 pub fn object_frame_error(
     t_s: f64,
     est: &Isometry3<f64>,
-    cov: &Matrix6<f64>,
+    cov: Option<&Matrix6<f64>>,
     filter_cov: Option<&Matrix6<f64>>,
     truth: &Isometry3<f64>,
     symmetry: &[Isometry3<f64>],
@@ -693,7 +714,7 @@ pub fn object_frame_error(
     let q = rel.quaternion();
     let yaw = 2.0 * q.k.atan2(q.w);
     let yaw = (yaw + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
-    let sigma = |i: usize| cov[(i, i)].max(0.0).sqrt() * 1e3;
+    let sigma = |c: &Matrix6<f64>| [0, 1, 2].map(|i| c[(i, i)].max(0.0).sqrt() * 1e3);
     let nees_pos_of = |c: &Matrix6<f64>| {
         let p3: Matrix3<f64> = c.fixed_view::<3, 3>(0, 0).into_owned();
         p3.try_inverse()
@@ -701,7 +722,7 @@ pub fn object_frame_error(
     };
     let e6 = nalgebra::Vector6::new(dp.x, dp.y, dp.z, dth.x, dth.y, dth.z);
     let nees_6 = cov
-        .try_inverse()
+        .and_then(|c| c.try_inverse())
         .map(|inv| (e6.transpose() * inv * e6)[(0, 0)]);
     ObjectFrameError {
         t_s,
@@ -709,8 +730,8 @@ pub fn object_frame_error(
         rot_deg: dth.norm().to_degrees(),
         tilt_deg: tilt.to_degrees(),
         yaw_deg: yaw.to_degrees(),
-        sigma_pos_mm: [sigma(0), sigma(1), sigma(2)],
-        nees_pos_with_calibration: nees_pos_of(cov),
+        sigma_pos_mm: cov.map(sigma),
+        nees_pos_with_calibration: cov.and_then(nees_pos_of),
         nees_pos_filter_alone: filter_cov.and_then(nees_pos_of),
         nees_6_with_calibration: nees_6,
     }
@@ -1029,10 +1050,10 @@ mod tests {
             UnitQuaternion::from_euler_angles(0.0, 0.0, 0.4),
         );
         let yawed = truth * UnitQuaternion::from_axis_angle(&Vector3::z_axis(), 0.01);
-        let e = object_frame_error(0.0, &yawed, &Matrix6::identity(), None, &truth, &[]);
+        let e = object_frame_error(0.0, &yawed, None, None, &truth, &[]);
         assert!(e.tilt_deg < 1e-9 && (e.yaw_deg.abs() - 0.01f64.to_degrees()).abs() < 1e-9);
         let tilted = truth * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 0.02);
-        let e = object_frame_error(0.0, &tilted, &Matrix6::identity(), None, &truth, &[]);
+        let e = object_frame_error(0.0, &tilted, None, None, &truth, &[]);
         assert!((e.tilt_deg - 0.02f64.to_degrees()).abs() < 1e-9 && e.yaw_deg.abs() < 1e-9);
         assert!(e.pos_mm < 1e-9);
     }
@@ -1090,7 +1111,7 @@ mod tests {
     #[test]
     fn the_covariance_of_the_static_camera_is_that_of_the_general_call() {
         use nalgebra::{Const, Dyn};
-        use vg_core::{Jacobian, Observer, Source, pose_effect};
+        use vg_core::{Jacobian, Source, pose_effect};
         let set = fixed_camera().assumed_calibration().unwrap();
         let camera = set.external.parent_se3_camera;
         let object = set.world_se3_table * Point3::new(0.0, 0.0, 0.04);

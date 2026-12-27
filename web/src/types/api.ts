@@ -1091,8 +1091,11 @@ export interface ObjectFrameError {
   tilt_deg: number;
   /** Rotation about the object `+Z` after the tilt is removed (deg, signed). */
   yaw_deg: number;
-  /** Reported 1σ of the position, filter plus the calibration that the cell states, per world axis (mm). */
-  sigma_pos_mm: [number, number, number];
+  /**
+   * Reported 1σ of the position, filter plus the calibration that the cell states, per world axis
+   * (mm). `null`, with both NEES of it, if the cell leaves an error of the camera open.
+   */
+  sigma_pos_mm: [number, number, number] | null;
   /** Position-block NEES (3 DoF), filter plus declared calibration covariance. */
   nees_pos_with_calibration: number | null;
   /** Position-block NEES with the filter's covariance alone (no declared systematic term). */
