@@ -48,11 +48,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** `id` as the server takes it in a body; `null` is the built-in cell and is not sent. */
+/** `id` as the server takes it in a body; `null`, the cell that the scenario names, is not sent. */
 const inCell = (id: CellId | null) => (id ? { cell: id } : {});
 
 /**
- * Every request that runs or draws something takes the cell it is for; `null` is the built-in one.
+ * Every request that runs or draws something takes the cell it is for; `null` is the one that the scenario names.
  * The server ends a run when its request is aborted (`signal`) or the page is closed.
  */
 const server = {
@@ -60,7 +60,7 @@ const server = {
   /** With those that the Studio does not offer. */
   allScenarios: () => requestJson<ScenarioDescriptor[]>("/api/scenarios?include=regression"),
 
-  /** The built-in cell and those of the server's cell folder, which it reads again for this. */
+  /** The built-in cells and those of the server's cell folder, which it reads again for this. */
   cells: () => requestJson<CellList>("/api/cells"),
 
   /** Every setting of a scenario with its explanation; the same for every scenario and cell. */

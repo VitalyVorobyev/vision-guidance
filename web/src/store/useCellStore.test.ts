@@ -74,11 +74,22 @@ describe("the list", () => {
 const signal = expect.any(AbortSignal);
 
 describe("choosing a cell", () => {
-  it("names the built-in cell by absence", () => {
-    select(cell);
-    expect(useCellStore.getState().selected).toEqual(cell);
+  it("names a built-in cell too, because a scenario can be made for another one", () => {
     select({ ...builtIn });
-    expect(useCellStore.getState().selected).toBeNull();
+    expect(useCellStore.getState().selected).toEqual(builtIn);
+    expect(requests("run")).toEqual([[expect.objectContaining({ cell: builtIn }), signal]]);
+  });
+
+  it("without a choice, a run belongs to the cell of its scenario", async () => {
+    const made = list.cells.filter((c) => c.built_in)[1]!;
+    const activeScenario = "g8_static_guide";
+    expect(scenarioList.find((d) => d.slug === activeScenario)!.cell).toBe(made.name);
+    useGuidanceStore.setState({ activeScenario });
+    await runNow(run(activeScenario, made.id!, scenarioList.find((d) => d.slug === activeScenario)!.settings.seed!));
+    expect(latest("run")![0]).not.toHaveProperty("cell");
+    expect(stale()).toBeNull();
+    await runNow(run(activeScenario, builtIn, scenarioList.find((d) => d.slug === activeScenario)!.settings.seed!));
+    expect(stale()).toBe("cell");
   });
 
   it("runs the scenario again in the Studio, with the cell in the request", () => {

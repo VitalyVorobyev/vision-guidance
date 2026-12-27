@@ -13,7 +13,7 @@ import {
   type SplitFilter,
 } from "../lib/visionLab";
 import { useGuidanceStore } from "../store/useGuidanceStore";
-import { BuiltInOnly, useOtherCell } from "./CellMenu";
+import { OwnCellOnly, useOtherCell } from "./CellMenu";
 import type {
   L1MethodInspection,
   L1SceneInspection,
@@ -51,7 +51,8 @@ export function VisionLabPanel() {
   const [customClickPx, setCustomClickPx] = useState<[number, number] | null>(null);
   const [liveResult, setLiveResult] = useState<LiveProposeResponse | null>(null);
   const [runningLive, setRunningLive] = useState(false);
-  const otherCell = useOtherCell();
+  // The pictures here are of the bench.
+  const otherCell = useOtherCell(undefined);
   const [runningGuidance, setRunningGuidance] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
 
@@ -563,7 +564,7 @@ export function VisionLabPanel() {
                 {runningGuidance ? "Running…" : "Follow in Studio"}
               </Button>
             </div>
-            <BuiltInOnly what="A run from this proposal" className="mt-2" />
+            <OwnCellOnly what="A run from this proposal" own={undefined} className="mt-2" />
           </div>
         )}
 

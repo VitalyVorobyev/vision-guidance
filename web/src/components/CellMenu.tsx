@@ -3,19 +3,20 @@
 import { useState } from "react";
 import { Badge, Button, Callout, Listbox, Popover, cn } from "@vitavision/ui";
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { cellKey, hasNotes } from "../lib/cells";
+import { cellKey, hasNotes, ownCell } from "../lib/cells";
 import { useCellStanding, useCellStore } from "../store/useCellStore";
+import { ownCellName, useGuidanceStore } from "../store/useGuidanceStore";
 import type { CellInfo, CellNotes } from "../types/api";
 import { ErrorCallout } from "./ErrorCallout";
 
-/** Name of the built-in cell, once the list has arrived. */
-const useBuiltIn = () => useCellStore((s) => s.list?.cells.find((c) => c.built_in));
+/** The cell of a scenario that names `own`, once the list has arrived. */
+const useOwnCell = (own: string | undefined) => useCellStore((s) => ownCell(s.list, own));
 
-function UseBuiltIn() {
+function UseOwnCell() {
   const select = useCellStore((s) => s.select);
   return (
     <Button size="sm" variant="secondary" onClick={() => select(null)}>
-      Use the built-in cell
+      Use the cell of the scenario
     </Button>
   );
 }
@@ -49,7 +50,7 @@ export function CellNotice({ className }: { className?: string | undefined }) {
           title={`The file of the cell ${chosen.name} has changed and cannot be used now`}
           messages={[...standing.now.problems, kept]}
           className={className}
-          actions={<UseBuiltIn />}
+          actions={<UseOwnCell />}
         />
       );
     case "gone":
@@ -59,7 +60,7 @@ export function CellNotice({ className }: { className?: string | undefined }) {
           title={`The cell ${chosen.name} is no longer in the list of the server`}
           messages={[kept]}
           className={className}
-          actions={<UseBuiltIn />}
+          actions={<UseOwnCell />}
         />
       );
   }
@@ -116,18 +117,33 @@ export function CellNotesCallout({
   );
 }
 
-/** True while another cell than the built-in one is chosen. */
-export const useOtherCell = () => useCellStore((s) => s.selected !== null);
+/** True while another cell is chosen than the one of a scenario that names `own`. */
+export const useOtherCell = (own: string | undefined) =>
+  useCellStore((s) => s.selected !== null && cellKey(s.selected) !== cellKey(ownCell(s.list, own)?.id));
 
-/** Shown before the click where the server only accepts the built-in cell. */
-export function BuiltInOnly({ what, className }: { what: string; className?: string | undefined }) {
+/** Shown before the click where the server only accepts the cell of the scenario, which names `own`. */
+export function OwnCellOnly({
+  what,
+  own,
+  className,
+}: {
+  what: string;
+  own: string | undefined;
+  className?: string | undefined;
+}) {
   const chosen = useCellStore((s) => s.selected);
-  const builtIn = useBuiltIn();
-  if (!chosen) return null;
+  const isOther = useOtherCell(own);
+  const made = useOwnCell(own);
+  if (!chosen || !isOther) return null;
   return (
-    <Callout tone="info" title={`${what} can only use the built-in cell`} className={className} actions={<UseBuiltIn />}>
+    <Callout
+      tone="info"
+      title={`${what} can only use the cell of the scenario`}
+      className={className}
+      actions={<UseOwnCell />}
+    >
       The chosen cell is {chosen.name}
-      {builtIn ? `; the built-in one is ${builtIn.name}` : ""}.
+      {made ? `; the scenario is made for ${made.name}` : ""}.
     </Callout>
   );
 }
@@ -154,7 +170,7 @@ function NotUsable({ cell }: { cell: CellInfo }) {
 
 function CellList({ onChosen }: { onChosen: () => void }) {
   const { list, loadingList, listError, loadList, selected, select } = useCellStore();
-  const builtIn = useBuiltIn();
+  const made = useOwnCell(useGuidanceStore(ownCellName));
   const ready = list?.cells.filter((c) => c.id !== null) ?? [];
   const others = list?.cells.filter((c) => c.id === null) ?? [];
   return (
@@ -165,15 +181,21 @@ function CellList({ onChosen }: { onChosen: () => void }) {
         <Listbox
           aria-label="Robot cells"
           autoFocus
-          value={cellKey(selected ?? builtIn?.id)}
-          options={ready.map((c) => ({
-            value: cellKey(c.id),
-            label: c.name,
-            description: `${c.robot ?? "Robot"} · ${c.built_in ? "built in" : "file in the cell folder"}`,
-          }))}
+          value={cellKey(selected)}
+          options={[
+            {
+              value: cellKey(null),
+              label: "As the scenario says",
+              description: made ? `now ${made.name}` : "a built-in cell",
+            },
+            ...ready.map((c) => ({
+              value: cellKey(c.id),
+              label: c.name,
+              description: `${c.robot ?? "Robot"} · ${c.built_in ? "built in" : "file in the cell folder"}`,
+            })),
+          ]}
           onValueChange={(key) => {
-            const cell = ready.find((c) => cellKey(c.id) === key);
-            if (cell) select(cell.built_in ? null : cell.id);
+            select(ready.find((c) => cellKey(c.id) === key)?.id ?? null);
             onChosen();
           }}
         />
@@ -214,7 +236,7 @@ function CellList({ onChosen }: { onChosen: () => void }) {
 export function CellButton() {
   const [open, setOpen] = useState(false);
   const chosen = useCellStore((s) => s.selected);
-  const builtIn = useBuiltIn();
+  const made = useOwnCell(useGuidanceStore(ownCellName));
   const loadList = useCellStore((s) => s.loadList);
   const standing = useCellStanding();
   return (
@@ -238,7 +260,7 @@ export function CellButton() {
             <AlertTriangle className="size-3.5 shrink-0 text-amber-500" aria-label="Its file has changed" />
           )}
           <span className="font-mono text-[11px] text-fg-muted">Cell</span>
-          <span className="truncate font-medium">{chosen?.name ?? builtIn?.name ?? "built in"}</span>
+          <span className="truncate font-medium">{chosen?.name ?? made?.name ?? "built in"}</span>
           <span className="text-fg-muted" aria-hidden>
             ▾
           </span>

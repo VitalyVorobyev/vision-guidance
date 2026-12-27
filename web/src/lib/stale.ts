@@ -27,10 +27,10 @@ export function savedRunNotes(run: ShownRun): string[] {
 }
 
 /**
- * Why the scenario of a failed run fails. Only a run of this server, in the built-in cell and
+ * Why the scenario of a failed run fails. Only a run of this server, in the cell of the scenario and
  * without changes, is known to be the scenario as it is. Another one can fail for another reason.
  */
-export function failureText(why: KnownFailure, run: { changed: boolean; saved: boolean; builtInCell: boolean }): string {
+export function failureText(why: KnownFailure, run: { changed: boolean; saved: boolean; itsCell: boolean }): string {
   if (run.changed) return why.changed;
-  return run.saved || !run.builtInCell ? why.scenario : why.as_is;
+  return run.saved || !run.itsCell ? why.scenario : why.as_is;
 }

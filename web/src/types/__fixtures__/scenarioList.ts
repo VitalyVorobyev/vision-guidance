@@ -2716,6 +2716,7 @@ export default [
   },
   {
     "category": "regression",
+    "cell": "ur5e-grazing-laser",
     "default_controller": null,
     "default_guidance_law": null,
     "description": "Rejects near-parallel ray/sheet samples via LaserProfileReject::GrazingRay and cleanly latches Hold -> Stopped.",
@@ -3975,6 +3976,7 @@ export default [
   },
   {
     "category": "showcase",
+    "cell": "ur5e-fixed-camera",
     "default_controller": null,
     "default_guidance_law": null,
     "description": "The turned housing lies on its fixture plate on the table. A static camera 0.85 m away, 70° above the table (1920 × 1200, 3.2 px/mm at the part), detects it and tracks its 6-DoF pose; the robot stays parked out of view. The pose goes to the world through the camera's assumed extrinsics.",
@@ -4014,6 +4016,7 @@ export default [
   },
   {
     "category": "showcase",
+    "cell": "ur5e-fixed-camera",
     "default_controller": null,
     "default_guidance_law": null,
     "description": "The same static camera measures the turned housing and guides a 100 mm tool on the robot's flange to a pose 40 mm above the part's top, aligned with the part's frame. The arm passes through the camera's view; perception predicts where it is from the measured joints and masks the edges behind it.",
@@ -4053,6 +4056,7 @@ export default [
   },
   {
     "category": "showcase",
+    "cell": "ur5e-fixed-camera",
     "default_controller": null,
     "default_guidance_law": null,
     "description": "The robot holds a 200 × 160 mm calibration plate. The static camera measures the turned housing and guides the plate's face to 30 mm above the part. As the plate arrives it hides the part from the camera: the tracker sees too little of it, says so (occluded by robot), and the filter coasts on the held estimate while the controller finishes the approach blind.",
@@ -4092,6 +4096,7 @@ export default [
   },
   {
     "category": "showcase",
+    "cell": "ur5e-fixed-camera",
     "default_controller": null,
     "default_guidance_law": null,
     "description": "The occluded plate approach with the static camera 0.9 mm and 0.05° away from where its calibration says it is. Perception and control use the assumed extrinsics; the error, 1 to 2 declared sigma per axis, goes straight into the tool pose (0.05° at 0.85 m is about 0.7 mm).",
@@ -4131,6 +4136,7 @@ export default [
   },
   {
     "category": "showcase",
+    "cell": "ur5e-fixed-camera",
     "default_controller": null,
     "default_guidance_law": null,
     "description": "The occluded plate approach with a hidden 5 mrad bias on every joint (alternating signs) and 0.2 mrad of per-step repeatability jitter. Perception predicts the arm and the plate from the encoder angles, so the predicted robot is no longer the drawn one: the 5 mm + 24 px mask margins have to absorb the difference. The same joint error moves the tool, which the static camera does not observe.",

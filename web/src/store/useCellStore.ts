@@ -20,9 +20,9 @@ interface CellState {
   /** Have the server read its cell folder again. */
   loadList: () => Promise<void>;
 
-  /** The cell that runs, previews and comparisons use; null for the built-in one. */
+  /** The cell that runs, previews and comparisons use; null for the one that each scenario names. */
   selected: CellId | null;
-  /** Work in another cell. The stores that hold results follow the change themselves. */
+  /** Work in this cell, or with null in the cell of each scenario. The stores that hold results follow the change themselves. */
   select: (id: CellId | null) => void;
 
   /** Robots by `cellKey`; null when the server gave none. */
@@ -58,9 +58,7 @@ export const useCellStore = create<CellState>((set, get) => ({
 
   selected: null,
   select: (id) => {
-    const builtIn = get().list?.cells.find((c) => c.built_in)?.id;
-    const next = id && builtIn && cellKey(id) === cellKey(builtIn) ? null : id;
-    if (cellKey(next) !== cellKey(get().selected)) set({ selected: next });
+    if (cellKey(id) !== cellKey(get().selected)) set({ selected: id });
   },
 
   robots: {},
@@ -84,7 +82,7 @@ export const useCellStore = create<CellState>((set, get) => ({
   forceMeshes: () => set({ meshesForced: true }),
 }));
 
-/** The robot of `cell` (absent: the built-in cell); undefined while it is loading. */
+/** The robot of `cell` (absent: the robot of the built-in cells); undefined while it is loading. */
 export function useRobotInfo(cell: CellId | null | undefined): RobotInfo | null | undefined {
   const key = cellKey(cell);
   useEffect(() => {

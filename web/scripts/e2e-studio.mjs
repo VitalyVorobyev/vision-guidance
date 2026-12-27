@@ -14,7 +14,7 @@
  *
  * Then it chooses a cell from a cell folder that it writes itself: a bench with a larger table must
  * run, a file with an error must be listed with its message, an edited file must be reported, and the
- * way back to the built-in cell must work. Last, two tabs save a scenario each, and both are kept.
+ * way back to the cell of the scenario must work. Last, two tabs save a scenario each, and both are kept.
  *
  * Needs: `bun run build` (web/dist), `cargo build --release -p vg-server`, and Playwright's
  * Chromium (`bunx playwright install chromium`). The UR5e meshes are optional: without them the
@@ -277,7 +277,7 @@ async function checkHidden(page, slug, hidden) {
   return failures;
 }
 
-/** Choose a cell of the folder, edit its file, and go back to the built-in cell. */
+/** Choose a cell of the folder, edit its file, and go back to the one of the scenario. */
 async function checkCells(page, cells) {
   const failures = [];
   const button = page.getByTitle("Choose the robot cell");
@@ -309,7 +309,7 @@ async function checkCells(page, cells) {
   await onScreen("wide-table");
 
   await button.click();
-  await page.getByRole("option", { name: "ur5e-bench" }).click();
+  await page.getByRole("option", { name: "As the scenario says" }).click();
   await onScreen("ur5e-bench");
   return failures;
 }

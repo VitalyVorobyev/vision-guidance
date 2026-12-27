@@ -773,7 +773,8 @@ function GoalCard({ run }: { run: ShownRun }) {
   // A streaming run has only a placeholder summary: the verdict comes when it ends.
   const streaming = useGuidanceStore((s) => s.live != null && s.live.status !== "done");
   const saved = useGuidanceStore((s) => s.savedRunId === run.run_id);
-  const builtInCell = useCellStore((s) => ranInChosenCell(run.log.cell, null, s.list));
+  // The reasons for a failure are known of the cell only that the scenario names.
+  const itsCell = useCellStore((s) => ranInChosenCell(run.cell?.id ?? run.log.cell, null, s.list, runConfig(run)?.cell));
   const meta = scenarioMeta(scenarios, run, activeScenario);
   const sum = run.log.summary;
   const pose = run.pose_reach;
@@ -824,7 +825,7 @@ function GoalCard({ run }: { run: ShownRun }) {
 
         {!streaming && !ok && meta?.known_failure && (
           <p className="border-l-2 border-line pl-2 text-[11px] text-fg">
-            {failureText(meta.known_failure, { changed: !!run.changes?.length, saved, builtInCell })}
+            {failureText(meta.known_failure, { changed: !!run.changes?.length, saved, itsCell })}
           </p>
         )}
         {!!run.changes?.length && (

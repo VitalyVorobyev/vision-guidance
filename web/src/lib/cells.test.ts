@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import cellList from "../types/__fixtures__/cellList";
 import type { CellList } from "../types/api";
-import { cellKey, hasNotes, notesOfRuns, standingOf } from "./cells";
+import { cellKey, hasNotes, notesOfRuns, ownCell, ranInChosenCell, standingOf } from "./cells";
 
 const list = cellList as CellList;
 const file = list.cells.find((c) => !c.built_in && c.id)!.id!;
@@ -46,4 +46,18 @@ it("a note says which runs it is about, unless it is about all", () => {
   expect(notesOfRuns(runs)).toEqual(notes(["all", "PBVS, Hybrid: two", "IBVS: one"]));
   expect(hasNotes(notesOfRuns(runs))).toBe(true);
   expect(hasNotes({ mismatch: [], ignored: [], unused: [] })).toBe(false);
+});
+
+it("a run was made in the cell of the next one, which is the chosen cell or that of the scenario", () => {
+  const [bench, fixed] = list.cells.filter((c) => c.built_in).map((c) => c.id!);
+  expect(ownCell(list, undefined)!.id).toEqual(bench);
+  expect(ownCell(list, fixed!.name)!.id).toEqual(fixed);
+  expect(ownCell(list, file.name)).toBeUndefined();
+  expect(ranInChosenCell(bench, null, list, undefined)).toBe(true);
+  expect(ranInChosenCell(bench, null, list, fixed!.name)).toBe(false);
+  expect(ranInChosenCell(fixed, null, list, fixed!.name)).toBe(true);
+  expect(ranInChosenCell(fixed, bench!, list, fixed!.name)).toBe(false);
+  // From the time when there was only the bench.
+  expect(ranInChosenCell(undefined, null, list, undefined)).toBe(true);
+  expect(ranInChosenCell(undefined, null, list, fixed!.name)).toBe(false);
 });

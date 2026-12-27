@@ -633,6 +633,14 @@ pub(super) fn default_false_proposal_times_s() -> Vec<f64> {
     vec![0.9, 1.8, 2.7]
 }
 
+/// The names that [`ScenarioConfig::cell`] can have, so that a form offers them.
+#[cfg(feature = "schema")]
+fn cell_names(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let name = |name| serde_json::json!({ "type": "string", "const": name });
+    let names: Vec<_> = vg_sim::Cell::built_in_names().map(name).collect();
+    schemars::json_schema!({ "anyOf": [{ "oneOf": names }, { "type": "null" }] })
+}
+
 /// Complete serializable configuration for one deterministic simulation run.
 ///
 /// It is read by `read.rs`, also from the files of older versions. The `default` of a field here
@@ -647,6 +655,7 @@ pub struct ScenarioConfig {
     /// program. Without it the scenario is made for the bench. A cell that the user chooses for the
     /// run takes the place of this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "cell_names"))]
     pub cell: Option<String>,
     /// What the run does, with the settings that only this task has.
     pub task: Task,

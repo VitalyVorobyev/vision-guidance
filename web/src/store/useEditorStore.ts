@@ -101,14 +101,14 @@ function cliStereoSlug(mode: ScenarioConfig["stereo_rig"]): string | null {
 
 /** `text` as one word of a shell command. */
 function shellWord(text: string): string {
-  return /^[\w.-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+  return /^[\w./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }
 
-/** `cell`: name of the cell file to run in; null for the built-in cell. */
-export function buildCliCommand(cfg: ScenarioConfig, cell: string | null = null): string {
+/** `cell`: name of the chosen cell, and whether the program has it; null for the one that the scenario names. */
+export function buildCliCommand(cfg: ScenarioConfig, cell: { name: string; built_in?: boolean } | null = null): string {
   const filename = `${slugifyTitle(cfg.custom_title?.trim() || cfg.id)}.json`;
   const parts = [`cargo run --release -p vg-cli -- run --config ${filename}`];
-  if (cell != null) parts.push(`--cell ${shellWord(`${cell}.json`)}`);
+  if (cell) parts.push(`--cell ${shellWord(`${cell.built_in ? "assets/cells/" : ""}${cell.name}.json`)}`);
   const stereo = cliStereoSlug(cfg.stereo_rig);
   if (stereo) parts.push(`--stereo ${stereo}`);
   const plane = partPlane(cfg);
