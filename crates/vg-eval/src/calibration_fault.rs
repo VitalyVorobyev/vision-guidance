@@ -188,7 +188,6 @@ mod tests {
             let error = LaserCalibrationMismatch {
                 normal_tilt_deg: scale * preset.normal_tilt_deg,
                 offset_mm: scale * preset.offset_mm,
-                ..preset
             };
             stripe_px(|base| error.apply_to_set(base))
         };

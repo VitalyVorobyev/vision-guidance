@@ -152,7 +152,7 @@ const moving = (object_motion: ObjectMotion): ScenarioConfig => ({ ...contour, o
 const at = { origin_world_m: [0.5, 0, 0.015] as [number, number, number], seam_half_length_m: 0.14 };
 const tilt = { ...at, tilt_x_deg: 7, tilt_y_deg: -8 };
 const seam = (surface_3d: Surface3D, sensor_mode: LaserSensorMode = "wrist_only"): ScenarioConfig => {
-  const laser_mismatch = { normal_tilt_deg: 0, offset_mm: 0, force_grazing_incidence: false };
+  const laser_mismatch = { normal_tilt_deg: 0, offset_mm: 0 };
   return { ...contour, task: { kind: "seam", surface_3d, laser: { ...laserOf(contour), sensor_mode }, laser_mismatch } };
 };
 

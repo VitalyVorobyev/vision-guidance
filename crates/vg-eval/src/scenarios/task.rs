@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use super::config::{
     ControllerMode, LaserSensorMode, PlanarContourSpec, ScenarioConfig, SeamSpec, SetPointSpec,
 };
-use super::older_cell::{self, OlderCell, WithoutCell};
+use super::older_cell::{self, OlderCell, WithoutCell, older_block};
 use crate::object_follow::ObjectFollowSpec;
 use crate::pose_reach::PoseReachSpec;
 use vg_control::GuidanceLawKind;
@@ -312,8 +312,8 @@ impl<'de> Deserialize<'de> for WrittenTask {
                     let kind = map.next_value()?;
                     let mut older = OlderCell::default();
                     if before.is_empty() {
-                        let task = if kind == TaskKind::PartFollowing {
-                            let map = WithoutCell::new(map, "task", &mut older);
+                        let task = if older_block(kind).is_some() {
+                            let map = WithoutCell::new(map, "task", kind, &mut older);
                             Task::read(kind, MapAccessDeserializer::new(map))
                         } else {
                             Task::read(kind, MapAccessDeserializer::new(map))
@@ -326,10 +326,8 @@ impl<'de> Deserialize<'de> for WrittenTask {
                         }
                         before.insert(key, map.next_value()?);
                     }
-                    if kind == TaskKind::PartFollowing {
-                        let taken = older.take_from_task(&mut before);
-                        taken.map_err(|e| A::Error::custom(format!("task.{e}")))?;
-                    }
+                    let taken = older.take_from_task(kind, &mut before);
+                    taken.map_err(|e| A::Error::custom(format!("task.{e}")))?;
                     let block = Value::Object(before);
                     let mut track = serde_path_to_error::Track::new();
                     let block = serde_path_to_error::Deserializer::new(block, &mut track);

@@ -19,7 +19,7 @@ use vg_sim::{
 };
 
 use super::config::default_false_proposal_times_s;
-use super::older_cell::{OlderCell, OlderFollow, StatedCell};
+use super::older_cell::{OlderCell, OlderFollow, OlderLaserError, StatedCell};
 use super::task::{Task, TaskKind, WrittenTask};
 use super::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, PlanarContourSpec,
@@ -164,7 +164,7 @@ macro_rules! older_settings {
             seam_kind: SeamKind => [Seam] "task.seam_kind",
             surface_3d: Surface3D => [Seam] "task.surface_3d",
             laser: LaserRunConfig => [Seam] "task.laser",
-            laser_mismatch: LaserCalibrationMismatch => [Seam] "task.laser_mismatch",
+            laser_mismatch: OlderLaserError => [Seam] "task.laser_mismatch",
             pose_reach: PoseReachSpec => [PoseReach] "task",
             object_follow: OlderFollow => [PartFollowing] "task",
         }
@@ -244,8 +244,10 @@ impl Written {
             return Err(beside_the_task(&name, task.kind()));
         }
         let mut config = self.with_task(task);
-        let stated_cell = older.name_the_cell(&mut config, false)?;
+        let mut left_out = Vec::new();
+        let stated_cell = older.name_the_cell(&mut config, false, &mut left_out)?;
         Ok(ReadConfig {
+            left_out,
             stated_cell,
             ..config.into()
         })
@@ -273,7 +275,11 @@ impl Written {
         let mut older = OlderCell::default();
         let task = match kind {
             TaskKind::PlanarContour => Task::PlanarContour(Box::new(self.planar_contour()?)),
-            TaskKind::Seam => Task::Seam(Box::new(self.seam(&mut dropped)?)),
+            TaskKind::Seam => {
+                let error = self.laser_mismatch.take().unwrap_or_default();
+                older.grazing = Some(error.force_grazing_incidence);
+                Task::Seam(Box::new(self.seam(error, &mut dropped)?))
+            }
             TaskKind::PoseReach => {
                 let spec = needed("pose_reach", self.pose_reach.take(), kind)?;
                 Task::PoseReach(Box::new(PoseReachSpec {
@@ -304,7 +310,7 @@ impl Written {
             name_chosen(&name, &value, &usual_values(), &mut left_out);
         }
         let mut config = self.with_task(task);
-        let stated_cell = older.name_the_cell(&mut config, true)?;
+        let stated_cell = older.name_the_cell(&mut config, true, &mut left_out)?;
         Ok(ReadConfig {
             config,
             left_out,
@@ -345,7 +351,11 @@ impl Written {
 
     /// The run took its safety monitor and its solver from the contour follower. Those of its own
     /// block, which it never read, go into `dropped`.
-    fn seam(&mut self, dropped: &mut Vec<Option<(String, Value)>>) -> Result<SeamSpec, String> {
+    fn seam(
+        &mut self,
+        error: OlderLaserError,
+        dropped: &mut Vec<Option<(String, Value)>>,
+    ) -> Result<SeamSpec, String> {
         self.has_fidelity(FidelityTier::SyntheticImage, TaskKind::Seam)?;
         let mut laser = self.laser.take().unwrap_or_default();
         let control = &mut laser.control;
@@ -364,7 +374,10 @@ impl Written {
             seam_kind: self.seam_kind.take(),
             surface_3d: self.surface_3d.take(),
             laser,
-            laser_mismatch: self.laser_mismatch.take().unwrap_or_default(),
+            laser_mismatch: LaserCalibrationMismatch {
+                normal_tilt_deg: error.normal_tilt_deg,
+                offset_mm: error.offset_mm,
+            },
         })
     }
 

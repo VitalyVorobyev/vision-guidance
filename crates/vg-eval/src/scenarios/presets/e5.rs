@@ -2,7 +2,7 @@
 //! surface of each scenario is the one of its [`SeamKind`], see `laser_runner::seam_surface`.
 
 use vg_core::StopCause;
-use vg_sim::{LaserCalibrationMismatch, LaserRenderHazards, ObjectMotion};
+use vg_sim::{GRAZING_LASER_CELL, LaserCalibrationMismatch, LaserRenderHazards, ObjectMotion};
 
 use super::e4;
 use crate::scenarios::{
@@ -89,7 +89,6 @@ pub(crate) fn laser_calib_mismatch() -> ScenarioConfig {
     seam(&mut cfg).laser_mismatch = LaserCalibrationMismatch {
         normal_tilt_deg: 1.5,
         offset_mm: 2.2,
-        force_grazing_incidence: false,
     };
     cfg.gate = seam_gate(6.0, 6.0, 1.0);
     cfg
@@ -102,10 +101,7 @@ pub(crate) fn grazing_ray_guard() -> ScenarioConfig {
         504,
         2.5,
     );
-    seam(&mut cfg).laser_mismatch = LaserCalibrationMismatch {
-        force_grazing_incidence: true,
-        ..LaserCalibrationMismatch::default()
-    };
+    cfg.cell = Some(GRAZING_LASER_CELL.to_owned());
     cfg.gate = STOP_GATE;
     cfg
 }

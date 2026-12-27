@@ -707,15 +707,10 @@ pub struct LaserCalibrationMismatch {
     /// How much farther the true laser plane lies from the optical centre of the camera than the
     /// assumed one (mm).
     pub offset_mm: f64,
-    /// Replace the laser plane by one that is almost parallel to the viewing rays (within 2 deg at
-    /// the stand-off of 0.35 m), so that the stripe cannot be measured safely. `normal_tilt_deg`
-    /// and `offset_mm` are then ignored.
-    #[serde(default)]
-    pub force_grazing_incidence: bool,
 }
 
 impl LaserCalibrationMismatch {
-    /// Apply laser plane mismatch (and optionally grazing geometry) to `cal`. A cell without a
+    /// `base` with this error of the laser plane. A cell without a
     /// laser plane is returned unchanged. The result can lie behind the camera, which
     /// [`Workcell::from_cell`](crate::Workcell::from_cell) refuses.
     #[must_use]
@@ -724,17 +719,6 @@ impl LaserCalibrationMismatch {
         let Some(plane) = base.laser_plane else {
             return out;
         };
-        if self.force_grazing_incidence {
-            // Near-parallel to optical viewing ray at X_cam ~ 18 mm -> |n · r| ~ 0.02 (~1.1 deg).
-            let nx = -0.9997_f64;
-            let nz = 0.024_f64;
-            let offset_m = -(nx * 0.018 + nz * 0.35);
-            out.laser_plane = Some(vg_core::LaserPlaneCalibration {
-                normal_cam: [nx, 0.0, nz],
-                offset_m,
-            });
-            return out;
-        }
         let rot =
             UnitQuaternion::from_axis_angle(&Vector3::y_axis(), self.normal_tilt_deg.to_radians());
         let n_orig = Vector3::from_row_slice(&plane.normal_cam);

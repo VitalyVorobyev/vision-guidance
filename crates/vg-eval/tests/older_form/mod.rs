@@ -15,11 +15,17 @@ pub const TASK_AS_WORD: &str = include_str!("../golden/preset_configs_task_word.
 /// them in which it did.
 pub const CELL_IN_TASK: &str = include_str!("../golden/preset_configs_cell_in_task.jsonl");
 
-/// `config` in the form in which `static_camera` stated the camera itself.
+/// `config` in the form in which `static_camera` stated the camera itself, and `laser_mismatch` that
+/// the laser is a grazing one.
 pub fn with_cell_in_task(config: &ScenarioConfig) -> Value {
     let mut old = serde_json::to_value(config).unwrap();
     let task = &mut old["task"];
-    if task["static_camera"].is_object() {
+    if task["laser_mismatch"].is_object() {
+        let is_grazing = config.cell.as_deref() == Some(vg_sim::GRAZING_LASER_CELL);
+        assert!(is_grazing || config.cell.is_none());
+        task["laser_mismatch"]["force_grazing_incidence"] = is_grazing.into();
+        old.as_object_mut().unwrap().remove("cell");
+    } else if task["static_camera"].is_object() {
         assert_eq!(config.cell.as_deref(), Some(vg_sim::FIXED_CAMERA_CELL));
         let error = &config.calibration_mismatch;
         let camera = task["static_camera"].as_object_mut().unwrap();

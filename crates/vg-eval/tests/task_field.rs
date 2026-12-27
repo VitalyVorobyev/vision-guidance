@@ -13,7 +13,7 @@ use vg_eval::{
     ScenarioOverrides, SeamKind, TaskKind, editable_preset, list_scenarios, runner_kind,
     unknown_fields,
 };
-use vg_sim::Cell;
+use vg_sim::{Cell, GRAZING_LASER_CELL};
 
 use older_form::{CELL_IN_TASK, TASK_AS_WORD, WITHOUT_TASK, with_word, without_task as old_form};
 
@@ -135,7 +135,10 @@ fn every_preset_of_an_older_form_is_read_as_the_preset_of_today() {
         }
         let mut all = ids();
         if old == CELL_IN_TASK {
-            let is_older = |id: &ScenarioId| preset(*id).cell.is_some();
+            let is_older = |id: &ScenarioId| {
+                let cfg = preset(*id);
+                cfg.seam().is_some() || cfg.cell.is_some()
+            };
             all.retain(is_older);
         }
         assert_eq!(names, all);
@@ -708,6 +711,10 @@ fn an_older_file_keeps_every_number_that_a_user_has_chosen() {
         let mut changed = 0;
         change(&mut config["task"], &mut changed);
         assert!(changed > 20, "{id:?}: {changed}");
+        if config["cell"] == GRAZING_LASER_CELL {
+            // It had no effect with this laser.
+            config["task"]["laser_mismatch"] = json!({ "normal_tilt_deg": 0.0, "offset_mm": 0.0 });
+        }
         if let Some(camera) = config["task"].get_mut("static_camera") {
             // It was a part of the place of the camera, which is that of the cell.
             camera["search_center_mm"] = json!([0.0, 0.0, 40.0]);

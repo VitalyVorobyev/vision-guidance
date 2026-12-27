@@ -253,28 +253,27 @@ fn a_motion_is_kept_like_a_block() {
 #[test]
 fn a_task_brings_the_cell_of_the_preset_that_gives_it() {
     let change = |cfg, kept, change| change_task(None, cfg, kept, change).unwrap();
-    let guide = editable_preset(
-        Cell::built_in_with_name(FIXED_CAMERA_CELL).unwrap(),
-        ScenarioId::G8StaticGuide,
-    );
-    let guide = guide.unwrap();
-    let fixed = guide.cell.clone();
-    assert_eq!(fixed.as_deref(), Some(FIXED_CAMERA_CELL));
-    for kind in KINDS {
-        if kind == TaskKind::PartFollowing {
+    let fixed = Some(FIXED_CAMERA_CELL.to_owned());
+    let pairs = [ScenarioId::G8StaticGuide, ScenarioId::E5GrazingRayGuard];
+    let pairs = pairs.iter().flat_map(|id| KINDS.map(|kind| (*id, kind)));
+    for (id, kind) in pairs {
+        let own = ScenarioConfig::preset(id).own_cell().unwrap();
+        let first = editable_preset(own, id).unwrap();
+        assert_eq!(first.cell.as_ref(), Some(&own.id().name));
+        if kind == first.task.kind() {
             continue;
         }
         let there = TaskChange::Kind(kind);
-        let back = TaskChange::Kind(TaskKind::PartFollowing);
-        let (other, kept) = change(guide.clone(), KeptSettings::default(), there);
+        let back = TaskChange::Kind(first.task.kind());
+        let (other, kept) = change(first.clone(), KeptSettings::default(), there);
         assert_eq!(other.cell, None, "{kind:?}: a preset for the bench");
         scenario_workcell(other.own_cell().unwrap(), &other).unwrap();
         // The user's own block comes back with its cell.
         let (again, _) = change(other.clone(), kept, back);
-        assert_eq!(json(&again), json(&guide), "{kind:?}");
+        assert_eq!(json(&again), json(&first), "{kind:?}");
         // So does the one of the scenario, if nothing is kept.
         let (again, _) = change(other, KeptSettings::default(), back);
-        assert_eq!(again.cell, fixed, "{kind:?}");
+        assert_eq!(again.cell, first.cell, "{kind:?}");
     }
 
     // The controller changes how a run moves, not where it is made.

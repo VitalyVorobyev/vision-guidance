@@ -299,7 +299,7 @@ const CODE_PATHS: [ScenarioId; 13] = [
     // Laser: start from the overhead view, and the overhead camera as a watchdog.
     ScenarioId::E5OverheadGuidedLaserLock,
     ScenarioId::E5CrossSensorCalibWatchdog,
-    // The only preset with a constructor of its own for the cell.
+    // A stop, in another cell than the bench.
     ScenarioId::E5GrazingRayGuard,
     // Object following: a moving object, and a survey of a crowded table.
     ScenarioId::G7DomeFastMotion,

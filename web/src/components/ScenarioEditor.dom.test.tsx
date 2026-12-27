@@ -17,7 +17,7 @@ const platform = configOf(g7);
 const seamTask = (seam: Partial<SeamSpec>): Task => ({
   kind: "seam",
   laser: laserOf(planar),
-  laser_mismatch: { normal_tilt_deg: 0, offset_mm: 0, force_grazing_incidence: false },
+  laser_mismatch: { normal_tilt_deg: 0, offset_mm: 0 },
   ...seam,
 });
 /** As the server logs it when the scenario's own surface was used. */

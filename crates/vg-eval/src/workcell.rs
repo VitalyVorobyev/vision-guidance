@@ -1,6 +1,6 @@
 //! The simulated cell that a scenario runs in.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use nalgebra::{Point3, Vector3};
 use serde::Serialize;
 use vg_control::GuidanceLawKind;
@@ -62,12 +62,7 @@ pub fn scenario_workcell(cell: &Cell, cfg: &ScenarioConfig) -> Result<Workcell> 
             .map_or_else(Default::default, |seam| seam.laser_mismatch),
         stereo: cfg.stereo_mismatch,
     };
-    let workcell = if deviations.laser.force_grazing_incidence {
-        Workcell::with_known_laser_mounting(cell, &deviations)
-            .with_context(|| format!("{} cannot run in this cell", cfg.id.slug()))?
-    } else {
-        Workcell::from_cell(cell, &deviations)?
-    };
+    let workcell = Workcell::from_cell(cell, &deviations)?;
     check_search(cfg, workcell.assumed_calibration())?;
     let scale = follow.map_or(1.0, |f| f.eih_scale);
     Ok(workcell.with_eye_in_hand_scale(scale)?)

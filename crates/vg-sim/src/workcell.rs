@@ -197,16 +197,8 @@ impl Workcell {
     ///   ([`Cell::assumed_calibration`]);
     /// - [`SimError::InvalidConfig`] for a deviation that is not finite, that puts the laser plane
     ///   behind the camera or the right eye of a stereo pair on the other side of the left one,
-    ///   or that belongs to a laser plane or stereo pair which the cell does not have; and for
-    ///   `force_grazing_incidence`, which changes the assumed calibration and is therefore
-    ///   another cell, not a deviation ([`Self::with_known_laser_mounting`]).
+    ///   or that belongs to a laser plane or stereo pair which the cell does not have.
     pub fn from_cell(cell: &Cell, deviations: &CellDeviations) -> Result<Self> {
-        if deviations.laser.force_grazing_incidence {
-            return Err(SimError::InvalidConfig(
-                "force_grazing_incidence is not a deviation: it changes the assumed laser plane"
-                    .to_owned(),
-            ));
-        }
         deviations.check_finite()?;
         let assumed = cell.assumed_calibration()?;
         let truth = deviations.cameras.apply_to_true(&assumed);
@@ -279,32 +271,6 @@ impl Workcell {
     /// As [`Self::from_cell`].
     pub fn nominal(cell: &Cell) -> Result<Self> {
         Self::from_cell(cell, &CellDeviations::default())
-    }
-
-    /// [`Self::from_cell`] with the laser in another mounting that the controller knows as well:
-    /// `deviations.laser` moves the assumed and the true light sheet, and the other deviations
-    /// move the true sensors.
-    ///
-    /// # Errors
-    /// As [`Self::from_cell`]; and for `force_grazing_incidence` in a cell with another laser
-    /// plane than the built-in one, because the grazing plane does not depend on the cell's.
-    pub fn with_known_laser_mounting(cell: &Cell, deviations: &CellDeviations) -> Result<Self> {
-        deviations.check_finite()?;
-        if deviations.laser.force_grazing_incidence
-            && cell.spec().laser_plane != Cell::built_in().spec().laser_plane
-        {
-            return Err(SimError::InvalidConfig(
-                "force_grazing_incidence replaces the laser plane by a fixed one that belongs to \
-                 the built-in cell; this cell states another laser_plane, which the run would \
-                 ignore"
-                    .to_owned(),
-            ));
-        }
-        let assumed = deviations.laser.apply_to_set(&cell.assumed_calibration()?);
-        let truth = deviations.cameras.apply_to_true(&assumed);
-        let truth = deviations.stereo.apply_to_true(&truth);
-        deviations.check_stereo(&truth)?;
-        Self::assemble(cell.clone(), assumed, truth)
     }
 
     /// The cell file and robot this simulation was built from: assumed values only.

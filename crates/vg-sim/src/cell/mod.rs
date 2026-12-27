@@ -965,6 +965,22 @@ impl Cell {
         Ok(set)
     }
 
+    /// This cell with the laser light in another plane of the wrist camera. It is a different cell,
+    /// not a deviation: the system is told about the new plane.
+    ///
+    /// # Errors
+    /// [`SimError::UnsupportedCell`] when the cell has no laser, and [`SimError::Scene`] when the
+    /// plane is not valid.
+    pub fn with_laser_plane(&self, plane: LaserPlaneSpec) -> Result<Self> {
+        let mut cell = self.clone();
+        let laser_plane = &mut cell.spec.laser_plane;
+        if laser_plane.replace(plane).is_none() {
+            return Err(unsupported("laser_plane", "there is no laser to replace"));
+        }
+        cell.spec.validate()?;
+        Ok(cell)
+    }
+
     /// This cell with another external camera, mounted at `external.table_se3_camera`. It is a
     /// different cell, not a deviation: the system is told about the new camera.
     ///

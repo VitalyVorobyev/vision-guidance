@@ -112,7 +112,7 @@ export default {
         "panel_pose_offset_mm_deg": [0.0,0.0,0.0],
         "sensor_mode": "wrist_only"
       },
-      "laser_mismatch": {"force_grazing_incidence":false,"normal_tilt_deg":0.0,"offset_mm":0.0},
+      "laser_mismatch": {"normal_tilt_deg":0.0,"offset_mm":0.0},
       "surface_3d": {
         "groove_depth_m": 0.0035,
         "groove_half_width_m": 0.0055,
