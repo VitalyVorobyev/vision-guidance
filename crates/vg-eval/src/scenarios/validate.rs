@@ -9,6 +9,7 @@ use vg_sim::{
 
 use super::config::{AcceptanceGate, PlanarContourSpec, ScenarioConfig, SeamKind};
 use super::search_limits::search_errors;
+use super::title::title_error;
 use super::unread::unread_notes;
 use crate::runner::{RunnerKind, runner_kind};
 use serde::{Deserialize, Serialize};
@@ -295,6 +296,7 @@ impl ScenarioConfig {
     fn check(&self, ignored_settings: Vec<ConfigError>) -> Result<(), Vec<ConfigError>> {
         let mut errors = self.task_errors();
         errors.extend(self.own_cell().err());
+        errors.extend(title_error(self));
         // The log copies the tier, so it must be the one the runner produces.
         match self.fidelity() {
             FidelityTier::Analytical | FidelityTier::SyntheticImage => {}

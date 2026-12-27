@@ -12,6 +12,7 @@
 //! | `overrides` | [`ScenarioOverrides`]: the run-request knobs shared by the server, CLI and wasm |
 //! | `schema` | `scenario_schema`: JSON Schema of the configuration, behind the feature `schema` |
 //! | `unknown` | [`unknown_fields`]: fields of a configuration that this version does not know |
+//! | `title` | [`title_in_one_line`]: the name that a user gives a scenario |
 //! | `stop_event` | [`ScenarioConfig::stop_events`]: when a run that loses its view has to stop |
 //! | `catalog` | [`list_scenarios`], descriptors, pipeline and [`ScenarioConfig::scheduled_events`] |
 
@@ -29,6 +30,7 @@ mod schema;
 mod search_limits;
 mod stop_event;
 mod task;
+mod title;
 mod unknown;
 mod unread;
 mod validate;
@@ -57,6 +59,7 @@ pub use schema::scenario_schema;
 pub(crate) use search_limits::check_search;
 pub use stop_event::{StopEvent, TravelLimit, UnknownStop};
 pub use task::{Task, TaskKind};
+pub use title::title_in_one_line;
 #[cfg(feature = "schema")]
 pub use unknown::refuse_unknown_fields;
 pub use unknown::{UnknownField, UnknownFields, unknown_fields};

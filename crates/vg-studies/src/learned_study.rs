@@ -43,7 +43,7 @@ use crate::studies::exact_sign_test_p_value;
 use vg_eval::save_gray_png;
 use vg_eval::wilson_interval_95;
 use vg_eval::{PerturbedMaskPriorProvider, e2_cluttered_scene_and_render};
-use vg_eval::{ScenarioConfig, ScenarioId, ShapePreset};
+use vg_eval::{ScenarioConfig, ScenarioId, ShapePreset, title_in_one_line};
 
 /// Study identifier used in file names and manifests.
 pub const L1_STUDY_ID: &str = "l1_clutter";
@@ -2485,7 +2485,8 @@ pub fn build_closed_loop_config_for_l1_scene(
     cfg.duration_s = 3.5;
     cfg.object_motion = ObjectMotion::Static;
     cfg.render = scene.render;
-    cfg.custom_title = Some(format!("Vision Lab · {} ({})", scene.id, proposal.provider));
+    let title = format!("Vision Lab · {} ({})", scene.id, proposal.provider);
+    cfg.custom_title = title_in_one_line(&title);
     let run = cfg.planar_mut().context("E6 is a contour scenario")?;
     run.shape_preset = match scene.target {
         TargetKind::Kidney => ShapePreset::Kidney,

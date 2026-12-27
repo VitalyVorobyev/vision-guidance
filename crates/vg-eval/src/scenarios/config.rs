@@ -648,8 +648,8 @@ fn cell_names(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScenarioConfig {
-    /// The scenario that this configuration comes from. It only names the run: what the run does
-    /// follows from the other settings.
+    /// The scenario that this configuration comes from. Its changes are listed against it. What the
+    /// run does follows from the other settings, and `custom_title` is the name.
     pub id: ScenarioId,
     /// Name of the cell that the scenario is made for, one of the cells that are part of the
     /// program. Without it the scenario is made for the bench. A cell that the user chooses for the
@@ -689,7 +689,8 @@ pub struct ScenarioConfig {
     /// Errors of the stereo calibration that the controller does not know.
     #[serde(default)]
     pub stereo_mismatch: StereoCalibrationMismatch,
-    /// Title of the scenario from the Editor.
+    /// The name of a scenario of your own, shown wherever its run is named. It is one line of at most
+    /// 80 characters. Without it, a run has the name of the scenario that it comes from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_title: Option<String>,
     /// Limits that the run has to meet. A limit on something that the run does not measure fails

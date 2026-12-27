@@ -21,6 +21,7 @@ use vg_sim::{
 use super::config::default_false_proposal_times_s;
 use super::older_cell::{OlderCell, OlderFollow, OlderLaserError, StatedCell};
 use super::task::{Task, TaskKind, WrittenTask};
+use super::title::{replace_unfit, replaced_note};
 use super::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, PlanarContourSpec,
     ScenarioConfig, ScenarioId, SeamKind, SeamSpec, SetPointSpec, ShapePreset,
@@ -42,6 +43,8 @@ pub struct ReadConfig {
     /// What an older file stated about its cell. A configuration that can be run is in the cell that
     /// it names now.
     pub stated_cell: Option<StatedCell>,
+    /// The `custom_title` as it is written, if `config` has another one because it cannot be a name.
+    pub written_title: Option<String>,
 }
 
 /// The configuration in the log of a run. It is also read if its run cannot be made again as it is
@@ -71,7 +74,18 @@ pub(super) fn named(settings: &[String]) -> String {
 }
 
 impl ReadConfig {
-    /// One sentence for the settings that were left out, and one for a mode that was replaced.
+    /// The configuration with the title as it is written, for `validate` to judge what a user has
+    /// typed.
+    #[must_use]
+    pub fn as_written(mut self) -> ScenarioConfig {
+        if self.written_title.is_some() {
+            self.config.custom_title = self.written_title;
+        }
+        self.config
+    }
+
+    /// One sentence for the settings that were left out, one for a mode that was replaced and one for
+    /// a title that was.
     #[must_use]
     pub fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
@@ -95,6 +109,9 @@ impl ReadConfig {
                  straight line whatever the mode."
             )
         }));
+        if self.written_title.is_some() {
+            notes.push(replaced_note(self.config.custom_title.as_deref()));
+        }
         notes
     }
 }
@@ -106,6 +123,7 @@ impl From<ScenarioConfig> for ReadConfig {
             left_out: Vec::new(),
             replaced_prior: None,
             stated_cell: None,
+            written_title: None,
         }
     }
 }
@@ -230,12 +248,16 @@ fn unread<T: Serialize>(name: &str, setting: Option<T>) -> Option<(String, Value
 
 impl Written {
     fn current(mut self) -> Result<ReadConfig, String> {
-        let word = match self.task.take() {
-            Some(WrittenTask::Block { task, older }) => return self.of_today(task, older),
-            Some(WrittenTask::Word(word)) => Some(word),
-            None => None,
-        };
-        self.of_an_older_version(word)
+        let written_title = replace_unfit(&mut self.custom_title);
+        let read = match self.task.take() {
+            Some(WrittenTask::Block { task, older }) => self.of_today(task, older),
+            Some(WrittenTask::Word(word)) => self.of_an_older_version(Some(word)),
+            None => self.of_an_older_version(None),
+        }?;
+        Ok(ReadConfig {
+            written_title,
+            ..read
+        })
     }
 
     /// With a block `task`, a setting that belongs into it must not stand beside it.
@@ -316,6 +338,7 @@ impl Written {
             left_out,
             replaced_prior,
             stated_cell,
+            written_title: None,
         })
     }
 
