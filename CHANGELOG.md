@@ -9,11 +9,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - **One script runs the verification gates (#330):** `python3 scripts/run_gates.py`. It prints the commit and the output of every gate, counts the tests, and ends with the names of the gates that failed and exit code 1.
+- **A scenario can name the built-in cell that it is made for** in its field `cell`; without it, it is made for the bench. `--cell`, the Studio or a request can choose another one, and a note then says for which cell the scenario is made. New built-in cells: `ur5e-fixed-camera` and `ur5e-grazing-laser`. The cell menu of the Studio starts with "As the scenario says".
 
 ### Changed
 
 - **Each task has a block of its own settings.** `task` in a configuration is a block with the `kind` of the task, `planar_contour`, `seam`, `pose_reach`, `part_following` or `set_point`, and the settings that only this task has. Beside it stand those that several tasks share, for example `render`, `timing` and `gate`. A setting of another task is refused, and the message names its place. What a run does no longer depends on the name of its scenario: `seam_kind` and `external_prior_mode: straight_line` say what the names of the seam scenarios and of `e1_external_line_open_loop` meant.
 - **Files and saved logs of version 0.2.0 and older give the same run as before.** A setting that such a run never used is left out, and a note names it if somebody had chosen its value. Such a setting no longer stops the run if its value is wrong.
+- **The fixed camera of part following is the external camera of the cell,** with its pose, lens and uncertainty. Before, such a run had a camera of its own and ignored the one in the cell file. `task.static_camera` keeps the search, the tool and the mask; `aim_mm` is now `search_center_mm`, and an error of the camera is `calibration_mismatch.ext_d_mm` and `ext_drot_deg`. With `--cell` these scenarios now use the camera of that cell, and they fail if it is not made for them.
+- **The one exception for older files: a fixed camera that somebody has changed is refused,** because it belongs into a cell file now. The message has the fields for that file and the command that gives the same run. A saved log with such a camera is still shown.
+- **`laser_mismatch.force_grazing_incidence` is gone.** This laser is that of the cell `ur5e-grazing-laser`; older files are converted.
+- **A run with a fixed camera states no uncertainty of the part if the cell leaves an error of the camera's lens open.** A note names the parameters. `uncertainty.assumed_exact` is used for this camera.
+- **API:** entries of `GET /api/scenarios` have `cell`, `GET /api/cells` lists several built-in cells, and `sigma_pos_mm` can be null.
 - **`vg-cli run` names changed settings that the run does not read,** with the reason.
 - **API:** errors name a moved setting by its new place, for example `task.part_tilt_deg`. `default_controller` of a scenario is null if its task has no such setting.
 - **In a cell with a tool a run can change between contour and set point.** Before, it was refused because of the tool gap or the stand-off.
@@ -43,6 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The Studio compares runs "with and without feedforward" only when no other setting differs.**
 - **A tiny search step no longer keeps a run busy practically without end.** One search for a 3D part tries at most 1,000,000 positions, about ten times the largest search of a scenario. The refusal names the smallest step. Other settings of the search have limits too: in `task.tracker`, `max_samples` 10,000, `passes`, `iterations` and `detect_refine_top` 100, `detect_yaw_steps` 360, `search_radius_px` and `refine_radius_px` 1000 px; `task.scene.search_refine_top` 100 and `task.detect_half_extent_mm` 500 mm.
 - **A seam run with adaptive speed whose highest speed is below its lowest is refused.** Before, it ended in a crash.
+- **The uncertainty check of the study of fixed cameras fails if a trial has no value.** Before, such a trial was left out of the mean.
 
 ## [0.2.0] - 2026-12-24
 
