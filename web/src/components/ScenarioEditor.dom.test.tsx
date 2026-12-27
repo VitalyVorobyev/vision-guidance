@@ -435,7 +435,7 @@ describe("saved scenarios of another tab", () => {
     });
     expect(remove()).not.toBeNull();
     await act(async () => store([of("x", "Other tab")]));
-    expect(names()).toEqual(["Other tab"]);
+    expect(names()).toEqual([`Other tab · from ${planar.id}`]);
     expect(list().value).toBe("");
     expect(remove()).toBeNull();
   });
@@ -445,8 +445,24 @@ describe("saved scenarios of another tab", () => {
     await show(<><ScenarioEditor /><Toaster /></>);
     await act(async () => store([of("x", "My part")]));
     await act(async () => button("Save").click());
-    expect(names()).toEqual(["My part (2)", "My part"]);
+    expect(names()).toEqual([`My part (2) · from ${planar.id}`, `My part · from ${planar.id}`]);
     expect(document.body.textContent).toContain('Another tab has saved a scenario "My part". Both are kept.');
+  });
+});
+
+describe("the name of the scenario", () => {
+  it("is marked where it was typed when the server refuses it", async () => {
+    await openEditor({ ...planar, custom_title: "My part" });
+    const field = () => page.querySelector('input[aria-label="Custom scenario title"]')!;
+    const refuse = (path: string) => {
+      const text = `${path} must have at most 80 characters`;
+      return act(async () => useEditorStore.setState({ check: { state: "invalid", messages: [text], problems: [{ path, text }] } }));
+    };
+    await refuse("dt_s");
+    expect(field().getAttribute("aria-invalid")).toBe("false");
+    await refuse("custom_title");
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    expect(page.textContent).toContain("custom_title must have at most 80 characters");
   });
 });
 

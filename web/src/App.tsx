@@ -31,6 +31,7 @@ import { checkSelectedCell } from "./store/useCellStore";
 import { useGuidanceStore, useStaleReason, type WorkspaceTab } from "./store/useGuidanceStore";
 import { STALE_TEXT } from "./lib/stale";
 import { familyFlags, runFamily } from "./lib/runFamily";
+import { runName } from "./lib/runName";
 import { runPassed, seedText, trackingCoverage, verdictText } from "./lib/runModel";
 import type { ShownRun } from "./types/api";
 
@@ -97,6 +98,18 @@ function finalPoseError(run: ShownRun | null) {
   ];
 }
 
+/** The name of a run in the status bar: one line that does not shrink, so it has a width of its own. */
+function ScenarioName({ run }: { run: ShownRun }) {
+  const { name, from } = runName(run, run.log.scenario_id + (run.changes?.length ? " (changed)" : ""));
+  if (!from) return name;
+  return (
+    <span className="flex max-w-60 gap-2 2xl:max-w-84" title={`${name} (${from})`}>
+      <span className="shrink-0 truncate max-w-full 2xl:max-w-4/5">{name}</span>
+      <span className="truncate text-fg-muted max-2xl:hidden">{from}</span>
+    </span>
+  );
+}
+
 const DEMO_STATUS = [{ label: "Simulated", value: "the images are drawn by a program, no camera took them" }];
 
 export function App() {
@@ -151,10 +164,7 @@ export function App() {
     );
 
   const statusStart = [
-    {
-      label: "Scenario",
-      value: runData && runData.log.scenario_id + (runData.changes?.length ? " (changed)" : ""),
-    },
+    { label: "Scenario", value: runData && <ScenarioName run={runData} /> },
     { label: "Cell", value: runData?.log.cell?.name },
     { label: "Fidelity", value: runData?.log.fidelity },
     { label: "Seed", value: runData ? seedText(runData.log.seed) : undefined },

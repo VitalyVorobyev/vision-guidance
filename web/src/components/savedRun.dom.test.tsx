@@ -7,7 +7,7 @@ import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
 import scenarioList from "../types/__fixtures__/scenarioList";
 import logOnly from "../types/__fixtures__/savedRun.logOnly";
-import type { CellId, CellList, LoggedRun, RunResponse, ShownRun } from "../types/api";
+import type { CellId, CellList, LoggedRun, RunResponse, ScenarioDescriptor, ShownRun } from "../types/api";
 
 const asked: string[] = [];
 vi.mock("../api/client", () => ({
@@ -19,6 +19,7 @@ const { useGuidanceStore } = await import("../store/useGuidanceStore");
 const { useCellStore } = await import("../store/useCellStore");
 const { useViewStore } = await import("../store/useViewStore");
 const { App } = await import("../App");
+const { PresentView } = await import("./PresentView");
 const { ScenarioBrowser } = await import("./ScenarioBrowser");
 const { SweepPanel } = await import("./SweepPanel");
 const { TaskTab } = await import("./TaskTab");
@@ -189,4 +190,32 @@ it("puts neither mark on a limit that was not judged", async () => {
   };
   const [failed, open] = await marks(undefined);
   expect(await marks("The frames arrive too late.")).toEqual([failed! - 2, open! + 2]);
+});
+
+it("calls a run by the name that the user gave, with where it comes from beside it", async () => {
+  useGuidanceStore.setState({ scenarios: scenarioList as unknown as ScenarioDescriptor[] });
+  const { log } = saved(e4 as unknown as RunResponse);
+  const slug = log.scenario_id;
+  const title = useGuidanceStore.getState().scenarios.find((s) => s.slug === slug)!.title;
+  const name = "Slow start, 2nd try";
+  const changes = ["Seed: 5 (scenario: 401)", "Duration: 2 (scenario: 4)"];
+  const named = { ...saved(e4 as unknown as RunResponse), changes, log: { ...log, config: { ...log.config, custom_title: name } } };
+  const from = `from ${slug}, 2 changed`;
+
+  const app = await textOf(named, <App />);
+  expect(app).toContain(`Scenario${name}${from}`);
+  expect(await textOf(named, <TaskTab />)).toContain(from);
+  expect(lastMarkup).toMatch(new RegExp(`<h2[^>]*>${name}</h2>`));
+  for (const view of [<PresentView key="long" />, <PresentView key="short" short />]) {
+    const text = await textOf(named, view);
+    expect(text).toContain(name + from);
+    expect(text).not.toContain(title);
+  }
+
+  // Without a name of its own it is called as before.
+  const unnamed = { ...named, log };
+  expect(await textOf(unnamed, <App />)).toContain(`Scenario${slug} (changed)`);
+  expect(await textOf(unnamed, <TaskTab />)).not.toContain(`from ${slug}`);
+  expect(lastMarkup).toMatch(new RegExp(`<h2[^>]*>${title}</h2>`));
+  expect(await textOf(unnamed, <PresentView />)).toContain(title);
 });

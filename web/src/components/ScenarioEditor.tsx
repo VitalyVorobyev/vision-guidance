@@ -205,11 +205,12 @@ export function ScenarioEditor() {
             placeholder="Custom scenario title…"
             value={draft?.custom_title ?? ""}
             disabled={!current}
+            aria-invalid={check.state === "invalid" && check.problems.some((p) => p.path === "custom_title")}
             onChange={(e) => {
               const val = e.target.value;
               updateDraft((c) => ({ ...c, custom_title: val || null }));
             }}
-            className="h-7 w-44 rounded-control border border-line bg-ground px-2 text-xs text-fg placeholder:text-fg-muted focus:border-signal focus:outline-none"
+            className="h-7 w-44 rounded-control border border-line bg-ground px-2 text-xs text-fg placeholder:text-fg-muted focus:border-signal focus:outline-none aria-invalid:border-rose-500"
           />
 
           <Button
@@ -249,12 +250,13 @@ export function ScenarioEditor() {
                   dismissEditorError();
                   void openSaved(id);
                 }}
-                className="h-7 rounded-control border border-line bg-ground px-2 text-xs text-fg focus:border-signal focus:outline-none"
+                className="h-7 max-w-64 truncate rounded-control border border-line bg-ground px-2 text-xs text-fg focus:border-signal focus:outline-none"
               >
                 <option value="">Saved ({savedScenarios.length})…</option>
                 {savedScenarios.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
+                    {s.config.id && ` · from ${s.config.id}`}
                   </option>
                 ))}
               </select>

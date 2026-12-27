@@ -3,6 +3,7 @@ import { ArrowDown, Check, Info, Minus, X } from "lucide-react";
 import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT, failureText, savedRunNotes } from "../lib/stale";
+import { runName } from "../lib/runName";
 import { gatesOf, heightIsDeclared, isReplay, jointMargin, runPassed, scenarioMeta, trackingCoverage } from "../lib/runModel";
 import { familyFlags, runConfig, runFamily, taskOf } from "../lib/runFamily";
 import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
@@ -799,8 +800,11 @@ function GoalCard({ run }: { run: ShownRun }) {
   const heightJudged = !(gates.finalStandoffMm != null && sum.height_approach_s == null && sum.success);
   const lastStep = run.log.steps[run.log.steps.length - 1];
 
+  const { name, from } = runName(run, meta?.title ?? run.log.scenario_id);
   const goalTip = [
-    meta && run.changes?.length ? "About the scenario as it is:" : null,
+    from ? name : null,
+    meta && from ? `About the scenario "${meta.title}" as it is:` : null,
+    meta && !from && run.changes?.length ? "About the scenario as it is:" : null,
     meta?.goal ?? meta?.description,
     meta?.success_criteria?.length ? `Pass: ${meta.success_criteria.join(" · ")}` : null,
   ]
@@ -812,8 +816,8 @@ function GoalCard({ run }: { run: ShownRun }) {
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            <h2 className="truncate text-xs font-semibold text-fg">
-              {meta?.title ?? run.log.scenario_id}
+            <h2 className="truncate text-xs font-semibold text-fg" title={from && name}>
+              {name}
             </h2>
             {goalTip && (
               <Tooltip content={goalTip}>
@@ -833,6 +837,7 @@ function GoalCard({ run }: { run: ShownRun }) {
             <Badge tone={ok ? "normal" : "defect"}>{ok ? "Pass" : "Fail"}</Badge>
           )}
         </div>
+        {from && <p className="-mt-1.5 text-[11px] text-fg-muted wrap-anywhere">{from}</p>}
 
         {!streaming && !ok && meta?.known_failure && (
           <p className="border-l-2 border-line pl-2 text-[11px] text-fg">
