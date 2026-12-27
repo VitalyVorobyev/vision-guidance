@@ -33,11 +33,7 @@ fn static_report(r: &ObjectFollowReport) -> &StaticGuideReport {
 #[test]
 fn masked_tracker_drops_samples_behind_an_occluder_and_reports_blindness() {
     let cfg = ScenarioConfig::preset(ScenarioId::G8StaticMeasure);
-    let spec: StaticCameraSpec = cfg
-        .object_follow()
-        .and_then(|s| s.static_camera.clone())
-        .unwrap();
-    let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
+    let cell = scenario_workcell(cfg.own_cell().unwrap(), &cfg).unwrap();
     let cal = cell.true_calibration().inner().external.clone();
     let world_se3_cam = cal.parent_se3_camera;
     let cache = RayCache::build(&cal.params, cal.resolution).unwrap();
@@ -62,7 +58,7 @@ fn masked_tracker_drops_samples_behind_an_occluder_and_reports_blindness() {
         &MeshRenderConfig::default(),
         &mut DeterministicRng::new(3),
     );
-    let mut tracker = spec_tracker(&cfg, &spec);
+    let mut tracker = spec_tracker(&cfg, &cell);
     tracker.detect_hidden_lines = true;
     let cam_se3_obj = world_se3_cam.inverse() * obj;
     let prior = cam_se3_obj
@@ -116,12 +112,12 @@ fn masked_tracker_drops_samples_behind_an_occluder_and_reports_blindness() {
 
 fn spec_tracker(
     cfg: &ScenarioConfig,
-    spec: &StaticCameraSpec,
+    cell: &vg_sim::Workcell,
 ) -> vg_perception::ObjectTrackerConfig {
-    cfg.object_follow()
-        .unwrap()
-        .tracker
-        .for_image_scale(spec.px_per_mm())
+    let run = cfg.object_follow().unwrap();
+    let camera = run.static_camera.as_ref().unwrap();
+    let view = camera.view(cell.assumed_calibration()).unwrap();
+    run.tracker.for_image_scale(view.px_per_mm)
 }
 
 /// The predicted robot comes from the measured joints and the assumed camera pose, never the
@@ -138,7 +134,7 @@ fn predicted_occluders_follow_the_measured_joints() {
         .and_then(|s| s.static_camera.clone())
         .unwrap();
     let plate = spec.plate();
-    let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
+    let cell = scenario_workcell(cfg.own_cell().unwrap(), &cfg).unwrap();
     let cam = cell
         .assumed_calibration()
         .inner()
@@ -194,7 +190,7 @@ fn predicted_occluders_follow_the_measured_joints() {
 
     // The parked arm does not hide the aim point.
     let aim = cell.assumed_calibration().inner().world_se3_table
-        * nalgebra::Point3::from(spec.aim_mm.map(|v| v * 1e-3));
+        * nalgebra::Point3::from(spec.search_center_mm.map(|v| v * 1e-3));
     let aim_c = cam.inverse() * aim;
     assert!(!pred.blocks_line_of_sight(&nalgebra::Point3::origin(), &aim_c, 0.005, 0.0, 0.002));
 }
@@ -214,7 +210,7 @@ fn masked_detection_ignores_a_plate_over_the_part() {
         .object_follow()
         .and_then(|s| s.static_camera.clone())
         .unwrap();
-    let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
+    let cell = scenario_workcell(cfg.own_cell().unwrap(), &cfg).unwrap();
     let cal = cell.true_calibration().inner().external.clone();
     let world_se3_cam = cal.parent_se3_camera;
     let cache = RayCache::build(&cal.params, cal.resolution).unwrap();
@@ -250,7 +246,7 @@ fn masked_detection_ignores_a_plate_over_the_part() {
         &MeshRenderConfig::default(),
         &mut DeterministicRng::new(5),
     );
-    let mut tracker = spec_tracker(&cfg, &spec);
+    let mut tracker = spec_tracker(&cfg, &cell);
     tracker.detect_hidden_lines = true;
     let mask = OcclusionMask {
         occluders: Occluders {
@@ -274,7 +270,7 @@ fn masked_detection_ignores_a_plate_over_the_part() {
         tracked.visible_fraction
     );
 
-    let aim = table * nalgebra::Point3::from(spec.aim_mm.map(|v| v * 1e-3));
+    let aim = table * nalgebra::Point3::from(spec.search_center_mm.map(|v| v * 1e-3));
     let hint = SupportPlaneHint {
         world_z_m: (table * nalgebra::Point3::new(0.0, 0.0, 0.014)).z,
         search_center_m: [aim.x, aim.y],

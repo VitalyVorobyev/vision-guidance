@@ -562,7 +562,7 @@ fn is_static_camera(cfg: &ScenarioConfig) -> bool {
 
 fn fidelity_note_for(cfg: &ScenarioConfig) -> &'static str {
     if is_static_camera(cfg) {
-        return "Tier B, synthetic image: the simplified CAD mesh of the workpiece, its fixture plate, the robot arm and any held plate are rendered from a static camera at 1920×1200 (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.";
+        return "Tier B, synthetic image: the simplified CAD mesh of the workpiece, its fixture plate, the robot arm and any held plate are rendered from the external camera of the cell at its full resolution (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.";
     }
     let kind = match runner_kind(cfg) {
         RunnerKind::PoseReach if cfg.fidelity() == FidelityTier::SyntheticImage => {
@@ -692,23 +692,20 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
                 PipelineStageKind::Camera,
                 "Static camera (rendered mesh)",
                 format!(
-                    "The {} on its fixture plate, the robot arm at its true joints{} are rendered at {fps} Hz from the true static camera pose ({}×{}, {} px/mm at the part) with {} DN sensor noise{latency}.",
+                    "The {} on its fixture plate, the robot arm at its true joints{} are rendered at {fps} Hz from the true pose of the external camera of the cell with {} DN sensor noise{latency}.",
                     spec.asset.title(),
                     if sc.held_tool.is_some() {
                         " and the plate it holds"
                     } else {
                         ""
                     },
-                    sc.resolution[0],
-                    sc.resolution[1],
-                    fmt_num((sc.px_per_mm() * 100.0).round() / 100.0),
                     fmt_num(cfg.render.noise_std_dn)
                 ),
             ),
             stage(
                 PipelineStageKind::Perception,
                 "Model-based 3D detection and masked edge tracking",
-                "Cold start: oriented-chamfer search with hidden-line removal on the table plane around the camera's aim point, refined and verified; thresholds scale with the image scale. Tracking: edge samples behind the robot as predicted from the measured joints, the robot model and the assumed calibration are masked; too few visible samples report occluded by robot, not a pose.".to_owned(),
+                "Cold start: oriented-chamfer search with hidden-line removal on the table plane around the place where the task expects the part, refined and verified; thresholds scale with the image scale. Tracking: edge samples behind the robot as predicted from the measured joints, the robot model and the assumed calibration are masked; too few visible samples report occluded by robot, not a pose.".to_owned(),
             ),
             stage(
                 PipelineStageKind::Estimator,

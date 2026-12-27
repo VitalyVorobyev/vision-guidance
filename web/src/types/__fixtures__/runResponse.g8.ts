@@ -7,7 +7,7 @@ export default {
   "capture_stride_steps": 1,
   "cell": {
     "floor_z_m": -0.75,
-    "id": {"content_hash":"e2c98bb6ab23b723","name":"ur5e-bench"},
+    "id": {"content_hash":"08875754e8348c50","name":"ur5e-fixed-camera"},
     "light": {
       "ambient_frac": 0.25,
       "size_m": [0.8,0.6],
@@ -20,14 +20,14 @@ export default {
       "albedo": 0.6,
       "roughness": [0.18,0.4],
       "texture_size_m": 0.256,
-      "texture_url": "/api/cells/ur5e-bench/e2c98bb6ab23b723/textures/part.png",
+      "texture_url": "/api/cells/ur5e-fixed-camera/08875754e8348c50/textures/part.png",
       "thickness_m": 0.003
     },
     "pedestal": {"size_m":[0.25,0.25]},
     "table": {
       "albedo": 0.13125,
       "size_m": [0.6,0.5],
-      "texture_url": "/api/cells/ur5e-bench/e2c98bb6ab23b723/textures/table.png",
+      "texture_url": "/api/cells/ur5e-fixed-camera/08875754e8348c50/textures/table.png",
       "world_se3_top": {
         "rotation": [0.0,0.0,0.0,1.0],
         "translation": [-0.4918999999795717,-0.1333000000462919,0.09489999997265963]
@@ -37,15 +37,15 @@ export default {
   "cell_notes": {"ignored":[],"mismatch":[],"unused":[]},
   "changes": ["Duration (s): 3.2 (scenario: 8.0)"],
   "description": {
-    "fidelity_note": "Tier B, synthetic image: the simplified CAD mesh of the workpiece, its fixture plate, the robot arm and any held plate are rendered from a static camera at 1920×1200 (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.",
+    "fidelity_note": "Tier B, synthetic image: the simplified CAD mesh of the workpiece, its fixture plate, the robot arm and any held plate are rendered from the external camera of the cell at its full resolution (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.",
     "pipeline": [
       {
-        "detail": "The turned housing on its fixture plate, the robot arm at its true joints and the plate it holds are rendered at 15.0 Hz from the true static camera pose (1920×1200, 3.21 px/mm at the part) with 2.0 DN sensor noise.",
+        "detail": "The turned housing on its fixture plate, the robot arm at its true joints and the plate it holds are rendered at 15.0 Hz from the true pose of the external camera of the cell with 2.0 DN sensor noise.",
         "label": "Static camera (rendered mesh)",
         "stage": "camera"
       },
       {
-        "detail": "Cold start: oriented-chamfer search with hidden-line removal on the table plane around the camera's aim point, refined and verified; thresholds scale with the image scale. Tracking: edge samples behind the robot as predicted from the measured joints, the robot model and the assumed calibration are masked; too few visible samples report occluded by robot, not a pose.",
+        "detail": "Cold start: oriented-chamfer search with hidden-line removal on the table plane around the place where the task expects the part, refined and verified; thresholds scale with the image scale. Tracking: edge samples behind the robot as predicted from the measured joints, the robot model and the assumed calibration are masked; too few visible samples report occluded by robot, not a pose.",
         "label": "Model-based 3D detection and masked edge tracking",
         "stage": "perception"
       },
@@ -829,7 +829,7 @@ export default {
     [[0.0,0.0,0.0],[0.0,0.0,0.1625],[0.0,0.0,0.1625]]
   ],
   "log": {
-    "cell": {"content_hash":"e2c98bb6ab23b723","name":"ur5e-bench"},
+    "cell": {"content_hash":"08875754e8348c50","name":"ur5e-fixed-camera"},
     "config": {
       "actuator": {
         "accel_scale": 0.6,
@@ -841,6 +841,7 @@ export default {
         "velocity_scale": 0.5
       },
       "calibration_mismatch": {"eih_dx_mm":0.0,"eih_dy_mm":0.0,"eih_dyaw_deg":0.0,"eih_dz_mm":0.0},
+      "cell": "ur5e-fixed-camera",
       "dt_s": 0.01,
       "duration_s": 3.2,
       "gate": {
@@ -980,14 +981,6 @@ export default {
         "shadows": true,
         "start_offset_mm_deg": [12.0,-8.0,25.0,6.0],
         "static_camera": {
-          "aim_mm": [0.0,0.0,40.0],
-          "azimuth_deg": 180.0,
-          "elevation_deg": 70.0,
-          "ext_mismatch_deg": [0.0,0.0,0.0],
-          "ext_mismatch_mm": [0.0,0.0,0.0],
-          "ext_sigma_deg": 0.02,
-          "ext_sigma_mm": 0.3,
-          "focal_px": 2730.0,
           "gates": {
             "max_final_tool_deg": 0.5,
             "max_final_tool_mm": 1.5,
@@ -1002,9 +995,8 @@ export default {
           },
           "mask": {"margin_mm":5.0,"margin_px":24.0,"min_visible_fraction":0.4,"predict":true},
           "object_se3_tool": {"rpy_deg":[180.0,0.0,0.0],"xyz_mm":[0.0,0.0,100.0]},
-          "range_m": 0.85,
-          "resolution": [1920,1200],
           "scale_thresholds": true,
+          "search_center_mm": [0.0,0.0,40.0],
           "search_half_extent_mm": 70.0,
           "start_q": [],
           "tool0_se3_tool": {"rpy_deg":[0.0,0.0,0.0],"xyz_mm":[0.0,0.0,6.0]}

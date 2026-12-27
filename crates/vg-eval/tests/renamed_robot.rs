@@ -22,6 +22,7 @@ use vg_sim::Cell;
 
 const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets");
 const ROBOT: &str = "arm-17";
+const BENCH: &str = "ur5e-bench";
 
 /// The text of a URDF without its comments.
 fn without_comments(xml: &str) -> String {
@@ -77,9 +78,18 @@ fn read_json(path: &Path) -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).expect("file")).expect("JSON")
 }
 
-/// The built-in cell with its robot under other names, loaded from the folder `folder`.
+/// Every built-in cell [`renamed`], by its name.
+fn all_renamed(folder: &str, edit_urdf: impl Fn(String) -> String) -> BTreeMap<String, Cell> {
+    let cell = |of: &str| {
+        let folder = format!("{folder}-{of}");
+        (of.to_owned(), renamed(of, &folder, &edit_urdf))
+    };
+    Cell::built_in_names().map(cell).collect()
+}
+
+/// The built-in cell `of` with its robot under other names, loaded from the folder `folder`.
 /// `edit_urdf` changes the text of the URDF.
-fn renamed(folder: &str, edit_urdf: impl Fn(String) -> String) -> Cell {
+fn renamed(of: &str, folder: &str, edit_urdf: impl Fn(String) -> String) -> Cell {
     let old_robot = "ur5e";
     let assets = Path::new(ASSETS);
     let source = assets.join("robots").join(old_robot);
@@ -117,7 +127,7 @@ fn renamed(folder: &str, edit_urdf: impl Fn(String) -> String) -> Cell {
     manifest["name"] = json!("An arm under another name");
     manifest["urdf"] = json!("description.urdf");
 
-    let mut cell = read_json(&assets.join("cells/ur5e-bench.json"));
+    let mut cell = read_json(&assets.join(format!("cells/{of}.json")));
     let scene = &mut cell["scene"];
     scene["robots"][0]["id"] = json!(ROBOT);
     scene["robots"][0]["manifest"] = json!("../machines/seventeen/arm.json");
@@ -163,10 +173,10 @@ fn hash(cell: &Cell, cfg: &ScenarioConfig) -> RunHashes {
     run.golden_hashes().expect("hash")
 }
 
-/// Names of the runs whose hash in `cell` is not that of the built-in cell, which is taken from
-/// `recorded` if it is there.
+/// Names of the runs whose hash in the cell of `cells` for them is not that of the built-in cell,
+/// which is taken from `recorded` if it is there.
 fn different(
-    cell: &Cell,
+    cells: &BTreeMap<String, Cell>,
     runs: &[(String, ScenarioConfig)],
     recorded: &PlatformHashes,
 ) -> Vec<String> {
@@ -178,8 +188,9 @@ fn different(
             scope.spawn(|| {
                 while let Some((name, cfg)) = runs.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let built_in = recorded.get(name).cloned();
-                    let built_in = built_in.unwrap_or_else(|| hash(Cell::built_in(), cfg));
-                    if hash(cell, cfg) != built_in {
+                    let own = cfg.own_cell().expect("a built-in cell");
+                    let built_in = built_in.unwrap_or_else(|| hash(own, cfg));
+                    if hash(&cells[&own.id().name], cfg) != built_in {
                         out.lock().unwrap().push(name.clone());
                     }
                 }
@@ -225,11 +236,13 @@ fn short_runs() -> Vec<(String, ScenarioConfig)> {
 
 #[test]
 fn the_same_arm_under_other_names_moves_the_same() {
-    let cell = renamed("renamed", |urdf| urdf);
-    let built_in = Cell::built_in();
-    assert_eq!(cell.spec().roles.robot, ROBOT);
-    assert_ne!(cell.id(), built_in.id());
-    let differ = different(&cell, &short_runs(), &PlatformHashes::new());
+    let cells = all_renamed("renamed", |urdf| urdf);
+    for built_in in Cell::all_built_in() {
+        let cell = &cells[&built_in.id().name];
+        assert_eq!(cell.spec().roles.robot, ROBOT);
+        assert_ne!(cell.id(), built_in.id());
+    }
+    let differ = different(&cells, &short_runs(), &PlatformHashes::new());
     assert!(differ.is_empty(), "moved differently: {differ:?}");
 }
 
@@ -250,7 +263,7 @@ fn replay(cell: &Cell, folder: &str) -> (RunHashes, Value) {
 
 #[test]
 fn a_replay_is_the_same_with_the_renamed_arm() {
-    let cell = renamed("renamed-replay", |urdf| urdf);
+    let cell = renamed(BENCH, "renamed-replay", |urdf| urdf);
     let built_in = replay(Cell::built_in(), "replay-built-in");
     assert_eq!(replay(&cell, "replay-renamed"), built_in);
 }
@@ -258,16 +271,16 @@ fn a_replay_is_the_same_with_the_renamed_arm() {
 /// The comparison above can fail: an upper arm that is 0.01 mm longer changes every run.
 #[test]
 fn an_arm_with_another_length_moves_differently() {
-    let cell = renamed("longer", |urdf| {
+    let cells = all_renamed("longer", |urdf| {
         let longer = urdf.replace("xyz=\"-0.425 0 0\"", "xyz=\"-0.42501 0 0\"");
         assert_ne!(urdf, longer, "the length of the upper arm is in the URDF");
         longer
     });
     let runs = short_runs();
-    let differ = different(&cell, &runs, &PlatformHashes::new());
+    let differ = different(&cells, &runs, &PlatformHashes::new());
     assert_eq!(differ.len(), runs.len(), "changed only: {differ:?}");
     let built_in = replay(Cell::built_in(), "longer-replay-built-in");
-    assert_ne!(replay(&cell, "longer-replay").0, built_in.0);
+    assert_ne!(replay(&cells[BENCH], "longer-replay").0, built_in.0);
 }
 
 /// One whole preset for each way a run reads the robot. The arm's shadow in photometric images
@@ -310,11 +323,11 @@ fn every_preset_runs_the_same_with_the_renamed_arm() {
 }
 
 fn whole_presets_run_the_same(folder: &str, ids: impl IntoIterator<Item = ScenarioId>) {
-    let cell = renamed(folder, |urdf| urdf);
+    let cells = all_renamed(folder, |urdf| urdf);
     let runs = presets(ids);
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/log_hashes.json");
     let mut golden = GoldenHashes::load(&golden).expect("golden hashes").0;
     let recorded = golden.remove(&GoldenHashes::platform_key());
-    let differ = different(&cell, &runs, &recorded.unwrap_or_default());
+    let differ = different(&cells, &runs, &recorded.unwrap_or_default());
     assert!(differ.is_empty(), "moved differently: {differ:?}");
 }

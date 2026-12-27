@@ -10,13 +10,13 @@
 #![cfg(feature = "schema")]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Value, json};
 use vg_eval::golden::ScenarioRun;
 use vg_eval::{ScenarioConfig, ScenarioId, editable_preset, list_scenarios, scenario_schema};
-use vg_sim::Cell;
+use vg_sim::{Cell, ExternalCameraOverride};
 
 /// The kinds of run that read different settings.
 const LINE: &str = "contour without images";
@@ -173,7 +173,8 @@ const LATER: &[(&[&str], &[&str])] = &[
 ];
 
 fn preset(id: ScenarioId) -> Value {
-    serde_json::to_value(editable_preset(Cell::built_in(), id).unwrap()).unwrap()
+    let cell = ScenarioConfig::preset(id).own_cell().unwrap();
+    serde_json::to_value(editable_preset(cell, id).unwrap()).unwrap()
 }
 
 /// `config` with other values at these paths.
@@ -435,11 +436,8 @@ fn starts() -> Vec<Start> {
     add(WRIST, false, S::G7ClutterClassical, &[]);
     add(WRIST, false, S::G7HousingTurntablePhotometric, &[]);
 
-    let small = [
-        ("task.static_camera.resolution", json!([480, 300])),
-        ("task.static_camera.focal_px", json!(682.0)),
-    ];
-    add(STATIC, true, S::G8StaticGuide, &small);
+    // The short test has small images ([`cell_of`]).
+    add(STATIC, true, S::G8StaticGuide, &[]);
     add(STATIC, false, S::G8StaticGuide, &[]);
     add(
         STATIC,
@@ -642,7 +640,6 @@ fn own_values(at: &str) -> Vec<Value> {
         "task.scene.appearance.check.min_pixels" => vec![json!(1_000_000)],
         _ if at.ends_with("safety.min_hold_s") => vec![json!(0.3)],
         _ if at.ends_with("safety.stale_clear_margin_s") => vec![json!(0.24)],
-        "task.static_camera.resolution" => vec![json!([1280, 800])],
         "task.follow.fov.horizon_s" => vec![json!(2.0)],
         "task.tracker.lost_inlier_ratio" => vec![json!(0.95)],
         "task.tracker.lost_in_view_ratio" => vec![json!(0.99)],
@@ -703,9 +700,35 @@ fn is_named(notes: &[String], at: &str) -> bool {
 
 type Notes = fn(&ScenarioConfig) -> Vec<String>;
 
+/// The cell of `config`. A run with the fixed camera that is shorter than half a second gets the
+/// same camera with a quarter of the pixels in each direction.
+fn cell_of(config: &ScenarioConfig) -> Result<&'static Cell, String> {
+    static SMALL: OnceLock<Cell> = OnceLock::new();
+    let cell = config.own_cell().map_err(|e| e.to_string())?;
+    let follow = config.object_follow();
+    if config.duration_s > 0.5 || follow.is_none_or(|f| f.static_camera.is_none()) {
+        return Ok(cell);
+    }
+    Ok(SMALL.get_or_init(|| {
+        let set = cell.assumed_calibration().unwrap();
+        let mut camera = set.external;
+        camera.resolution = camera.resolution.map(|n| n / 4);
+        let k = &mut camera.params.intrinsics;
+        for value in [&mut k.fx, &mut k.fy, &mut k.cx, &mut k.cy] {
+            *value *= 0.25;
+        }
+        let small = ExternalCameraOverride {
+            params: camera.params,
+            resolution: camera.resolution,
+            table_se3_camera: set.world_se3_table.inverse() * camera.parent_se3_camera,
+        };
+        cell.with_external_camera(&small).unwrap()
+    }))
+}
+
 /// The hash of the run of `config`, or why there is none.
 fn hash(config: &ScenarioConfig) -> Result<String, String> {
-    let cell = config.own_cell().map_err(|e| e.to_string())?;
+    let cell = cell_of(config)?;
     let run = ScenarioRun::run(cell, config).map_err(|e| format!("{e:#}"))?;
     Ok(format!("{:?}", run.golden_hashes().unwrap()))
 }

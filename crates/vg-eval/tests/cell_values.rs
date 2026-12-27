@@ -1,6 +1,6 @@
 //! A value of a cell file reaches the run, or the run says that it does not use it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZero;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,20 +12,29 @@ use vg_control::GuidanceLawKind;
 use vg_core::{ExperimentLog, FidelityTier, StereoRigMode};
 use vg_eval::golden::{RunHashes, ScenarioRun};
 use vg_eval::{
-    ScenarioConfig, ScenarioId, camera_mount_notes, cell_notes, editable_preset, list_scenarios,
-    run_scenario_with, scenario_workcell,
+    RunOptions, ScenarioConfig, ScenarioId, camera_mount_notes, cell_notes, editable_preset,
+    list_scenarios, run_object_follow_with, run_scenario_with, scenario_workcell,
 };
 use vg_sim::{Cell, SimError, Surface3D, Workcell};
 
 const CELLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cells");
 
-/// The built-in cell after `edit`, loaded from a file in a folder of its own with its robot.
-fn load_edited(name: &str, edit: impl FnOnce(&mut Value)) -> Result<Cell, String> {
-    load_edited_with_robot(name, |document, _| edit(document))
+/// The name of the bench, the cell of every scenario that names no other one.
+const BENCH: &str = "ur5e-bench";
+
+/// The name of the cell that `cfg` is made for.
+fn own(cfg: &ScenarioConfig) -> &'static str {
+    &cfg.own_cell().expect("a built-in cell").id().name
+}
+
+/// The built-in cell `of` after `edit`, loaded from a file in a folder of its own with its robot.
+fn load_edited(of: &str, name: &str, edit: impl FnOnce(&mut Value)) -> Result<Cell, String> {
+    load_edited_with_robot(of, name, |document, _| edit(document))
 }
 
 /// As [`load_edited`]; `edit` also gets the path of the copied URDF.
 fn load_edited_with_robot(
+    of: &str,
     name: &str,
     edit: impl FnOnce(&mut Value, &Path),
 ) -> Result<Cell, String> {
@@ -35,7 +44,7 @@ fn load_edited_with_robot(
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cell-values-{name}-{n}"));
     std::fs::create_dir_all(&folder).expect("folder");
     let cells = Path::new(CELLS);
-    let text = std::fs::read_to_string(cells.join("ur5e-bench.json")).expect("built-in cell");
+    let text = std::fs::read_to_string(cells.join(format!("{of}.json"))).expect("built-in cell");
     let mut document: Value = serde_json::from_str(&text).expect("JSON");
     let manifest = &mut document["scene"]["robots"][0]["manifest"];
     let robot = cells.join(manifest.as_str().expect("path"));
@@ -51,12 +60,13 @@ fn load_edited_with_robot(
     cell
 }
 
+/// The bench after `edit`.
 fn edited(name: &str, edit: impl FnOnce(&mut Value)) -> Cell {
-    load_edited(name, edit).expect("a valid cell")
+    load_edited(BENCH, name, edit).expect("a valid cell")
 }
 
 fn run(cell: &Cell, cfg: &ScenarioConfig) -> anyhow::Result<ExperimentLog> {
-    run_scenario_with(cell, cfg, vg_eval::RunOptions::default())
+    run_scenario_with(cell, cfg, RunOptions::default())
 }
 
 /// The preset, at most `seconds` long.
@@ -66,8 +76,9 @@ fn short(id: ScenarioId, seconds: f64) -> ScenarioConfig {
     cfg
 }
 
-fn home_turned_to(q0: f64) -> Cell {
-    edited(&format!("home-{q0}"), |d| {
+/// The built-in cell `of`, turned as a whole.
+fn home_turned_to(of: &str, q0: f64) -> Cell {
+    let edit = |d: &mut Value| {
         d["scene"]["robots"][0]["initial_q"][0] = json!(q0);
         // The table and what hangs above it turn with the first joint.
         let (s, c) = q0.sin_cos();
@@ -92,14 +103,18 @@ fn home_turned_to(q0: f64) -> Cell {
                 }
             }
         }
-    })
+    };
+    load_edited(of, &format!("home-{q0}"), edit).expect("a valid cell")
 }
 
 /// The first joint of the robot turns by 6.283 rad to each side.
 #[test]
 fn the_parked_arm_stays_within_its_joint_limits() {
     let cfg = short(ScenarioId::G8StaticGuide, 0.05);
-    let start = |q0: f64| run(&home_turned_to(q0), &cfg).expect("runs").steps[0].q[0];
+    let start = |q0: f64| {
+        let cell = home_turned_to(own(&cfg), q0);
+        run(&cell, &cfg).expect("runs").steps[0].q[0]
+    };
     assert!((start(0.0) - 1.1).abs() < 0.05);
     assert!((start(6.2) - 5.1).abs() < 0.05, "{}", start(6.2));
     assert!((start(-6.2) + 5.1).abs() < 0.05, "{}", start(-6.2));
@@ -115,7 +130,7 @@ fn a_start_pose_within_the_margin_of_a_joint_limit_is_refused() {
         let camera = follow.static_camera.as_mut().expect("G8");
         camera.start_q = Cell::built_in().home_q().to_vec();
         camera.start_q[0] = q0;
-        run(Cell::built_in(), &cfg).map(|log| log.steps[0].q[0])
+        run(cfg.own_cell().unwrap(), &cfg).map(|log| log.steps[0].q[0])
     };
     assert!((start(6.2).expect("runs") - 6.2).abs() < 0.01);
     let error = start(6.27).expect_err("within the margin").to_string();
@@ -126,7 +141,7 @@ fn a_start_pose_within_the_margin_of_a_joint_limit_is_refused() {
 
     // The parked arm turns the other way when only the margin is in the way.
     let parked = short(ScenarioId::G8StaticGuide, 0.05);
-    let log = run(&home_turned_to(5.15), &parked).expect("runs");
+    let log = run(&home_turned_to(own(&parked), 5.15), &parked).expect("runs");
     assert!(
         (log.steps[0].q[0] - 4.05).abs() < 0.05,
         "{}",
@@ -140,7 +155,7 @@ fn a_start_pose_outside_the_joint_limits_is_an_error_that_names_the_joint() {
     let follow = cfg.object_follow_mut().expect("G8");
     let camera = follow.static_camera.as_mut().expect("G8");
     camera.start_q = vec![1.1, -1.57, 3.5, -1.57, -1.57, 0.0];
-    let error = run(Cell::built_in(), &cfg)
+    let error = run(cfg.own_cell().unwrap(), &cfg)
         .map(|_| ())
         .expect_err("joint 3")
         .to_string();
@@ -247,12 +262,10 @@ fn a_stated_value_that_a_reader_would_expect_in_the_result_gets_a_sentence() {
     }
 }
 
-/// The scenario's static camera is the only sensor that takes the place of one of the cell:
-/// every other camera and rig of the calibration follows the cell file in every preset. The
-/// cameras move along their view, because a contour run needs a tool if the wrist camera is beside
+/// Every camera and rig of the calibration follows the cell file in every preset. The cameras move along their view, because a contour run needs a tool if the wrist camera is beside
 /// the tool link.
 #[test]
-fn a_run_with_another_camera_than_the_cell_says_so() {
+fn every_run_has_the_cameras_of_its_cell() {
     let moved = edited("moved-cameras", |d| {
         for camera in d["scene"]["cameras"].as_array_mut().expect("cameras") {
             for path in [
@@ -288,17 +301,8 @@ fn a_run_with_another_camera_than_the_cell_says_so() {
             .into_iter()
             .zip(sensors(Cell::built_in(), &cfg));
         let same: Vec<_> = pairs.filter(|(a, b)| a == b).map(|(a, _)| a.0).collect();
-        let notes = cell_notes(&moved, &cfg).ignored;
-        let said = "this run uses the static camera of the scenario, not roles.external_camera; \
-                    its uncertainty is ext_sigma_mm and ext_sigma_deg of the scenario";
-        if notes.iter().any(|n| n == said) {
-            assert_eq!(same, ["external"; 2], "{:?}", descriptor.id);
-        } else {
-            assert!(same.is_empty(), "{:?}: {same:?} {notes:?}", descriptor.id);
-        }
+        assert!(same.is_empty(), "{:?}: {same:?}", descriptor.id);
     }
-    let guide = cell_notes(&moved, &ScenarioConfig::preset(ScenarioId::G8StaticGuide));
-    assert!(guide.ignored.iter().any(|n| n.contains("static camera")));
 }
 
 #[test]
@@ -845,7 +849,7 @@ fn one_run_of_each_kind() -> Vec<(ScenarioConfig, &'static str)> {
 struct Changed {
     leaf: Leaf,
     names: Vec<String>,
-    /// The built-in cell with this number changed.
+    /// The cell with this number changed.
     cell: Cell,
 }
 
@@ -861,11 +865,11 @@ fn change(d: &mut Value, leaf: &Leaf) {
     }
 }
 
-/// The built-in cell once for each number of its file, and the paths of the numbers whose change
+/// The built-in cell `of` once for each number of its file, and the paths of the numbers whose change
 /// makes the file invalid; the error then has to name them.
-fn changed_one_by_one(folder: &str) -> (Vec<Changed>, Vec<String>) {
+fn changed_one_by_one(of: &str, folder: &str) -> (Vec<Changed>, Vec<String>) {
     let mut document = Value::Null;
-    edited(folder, |d| document = d.clone());
+    load_edited(of, folder, |d| document = d.clone()).expect("a valid cell");
     let mut all = Vec::new();
     leaves(&document, "", "", &mut all);
     // The steps that remove the lens distortion change a result by so little that often only one
@@ -890,7 +894,7 @@ fn changed_one_by_one(folder: &str) -> (Vec<Changed>, Vec<String>) {
     let (mut cells, mut invalid) = (Vec::new(), Vec::new());
     for (i, leaf) in all.into_iter().enumerate() {
         let list = leaf.path.split('[').next().expect("a path");
-        match load_edited(&format!("{folder}-{i}"), |d| change(d, &leaf)) {
+        match load_edited(of, &format!("{folder}-{i}"), |d| change(d, &leaf)) {
             Ok(cell) => cells.push(Changed {
                 names: names_of(&leaf.path, &document),
                 leaf,
@@ -988,7 +992,7 @@ const NOT_CHANGED: [(&str, &[&str]); 7] = [
 fn other_places(value: &Value, path: &str, pointer: &str, out: &mut BTreeSet<String>) {
     match value {
         Value::Object(fields) => {
-            let e = load_edited("unknown", |d| {
+            let e = load_edited(BENCH, "unknown", |d| {
                 let object = d.pointer_mut(pointer).expect("an object");
                 object["unknown"] = Value::Null;
             });
@@ -1040,7 +1044,7 @@ fn every_place_of_a_cell_file_is_changed_or_listed() {
     edited("places", |d| document = d.clone());
     let mut places = BTreeSet::new();
     other_places(&document, "", "", &mut places);
-    let (cells, invalid) = changed_one_by_one("places");
+    let (cells, invalid) = changed_one_by_one(BENCH, "places");
     println!(
         "{} numbers changed, {} not: {invalid:?}",
         cells.len(),
@@ -1062,19 +1066,28 @@ fn every_place_of_a_cell_file_is_changed_or_listed() {
     );
 }
 
-/// The built-in cell with every number changed that a run of `cfg` is said not to use, and with a camera
-/// parameter taken as exact.
+/// The cell of `cfg` with every number changed that a run of it is said not to use, and with a
+/// parameter of the wrist camera taken as exact. `cells` are the ones for this cell.
 fn unused_changed(folder: &str, cells: &[Changed], cfg: &ScenarioConfig) -> Cell {
-    let unused = &cell_notes(Cell::built_in(), cfg).unused;
-    edited(folder, |d| {
-        d["uncertainty"]["assumed_exact"] = json!(["wrist_camera.k1", "external_camera.k1"]);
+    let unused = &cell_notes(cfg.own_cell().unwrap(), cfg).unused;
+    let edit = |d: &mut Value| {
+        let exact = d["uncertainty"].get_mut("assumed_exact");
+        let mut names = exact.map_or_else(|| json!([]), Value::take);
+        names.as_array_mut().unwrap().push(json!("wrist_camera.k1"));
+        d["uncertainty"]["assumed_exact"] = names;
         for c in cells.iter().filter(|c| c.is_named(unused)) {
             // Some of them the simulator does not accept at all.
             if scenario_workcell(&c.cell, cfg).is_ok() {
                 change(d, &c.leaf);
             }
         }
-    })
+    };
+    load_edited(own(cfg), folder, edit).expect("a valid cell")
+}
+
+/// The built-in cells that these scenarios are made for, each once.
+fn cells_of<'a>(runs: impl IntoIterator<Item = &'a ScenarioConfig>) -> BTreeSet<&'static str> {
+    runs.into_iter().map(own).collect()
 }
 
 /// `work` for each item on every core.
@@ -1100,12 +1113,16 @@ fn on_all_cores<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
 /// number that changes nothing in the short run is therefore tried again in the full length of the
 /// scenario, and only a number that changes nothing there either fails the test.
 fn check_every_number(folder: &str, runs: Vec<(ScenarioConfig, &str)>) {
-    let (cells, _) = changed_one_by_one(folder);
+    let of = cells_of(runs.iter().map(|(cfg, _)| cfg)).into_iter();
+    let changed: BTreeMap<_, _> = of
+        .map(|of| (of, changed_one_by_one(of, folder).0))
+        .collect();
     let found = Mutex::new(Vec::new());
     for (cfg, name) in runs {
-        let unused = &cell_notes(Cell::built_in(), &cfg).unused;
-        let before = hash(Cell::built_in(), &cfg);
-        let all_unused = unused_changed(&format!("{folder}-unused"), &cells, &cfg);
+        let (cell, cells) = (cfg.own_cell().unwrap(), &changed[own(&cfg)]);
+        let unused = &cell_notes(cell, &cfg).unused;
+        let before = hash(cell, &cfg);
+        let all_unused = unused_changed(&format!("{folder}-unused"), cells, &cfg);
         let wrong = hash(&all_unused, &cfg) != before;
         // One run for each value that is not named, and for the others only to find a wrong one.
         let runs = cells.iter().filter(|c| wrong || !c.is_named(unused));
@@ -1113,7 +1130,7 @@ fn check_every_number(folder: &str, runs: Vec<(ScenarioConfig, &str)>) {
         full.duration_s = ScenarioConfig::preset(cfg.id).duration_s;
         let full_before = OnceLock::new();
         let changes_the_full_run = |cell: &Cell| {
-            let before = full_before.get_or_init(|| hash(Cell::built_in(), &full));
+            let before = full_before.get_or_init(|| hash(full.own_cell().unwrap(), &full));
             // As in the short run, an error counts as an effect.
             ScenarioRun::run(cell, &full)
                 .map_or(true, |r| r.golden_hashes().expect("hash") != *before)
@@ -1166,31 +1183,37 @@ fn every_number_of_a_cell_changes_the_run_or_is_named() {
 #[test]
 #[ignore = "runs every preset, before a release; use --release and --ignored"]
 fn every_preset_is_free_of_the_values_that_it_is_said_not_to_use() {
-    let (cells, _) = changed_one_by_one("preset-leaf");
-    let ids: Vec<_> = list_scenarios().into_iter().map(|d| d.id).collect();
+    let presets: Vec<_> = list_scenarios()
+        .into_iter()
+        .map(|d| ScenarioConfig::preset(d.id))
+        .collect();
+    let of = cells_of(&presets).into_iter();
+    let changed: BTreeMap<_, _> = of
+        .map(|of| (of, changed_one_by_one(of, "preset-leaf").0))
+        .collect();
     let differ = Mutex::new(Vec::new());
-    on_all_cores(&ids, |&id| {
-        let cfg = ScenarioConfig::preset(id);
-        let cell = unused_changed(&format!("preset-{}", id.slug()), &cells, &cfg);
-        if hash(&cell, &cfg) != hash(Cell::built_in(), &cfg) {
-            differ.lock().unwrap().push(id.slug());
+    on_all_cores(&presets, |cfg| {
+        let slug = cfg.id.slug();
+        let cell = unused_changed(&format!("preset-{slug}"), &changed[own(cfg)], cfg);
+        if hash(&cell, cfg) != hash(cfg.own_cell().unwrap(), cfg) {
+            differ.lock().unwrap().push(slug);
         }
     });
     let differ = differ.into_inner().unwrap();
     assert!(differ.is_empty(), "{differ:?}");
 }
 
-/// The built-in cell turned by 217 deg: no axis of the bench is near one of the world, and `+X`
+/// The built-in cell `of` turned by 217 deg: no axis of the bench is near one of the world, and `+X`
 /// points the other way. Robot, cameras, table and part turn together, so no run may change.
-fn cell_turned_as_a_whole() -> Cell {
-    home_turned_to(217.0_f64.to_radians())
+fn cell_turned_as_a_whole(of: &str) -> Cell {
+    home_turned_to(of, 217.0_f64.to_radians())
 }
 
-/// The built-in cell moved as a whole. The world frame of a cell is the base of its robot, so the
+/// The built-in cell `of` moved as a whole. The world frame of a cell is the base of its robot, so the
 /// first joint of the robot description carries the way from there.
-fn cell_moved_as_a_whole() -> Cell {
+fn cell_moved_as_a_whole(of: &str) -> Cell {
     let by = [0.37, -0.61, 0.23];
-    load_edited_with_robot("moved", |d, robot| {
+    load_edited_with_robot(of, "moved", |d, robot| {
         for list in ["frames", "rigs", "cameras"] {
             for item in d["scene"][list].as_array_mut().expect("list") {
                 if item["parent"] == "world" {
@@ -1243,22 +1266,27 @@ fn difference_at_the_start(a: &ExperimentLog, b: &ExperimentLog) -> f64 {
     differences.fold(0.0, f64::max)
 }
 
-/// Runs every preset in the built-in cell, in the turned one and in the moved one. The verdict and
+/// Runs every preset in its cell, in the turned one and in the moved one. The verdict and
 /// what `differs` finds between two runs have to be the same.
 fn check_turned_and_moved(
     seconds: f64,
     differs: impl Fn(&ExperimentLog, &ExperimentLog) -> Option<String> + Sync,
 ) {
-    let other = [
-        ("turned", cell_turned_as_a_whole()),
-        ("moved", cell_moved_as_a_whole()),
-    ];
+    let runs = every_way_to_run();
+    let others = cells_of(&runs).into_iter().map(|of| {
+        let other = [
+            ("turned", cell_turned_as_a_whole(of)),
+            ("moved", cell_moved_as_a_whole(of)),
+        ];
+        (of, other)
+    });
+    let others: BTreeMap<_, _> = others.collect();
     let differ = Mutex::new(Vec::new());
-    on_all_cores(&every_way_to_run(), |cfg| {
+    on_all_cores(&runs, |cfg| {
         let mut cfg = cfg.clone();
         cfg.duration_s = cfg.duration_s.min(seconds);
-        let here = run(Cell::built_in(), &cfg).expect("runs");
-        for (name, cell) in &other {
+        let here = run(cfg.own_cell().unwrap(), &cfg).expect("runs");
+        for (name, cell) in &others[own(&cfg)] {
             let there = run(cell, &cfg).expect("runs");
             let verdict = here.summary.success != there.summary.success;
             let verdict = verdict.then(|| "another verdict".to_owned());
@@ -1300,4 +1328,36 @@ fn no_whole_run_differs_in_a_turned_or_moved_cell() {
         };
         (by_mm > 0.025 || by_deg > 0.5).then(|| format!("{by_mm:.4} mm, {by_deg:.3} deg"))
     });
+}
+
+/// The uncertainty of the fixed camera is that of the cell: with another one in the file, the same
+/// measurement gets another standard deviation, and the images do not change.
+#[test]
+fn a_run_with_a_fixed_camera_reports_the_uncertainty_of_its_cell() {
+    let cfg = short(ScenarioId::G8StaticMeasure, 0.5);
+    let cell = |name: &str, position_mm: f64, rotation_deg: f64| {
+        let edit = |d: &mut Value| {
+            let camera = &mut d["uncertainty"]["external_camera"];
+            camera["position_sigma_mm"] = json!(position_mm);
+            camera["rotation_sigma_deg"] = json!(rotation_deg);
+        };
+        load_edited(own(&cfg), name, edit).expect("a valid cell")
+    };
+    let measured = |cell: &Cell| {
+        let out = run_object_follow_with(cell, &cfg, RunOptions::default()).expect("runs");
+        let report = out.report.static_guide.expect("a static camera");
+        report.measured.expect("a measurement")
+    };
+    let of_the_cell = measured(cfg.own_cell().unwrap());
+    let same = measured(&cell("sigma-same", 0.3, 0.02));
+    assert_eq!(of_the_cell, same);
+    let larger = measured(&cell("sigma-larger", 1.2, 0.02));
+    let turned = measured(&cell("sigma-turned", 0.3, 0.2));
+    for other in [larger, turned] {
+        assert_eq!(other.pos_mm, same.pos_mm, "the measurement itself");
+        for (other, same) in other.sigma_pos_mm.iter().zip(same.sigma_pos_mm) {
+            assert!(*other > 1.5 * same, "{other} {same}");
+        }
+        assert!(other.nees_pos_with_calibration < same.nees_pos_with_calibration);
+    }
 }

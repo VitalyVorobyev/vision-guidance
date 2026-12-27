@@ -1,11 +1,12 @@
 //! G8: a static (eye-to-hand) camera measures a 3D part on the table and guides the robot's
 //! tool to a pose relative to it (run by `crate::object_follow` with
 //! `ObjectFollowSpec::static_camera`, ADR 0018). Tier B: mesh renders of the simplified CAD
-//! model, the robot arm and a held plate at 1920 × 1200 from a camera 0.85 m from the part.
+//! model, the robot arm and a held plate. The camera is the external one of the cell
+//! `FIXED_CAMERA_CELL`: 1920 × 1200 px, 0.85 m from the middle of the table.
 
 use vg_control::{ObjectFollowConfig, Se3FilterConfig};
 use vg_core::{Pose2D, WorkpieceAssetId};
-use vg_sim::{Motion6Dof, ObjectMotion, PlatformSpec};
+use vg_sim::{FIXED_CAMERA_CELL, Motion6Dof, ObjectMotion, PlatformSpec};
 
 use super::base;
 use crate::object_follow::{ObjectFollowGates, ObjectFollowSpec};
@@ -47,8 +48,8 @@ fn static_follow() -> ObjectFollowConfig {
     }
 }
 
-/// The G8 base: the turned housing on its fixture plate, static, seen by the default static
-/// camera; `camera` fills in the tool and gates.
+/// The G8 base: the turned housing on its fixture plate, static, seen by the external camera of its
+/// cell; `camera` fills in the tool and gates.
 fn base_g8(id: ScenarioId, seed: u64, duration_s: f64, camera: StaticCameraSpec) -> ScenarioConfig {
     let spec = ObjectFollowSpec {
         asset: WorkpieceAssetId::TurnedHousing.into(),
@@ -69,6 +70,7 @@ fn base_g8(id: ScenarioId, seed: u64, duration_s: f64, camera: StaticCameraSpec)
         ..ObjectFollowSpec::default()
     };
     let mut cfg = ScenarioConfig {
+        cell: Some(FIXED_CAMERA_CELL.to_owned()),
         object_motion: ObjectMotion::Rigid6Dof(Motion6Dof {
             base_height_mm: G8_SUPPORT_MM,
             ..Motion6Dof::default()
@@ -207,12 +209,7 @@ pub(crate) fn static_guide_calib_error() -> ScenarioConfig {
             ..StaticGates::default()
         }),
     );
-    if let Some(sc) = cfg
-        .object_follow_mut()
-        .and_then(|s| s.static_camera.as_mut())
-    {
-        sc.ext_mismatch_mm = [0.6, -0.5, 0.5];
-        sc.ext_mismatch_deg = [0.03, -0.03, 0.02];
-    }
+    cfg.calibration_mismatch.ext_d_mm = [0.6, -0.5, 0.5];
+    cfg.calibration_mismatch.ext_drot_deg = [0.03, -0.03, 0.02];
     cfg
 }

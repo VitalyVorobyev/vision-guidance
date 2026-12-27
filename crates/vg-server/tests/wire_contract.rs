@@ -610,7 +610,11 @@ async fn the_cell_list_and_the_robot_match_the_typescript_fixtures() {
     write("low-floor", |c| c["floor_z_m"] = Value::from(-0.9));
     write("no-table", |c| c["table_size_m"][0] = Value::from(-1.0));
     write("sigma", |c| {
-        c["uncertainty"]["external_camera"]["position_sigma_mm"] = Value::from(0.31);
+        c["uncertainty"]["robot"] = serde_json::json!({
+            "position_sigma_mm": 0.1,
+            "rotation_sigma_deg": 0.02,
+            "joint_noise_sigma_deg": 0.0,
+        });
     });
     let folder = vg_sim::CellFolder::open(&root).unwrap();
     // No meshes here, whatever this checkout has.

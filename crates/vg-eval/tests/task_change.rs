@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use vg_core::FidelityTier;
 use vg_eval::{
     ControllerMode, KeptSettings, SCENARIOS, ScenarioConfig, ScenarioId, ScenarioOverrides,
-    TaskChange, TaskKind, change_task, editable_preset, scenario_workcell,
+    TaskChange, TaskKind, cell_notes, change_task, editable_preset, scenario_workcell,
 };
-use vg_sim::Cell;
+use vg_sim::{Cell, FIXED_CAMERA_CELL};
 
 mod tool_cell;
 use tool_cell::with_tool;
@@ -246,4 +246,64 @@ fn a_motion_is_kept_like_a_block() {
     let platform = draft.cfg.object_motion.clone();
     draft.change(TaskChange::Kind(TaskKind::PlanarContour));
     assert_eq!(draft.cfg.object_motion, platform);
+}
+
+/// A block is a block of the cell that its preset is made for, so it brings the name of that cell and
+/// takes it away again.
+#[test]
+fn a_task_brings_the_cell_of_the_preset_that_gives_it() {
+    let change = |cfg, kept, change| change_task(None, cfg, kept, change).unwrap();
+    let guide = editable_preset(
+        Cell::built_in_with_name(FIXED_CAMERA_CELL).unwrap(),
+        ScenarioId::G8StaticGuide,
+    );
+    let guide = guide.unwrap();
+    let fixed = guide.cell.clone();
+    assert_eq!(fixed.as_deref(), Some(FIXED_CAMERA_CELL));
+    for kind in KINDS {
+        if kind == TaskKind::PartFollowing {
+            continue;
+        }
+        let there = TaskChange::Kind(kind);
+        let back = TaskChange::Kind(TaskKind::PartFollowing);
+        let (other, kept) = change(guide.clone(), KeptSettings::default(), there);
+        assert_eq!(other.cell, None, "{kind:?}: a preset for the bench");
+        scenario_workcell(other.own_cell().unwrap(), &other).unwrap();
+        // The user's own block comes back with its cell.
+        let (again, _) = change(other.clone(), kept, back);
+        assert_eq!(json(&again), json(&guide), "{kind:?}");
+        // So does the one of the scenario, if nothing is kept.
+        let (again, _) = change(other, KeptSettings::default(), back);
+        assert_eq!(again.cell, fixed, "{kind:?}");
+    }
+
+    // The controller changes how a run moves, not where it is made.
+    let mut line = editable_preset(Cell::built_in(), LINE).unwrap();
+    line.cell.clone_from(&fixed);
+    let pbvs = TaskChange::Controller(ControllerMode::Pbvs);
+    let (point, _) = change(line.clone(), KeptSettings::default(), pbvs);
+    assert_eq!(
+        (point.task.kind(), &point.cell),
+        (TaskKind::SetPoint, &fixed)
+    );
+    let request = ScenarioOverrides {
+        controller: Some(ControllerMode::Pbvs),
+        ..ScenarioOverrides::default()
+    };
+    request.apply(&mut line).unwrap();
+    assert_eq!(json(&line), json(&point));
+
+    // A cell that the user has chosen stays, and the name says for which one the block was made.
+    let torch = with_tool("task-of-another-cell", 0.0, 0.3);
+    let contour = editable_preset(&torch, CONTOUR).unwrap();
+    let mut mixed = contour.clone();
+    mixed.id = ScenarioId::G8StaticGuide;
+    let to_guide = TaskChange::Kind(TaskKind::PartFollowing);
+    let (guided, _) = change_task(Some(&torch), mixed, KeptSettings::default(), to_guide).unwrap();
+    assert_eq!(guided.cell, fixed);
+    let notes = cell_notes(&torch, &guided).mismatch;
+    assert!(
+        notes.iter().any(|n| n.contains(FIXED_CAMERA_CELL)),
+        "{notes:?}"
+    );
 }

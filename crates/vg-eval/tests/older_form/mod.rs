@@ -11,6 +11,44 @@ pub const WITHOUT_TASK: &str = include_str!("../golden/preset_configs_v0.2.0.jso
 /// stood beside it.
 pub const TASK_AS_WORD: &str = include_str!("../golden/preset_configs_task_word.jsonl");
 
+/// The presets whose block `task` had settings that belong to the cell today, as the versions wrote
+/// them in which it did.
+pub const CELL_IN_TASK: &str = include_str!("../golden/preset_configs_cell_in_task.jsonl");
+
+/// `config` in the form in which `static_camera` stated the camera itself.
+pub fn with_cell_in_task(config: &ScenarioConfig) -> Value {
+    let mut old = serde_json::to_value(config).unwrap();
+    let task = &mut old["task"];
+    if task["static_camera"].is_object() {
+        assert_eq!(config.cell.as_deref(), Some(vg_sim::FIXED_CAMERA_CELL));
+        let error = &config.calibration_mismatch;
+        let camera = task["static_camera"].as_object_mut().unwrap();
+        let aim = camera.remove("search_center_mm").unwrap();
+        for (setting, value) in [
+            ("aim_mm", aim),
+            ("azimuth_deg", json!(180.0)),
+            ("elevation_deg", json!(70.0)),
+            ("range_m", json!(0.85)),
+            ("resolution", json!([1920, 1200])),
+            ("focal_px", json!(2730.0)),
+            ("ext_mismatch_mm", json!(error.ext_d_mm)),
+            ("ext_mismatch_deg", json!(error.ext_drot_deg)),
+            ("ext_sigma_mm", json!(0.3)),
+            ("ext_sigma_deg", json!(0.02)),
+        ] {
+            camera.insert(setting.to_owned(), value);
+        }
+        for error in ["ext_d_mm", "ext_drot_deg"] {
+            old["calibration_mismatch"]
+                .as_object_mut()
+                .unwrap()
+                .remove(error);
+        }
+        old.as_object_mut().unwrap().remove("cell");
+    }
+    old
+}
+
 /// `config` with the word for its task, and every setting beside it.
 pub fn with_word(config: &ScenarioConfig) -> Value {
     // The settings that the task does not have come from a preset of it.
@@ -18,7 +56,7 @@ pub fn with_word(config: &ScenarioConfig) -> Value {
     let word = format!("\"task\":\"{kind}\"");
     let line = TASK_AS_WORD.lines().find(|line| line.contains(&word));
     let mut old: Map<String, Value> = serde_json::from_str(line.unwrap()).unwrap();
-    let Value::Object(mut fields) = serde_json::to_value(config).unwrap() else {
+    let Value::Object(mut fields) = with_cell_in_task(config) else {
         unreachable!("a configuration is a block")
     };
     let task = fields.remove("task").unwrap();

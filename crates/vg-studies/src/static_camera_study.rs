@@ -258,7 +258,12 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
         .and_then(|s| s.static_camera.as_ref())
         .with_context(|| format!("`{}` is not a static-camera scenario", base.id.slug()))?
         .clone();
-    let n_joints = base.own_cell()?.robot().dof();
+    let cell = base.own_cell()?;
+    let n_joints = cell.robot().dof();
+    // The errors of the camera come from the distribution that the cell states.
+    let camera = cell.spec().uncertainty.external_camera.flatten();
+    let camera = camera.context("the cell states no uncertainty of its external camera")?;
+    let [sigma_mm, sigma_deg] = [camera.position_sigma_mm, camera.rotation_sigma_deg];
     let mut trials = Vec::with_capacity(config.trials);
     for k in 0..config.trials {
         let seed = config.base_seed + k as u64;
@@ -270,10 +275,10 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
         let mut ext = [[0.0; 3]; 2];
         if config.draw_calibration_error {
             for v in &mut ext[0] {
-                *v = rng.normal(0.0, sc.ext_sigma_mm);
+                *v = rng.normal(0.0, sigma_mm);
             }
             for v in &mut ext[1] {
-                *v = rng.normal(0.0, sc.ext_sigma_deg);
+                *v = rng.normal(0.0, sigma_deg);
             }
         }
         let mut cfg = base.clone();
@@ -291,15 +296,16 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
                 .collect();
         }
         cfg.seed = seed;
+        cfg.calibration_mismatch.ext_d_mm = ext[0];
+        cfg.calibration_mismatch.ext_drot_deg = ext[1];
         let spec = cfg.object_follow_mut();
         let spec = spec.context("the scenario has no task part_following")?;
-        spec.initial_object_pose = Pose2D::from_mm_deg(sc.aim_mm[0] + dx, sc.aim_mm[1] + dy, yaw);
-        if let Some(s) = spec.static_camera.as_mut() {
-            s.ext_mismatch_mm = ext[0];
-            s.ext_mismatch_deg = ext[1];
-            if config.no_mask {
-                s.mask.predict = false;
-            }
+        let [x, y, _] = sc.search_center_mm;
+        spec.initial_object_pose = Pose2D::from_mm_deg(x + dx, y + dy, yaw);
+        if config.no_mask
+            && let Some(camera) = spec.static_camera.as_mut()
+        {
+            camera.mask.predict = false;
         }
         let t0 = Instant::now();
         let out = run_object_follow(&cfg)?;
@@ -346,11 +352,7 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
             failure_reasons: out.report.failure_reasons.clone(),
         });
     }
-    Ok(summarize(
-        config,
-        [sc.ext_sigma_mm, sc.ext_sigma_deg],
-        trials,
-    ))
+    Ok(summarize(config, [sigma_mm, sigma_deg], trials))
 }
 
 fn summarize(

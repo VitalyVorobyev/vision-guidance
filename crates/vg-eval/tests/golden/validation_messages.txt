@@ -2,7 +2,8 @@
  | task.static_camera and task.scene are exclusive
 actuator.accel_scale | actuator.accel_scale must be within [0.01, 2.0]
 actuator.velocity_scale | actuator.velocity_scale must be within [0.01, 2.0]
-calibration_mismatch | calibration_mismatch.ext_d_mm / ext_drot_deg must be zero with task.static_camera (set task.static_camera.ext_mismatch_mm / ext_mismatch_deg instead)
+calibration_mismatch.ext_d_mm | calibration_mismatch.ext_d_mm must be within ±50 mm with task.static_camera
+calibration_mismatch.ext_drot_deg | calibration_mismatch.ext_drot_deg must be within ±5 deg with task.static_camera
 dt_s | dt_s must be finite and within [0.001, 0.1] s
 duration_s | duration_s must be finite and within [0.2, 30.0] s
 gate.max_cross_track_before_event_mm | gate.max_cross_track_before_event_mm must be finite and > 0
@@ -73,16 +74,9 @@ task.platform.thickness_mm | task.platform.thickness_mm must be >= 0 mm
 task.scene.search_refine_top | task.scene.search_refine_top must be at most 100
 task.seam_kind | task.seam_kind must be the kind of surface_3d, which states the seam: leave seam_kind out
 task.start_box.z_mm | task.start_box.z_mm must be [min, max]
-task.static_camera | task.static_camera: ext_mismatch within ±50 mm / ±5 deg
-task.static_camera | task.static_camera: ext_sigma within [0, 10] mm and [0, 5] deg
-task.static_camera.aim_mm | task.static_camera: aim_mm within ±400 mm
-task.static_camera.azimuth_deg | task.static_camera: azimuth_deg within [-360, 360]
-task.static_camera.elevation_deg | task.static_camera: elevation_deg within [30, 90]
-task.static_camera.focal_px | task.static_camera: focal_px within [200, 10000]
 task.static_camera.held_tool | task.static_camera: held_tool half extents within [0.5, 300] mm
 task.static_camera.mask | task.static_camera: mask margins within [0, 100] mm, [0, 200] px; min_visible_fraction within [0, 1]
-task.static_camera.range_m | task.static_camera: range_m within [0.3, 1.5]
-task.static_camera.resolution | task.static_camera: resolution within 64..4096 px per side
+task.static_camera.search_center_mm | task.static_camera: search_center_mm within ±400 mm
 task.static_camera.search_half_extent_mm | task.static_camera: search_half_extent_mm within [5, 200]
 task.station | task.station applies to a single part under the wrist camera; scene and static_camera have their own
 task.station | task.station must be finite and on the table

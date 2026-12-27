@@ -16,7 +16,7 @@ use vision_metrology::Image;
 use crate::object_scene::{PlacedDistractor, SceneLayout, mesh_scene};
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{LoopKernel, ObsChannel, Stage as TimedStage, StepCtx};
-use crate::static_camera::OcclusionScore;
+use crate::static_camera::{OcclusionScore, StaticCameraError};
 
 use super::setup::start_q_for_model;
 use super::{
@@ -63,7 +63,8 @@ impl<'a> ObjectFollowMode<'a> {
             Some(sc) => {
                 let true_cal = cell.true_calibration().inner().external.clone();
                 let assumed_cal = cell.assumed_calibration().inner().external.clone();
-                let mut tracker = spec.scaled(&spec.tracker);
+                let view = sc.view(cell.assumed_calibration())?;
+                let mut tracker = view.scaled(sc, &spec.tracker);
                 tracker.detect_hidden_lines = true;
                 let mask_margin_rad =
                     sc.mask.margin_px / CameraProjection::new(&assumed_cal)?.focal_px();
@@ -77,6 +78,8 @@ impl<'a> ObjectFollowMode<'a> {
                     plate: sc.plate(),
                     tracker,
                     mask_margin_rad,
+                    seen: view,
+                    error: StaticCameraError::stated(cell.assumed_calibration().inner()),
                     tool0_se3_tool: sc.tool0_se3_tool.isometry(),
                     object_se3_tool: sc.object_se3_tool.isometry(),
                     spec: sc.clone(),

@@ -55,9 +55,7 @@ export default {
       "id": null,
       "name": "sigma",
       "notes": [],
-      "problems": [
-        "uncertainty.external_camera.position_sigma_mm: must be 0.3: the simulator does not read this field yet and uses the value of the built-in cell"
-      ],
+      "problems": ["uncertainty.robot: must be null: the simulator does not read this field yet"],
       "robot": null,
       "state": "unsupported"
     }

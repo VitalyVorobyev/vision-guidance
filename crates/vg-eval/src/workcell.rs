@@ -11,7 +11,7 @@ use crate::image_runner::external_render_config;
 use crate::laser_runner::seam_surface;
 use crate::runner::{RunnerKind, runner_kind};
 use crate::scenarios::{
-    ConfigError, LaserSensorMode, PlanarContourSpec, ScenarioConfig, SeamKind, check_survey,
+    ConfigError, LaserSensorMode, PlanarContourSpec, ScenarioConfig, SeamKind, check_search,
     list_scenarios,
 };
 use crate::tip::{check_tool, follows_edge, no_controller, tool_notes, unknown_tool_note};
@@ -41,7 +41,7 @@ impl ScenarioConfig {
 }
 
 /// `cell` as the runners simulate it for `cfg`: with the scenario's calibration errors and, for
-/// object following, its static camera and the resolution of its wrist camera. Whoever draws or
+/// object following, the resolution of its wrist camera. Whoever draws or
 /// renders a run again must use this workcell, too.
 ///
 /// # Errors
@@ -55,28 +55,20 @@ pub fn scenario_workcell(cell: &Cell, cfg: &ScenarioConfig) -> Result<Workcell> 
     check_tool(cell, cfg)?;
     check_camera_mount(cell, cfg)?;
     let follow = cfg.object_follow();
-    let static_camera = follow.and_then(|f| f.static_camera.as_ref());
-    let mut deviations = CellDeviations {
+    let deviations = CellDeviations {
         cameras: cfg.calibration_mismatch,
         laser: cfg
             .seam()
             .map_or_else(Default::default, |seam| seam.laser_mismatch),
         stereo: cfg.stereo_mismatch,
     };
-    let with_camera;
-    let mut cell = cell;
-    if let Some(camera) = static_camera {
-        deviations.cameras = camera.calibration_mismatch(&cfg.calibration_mismatch);
-        with_camera = cell.with_external_camera(&camera.external_override())?;
-        cell = &with_camera;
-    }
     let workcell = if deviations.laser.force_grazing_incidence {
         Workcell::with_known_laser_mounting(cell, &deviations)
             .with_context(|| format!("{} cannot run in this cell", cfg.id.slug()))?
     } else {
         Workcell::from_cell(cell, &deviations)?
     };
-    check_survey(cfg, workcell.assumed_calibration())?;
+    check_search(cfg, workcell.assumed_calibration())?;
     let scale = follow.map_or(1.0, |f| f.eih_scale);
     Ok(workcell.with_eye_in_hand_scale(scale)?)
 }
@@ -151,7 +143,8 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
         ("pedestal_size_m", false),
         ("tools", cell.tool().is_none() || follows_edge(cfg)),
         ("uncertainty.tools", cell.tool().is_none() || edge),
-        ("uncertainty", edge || laser || any_pair),
+        ("uncertainty", edge || laser || any_pair || static_camera),
+        ("uncertainty.pixel_noise_floor_px", !static_camera),
         // Only the covariance of the whole calibration uses it, and no run asks for that.
         (
             "uncertainty.assumed_exact",
@@ -161,8 +154,10 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
         ("uncertainty.wrist_camera", edge || laser),
         ("uncertainty.wrist_camera.focal_sigma_px", edge && image),
         ("uncertainty.wrist_camera.principal_sigma_px", edge && image),
+        ("uncertainty.external_camera", static_camera),
         // The simulator has one value for the lenses of both cameras, that of the wrist camera.
-        ("uncertainty.external_camera", false),
+        ("uncertainty.external_camera.focal_sigma_px", false),
+        ("uncertainty.external_camera.principal_sigma_px", false),
         // Only in a diagnostic of the stereo trackers that no run records.
         (
             "uncertainty.wrist_stereo",
@@ -177,7 +172,7 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
         ("arm_capsules", arm || spec.arm_capsules.is_empty()),
         (
             "roles.external_camera",
-            image || overhead && !ceiling_laser || roles.external_camera.is_none(),
+            image || static_camera || overhead && !ceiling_laser || roles.external_camera.is_none(),
         ),
         (
             "roles.wrist_stereo",
@@ -582,14 +577,6 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
         )),
     }
     notes.ignored.extend(unknown_tool_note(cell, cfg));
-    let static_camera = cfg.object_follow();
-    if static_camera.is_some_and(|f| f.static_camera.is_some()) {
-        notes.ignored.push(
-            "this run uses the static camera of the scenario, not roles.external_camera; its \
-             uncertainty is ext_sigma_mm and ext_sigma_deg of the scenario"
-                .to_owned(),
-        );
-    }
     if let Some(follow) = cfg.object_follow()
         && follow.static_camera.is_none()
         && (follow.eih_scale - 1.0).abs() > 1e-12

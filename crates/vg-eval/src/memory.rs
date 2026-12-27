@@ -36,13 +36,13 @@ impl RunMemory {
 pub fn run_memory(cell: &Cell, cfg: &ScenarioConfig) -> Result<RunMemory> {
     let set = cell.assumed_calibration()?;
     let follow = cfg.object_follow();
-    let static_camera = follow.and_then(|f| f.static_camera.as_ref());
+    let static_camera = follow.is_some_and(|f| f.static_camera.is_some());
 
     let scale = follow.map_or(1.0, |f| f.eih_scale);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let scaled = |n: u32| (f64::from(n) * scale).ceil() as u32;
     let wrist = set.eye_in_hand.resolution.map(scaled);
-    let external = static_camera.map_or(set.external.resolution, |c| c.resolution);
+    let external = set.external.resolution;
     let pair = |rig: Option<&vg_core::StereoRigCalibration>| {
         rig.map_or([[0, 0]; 2], |r| [r.left.resolution, r.right.resolution])
     };
@@ -62,7 +62,7 @@ pub fn run_memory(cell: &Cell, cfg: &ScenarioConfig) -> Result<RunMemory> {
         || kind == RunnerKind::PoseReach && cfg.fidelity() != FidelityTier::SyntheticImage;
     let stereo = [StereoRigMode::WristStereo, StereoRigMode::DualStereo].contains(&cfg.stereo_rig);
     // A frame sink gets the images of the wrist, with a wrist pair those of its left camera.
-    let kept = if analytical || static_camera.is_some() {
+    let kept = if analytical || static_camera {
         [0, 0]
     } else if stereo && matches!(kind, RunnerKind::Image | RunnerKind::PoseReach) {
         wrist_pair[0]

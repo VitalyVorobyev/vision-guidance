@@ -1471,32 +1471,6 @@ export default {
     },
     "StaticCameraSpec": {
       "properties": {
-        "aim_mm": {
-          "default": [0.0,0.0,40.0],
-          "items": {"format":"double","type":"number"},
-          "maxItems": 3,
-          "minItems": 3,
-          "type": "array"
-        },
-        "azimuth_deg": {"default":180.0,"format":"double","title":"Azimuth","type":"number","x-unit":"°"},
-        "elevation_deg": {"default":70.0,"format":"double","title":"Elevation","type":"number","x-unit":"°"},
-        "ext_mismatch_deg": {
-          "default": [0.0,0.0,0.0],
-          "items": {"format":"double","type":"number"},
-          "maxItems": 3,
-          "minItems": 3,
-          "type": "array"
-        },
-        "ext_mismatch_mm": {
-          "default": [0.0,0.0,0.0],
-          "items": {"format":"double","type":"number"},
-          "maxItems": 3,
-          "minItems": 3,
-          "type": "array"
-        },
-        "ext_sigma_deg": {"default":0.02,"format":"double","title":"Ext sigma","type":"number","x-unit":"°"},
-        "ext_sigma_mm": {"default":0.3,"format":"double","title":"Ext sigma","type":"number","x-unit":"mm"},
-        "focal_px": {"default":2730.0,"format":"double","title":"Focal","type":"number","x-unit":"px"},
         "gates": {
           "$ref": "#/$defs/StaticGates",
           "default": {
@@ -1514,15 +1488,14 @@ export default {
           "default": {"margin_mm":5.0,"margin_px":24.0,"min_visible_fraction":0.4,"predict":true}
         },
         "object_se3_tool": {"$ref":"#/$defs/PoseMmDeg","default":{"rpy_deg":[180.0,0.0,0.0],"xyz_mm":[0.0,0.0,120.0]}},
-        "range_m": {"default":0.85,"format":"double","title":"Range","type":"number","x-unit":"m"},
-        "resolution": {
-          "default": [1920,1200],
-          "items": {"format":"uint32","minimum":0,"type":"integer"},
-          "maxItems": 2,
-          "minItems": 2,
+        "scale_thresholds": {"default":true,"type":"boolean"},
+        "search_center_mm": {
+          "default": [0.0,0.0,40.0],
+          "items": {"format":"double","type":"number"},
+          "maxItems": 3,
+          "minItems": 3,
           "type": "array"
         },
-        "scale_thresholds": {"default":true,"type":"boolean"},
         "search_half_extent_mm": {"default":70.0,"format":"double","title":"Search half extent","type":"number","x-unit":"mm"},
         "start_q": {"default":[],"items":{"format":"double","type":"number"},"type":"array"},
         "tool0_se3_tool": {"$ref":"#/$defs/PoseMmDeg","default":{"rpy_deg":[0.0,0.0,0.0],"xyz_mm":[0.0,0.0,0.0]}}

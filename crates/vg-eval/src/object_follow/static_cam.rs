@@ -122,11 +122,13 @@ impl ObjectFollowMode<'_> {
             )
         );
         if fused && let Some((est, truth)) = est_truth {
-            let cov = est.pose_covariance()
-                + st.spec.systematic_covariance(
+            let of_the_camera = st.error.map_or_else(Matrix6Ext::zeros, |error| {
+                error.covariance(
                     &st.assumed_world_se3_cam,
                     &est.world_se3_object.translation.vector,
-                );
+                )
+            });
+            let cov = est.pose_covariance() + of_the_camera;
             st.measured = Some(object_frame_error(
                 est.t_s,
                 &est.world_se3_object,
@@ -178,12 +180,12 @@ pub(super) fn static_report(st: &StaticState) -> StaticGuideReport {
         (st.captures_after_lock > 0).then_some(blind as f64 / st.captures_after_lock as f64)
     };
     let mut r = StaticGuideReport {
-        resolution: st.spec.resolution,
-        focal_px: st.spec.focal_px,
-        px_per_mm: st.spec.px_per_mm(),
-        range_m: st.spec.range_m,
-        elevation_deg: st.spec.elevation_deg,
-        azimuth_deg: st.spec.azimuth_deg,
+        resolution: st.seen.resolution,
+        focal_px: st.seen.focal_px,
+        px_per_mm: st.seen.px_per_mm,
+        range_m: st.seen.range_m,
+        elevation_deg: st.seen.elevation_deg,
+        azimuth_deg: st.seen.azimuth_deg,
         assumed_world_se3_camera: st.assumed_world_se3_cam,
         true_world_se3_camera: st.true_world_se3_cam,
         tool0_se3_tool: st.tool0_se3_tool,
@@ -219,7 +221,6 @@ pub(super) fn static_report(st: &StaticState) -> StaticGuideReport {
 mod tests {
     use nalgebra::Isometry3;
     use vg_core::DeterministicRng;
-    use vg_sim::Cell;
 
     use super::joint_error_effect;
     use crate::run_files::RunFiles;
@@ -236,7 +237,7 @@ mod tests {
         let follow = cfg.object_follow().unwrap();
         let limit_mm = follow.static_camera.as_ref().unwrap().gates;
         let limit_mm = limit_mm.max_tool_without_joint_error_mm.unwrap();
-        let file = Cell::built_in();
+        let file = cfg.own_cell().unwrap();
         let cell = crate::scenario_workcell(file, &cfg).unwrap();
         let mut k = LoopKernel::new(
             &cfg,

@@ -419,8 +419,8 @@ function StaticCameraControls() {
       </div>
       <p className="leading-snug text-fg-muted">
         A static camera measures the part; the tool is driven to its goal above it and finishes on the held
-        estimate while the robot hides the part. The camera, the held plate and the occlusion mask are part of
-        the scenario: edit them as JSON in the Scenario Editor.
+        estimate while the robot hides the part. The camera is the external camera of the cell. The held plate
+        and the occlusion mask are part of the scenario: edit them as JSON in the Scenario Editor.
       </p>
     </div>
   );
