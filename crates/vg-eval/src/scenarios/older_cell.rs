@@ -327,6 +327,25 @@ impl StatedCamera {
         };
         let line = |(setting, value): (String, Value)| format!("\n  {setting} = {value}");
         let settings: String = settings.into_iter().map(line).collect();
+        let contradictions = camera.contradictions();
+        let purpose = if contradictions.is_empty() {
+            "For the same run".to_owned()
+        } else {
+            let zeros: Vec<_> = contradictions
+                .iter()
+                .map(|[sigma, error, _]| {
+                    format!("{sigma} is 0, so the camera counts as exact, but {error} is not 0")
+                })
+                .collect();
+            let new: Vec<_> = contradictions.iter().map(|[.., new]| *new).collect();
+            format!(
+                "This run cannot be repeated as it was: {}. The cell below gets a {} as large as the \
+                 largest error. The robot then moves as before, but the run states another \
+                 uncertainty. To make it",
+                zeros.join("; "),
+                new.join(" and a ")
+            )
+        };
         let of_today = [
             ("cell", json!(FIXED_CAMERA_CELL)),
             (CENTER, json!(self.center_mm)),
@@ -348,7 +367,7 @@ impl StatedCamera {
             line((format!("{block}{setting}"), value))
         });
         format!(
-            "{start}. For the same run, copy the file assets/cells/{FIXED_CAMERA_CELL}.json to a new one \
+            "{start}. {purpose}, copy the file assets/cells/{FIXED_CAMERA_CELL}.json to a new one \
              beside it and set there{settings}\nIn this configuration, leave the named settings out and \
              set{}\nThen run `vg-cli run --config <this configuration> --cell <the new cell file>`, or \
              choose the new cell in the Studio",
@@ -367,8 +386,14 @@ impl StatedCamera {
         let (i, camera) = external.ok_or("it has no external camera")?;
         let at = |field: &str| format!("scene.cameras[{i}].{field}");
         let uncertainty = CameraUncertainty {
-            position_sigma_mm: self.camera.ext_sigma_mm,
-            rotation_sigma_deg: self.camera.ext_sigma_deg,
+            position_sigma_mm: possible_sigma(
+                self.camera.ext_sigma_mm,
+                self.camera.ext_mismatch_mm,
+            ),
+            rotation_sigma_deg: possible_sigma(
+                self.camera.ext_sigma_deg,
+                self.camera.ext_mismatch_deg,
+            ),
             focal_sigma_px: 0.0,
             principal_sigma_px: 0.0,
         };
@@ -381,7 +406,41 @@ impl StatedCamera {
     }
 }
 
+/// The uncertainty `sigma` of a camera with the simulated `error` for each axis. An older version
+/// also ran a camera that it took as exact although it had an error. No cell can state that, and the
+/// smallest sigma that fits is as large as the error.
+fn possible_sigma(sigma: f64, error: [f64; 3]) -> f64 {
+    if sigma == 0.0 {
+        error.iter().fold(0.0, |most, axis| axis.abs().max(most))
+    } else {
+        sigma
+    }
+}
+
 impl CompleteCamera {
+    /// The settings that say that the camera is exact, each with the one that gives it an error and
+    /// the one of a cell for the uncertainty.
+    fn contradictions(&self) -> Vec<[&'static str; 3]> {
+        let mut found = Vec::new();
+        for (sigma, error, names) in [
+            (
+                self.ext_sigma_mm,
+                self.ext_mismatch_mm,
+                ["ext_sigma_mm", "ext_mismatch_mm", "position_sigma_mm"],
+            ),
+            (
+                self.ext_sigma_deg,
+                self.ext_mismatch_deg,
+                ["ext_sigma_deg", "ext_mismatch_deg", "rotation_sigma_deg"],
+            ),
+        ] {
+            if possible_sigma(sigma, error) != sigma {
+                found.push(names);
+            }
+        }
+        found
+    }
+
     /// Pose of the camera in the table frame. At a zero azimuth the camera stands on the `+X` side,
     /// and the far side of the table is up in the image.
     fn table_se3_camera(&self) -> Isometry3<f64> {

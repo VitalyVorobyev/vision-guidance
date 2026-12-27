@@ -543,6 +543,48 @@ async fn a_scenario_that_does_not_fit_the_cell_is_refused_with_the_field() {
     .await;
 }
 
+/// The cell states the camera as exact and the configuration gives it an error. Each of them is
+/// fine, so only the two together can be refused, and that before the run.
+#[tokio::test]
+async fn an_error_of_a_camera_that_the_cell_states_as_exact_is_refused_by_every_route() {
+    let scratch = Scratch::new("exact-camera");
+    scratch.cell("exact", |c| {
+        for camera in ["wrist_camera", "external_camera"] {
+            c["uncertainty"][camera]["position_sigma_mm"] = json!(0.0);
+        }
+    });
+    let app = scratch.app();
+    let id = id_of(&app, "exact").await;
+    let mut config = ok(&app, &format!("/api/scenarios/{SCENARIO}/config"), None).await;
+    config["duration_s"] = json!(0.2);
+    let fine = json!({ "config": config, "cell": id });
+    ok(&app, "/api/run-config", Some(fine)).await;
+    for (camera, setting, error) in [
+        ("wrist_camera", "eih_dy_mm", json!(1.25)),
+        ("external_camera", "ext_d_mm", json!([0.0, 0.0, 2.5])),
+    ] {
+        let mut config = config.clone();
+        config["calibration_mismatch"][setting] = error;
+        let body = json!({ "config": config, "cell": id });
+        for uri in ["/api/run-config", "/api/preview-scene", "/api/live"] {
+            let refusal = refused(&app, uri, body.clone()).await;
+            let text = refusal["error"].as_str().unwrap();
+            for name in [
+                format!("uncertainty.{camera}.position_sigma_mm"),
+                format!("calibration_mismatch.{setting}"),
+                "State an uncertainty".to_owned(),
+            ] {
+                assert!(text.contains(&name), "{uri}: {text}");
+            }
+        }
+    }
+    // A named scenario has such an error of its own.
+    let named = json!({ "scenario": "e0_calibration_mismatch", "cell": id });
+    for uri in ["/api/run", "/api/live"] {
+        refused(&app, uri, named.clone()).await;
+    }
+}
+
 /// An exported laser scenario states its panel in the world. In a cell with another table the
 /// preview and the run say how far off it is, and the preview names its place there.
 #[tokio::test]
@@ -771,14 +813,10 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
         assert!(why.contains("laser.control.desired_standoff_m"), "{why}");
         steers(why);
     }
-    // A live run has started when it is refused, so its stream says it.
+    // A live run is refused before it starts, too.
     for body in [json!({ "scenario": seam, "cell": id }), of_config] {
-        let events = ok(&app, "/api/live", Some(body)).await["events_url"].clone();
-        let (status, stream) = call(&app, events.as_str().unwrap(), None).await;
-        assert_eq!(status, StatusCode::OK);
-        let text = String::from_utf8_lossy(&stream);
-        assert!(text.contains("event: run_error"), "{text}");
-        steers(&text);
+        let why = refused(&app, "/api/live", body).await;
+        steers(why["error"].as_str().unwrap());
     }
     let body = json!({ "scenario": "e0_pbvs_converge", "cell": id });
     let run = ok(&app, "/api/run", Some(body)).await;

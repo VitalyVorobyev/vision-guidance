@@ -737,8 +737,22 @@ impl CalibrationSet {
     /// # Errors
     /// Names a parameter with a simulated error, or one that the cell does not have.
     pub fn check_exact_against(&self, truth: &Self) -> Result<()> {
+        match self.exact_with_error(truth)?[..] {
+            [] => Ok(()),
+            [name, ..] => Err(bad(format!(
+                "`{name}` counts as exact but the simulated truth differs"
+            ))),
+        }
+    }
+
+    /// The names of all parameters that [`Self::check_exact_against`] refuses.
+    ///
+    /// # Errors
+    /// Names a parameter that the cell does not have.
+    pub fn exact_with_error(&self, truth: &Self) -> Result<Vec<&str>> {
         let stated = self.stated_covariance()?;
         let exact = stated.into_iter().flat_map(CalibrationCovariance::exact);
+        let mut found = Vec::new();
         for name in exact.filter(|n| !n.starts_with("board.")) {
             let same = CAMERA_OBSERVERS.into_iter().any(|o| {
                 let parameter = name
@@ -763,12 +777,10 @@ impl CalibrationSet {
                 }
             });
             if !same {
-                return Err(bad(format!(
-                    "`{name}` counts as exact but the simulated truth differs"
-                )));
+                found.push(name.as_str());
             }
         }
-        Ok(())
+        Ok(found)
     }
 
     /// Covariance the constant errors give a quantity measured by `observer`. `effect` is the
@@ -1244,6 +1256,7 @@ mod tests {
             plant(&mut wrong);
             let e = error(assumed.check_exact_against(&wrong));
             assert!(e.contains(name), "{e}");
+            assert_eq!(assumed.exact_with_error(&wrong).unwrap(), [name]);
         }
     }
 

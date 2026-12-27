@@ -330,3 +330,34 @@ fn a_cell_that_cannot_run_is_an_error_that_names_the_field() {
     let error = run("not-yet", Some(&not_yet)).expect_err("cannot run");
     assert!(error.contains("uncertainty.table: null"), "{error}");
 }
+
+#[test]
+fn an_error_of_a_camera_that_the_cell_states_as_exact_is_refused_before_the_run() {
+    let exact = edited("run-exact", |d| {
+        d["uncertainty"]["wrist_camera"]["position_sigma_mm"] = json!(0.0);
+    });
+    let config = exact.with_file_name("config.json");
+    let mut cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E4EyeInHandContourFollow);
+    cfg.duration_s = 0.2;
+    let log = exact.with_file_name("log.json");
+    let run = |cfg: &vg_eval::ScenarioConfig| {
+        std::fs::write(&config, serde_json::to_string(cfg).expect("JSON")).expect("written");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vg-cli"));
+        command.arg("run").arg("--config").arg(&config);
+        command.arg("--cell").arg(&exact).arg("--out").arg(&log);
+        let output = command.output().expect("runs");
+        let text = String::from_utf8(output.stderr).expect("text");
+        (std::fs::remove_file(&log).is_ok(), text)
+    };
+    let (is_run, error) = run(&cfg);
+    assert!(is_run, "{error}");
+    cfg.calibration_mismatch.eih_dx_mm = 0.75;
+    let (is_run, error) = run(&cfg);
+    assert!(!is_run);
+    for name in [
+        "uncertainty.wrist_camera.position_sigma_mm",
+        "calibration_mismatch.eih_dx_mm = 0.75",
+    ] {
+        assert!(error.contains(name), "{error}");
+    }
+}
