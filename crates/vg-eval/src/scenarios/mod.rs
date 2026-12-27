@@ -59,7 +59,7 @@ pub use schema::scenario_schema;
 pub(crate) use search_limits::check_search;
 pub use stop_event::{StopEvent, TravelLimit, UnknownStop};
 pub use task::{Task, TaskKind};
-pub use title::title_in_one_line;
+pub use title::{can_be_in_a_line, title_in_one_line};
 #[cfg(feature = "schema")]
 pub use unknown::refuse_unknown_fields;
 pub use unknown::{UnknownField, UnknownFields, unknown_fields};

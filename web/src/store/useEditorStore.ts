@@ -99,6 +99,18 @@ function cliStereoSlug(mode: ScenarioConfig["stereo_rig"]): string | null {
   }
 }
 
+/** Longer names keep their length when a number is added: the server limits the length of a name. */
+const LONG_NAME = 40;
+
+/** `name` with ` (n)` behind it. */
+export function numbered(name: string, n: number): string {
+  const ending = ` (${n})`;
+  // By characters, as the server counts them.
+  const letters = [...name];
+  if (letters.length <= LONG_NAME) return name + ending;
+  return letters.slice(0, -ending.length).join("").trimEnd() + ending;
+}
+
 /** `text` as one word of a shell command. */
 function shellWord(text: string): string {
   return /^[\w./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
@@ -401,7 +413,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const stored = loadSavedFromStorage();
     const isTaken = (n: string) => stored.some((s) => s.name === n && !known.has(s.id));
     let trimmed = asked;
-    for (let i = 2; isTaken(trimmed); i++) trimmed = `${asked} (${i})`;
+    for (let i = 2; isTaken(trimmed); i++) trimmed = numbered(asked, i);
     const copy: ScenarioConfig = { ...JSON.parse(JSON.stringify(cur)), custom_title: trimmed };
     const id = `${slugifyTitle(trimmed)}_${Date.now().toString(36)}`;
     const entry: SavedCustomScenario = {

@@ -14,7 +14,7 @@ export function ownName(cfg: Pick<ScenarioConfig, "custom_title"> | null | undef
 
 /** Where a run with a name of its own comes from: "from e5_tilted_plane_laser, 3 changed". */
 export function originText(run: ShownRun): string {
-  const n = run.changes?.length ?? 0;
+  const n = run.changes_total;
   return `from ${run.log.scenario_id}${n > 0 ? `, ${n} changed` : ""}`;
 }
 
@@ -22,6 +22,18 @@ export interface RunName {
   name: string;
   /** Only with a name of its own, for a second and quieter place beside it. */
   from?: string;
+}
+
+/** Beside a name that the user gave and that stands without its origin. It could be that of a scenario. */
+export const OWN = "(own)";
+
+/** The scenario of a run without a name of its own, and whether the run is that scenario as it is. */
+export const scenarioText = (run: ShownRun): string => run.log.scenario_id + (run.changes?.length ? " (changed)" : "");
+
+/** A run in the middle of a sentence. */
+export function runLabel(run: ShownRun): string {
+  const { name, from } = runName(run, scenarioText(run));
+  return from ? `${name} (own, ${from})` : name;
 }
 
 /** `scenario`: what a run without a name of its own is called. */

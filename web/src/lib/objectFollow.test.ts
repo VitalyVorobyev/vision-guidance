@@ -266,8 +266,11 @@ describe("cluttered showcases compared", () => {
 
   it("calls the other run by the name that the user gave", () => {
     const own = run("g7_clutter_proposals", "simulated");
-    own.log.config!.custom_title = "Mine";
-    expect(sceneCounterpart(recordFollow([], own), run("g7_clutter_classical", "none"))?.slug).toBe("Mine");
+    // The name of a scenario, which it is not.
+    own.log.config!.custom_title = "g7_clutter_classical";
+    expect(sceneCounterpart(recordFollow([], own), run("g7_clutter_classical", "none"))?.slug).toBe(
+      "g7_clutter_classical (own, from g7_clutter_proposals)",
+    );
   });
 });
 

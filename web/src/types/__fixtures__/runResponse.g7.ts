@@ -40,6 +40,7 @@ export default {
     "task.occluder.start_s: 0.35 (scenario: 4.0)",
     "Duration (s): 0.8 (scenario: 8.0)"
   ],
+  "changes_total": 3,
   "description": {
     "fidelity_note": "Tier B, synthetic image: the simplified CAD mesh of the workpiece and its carrier platform is rendered at 640×480 (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.",
     "pipeline": [

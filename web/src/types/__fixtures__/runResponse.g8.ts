@@ -36,6 +36,7 @@ export default {
   },
   "cell_notes": {"ignored":[],"mismatch":[],"unused":[]},
   "changes": ["Duration (s): 3.2 (scenario: 8.0)"],
+  "changes_total": 1,
   "description": {
     "fidelity_note": "Tier B, synthetic image: the simplified CAD mesh of the workpiece, its fixture plate, the robot arm and any held plate are rendered from the external camera of the cell at its full resolution (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.",
     "pipeline": [

@@ -31,6 +31,7 @@ const saved = ({ run_id, log, events }: RunResponse): LoggedRun => ({
   log,
   events: events ?? [],
   changes: [],
+  changes_total: 0,
   no_scene: "Not here.",
 });
 
@@ -199,11 +200,11 @@ it("calls a run by the name that the user gave, with where it comes from beside 
   const title = useGuidanceStore.getState().scenarios.find((s) => s.slug === slug)!.title;
   const name = "Slow start, 2nd try";
   const changes = ["Seed: 5 (scenario: 401)", "Duration: 2 (scenario: 4)"];
-  const named = { ...saved(e4 as unknown as RunResponse), changes, log: { ...log, config: { ...log.config, custom_title: name } } };
+  const named = { ...saved(e4 as unknown as RunResponse), changes, changes_total: 2, log: { ...log, config: { ...log.config, custom_title: name } } };
   const from = `from ${slug}, 2 changed`;
 
   const app = await textOf(named, <App />);
-  expect(app).toContain(`Scenario${name}${from}`);
+  expect(app).toContain(`Scenario${name}(own)${from}`);
   expect(await textOf(named, <TaskTab />)).toContain(from);
   expect(lastMarkup).toMatch(new RegExp(`<h2[^>]*>${name}</h2>`));
   for (const view of [<PresentView key="long" />, <PresentView key="short" short />]) {

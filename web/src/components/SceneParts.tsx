@@ -59,7 +59,7 @@ export function LegendRow({ color, label, dot }: { color: string; label: string;
         className={`inline-block shrink-0 ${dot ? "size-2 rounded-full" : "h-0.5 w-3 rounded"}`}
         style={{ backgroundColor: color }}
       />
-      <span>{label}</span>
+      <span className="min-w-0 wrap-anywhere">{label}</span>
     </div>
   );
 }

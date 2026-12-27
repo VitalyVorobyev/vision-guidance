@@ -351,6 +351,7 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         let built_in = built_in.filter(|cell| cell.id() == here);
         made_for.cell = built_in.map(|cell| cell.id().name.clone());
     }
+    let changes = changes(Some(cached.cell.cell()), &cached.cfg);
     let mut run_notes = cell_notes(cached.cell.cell(), &made_for);
     if cached.log.cell.is_none() {
         // Logs name their cell since there are others than the built-in one.
@@ -382,7 +383,8 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         cell_notes: run_notes,
         description: cached.cfg.describe(),
         config: read_differently(&cached.log, &cached.cfg),
-        changes: changes(Some(cached.cell.cell()), &cached.cfg),
+        changes: changes.texts,
+        changes_total: changes.total,
         left_out: cached.left_out.clone(),
         notes: cached.cfg.notes(),
         stereo_rig,
@@ -455,7 +457,7 @@ pub(crate) fn build_preview_scene(
     workpieces: &WorkpieceLibrary,
 ) -> Result<PreviewSceneResponse, ApiError> {
     let cell_notes = cell_notes(cell, cfg);
-    let changes = changes(Some(cell), cfg);
+    let changes = changes(Some(cell), cfg).texts;
     let panel_place = vg_eval::panel_place(cell, cfg);
     let cell = vg_eval::scenario_workcell(cell, cfg).map_err(|e| ApiError::from_run(&e))?;
     let stereo_rig = stereo_rig_wire(&cell, cfg.stereo_rig);

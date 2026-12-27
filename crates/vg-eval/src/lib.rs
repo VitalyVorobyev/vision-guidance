@@ -92,7 +92,8 @@ pub use scenarios::{
     ScenarioCategory, ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioEventKind,
     ScenarioFamily, ScenarioId, ScenarioOverrides, ScenarioSpec, SeamKind, SeamSpec,
     SetPointController, SetPointSpec, ShapePreset, StatedCell, Task, TaskKind, UnknownField,
-    UnknownFields, guidance_law_catalog, list_scenarios, title_in_one_line, unknown_fields,
+    UnknownFields, can_be_in_a_line, guidance_law_catalog, list_scenarios, title_in_one_line,
+    unknown_fields,
 };
 #[cfg(feature = "schema")]
 pub use scenarios::{refuse_unknown_fields, scenario_schema};
