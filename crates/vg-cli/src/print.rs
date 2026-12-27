@@ -63,7 +63,7 @@ pub fn print_summary(log: &ExperimentLog) {
     let s = &log.summary;
     println!(
         "scenario={} fidelity={:?} seed={} steps={} sim={:.2}s wall={:.2}ms success={}",
-        log.scenario_id,
+        in_one_line(&log.scenario_id),
         log.fidelity,
         log.seed,
         s.total_steps,
@@ -75,16 +75,19 @@ pub fn print_summary(log: &ExperimentLog) {
         println!("  {name}");
     }
     if let Some(why) = &s.stop_not_judged {
-        println!("  {why}");
+        println!("  {}", in_one_line(why));
     }
     if let Some(cell) = &log.cell {
-        println!("  cell={} hash={}", cell.name, cell.content_hash);
+        let (name, hash) = (in_one_line(&cell.name), in_one_line(&cell.content_hash));
+        println!("  cell={name} hash={hash}");
     }
     for file in &log.files {
-        println!("  file={} hash={}", file.name, file.content_hash);
+        let (name, hash) = (in_one_line(&file.name), in_one_line(&file.content_hash));
+        println!("  file={name} hash={hash}");
     }
     if let Some(program) = &log.program {
         let platform = log.host_platform.as_deref().unwrap_or("not in the log");
+        let (program, platform) = (in_one_line(program), in_one_line(platform));
         println!("  program={program} platform={platform}");
     }
     println!(

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use clap::Args;
 use serde::Deserialize;
 use vg_core::{ExperimentLog, WorkpieceLibrary};
@@ -12,7 +12,7 @@ use vg_eval::{
 };
 use vg_program::PROGRAM;
 
-use crate::print::print_summary;
+use crate::print::{in_one_line, print_summary};
 
 #[derive(Args, Debug)]
 pub struct ReplayArgs {
@@ -25,7 +25,9 @@ pub struct ReplayArgs {
 }
 
 pub fn run(args: ReplayArgs) -> Result<()> {
-    let parsed = ExperimentLog::from_json(&fs::read_to_string(&args.log)?)?;
+    // The error quotes a word of the log that it does not know.
+    let parsed = ExperimentLog::from_json(&fs::read_to_string(&args.log)?)
+        .map_err(|e| anyhow!(in_one_line(&e.to_string())))?;
     print_summary(&parsed);
     for note in repeat_notes(
         &parsed,
@@ -43,11 +45,14 @@ fn repeat_notes(log: &ExperimentLog, workpieces: &WorkpieceLibrary) -> Vec<Strin
     if let Ok(LoggedConfig(read)) = LoggedConfig::deserialize(&log.config) {
         let here = |r: &_| content_hash_here(r, workpieces).map_err(|e| format!("{e:#}"));
         let doubts = doubtful_files(log, &read.config, here);
-        notes.extend(doubts.iter().map(|(file, doubt)| file_note(file, doubt)));
-        notes.extend(read.notes());
+        // The names of files and versions come from the log.
+        let of_files = doubts.iter().map(|(file, doubt)| file_note(file, doubt));
+        notes.extend(of_files.map(|note| in_one_line(&note)));
+        notes.extend(read.notes().iter().map(|note| in_one_line(note)));
+        // It has lines to copy, and of the log only numbers.
         notes.extend(read.stated_cell.as_ref().and_then(StatedCell::way_to_run));
     }
-    notes.extend(program_note(log, PROGRAM));
+    notes.extend(program_note(log, PROGRAM).map(|note| in_one_line(&note)));
     notes
 }
 
