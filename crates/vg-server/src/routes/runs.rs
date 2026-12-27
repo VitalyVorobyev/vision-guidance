@@ -189,7 +189,7 @@ pub(crate) async fn change_task_handler(
         None => None,
     };
     let cell = cell.as_ref().map(|c| &c.cell);
-    let changed = change_task(cell, req.config, req.kept, req.change);
+    let changed = change_task(cell, req.config.as_written(), req.kept, req.change);
     let (config, kept) = changed.map_err(|e| ApiError::from_run(&e))?;
     Ok(Json(ChangeTaskResponse { config, kept }))
 }
@@ -198,7 +198,8 @@ pub(crate) async fn preview_scene_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<ConfigPayloadRequest>,
 ) -> Result<Json<PreviewSceneResponse>, ApiError> {
-    let cfg = req.config.config;
+    // What the user is typing: an unfit title is refused here and not replaced, as it is in a file.
+    let cfg = req.config.as_written();
     cfg.validate().map_err(ApiError::validation)?;
     let cell = state.cell_of_run(req.cell, &cfg).await?;
     check_config(&state, &cell.cell, &cfg)?;

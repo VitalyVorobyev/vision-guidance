@@ -715,7 +715,7 @@ pub struct ReadConfigResponse {
 #[derive(Clone, Debug, Deserialize)]
 pub struct ChangeTaskRequest {
     /// The configuration that the user is editing. It may be invalid.
-    pub config: ScenarioConfig,
+    pub config: ReadConfig,
     /// What the user has chosen.
     pub change: TaskChange,
     /// What the answer to the change before had in `kept`.

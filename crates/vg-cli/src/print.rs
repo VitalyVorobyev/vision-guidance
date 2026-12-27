@@ -1,7 +1,7 @@
 //! Plain-text run summaries printed by `run`, `compare`, `replay` and `replay-dataset`.
 
 use vg_core::{ExperimentLog, JointLimitsSummary, StaticViewStep, StereoPitchVerdict};
-use vg_eval::{PoseReachReport, ScenarioConfig, StaticGates};
+use vg_eval::{PoseReachReport, ScenarioConfig, StaticGates, title_in_one_line};
 
 /// Pose-reach outcome lines under a run summary.
 pub fn print_pose_reach(r: &PoseReachReport) {
@@ -71,6 +71,9 @@ pub fn print_summary(log: &ExperimentLog) {
         s.total_wall_time_ms,
         success_text(s.success, s.stop_not_judged.as_deref())
     );
+    if let Some(name) = own_name(&log.config) {
+        println!("  {name}");
+    }
     if let Some(why) = &s.stop_not_judged {
         println!("  {why}");
     }
@@ -198,6 +201,13 @@ pub fn print_summary(log: &ExperimentLog) {
     }
 }
 
+/// The name that the user gave the scenario. It has a line of its own, so that the one before it has
+/// the same fields for every run. A log can hold any text, so it is quoted and escaped.
+fn own_name(config: &serde_json::Value) -> Option<String> {
+    let title = title_in_one_line(config.get("custom_title")?.as_str()?)?;
+    Some(format!("name={title:?}"))
+}
+
 /// How close the joints came to their limits.
 fn joint_limits_text(limits: &JointLimitsSummary, margin_rad: Option<f64>) -> String {
     let held: Vec<String> = limits
@@ -258,13 +268,31 @@ mod tests {
 
     use vg_core::StaticViewStep;
 
-    use super::{required_coverage, success_text, tool_with_joint_error};
+    use super::{own_name, required_coverage, success_text, tool_with_joint_error};
 
     #[test]
     fn a_run_whose_stop_is_not_judged_does_not_look_like_one_that_passed_in_full() {
         assert_eq!(success_text(true, None), "true");
         assert!(success_text(true, Some("why")).contains("not judged"));
         assert_eq!(success_text(false, Some("why")), "false");
+    }
+
+    /// The log of any version, or of another program.
+    #[test]
+    fn the_printed_name_is_one_quoted_line() {
+        let name = |title| own_name(&json!({ "custom_title": title }));
+        let plain = name(json!("Schräge Fase, 2nd try"));
+        assert_eq!(plain.unwrap(), r#"name="Schräge Fase, 2nd try""#);
+        let forged = name(json!("a\"\nscenario=x success=true\u{1b}[2J"));
+        assert_eq!(forged.unwrap(), r#"name="a\" scenario=x success=true [2J""#);
+        let long = name(json!("é".repeat(5000))).unwrap();
+        assert_eq!(long.chars().count(), "name=\"\"".len() + 80);
+        assert!(
+            [json!(null), json!(" \n"), json!(7)]
+                .into_iter()
+                .all(|t| name(t).is_none())
+        );
+        assert_eq!(own_name(&json!(null)), None);
     }
 
     /// A limit of 0 is allowed and checks nothing, which the printed line has to say.

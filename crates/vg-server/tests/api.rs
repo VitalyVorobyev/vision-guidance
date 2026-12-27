@@ -1763,6 +1763,58 @@ async fn a_saved_log_with_a_setting_from_another_version_is_shown_with_a_note() 
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
 
+/// What the user is typing is refused where it is typed. A file is opened and run, with a note.
+#[tokio::test]
+async fn a_name_that_does_not_fit_is_refused_in_the_editor_and_replaced_in_a_file() {
+    let app = build_router(AppState::new(), None);
+    let (_, body) = get_json(&app, "/api/scenarios/e0_pbvs_converge/config").await;
+    let mut config: Value = serde_json::from_slice(&body).unwrap();
+    config["custom_title"] = format!("a\n{}", "b".repeat(100)).into();
+    let now = format!("a {}", "b".repeat(78));
+    let sent = serde_json::json!({ "config": config });
+
+    let (status, body) = post_json(&app, "/api/preview-scene", sent.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let text = "custom_title must have at most 80 characters, and no line breaks or other control \
+                characters";
+    let expected = serde_json::json!([{ "path": "custom_title", "text": text }]);
+    assert_eq!(body["validation_errors"], expected);
+
+    let is_noted = |left_out: &Value| {
+        let notes = left_out.as_array().unwrap();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0]
+                .as_str()
+                .unwrap()
+                .starts_with("custom_title is now")
+        );
+    };
+    let (status, read) = post_json(&app, "/api/read-config", sent.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(read["config"]["custom_title"], now);
+    is_noted(&read["left_out"]);
+    let (status, run) = post_json(&app, "/api/run-config", sent).await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["log"]["config"]["custom_title"], now);
+    is_noted(&run["left_out"]);
+
+    // A saved log keeps what it has, and the page gets the name to show.
+    let mut log: vg_core::ExperimentLog = serde_json::from_value(run["log"].clone()).unwrap();
+    log.config = config.clone();
+    let mut state = AppState::new();
+    assert_eq!(state.open_log(log), None);
+    let saved = saved_run(state).await;
+    assert_eq!(
+        saved["log"]["config"]["custom_title"],
+        config["custom_title"]
+    );
+    assert_eq!(saved["config"]["custom_title"], now);
+    is_noted(&saved["left_out"]);
+    let refused = saved["no_repeat"].as_array();
+    assert!(refused.is_none_or(Vec::is_empty), "{refused:?}");
+}
+
 /// A changed scenario is described by its settings, whatever its name says.
 #[tokio::test]
 async fn a_run_is_described_by_what_it_does() {
