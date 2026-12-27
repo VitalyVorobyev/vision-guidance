@@ -31,7 +31,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::Stream;
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use tokio::sync::mpsc;
 use vg_core::{ExperimentLog, OverlaySnapshot2D, RunSummary, StageWallMs, StepRecord};
 use vg_eval::golden::GoldenHashes;
@@ -40,7 +41,7 @@ use vg_program::PROGRAM;
 use vg_sim::Cell;
 use vision_metrology::Image;
 
-use crate::error::{ApiError, ApiJson};
+use crate::error::{ApiError, ApiJson, read_json};
 use crate::render::encode_gray_png_base64;
 use crate::routes::runs::build_config_from_request;
 use crate::scene::{link_keyframe, link_sample, to_run_response};
@@ -59,11 +60,24 @@ pub const MAX_LIVE_RUNS: usize = 2;
 
 /// Body of `POST /api/live`: a run request (scenario slug plus overrides) or a full
 /// configuration, exactly as `POST /api/run` and `POST /api/run-config` take them.
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug)]
 pub(crate) enum LiveRequest {
     Config(Box<ConfigPayloadRequest>),
     Run(Box<RunRequest>),
+}
+
+/// By the field `config`, and not by trying one after the other, which would hide why a
+/// configuration cannot be read.
+impl<'de> Deserialize<'de> for LiveRequest {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        let sent = serde_json::Value::deserialize(de)?;
+        let read = if sent.get("config").is_some() {
+            read_json(&sent).map(Self::Config)
+        } else {
+            read_json(&sent).map(Self::Run)
+        };
+        read.map_err(D::Error::custom)
+    }
 }
 
 /// Answer of `POST /api/live`.
