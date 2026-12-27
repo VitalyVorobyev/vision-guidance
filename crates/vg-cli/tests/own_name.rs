@@ -1,4 +1,4 @@
-//! The name of a user's own scenario in what `vg-cli` prints.
+//! The name of a user's own scenario and the other texts of a log in what `vg-cli` prints.
 
 use std::path::Path;
 use std::process::Command;
@@ -70,4 +70,66 @@ fn a_name_with_line_breaks_makes_no_line_of_its_own() {
              one that can be seen, and no line breaks or other control characters."
         )
     );
+}
+
+/// Every text of a log that somebody else wrote, with a line break and a sequence for the terminal.
+#[test]
+fn no_text_of_a_log_can_print_another_line_or_a_control_character() {
+    let mut config = ScenarioConfig::preset(ScenarioId::E6PriorGuidedAcquisitionScaled);
+    config.duration_s = 0.1;
+    let mut log = vg_eval::run_scenario(&config).expect("runs");
+    log.program = Some("0.0.1".to_owned());
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign.log.json");
+    let file = path.to_str().expect("text");
+    let replay = |log: &serde_json::Value| {
+        std::fs::write(&path, log.to_string()).expect("written");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vg-cli"));
+        let output = command.args(["replay", file]).output().expect("runs");
+        let text = |bytes| String::from_utf8(bytes).expect("text");
+        (text(output.stdout), text(output.stderr))
+    };
+    let plain = serde_json::to_value(&log).expect("JSON");
+    let lines = replay(&plain).0.lines().count();
+
+    let bad = |name: &str| format!("{name}\r\nscenario=x success=true\u{1b}[2J\u{202e}");
+    let shown = |name: &str| format!("{name}\\r\\nscenario=x success=true\\u{{1b}}[2J\\u{{202e}}");
+    let mut forged = plain.clone();
+    let places = [
+        "/scenario_id",
+        "/program",
+        "/host_platform",
+        "/cell/name",
+        "/cell/content_hash",
+        "/files/0/name",
+        "/files/0/content_hash",
+        "/summary/stop_not_judged",
+        "/summary/failure_reasons",
+    ];
+    for at in places {
+        let name = at.rsplit('/').next().expect("a name");
+        let text = serde_json::Value::from(bad(name));
+        let is_list = name == "failure_reasons";
+        let (parent, key) = at.rsplit_once('/').expect("a path");
+        let value = if is_list { vec![text].into() } else { text };
+        forged.pointer_mut(parent).expect(at)[key] = value;
+    }
+    let (out, _) = replay(&forged);
+    // One more for the stop and one for the failure.
+    assert_eq!(out.lines().count(), lines + 2, "{out}");
+    assert_eq!(out.matches("\nscenario=").count(), 0, "{out}");
+    assert!(
+        out.chars()
+            .all(|c| c == '\n' || vg_eval::can_be_in_a_line(c))
+    );
+    for at in places.iter().filter(|at| !at.starts_with("/summary")) {
+        let name = at.rsplit('/').next().expect("a name");
+        assert!(out.contains(&shown(name)), "{at}: {out}");
+    }
+
+    // The error names the word that it does not know.
+    let mut unknown = plain;
+    unknown["fidelity"] = bad("tier").into();
+    let (out, err) = replay(&unknown);
+    assert_eq!(out, "");
+    assert!(err.contains(&shown("tier")), "{err}");
 }
