@@ -175,11 +175,12 @@ class Assets(unittest.TestCase):
         self.assertIn(f"assets/cells/{rp.BUILT_IN_CELL}", cells)
         notice = (rp.TEXTS / "data.md").read_text("utf-8")
         release = (rp.ROOT / ".github/workflows/release.yml").read_text("utf-8")
+        in_git = "ur5e"
         for file in cells:
             cell = json.loads((rp.ROOT / file).read_text("utf-8"))
             robot = Path(cell["scene"]["robots"][0]["manifest"]).parent.name
             self.assertIn(f"`assets/robots/{robot}`", notice)
-            if Path(file).name != rp.BUILT_IN_CELL:
+            if robot != in_git:
                 self.assertIn(f"scripts/fetch_robot.py {robot}\n", release)
 
     def test_only_tracked_files_and_the_built_meshes_are_packed(self) -> None:
