@@ -24,7 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`laser_mismatch.force_grazing_incidence` is gone.** This laser is that of the cell `ur5e-grazing-laser`; older files are converted.
 - **`custom_title`, the name of a scenario of your own, has at most 80 characters, at least one that can be seen, and no line breaks or other control characters.** The Editor refuses another one. In a file, a saved log or a run request it is replaced, and a note says so.
 - **A run with a fixed camera states no uncertainty of the part if the cell leaves an error of the camera's lens open.** A note names the parameters. `uncertainty.assumed_exact` is used for this camera.
-- **API:** entries of `GET /api/scenarios` have `cell`, `GET /api/cells` lists several built-in cells, and `sigma_pos_mm` can be null.
+- **API:** entries of `GET /api/scenarios` have `cell`, `GET /api/cells` lists several built-in cells, `sigma_pos_mm` can be null, and a run has `changes_total`, because the list `changes` is cut after 12.
 - **`vg-cli run` names changed settings that the run does not read,** with the reason.
 - **API:** errors name a moved setting by its new place, for example `task.part_tilt_deg`. `default_controller` of a scenario is null if its task has no such setting.
 - **In a cell with a tool a run can change between contour and set point.** Before, it was refused because of the tool gap or the stand-off.
