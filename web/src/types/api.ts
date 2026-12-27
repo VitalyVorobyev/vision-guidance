@@ -1935,8 +1935,8 @@ export interface PhotometricConfig {
 
 export interface ScenarioConfig {
   id: string;
-  /** Name of the built-in cell that the scenario is made for. Absent: the bench. */
-  cell?: string;
+  /** Name of the built-in cell that the scenario is made for. Absent or null: the bench. */
+  cell?: string | null;
   task: Task;
   seed: number;
   dt_s: number;
@@ -1970,6 +1970,9 @@ export interface ScenarioConfig {
     eih_dyaw_deg: number;
     /** Hand-eye tilt error about the camera's X and Y (deg); absent when zero. */
     eih_dtilt_deg?: [number, number];
+    /** Error of the external camera along (mm) and about (deg) its own axes; absent when zero. */
+    ext_d_mm?: [number, number, number];
+    ext_drot_deg?: [number, number, number];
   };
   actuator: {
     velocity_scale: number;
@@ -2027,6 +2030,8 @@ export interface KeptSettings {
   object_motion?: ObjectMotion;
   /** The `render.shading` that a seam run cannot have. */
   shading?: ScenarioConfig["render"]["shading"];
+  /** `tool_gap_mm` and `tool_error_mm_deg` of a contour run, for a cell with a tool. */
+  at_tool?: [gap_mm: number, error_mm_deg: number[] | null];
 }
 
 /** `POST /api/change-task`. */

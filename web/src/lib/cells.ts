@@ -27,8 +27,8 @@ export function standingOf(list: CellList | null, chosen: CellId | null): CellSt
 }
 
 /** The built-in cell that a scenario names, or the bench, the first one, for a scenario that names none. */
-export function ownCell(list: CellList | null, name: string | undefined): CellInfo | undefined {
-  return list?.cells.find((c) => c.built_in && (name === undefined || c.name === name));
+export function ownCell(list: CellList | null, name: string | null | undefined): CellInfo | undefined {
+  return list?.cells.find((c) => c.built_in && (name == null || c.name === name));
 }
 
 /**
@@ -40,7 +40,7 @@ export function ranInChosenCell(
   ran: CellId | undefined,
   chosen: CellId | null,
   list: CellList | null,
-  own: string | undefined,
+  own: string | null | undefined,
 ): boolean {
   const wanted = chosen ?? ownCell(list, own)?.id;
   // Before the first list arrives no cell can have been chosen.

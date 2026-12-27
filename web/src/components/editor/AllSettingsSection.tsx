@@ -5,6 +5,7 @@ import { api } from "../../api/client";
 import {
   AS_LIST,
   KIND,
+  NAMES,
   type SettingsGroup,
   countIn,
   fieldMessages,
@@ -19,6 +20,7 @@ import {
   withoutDefaults,
 } from "../../lib/allSettings";
 import { errorMessages } from "../../lib/apiError";
+import { ownCell } from "../../lib/cells";
 import { keptNames } from "../../lib/runFamily";
 import { useCellStore } from "../../store/useCellStore";
 import { useEditorStore } from "../../store/useEditorStore";
@@ -105,6 +107,8 @@ export function AllSettingsSection({
   onUnread: (paths: string[]) => void;
 }) {
   const cell = useCellStore((s) => s.selected);
+  /** The cell of a scenario that names none. */
+  const bench = useCellStore((s) => ownCell(s.list, null)?.name);
   const isKept = useEditorStore((s) => keptNames(s.kept).length > 0);
   const changeTask = useEditorStore((s) => s.changeTask);
   const schema = useAnswer(
@@ -254,7 +258,7 @@ export function AllSettingsSection({
                 />
               ) : undefined
             }
-            ui={layout(form, group, { ...AS_LIST, ...hidden, ...limitRemarks(draft) })}
+            ui={layout(form, group, { ...AS_LIST, ...NAMES, cell: { widget: "select", implied: bench }, ...hidden, ...limitRemarks(draft) })}
           />
         </Group>
       ))}

@@ -206,6 +206,29 @@ fn a_kept_block_fits_to_the_tool_of_another_cell() {
     }
 }
 
+/// The gap of the user is not lost when the task is in a cell without a tool for a while.
+#[test]
+fn a_detour_over_a_cell_without_a_tool_keeps_what_the_user_chose_for_the_tool() {
+    let torch = with_tool("change-detour", 0.0, 0.3);
+    let mut draft = Draft::of(&torch, CONTOUR);
+    draft.set("/task/tool_gap_mm", json!(25.0));
+    let mut mine = json(&draft.cfg);
+    mine["task"]["tool_error_mm_deg"] = json!([0.0, 1.0, 0.0, 0.0, 0.0, 0.0]);
+    draft.cfg = serde_json::from_value(mine).unwrap();
+    let mine = json(&draft.cfg);
+    for cell in [Cell::built_in(), &torch, Cell::built_in(), &torch] {
+        draft.change(TaskChange::Kind(TaskKind::SetPoint));
+        draft.cell = cell;
+        // As the page keeps it.
+        draft.kept = serde_json::from_str(&serde_json::to_string(&draft.kept).unwrap()).unwrap();
+        draft.change(TaskChange::Kind(TaskKind::PlanarContour));
+        draft.starts();
+        if cell.tool().is_some() {
+            assert_eq!(json(&draft.cfg), mine);
+        }
+    }
+}
+
 /// No seam run starts in a cell with a tool, but one can become another run there.
 #[test]
 fn a_seam_run_is_left_in_a_cell_with_a_tool() {

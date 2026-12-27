@@ -65,6 +65,9 @@ describe("what is kept for another task", () => {
     expect(keptTexts({ tasks: two })).toEqual(["The settings of each of these tasks come back with it: seam, set_point."]);
     const platform = { type: "rigid6_dof" } as unknown as ObjectMotion;
     expect(keptTexts({ tasks: [], object_motion: platform })).toEqual([expect.stringContaining("the motion of the 3D part")]);
+    const atTool: KeptSettings = { tasks: [], cells: [["seam", "a"]], at_tool: [25, null] };
+    expect(keptNames(atTool)).toEqual(["task.tool_gap_mm"]);
+    expect(keptTexts(atTool)).toEqual(["task.tool_gap_mm 25 comes back with task planar_contour in a cell with a tool."]);
     expect([keptNames({ tasks: [] }), keptTexts({ tasks: [] })]).toEqual([[], []]);
   });
 });

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Tabs } from "@vitavision/ui";
 import { useGuidanceStore } from "../store/useGuidanceStore";
-import { CellNotice } from "./CellMenu";
+import { CellNotice, NotItsCell } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
 import { SetupTab } from "./SettingsTabs";
 import { TaskTab } from "./TaskTab";
@@ -34,6 +34,7 @@ export function Inspector() {
       >
         {error && <ErrorCallout title="The run failed" messages={error.messages} className="mb-3" />}
         <CellNotice className="mb-3" />
+        <NotItsCell isShownWithRun={tab === "live"} className="mb-3" />
         {tab === "live" ? <TaskTab /> : <SetupTab />}
       </div>
     </div>

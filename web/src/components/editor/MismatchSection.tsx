@@ -18,8 +18,43 @@ const EIH_MISMATCH_FIELDS: {
   { key: "eih_dyaw_deg", label: "EIH ΔYaw", limit: 5, step: 0.25, unit: "°" },
 ];
 
+const AXES = ["X", "Y", "Z"] as const;
+
+/** Of a run that the external camera guides. The axes are those of the camera. */
+function FixedCameraMismatch({ draft, update }: SectionProps) {
+  const field = (key: "ext_d_mm" | "ext_drot_deg", axis: 0 | 1 | 2, label: string, limit: number, step: number, unit: string) => (
+    <RangeField
+      key={label}
+      label={label}
+      value={draft.calibration_mismatch[key]?.[axis] ?? 0}
+      min={-limit}
+      max={limit}
+      step={step}
+      unit={unit}
+      onChange={(v) =>
+        update((c) => {
+          const value: [number, number, number] = [...(c.calibration_mismatch[key] ?? ([0, 0, 0] as const))];
+          value[axis] = v;
+          return { ...c, calibration_mismatch: { ...c.calibration_mismatch, [key]: value } };
+        })
+      }
+    />
+  );
+  return (
+    <Section title="Unmodeled Calibration Mismatch">
+      <div className="grid grid-cols-2 gap-2">
+        {AXES.flatMap((axis, i) => [
+          field("ext_d_mm", i as 0 | 1 | 2, `External camera Δ${axis}`, 5, 0.1, "mm"),
+          field("ext_drot_deg", i as 0 | 1 | 2, `Turn about its ${axis}`, 1, 0.01, "°"),
+        ])}
+      </div>
+    </Section>
+  );
+}
+
 export function MismatchSection({ draft, update }: SectionProps) {
   const seam = taskOf(draft, "seam");
+  if (taskOf(draft, "part_following")?.static_camera) return <FixedCameraMismatch draft={draft} update={update} />;
   if (!runnerReads(draft).handEyeError) return null;
 
   return (

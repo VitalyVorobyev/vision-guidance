@@ -42,6 +42,10 @@ pub struct KeptSettings {
     /// The `render.shading` that a seam run, with its own renderer, cannot have.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shading: Option<Shading>,
+    /// `tool_gap_mm` and `tool_error_mm_deg` of a contour run in a cell with a tool, while the run is
+    /// in one without.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_tool: Option<(f64, Option<[f64; 6]>)>,
 }
 
 /// The scenario whose settings a task gets that the scenario of the configuration does not have.
@@ -142,7 +146,7 @@ pub fn change_task(
             Some(chosen) => chosen,
             None => cfg.own_cell()?,
         };
-        fit_to_cell(cell, &mut cfg.task);
+        fit_to_cell(cell, &mut cfg.task, &mut kept.at_tool);
         kept.tasks.retain(|task| task.kind() != was.kind());
         kept.cells.retain(|(of, _)| *of != was.kind());
         kept.cells.extend(was_cell.map(|cell| (was.kind(), cell)));
@@ -217,20 +221,28 @@ fn keep_start(from: &Task, to: &mut Task) {
 }
 
 /// The block may have been made for another cell. What depends on the tool then fits to `cell`, and
-/// a gap that is there stays.
-fn fit_to_cell(cell: &Cell, task: &mut Task) {
+/// a gap that is there stays. `at_tool` keeps what a cell without a tool has no use for.
+fn fit_to_cell(cell: &Cell, task: &mut Task, at_tool: &mut Option<(f64, Option<[f64; 6]>)>) {
     let has_tool = cell.tool().is_some();
     match task {
         Task::PlanarContour(run) if has_tool => {
             run.contour.desired_standoff_m = None;
-            run.tool_gap_mm.get_or_insert(PRESET_TOOL_GAP_MM);
+            if run.tool_gap_mm.is_none() {
+                let (gap, error) = at_tool.take().unwrap_or((PRESET_TOOL_GAP_MM, None));
+                run.tool_gap_mm = Some(gap);
+                run.tool_error_mm_deg = run.tool_error_mm_deg.or(error);
+            }
         }
         Task::PlanarContour(run) => {
             run.contour
                 .desired_standoff_m
                 .get_or_insert(DEFAULT_STANDOFF_M);
-            run.tool_gap_mm = None;
-            run.tool_error_mm_deg = None;
+            let error = run.tool_error_mm_deg.take();
+            if let Some(gap) = run.tool_gap_mm.take()
+                && (gap, error) != (PRESET_TOOL_GAP_MM, None)
+            {
+                *at_tool = Some((gap, error));
+            }
         }
         Task::Seam(seam) if has_tool => {
             seam.laser.control.desired_standoff_m = None;

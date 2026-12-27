@@ -5,12 +5,24 @@ import { Badge, Button, Callout, Listbox, Popover, cn } from "@vitavision/ui";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { cellKey, hasNotes, ownCell } from "../lib/cells";
 import { useCellStanding, useCellStore } from "../store/useCellStore";
-import { ownCellName, useGuidanceStore } from "../store/useGuidanceStore";
+import { useEditorStore } from "../store/useEditorStore";
+import { ownCellName, useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import type { CellInfo, CellNotes } from "../types/api";
 import { ErrorCallout } from "./ErrorCallout";
 
 /** The cell of a scenario that names `own`, once the list has arrived. */
-const useOwnCell = (own: string | undefined) => useCellStore((s) => ownCell(s.list, own));
+const useOwnCell = (own: string | null | undefined) => useCellStore((s) => ownCell(s.list, own));
+
+/** The cell that the scenario of the workspace on screen names; none for the bench. */
+function useNamedCell(): string | null | undefined {
+  const tab = useGuidanceStore((s) => s.workspaceTab);
+  const ofRun = useGuidanceStore(ownCellName);
+  const ofDraft = useEditorStore((s) => s.draft?.cell);
+  return tab === "editor" ? ofDraft : tab === "vision" ? undefined : ofRun;
+}
+
+/** Whether the workspace on screen runs several scenarios, each of which can name another cell. */
+const useSeveralScenarios = () => useGuidanceStore((s) => s.workspaceTab === "compare" || s.workspaceTab === "mc");
 
 function UseOwnCell() {
   const select = useCellStore((s) => s.select);
@@ -118,8 +130,33 @@ export function CellNotesCallout({
 }
 
 /** True while another cell is chosen than the one of a scenario that names `own`. */
-export const useOtherCell = (own: string | undefined) =>
+export const useOtherCell = (own: string | null | undefined) =>
   useCellStore((s) => s.selected !== null && cellKey(s.selected) !== cellKey(ownCell(s.list, own)?.id));
+
+/**
+ * The next run is not made in the cell that its scenario names. Nothing is said about a scenario
+ * that names none, as in the notes of the server on a run.
+ */
+export function NotItsCell({ isShownWithRun, className }: { isShownWithRun: boolean; className?: string }) {
+  const own = useGuidanceStore(ownCellName);
+  const chosen = useCellStore((s) => s.selected);
+  const isOther = useOtherCell(own);
+  const stale = useStaleReason();
+  const running = useGuidanceStore((s) => s.running);
+  // The run on screen has the note of the server.
+  const isSaid = isShownWithRun && !stale && !running;
+  if (!own || !chosen || !isOther || isSaid) return null;
+  return (
+    <Callout
+      tone="warning"
+      title={`The next run is made in the cell ${chosen.name}`}
+      className={cn("text-xs", className)}
+      actions={<UseOwnCell />}
+    >
+      The scenario is made for the cell {own}. Its limits may not fit in another one.
+    </Callout>
+  );
+}
 
 /** Shown before the click where the server only accepts the cell of the scenario, which names `own`. */
 export function OwnCellOnly({
@@ -128,7 +165,7 @@ export function OwnCellOnly({
   className,
 }: {
   what: string;
-  own: string | undefined;
+  own: string | null | undefined;
   className?: string | undefined;
 }) {
   const chosen = useCellStore((s) => s.selected);
@@ -170,7 +207,9 @@ function NotUsable({ cell }: { cell: CellInfo }) {
 
 function CellList({ onChosen }: { onChosen: () => void }) {
   const { list, loadingList, listError, loadList, selected, select } = useCellStore();
-  const made = useOwnCell(useGuidanceStore(ownCellName));
+  const named = useNamedCell();
+  const made = useOwnCell(named);
+  const several = useSeveralScenarios();
   const ready = list?.cells.filter((c) => c.id !== null) ?? [];
   const others = list?.cells.filter((c) => c.id === null) ?? [];
   return (
@@ -186,7 +225,7 @@ function CellList({ onChosen }: { onChosen: () => void }) {
             {
               value: cellKey(null),
               label: "As the scenario says",
-              description: made ? `now ${made.name}` : "a built-in cell",
+              description: several ? "each run in the cell of its scenario" : made ? `now ${made.name}` : "a built-in cell",
             },
             ...ready.map((c) => ({
               value: cellKey(c.id),
@@ -199,6 +238,11 @@ function CellList({ onChosen }: { onChosen: () => void }) {
             onChosen();
           }}
         />
+      )}
+      {named && !several && (
+        <p className="px-2 text-[11px] leading-snug text-fg">
+          The scenario is made for the cell {named}. Its limits may not fit in another one.
+        </p>
       )}
       {ready.flatMap((c) =>
         (c.notes ?? []).map((n) => (
@@ -236,7 +280,10 @@ function CellList({ onChosen }: { onChosen: () => void }) {
 export function CellButton() {
   const [open, setOpen] = useState(false);
   const chosen = useCellStore((s) => s.selected);
-  const made = useOwnCell(useGuidanceStore(ownCellName));
+  const named = useNamedCell();
+  const made = useOwnCell(named);
+  const several = useSeveralScenarios();
+  const isOther = useOtherCell(named) && named != null && !several;
   const loadList = useCellStore((s) => s.loadList);
   const standing = useCellStanding();
   return (
@@ -252,15 +299,20 @@ export function CellButton() {
       trigger={
         <button
           type="button"
-          className="flex max-w-56 shrink-0 items-center gap-1.5 rounded-control border border-line px-2 py-1 text-xs text-fg hover:bg-fg/5 focus-visible:outline-2 focus-visible:outline-signal"
+          className="flex max-w-72 shrink-0 items-center gap-1.5 rounded-control border border-line px-2 py-1 text-xs text-fg hover:bg-fg/5 focus-visible:outline-2 focus-visible:outline-signal"
           title="Choose the robot cell"
           aria-haspopup="dialog"
         >
           {standing.state !== "listed" && (
             <AlertTriangle className="size-3.5 shrink-0 text-amber-500" aria-label="Its file has changed" />
           )}
-          <span className="font-mono text-[11px] text-fg-muted">Cell</span>
-          <span className="truncate font-medium">{chosen?.name ?? made?.name ?? "built in"}</span>
+          {standing.state === "listed" && isOther && (
+            <AlertTriangle className="size-3.5 shrink-0 text-amber-500" aria-label="Not the cell of the scenario" />
+          )}
+          <span className="shrink-0 font-mono text-[11px] text-fg-muted">{chosen ? "Chosen cell" : "Cell"}</span>
+          <span className="truncate font-medium">
+            {chosen?.name ?? (several ? "of each scenario" : (made?.name ?? "built in"))}
+          </span>
           <span className="text-fg-muted" aria-hidden>
             ▾
           </span>

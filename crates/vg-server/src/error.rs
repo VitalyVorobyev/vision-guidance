@@ -204,10 +204,21 @@ impl From<JsonRejection> for ApiError {
         let status = rejection.status();
         let text = rejection.body_text();
         let error = match &rejection {
-            JsonRejection::JsonDataError(_) => format!(
-                "the request has a missing or unusable field: {}",
-                unusable_field(&text)
-            ),
+            JsonRejection::JsonDataError(_) => {
+                let field = unusable_field(&text);
+                // A refusal of the configuration as a whole can name the settings itself, with
+                // their paths.
+                let names_settings = |why: &&str| {
+                    why.split([',', ' '])
+                        .next()
+                        .is_some_and(|w| w.contains('.'))
+                };
+                let own_words = field.strip_prefix("config: ").filter(names_settings);
+                own_words.map_or_else(
+                    || format!("the request has a missing or unusable field: {field}"),
+                    str::to_owned,
+                )
+            }
             _ => text,
         };
         Self {

@@ -527,12 +527,12 @@ export function ScenarioEditor() {
               <span className="mb-1 font-mono text-[11px] text-fg-muted">
                 Eye-in-Hand (t = 0{preview ? `, ${preview.image_width}×${preview.image_height}` : ""})
               </span>
-              <div className="grid min-h-0 flex-1 place-items-center overflow-hidden rounded-control bg-black">
+              <div className="relative grid min-h-0 flex-1 place-items-center overflow-hidden rounded-control bg-black">
                 {preview?.eih_png_base64 ? (
                   <img
                     src={`data:image/png;base64,${preview.eih_png_base64}`}
                     alt="Initial eye-in-hand camera preview"
-                    className="max-h-full max-w-full object-contain"
+                    className="absolute inset-0 size-full object-contain"
                   />
                 ) : (
                   <span className="text-[11px] text-fg-muted">
@@ -546,12 +546,12 @@ export function ScenarioEditor() {
               <span className="mb-1 font-mono text-[11px] text-fg-muted">
                 External Camera (t = 0)
               </span>
-              <div className="grid min-h-0 flex-1 place-items-center overflow-hidden rounded-control bg-black">
+              <div className="relative grid min-h-0 flex-1 place-items-center overflow-hidden rounded-control bg-black">
                 {preview?.ext_png_base64 ? (
                   <img
                     src={`data:image/png;base64,${preview.ext_png_base64}`}
                     alt="Initial external camera preview"
-                    className="max-h-full max-w-full object-contain"
+                    className="absolute inset-0 size-full object-contain"
                   />
                 ) : (
                   <span className="text-[11px] text-fg-muted">

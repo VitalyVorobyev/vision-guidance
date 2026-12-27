@@ -112,7 +112,7 @@ it("a setting that the configuration leaves out shows the value in use, and one 
   await open(contour);
   await toggle("Stereo and calibration errors");
   expect(page.textContent).toContain("As in the scenario");
-  const fields = [...page.querySelectorAll("fieldset")].find((f) => f.querySelector("legend")?.textContent?.startsWith("Ext d mm"))!;
+  const fields = [...page.querySelectorAll("fieldset")].find((f) => f.querySelector("legend")?.textContent?.startsWith("Shift of the external camera"))!;
   const entries = [...fields.querySelectorAll("input")];
   expect(entries.map((e) => e.value)).toEqual(["0", "0", "0"]);
   await type(entries[1]!, "5");
