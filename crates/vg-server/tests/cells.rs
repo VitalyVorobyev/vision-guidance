@@ -886,7 +886,7 @@ async fn a_saved_log_is_drawn_in_its_own_cell_or_not_at_all() {
 /// A log is a file from elsewhere: the name of its cell is no path.
 #[tokio::test]
 async fn the_cell_of_a_saved_log_is_never_read_outside_the_folder() {
-    let scratch = Scratch::new("log-outside");
+    let scratch = Scratch::new("escape");
     let app = scratch.app();
     let body = json!({ "scenario": SCENARIO });
     let mut log = ok(&app, "/api/run", Some(body)).await["log"].clone();
