@@ -48,7 +48,7 @@ MODEL_RESULTS = [
     "priors/learned/l1_clutter_lit/**/*.json",
     "proposals/g7_clutter_learned.json",
 ]
-# The cell that the executable holds; the server lists the others of `assets/cells`.
+# The first of the cells that the executable holds. They have the same robot, the one in git.
 BUILT_IN_CELL = "ur5e-bench.json"
 # The file that `vg_eval::install` recognises a package by. Nothing else may write it.
 MARKER = "assets/vision-guidance-release.json"
@@ -152,7 +152,7 @@ def robot_files(root: Path, tracked: set[Path], notice: str) -> list[Path]:
     licence and meshes.
 
     The licence text `notice` must name the folder of each robot. Only the robot of the built-in
-    cell is in git; `scripts/fetch_robot.py` copies the others from etendue. The built-in cell
+    cells is in git; `scripts/fetch_robot.py` copies the others from etendue. A built-in cell
     needs all meshes of its robot, which are built and not in git. Of another robot only the
     meshes in git are packed; without them the Studio draws a simplified arm.
     """
