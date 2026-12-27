@@ -22,7 +22,7 @@ export const KIND = "task.kind";
 
 /** From what a run is, over what it sees and does, to how it is judged. */
 export const GROUPS: readonly SettingsGroup[] = [
-  { id: "run", title: "Run", fields: ["custom_title", KIND, "task.fidelity", "task.controller", "seed", "duration_s", "dt_s"] },
+  { id: "run", title: "Run", fields: ["custom_title", "cell", KIND, "task.fidelity", "task.controller", "seed", "duration_s", "dt_s"] },
   {
     id: "part",
     title: "Part and its motion",

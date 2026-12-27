@@ -1809,7 +1809,18 @@ export default {
   "properties": {
     "actuator": {"$ref":"#/$defs/ActuatorLimits"},
     "calibration_mismatch": {"$ref":"#/$defs/CalibrationMismatch"},
-    "cell": {"type":["string","null"]},
+    "cell": {
+      "anyOf": [
+        {
+          "oneOf": [
+            {"const":"ur5e-bench","type":"string"},
+            {"const":"ur5e-fixed-camera","type":"string"},
+            {"const":"ur5e-grazing-laser","type":"string"}
+          ]
+        },
+        {"type":"null"}
+      ]
+    },
     "custom_title": {"type":["string","null"]},
     "dt_s": {"format":"double","title":"Dt","type":"number","x-unit":"s"},
     "duration_s": {"format":"double","title":"Duration","type":"number","x-unit":"s"},

@@ -4,7 +4,8 @@ import { type Root, createRoot } from "react-dom/client";
 import { TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import cellList from "../types/__fixtures__/cellList";
-import type { CellList } from "../types/api";
+import scenarioList from "../types/__fixtures__/scenarioList";
+import type { CellList, ScenarioConfig } from "../types/api";
 
 let list = cellList as CellList;
 vi.mock("../api/client", () => ({
@@ -47,7 +48,7 @@ it("offers the usable cells and says everything that is wrong with the others", 
   const trigger = page.querySelector("button")!;
   expect(trigger.textContent).toContain(list.cells[0]!.name);
   await click(trigger);
-  expect(document.querySelectorAll('[role="option"]')).toHaveLength(list.cells.length - broken.length);
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(1 + list.cells.length - broken.length);
   for (const cell of broken) {
     expect(option(cell.name)).toBeUndefined();
     expect(document.body.textContent).toContain(cell.name);
@@ -57,6 +58,25 @@ it("offers the usable cells and says everything that is wrong with the others", 
   expect(useCellStore.getState().selected).toEqual(file.id);
   expect(document.querySelector('[role="listbox"]')).toBeNull();
   expect(trigger.textContent).toContain(file.name);
+  await click(trigger);
+  await click(option("As the scenario says")!);
+  expect(useCellStore.getState().selected).toBeNull();
+});
+
+it("without a choice names the cell of the scenario", async () => {
+  const fixed = list.cells.filter((c) => c.built_in)[1]!;
+  const { activeScenario, activeCustomConfig } = useGuidanceStore.getState();
+  useGuidanceStore.setState({ scenarios: scenarioList, activeScenario: "g8_static_guide", activeCustomConfig: null });
+  await show(<CellButton />);
+  const trigger = page.querySelector("button")!;
+  expect(trigger.textContent).toContain(fixed.name);
+  await click(trigger);
+  expect(option("As the scenario says")!.textContent).toContain(`now ${fixed.name}`);
+  // A configuration says it itself.
+  const config = { id: "g8_static_guide" } as unknown as ScenarioConfig;
+  await act(async () => useGuidanceStore.setState({ activeCustomConfig: config }));
+  expect(trigger.textContent).toContain(list.cells[0]!.name);
+  useGuidanceStore.setState({ activeScenario, activeCustomConfig });
 });
 
 it("says in the list what to know about a usable cell", async () => {
@@ -92,11 +112,11 @@ it("says that the file of the chosen cell has changed, and takes the new version
   expect(page.textContent).toBe("");
 });
 
-it("names the errors when the chosen file has some now, and leads back to the built-in cell", async () => {
+it("names the errors when the chosen file has some now, and leads back to the cell of the scenario", async () => {
   useCellStore.setState({ selected: { name: broken[0]!.name, content_hash: "0" } });
   await show(<CellNotice />);
   expect(page.textContent).toContain(broken[0]!.problems[0]!);
-  await click(button("Use the built-in cell"));
+  await click(button("Use the cell of the scenario"));
   expect(useCellStore.getState().selected).toBeNull();
 });
 
@@ -120,10 +140,10 @@ for (const [name, Panel, run] of [
     useCellStore.setState({ selected: file.id });
     await show(<Panel />);
     expect(button(run).disabled).toBe(true);
-    expect(page.textContent).toContain("can only use the built-in cell");
-    await click(button("Use the built-in cell"));
+    expect(page.textContent).toContain("can only use the cell of the scenario");
+    await click(button("Use the cell of the scenario"));
     expect(button(run).disabled).toBe(false);
-    expect(page.textContent).not.toContain("can only use the built-in cell");
+    expect(page.textContent).not.toContain("can only use the cell of the scenario");
   });
 }
 

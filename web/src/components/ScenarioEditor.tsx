@@ -15,6 +15,7 @@ import {
   Upload,
 } from "lucide-react";
 import { generalProblem } from "../lib/apiError";
+import { cellKey } from "../lib/cells";
 import { fidelityOf, keptNames, keptTexts } from "../lib/runFamily";
 import { useEditorStore, type ConfigCheck, type EditorSection, buildCliCommand, slugifyTitle } from "../store/useEditorStore";
 import { useCellStore } from "../store/useCellStore";
@@ -160,7 +161,9 @@ export function ScenarioEditor() {
 
   const handleCopyCli = async () => {
     if (!current) return;
-    const cmd = buildCliCommand(current, cell?.name);
+    const cells = useCellStore.getState().list?.cells ?? [];
+    const built_in = cells.some((c) => c.built_in && cellKey(c.id) === cellKey(cell));
+    const cmd = buildCliCommand(current, cell && { name: cell.name, built_in });
     await navigator.clipboard.writeText(cmd);
     toast({ title: "CLI command copied", description: cmd, tone: "info" });
   };

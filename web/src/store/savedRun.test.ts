@@ -3,9 +3,11 @@ import type { CellId, CellList, LoggedRun, RunResponse, ShownRun } from "../type
 
 const builtIn: CellId = { name: "ur5e-bench", content_hash: "1" };
 const other: CellId = { name: "long-arm", content_hash: "2" };
+const fixed: CellId = { name: "fixed-camera", content_hash: "4" };
 const list = {
   cells: [
     { name: builtIn.name, built_in: true, state: "ready", id: builtIn },
+    { name: fixed.name, built_in: true, state: "ready", id: fixed },
     { name: other.name, built_in: false, state: "ready", id: other },
   ],
   notes: [],
@@ -71,6 +73,16 @@ it("opens with the saved run in its cell, and repeats it", async () => {
 
   await page().runSimulation();
   expect(ran).toEqual([{ config, cell: other }]);
+});
+
+it("repeats an older log in the cell that the server reads out of it, without choosing one", async () => {
+  const read = { ...config, cell: fixed.name };
+  const run = logged({ cell: { id: fixed }, config: read } as unknown as Partial<RunResponse>, builtIn);
+  const { page, stale, chosen } = await open(run);
+  expect(chosen()).toBeNull();
+  expect(stale()).toBeNull();
+  await page().runSimulation();
+  expect(ran).toEqual([{ config, cell: null }]);
 });
 
 it("never calls a run up to date that the server cannot draw or repeat, and asks for no images", async () => {

@@ -2,7 +2,7 @@
 
 import type { CellId, CellInfo, CellList, CellNotes } from "../types/api";
 
-/** One text per cell and content; empty for the built-in cell when it is named by absence. */
+/** One text per cell and content; empty when no cell is named. */
 export function cellKey(id: CellId | null | undefined): string {
   return id ? `${id.name}/${id.content_hash}` : "";
 }
@@ -19,23 +19,33 @@ export type CellStanding =
 
 export function standingOf(list: CellList | null, chosen: CellId | null): CellStanding {
   if (!chosen || !list) return { state: "listed" };
-  const files = list.cells.filter((c) => !c.built_in && c.name === chosen.name);
-  if (files.some((c) => cellKey(c.id) === cellKey(chosen))) return { state: "listed" };
-  const now = files[0];
+  const named = list.cells.filter((c) => c.name === chosen.name);
+  if (named.some((c) => cellKey(c.id) === cellKey(chosen))) return { state: "listed" };
+  const now = named.find((c) => !c.built_in);
   if (!now) return { state: "gone" };
   return now.id ? { state: "changed", now: now.id } : { state: "unusable", now };
 }
 
+/** The built-in cell that a scenario names, or the bench, the first one, for a scenario that names none. */
+export function ownCell(list: CellList | null, name: string | undefined): CellInfo | undefined {
+  return list?.cells.find((c) => c.built_in && (name === undefined || c.name === name));
+}
+
 /**
- * Whether a run was made in the chosen cell, by the cell that its log names. A log without a name
- * is from the time when there was only the built-in cell.
+ * Whether a run was made in the cell that the next one gets: the chosen one, or the built-in cell
+ * `own` that its scenario names. `ran` is the cell of the run. A log without one is from the time
+ * when there was only the bench.
  */
-export function ranInChosenCell(ran: CellId | undefined, chosen: CellId | null, list: CellList | null): boolean {
-  const builtIn = list?.cells.find((c) => c.built_in)?.id;
-  const wanted = chosen ?? builtIn;
-  // Before the first list arrives nothing but the built-in cell can have been chosen.
+export function ranInChosenCell(
+  ran: CellId | undefined,
+  chosen: CellId | null,
+  list: CellList | null,
+  own: string | undefined,
+): boolean {
+  const wanted = chosen ?? ownCell(list, own)?.id;
+  // Before the first list arrives no cell can have been chosen.
   if (!wanted) return true;
-  return cellKey(ran ?? builtIn) === cellKey(wanted);
+  return cellKey(ran ?? ownCell(list, undefined)?.id) === cellKey(wanted);
 }
 
 /** The server's notes on several runs, each once; one that is not for all runs names its runs. */

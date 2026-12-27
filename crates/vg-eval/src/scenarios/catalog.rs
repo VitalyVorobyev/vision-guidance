@@ -54,6 +54,9 @@ pub struct ScenarioDescriptor {
     /// Human-readable pass criteria generated from the preset [`AcceptanceGate`](crate::AcceptanceGate).
     #[serde(default)]
     pub success_criteria: Vec<String>,
+    /// The built-in cell that the scenario is made for, if it is not the bench.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<String>,
     /// Why the scenario fails as it is, for a scenario that does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_failure: Option<KnownFailure>,
@@ -205,6 +208,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
                 tags: about.tags,
                 goal: spec.goal.to_owned(),
                 success_criteria: success_criteria_for(&cfg),
+                cell: cfg.cell.clone(),
                 known_failure: known_failure(spec.id),
                 pipeline: about.pipeline,
                 fidelity_note: about.fidelity_note,

@@ -16,7 +16,7 @@ import {
   reduceStep,
 } from "../lib/liveRun";
 import { type Changes, type SettingKey, withChanges } from "../lib/settings";
-import { ranInChosenCell } from "../lib/cells";
+import { cellKey, ownCell, ranInChosenCell } from "../lib/cells";
 import { checkSelectedCell, useCellStore } from "./useCellStore";
 import { useViewStore } from "./useViewStore";
 import type {
@@ -272,7 +272,18 @@ export function nextFamily(s: GuidanceState): RunFamily {
   return s.made?.asked === config ? runFamily(s.runData) : configFamily(config);
 }
 
-/** The chosen cell as a request field; the built-in one is not named. */
+/**
+ * Name of the built-in cell that the scenario of the next run is made for; undefined for the bench.
+ * The configuration of an older log does not have it; its run came with the server's reading of it.
+ */
+export function ownCellName(s: GuidanceState): string | undefined {
+  const config = s.activeCustomConfig;
+  if (!config) return activeOf(s)?.cell;
+  const read = s.runData && s.made?.asked === config ? runConfig(s.runData) : config;
+  return read.cell;
+}
+
+/** The chosen cell as a request field; without a choice the server takes that of the scenario. */
 function chosenCell(): Pick<RunRequest, "cell"> {
   const { selected } = useCellStore.getState();
   return selected ? { cell: selected } : {};
@@ -389,8 +400,10 @@ function showWithItsSettings(run: ShownRun): void {
     activeCamera: primaryCamera(run.description?.tags),
   });
   if (run.cell) {
+    const { list, select } = useCellStore.getState();
+    const own = ownCell(list, config ? runConfig(run).cell : undefined);
     cellOfShownRun = true;
-    useCellStore.getState().select(run.cell.id);
+    select(own && cellKey(own.id) === cellKey(run.cell.id) ? null : run.cell.id);
     cellOfShownRun = false;
   }
   requestFrame();
@@ -761,7 +774,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     set({ running: true });
     try {
       const saved = opts?.scenario ? null : await api.savedRun();
-      // The list says which cell is the built-in one.
+      // The list says which cells are built in.
       if (saved) await Promise.all([cells, isKnown(saved.log.scenario_id)]);
       if (!signal.aborted) {
         if (saved) {
@@ -813,7 +826,7 @@ export function staleReason(
   const known = g.made?.runId === run_id && g.made.asked === nextRun(g);
   if (!known || (next.seed != null && next.seed !== log.seed)) return "settings";
   // By the cell it is drawn in: that of a saved log may have another name now.
-  return ranInChosenCell(g.runData.cell?.id ?? log.cell, c.selected, c.list) ? null : "cell";
+  return ranInChosenCell(g.runData.cell?.id ?? log.cell, c.selected, c.list, ownCellName(g)) ? null : "cell";
 }
 
 export function useStaleReason(): StaleReason | null {

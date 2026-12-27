@@ -4,7 +4,7 @@ import { Badge, Button, Table, type Column } from "@vitavision/ui";
 import { Activity, RefreshCw } from "lucide-react";
 import { verdictText } from "../lib/runModel";
 import { useGuidanceStore } from "../store/useGuidanceStore";
-import { BuiltInOnly, useOtherCell } from "./CellMenu";
+import { OwnCellOnly, useOtherCell } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
 import { familyFlags, runFamily } from "../lib/runFamily";
 import type { StepRecord, SweepPoint } from "../types/api";
@@ -17,7 +17,8 @@ export function SweepPanel() {
   const sweepError = useGuidanceStore((s) => s.sweepError);
   const runLatencySweep = useGuidanceStore((s) => s.runLatencySweep);
   const runData = useGuidanceStore((s) => s.runData);
-  const otherCell = useOtherCell();
+  const own = useGuidanceStore((s) => s.scenarios.find((d) => d.slug === s.activeScenario)?.cell);
+  const otherCell = useOtherCell(own);
   const otherChanges = useGuidanceStore((s) => Object.keys(s.changes).some((k) => k !== "seed"));
   const sweepsPose = sweepData.some((p) => p.final_pose_pos_mm != null);
   const showsPose = familyFlags(runFamily(runData)).cameraPath;
@@ -195,7 +196,7 @@ export function SweepPanel() {
           have no effect on it.
         </p>
       )}
-      <BuiltInOnly what="A sweep" />
+      <OwnCellOnly what="A sweep" own={own} />
       {sweepError && <ErrorCallout title={`The sweep of ${sweepScenario} failed`} messages={sweepError} />}
 
       {sweepData.length > 0 && (
