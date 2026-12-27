@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A scenario can name the built-in cell that it is made for** in its field `cell`; without it, it is made for the bench. `--cell`, the Studio or a request can choose another one, and a note then says for which cell the scenario is made. A scenario without `cell` gets the note only in another built-in cell, because it may be made for your own. New built-in cells: `ur5e-fixed-camera` and `ur5e-grazing-laser`. The cell menu of the Studio starts with "As the scenario says".
 - **The Studio says before a run that the chosen cell is not the one that the scenario is made for,** in the cell menu, in the list of scenarios and beside the run.
 - **The Editor has sliders for the calibration error of the external camera** in a run that this camera guides.
+- **A scenario of your own shows its name wherever the Studio names its run,** with the scenario that it comes from and the number of changes beside it. `vg-cli run` and `replay` print it as `name="…"` below the line `scenario=…`.
 
 ### Changed
 
@@ -21,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The one exception for older files: a fixed camera that somebody has changed is refused,** because it belongs into a cell file now. The message has the fields for that file and the command that gives the same run. If the file gives the camera an error and an uncertainty of 0, its run cannot be repeated as it was; the message says so and names an uncertainty with which the robot moves as before. A saved log with such a camera is still shown.
 - **The Studio shows a refusal with settings to paste line by line,** with a button that copies it.
 - **`laser_mismatch.force_grazing_incidence` is gone.** This laser is that of the cell `ur5e-grazing-laser`; older files are converted.
+- **`custom_title`, the name of a scenario of your own, has at most 80 characters, without line breaks or other control characters.** The Editor refuses another one. In a file, a saved log or a run request it is replaced, and a note says so.
 - **A run with a fixed camera states no uncertainty of the part if the cell leaves an error of the camera's lens open.** A note names the parameters. `uncertainty.assumed_exact` is used for this camera.
 - **API:** entries of `GET /api/scenarios` have `cell`, `GET /api/cells` lists several built-in cells, and `sigma_pos_mm` can be null.
 - **`vg-cli run` names changed settings that the run does not read,** with the reason.
