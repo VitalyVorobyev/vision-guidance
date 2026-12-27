@@ -7,7 +7,7 @@
 import type { Band } from "@vitavision/charts";
 import { cellKey } from "./cells";
 import { runConfig, taskOf } from "./runFamily";
-import { ownName } from "./runName";
+import { runLabel } from "./runName";
 import type {
   Isometry3Json,
   ObjectFollowGates,
@@ -228,7 +228,7 @@ export const measuredStats = (stats: PoseErrorStats | undefined): PoseErrorStats
 
 /** What a finished G7 run measured, kept to compare it with a run that differs in one switch. */
 export interface FollowRecord {
-  /** What the run is called: the user's own name, or its scenario. */
+  /** What the run is called, with the scenario behind a name of the user. */
   scenario: string;
   /** All that a run must have in common with it to be compared, as text. */
   settings: string;
@@ -278,7 +278,7 @@ export function recordFollow(history: readonly FollowRecord[], run: ShownRun): r
   const record: FollowRecord = {
     ...followSwitches(run),
     ...comparedAs(run),
-    scenario: ownName(runConfig(run)) ?? run.log.scenario_id,
+    scenario: runLabel(run),
     follow: measuredStats(rep.follow),
     camPath: run.log.steps
       .filter((_, k) => k % CAM_PATH_STRIDE === 0)

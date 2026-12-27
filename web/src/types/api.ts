@@ -903,8 +903,13 @@ export interface RunResponse {
   description: RunDescription;
   /** The configuration of the run as the server reads it, if `log.config` has another form, as in the log of an older version. */
   config?: ScenarioConfig;
-  /** How the run differs from the scenario that it names, one text for each value; empty if it does not. */
+  /**
+   * How the run differs from the scenario that it names, one text for each value; empty if it does not.
+   * A long list is cut, and its last text says how many are missing.
+   */
   changes: string[];
+  /** How many values differ, also those that `changes` leaves out. */
+  changes_total: number;
   /**
    * What an older configuration has and its run never used, one sentence each, which begins with the
    * setting: the blocks that were left out, and an `external_prior_mode` that was replaced. Absent if none.
@@ -937,13 +942,13 @@ export interface RunResponse {
   scene_note?: string;
 }
 
-type InBothRuns = "run_id" | "log" | "description" | "config" | "changes" | "left_out" | "notes" | "events" | "no_repeat" | "program_note" | "no_scene";
+type InBothRuns = "run_id" | "log" | "description" | "config" | "changes" | "changes_total" | "left_out" | "notes" | "events" | "no_repeat" | "program_note" | "no_scene";
 
 /**
  * A saved run of which only the log can be shown (`vg_server::LoggedRun`): its cell or its
  * configuration is not to be had. The server has no images of it.
  */
-export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "config" | "changes" | "left_out" | "notes" | "events" | "no_repeat" | "program_note"> & {
+export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "config" | "changes" | "changes_total" | "left_out" | "notes" | "events" | "no_repeat" | "program_note"> & {
   /** Absent if the server cannot read the configuration in the log. */
   description?: RunDescription;
   /** Why nothing is drawn, and what to do about it. */

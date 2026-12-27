@@ -1,7 +1,7 @@
 //! Plain-text run summaries printed by `run`, `compare`, `replay` and `replay-dataset`.
 
 use vg_core::{ExperimentLog, JointLimitsSummary, StaticViewStep, StereoPitchVerdict};
-use vg_eval::{PoseReachReport, ScenarioConfig, StaticGates, title_in_one_line};
+use vg_eval::{PoseReachReport, ScenarioConfig, StaticGates, can_be_in_a_line, title_in_one_line};
 
 /// Pose-reach outcome lines under a run summary.
 pub fn print_pose_reach(r: &PoseReachReport) {
@@ -202,10 +202,26 @@ pub fn print_summary(log: &ExperimentLog) {
 }
 
 /// The name that the user gave the scenario. It has a line of its own, so that the one before it has
-/// the same fields for every run. A log can hold any text, so it is quoted and escaped.
+/// the same fields for every run.
 fn own_name(config: &serde_json::Value) -> Option<String> {
     let title = title_in_one_line(config.get("custom_title")?.as_str()?)?;
-    Some(format!("name={title:?}"))
+    let title = title.replace('\\', r"\\").replace('"', "\\\"");
+    Some(format!("name=\"{}\"", in_one_line(&title)))
+}
+
+/// A text that comes from a log, which can hold anything: with a line break or a control character
+/// it could look like another line, or change what the terminal shows. These are escaped, and
+/// everything else stays as it is.
+pub(crate) fn in_one_line(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    for c in text.chars() {
+        if can_be_in_a_line(c) {
+            line.push(c);
+        } else {
+            line.extend(c.escape_default());
+        }
+    }
+    line
 }
 
 /// How close the joints came to their limits.
@@ -284,7 +300,12 @@ mod tests {
         let plain = name(json!("Schräge Fase, 2nd try"));
         assert_eq!(plain.unwrap(), r#"name="Schräge Fase, 2nd try""#);
         let forged = name(json!("a\"\nscenario=x success=true\u{1b}[2J"));
-        assert_eq!(forged.unwrap(), r#"name="a\" scenario=x success=true [2J""#);
+        assert_eq!(forged.unwrap(), r#"name="a\" scenario=x success=true[2J""#);
+        // `Debug` would print the joiner and the accent as numbers.
+        for shown in ["👩\u{200d}🔧 fix", "e\u{301}tape", "Schräge ≤ 3°"] {
+            assert_eq!(name(json!(shown)).unwrap(), format!("name=\"{shown}\""));
+        }
+        assert_eq!(name(json!(r"C:\new")).unwrap(), r#"name="C:\\new""#);
         let long = name(json!("é".repeat(5000))).unwrap();
         assert_eq!(long.chars().count(), "name=\"\"".len() + 80);
         assert!(

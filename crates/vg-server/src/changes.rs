@@ -4,6 +4,15 @@ use serde_json::{Map, Value};
 use vg_eval::{ScenarioConfig, fit_to_tool, with_editable_fields};
 use vg_sim::Cell;
 
+/// How a run differs from its scenario.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Changes {
+    /// One text for each value, and one more for the values after the first [`MAX_TEXTS`].
+    pub texts: Vec<String>,
+    /// How many values differ.
+    pub total: usize,
+}
+
 /// Texts of one run. A configuration that has little to do with the scenario is not listed whole.
 const MAX_TEXTS: usize = 12;
 /// Longest value that a text shows.
@@ -47,7 +56,7 @@ const NAMES: &[(&str, &str)] = &[
 /// scenario runs in `cell`. Empty for the scenario as it is.
 ///
 /// Without the cell nothing is said of the values that depend on it; see [`depends_on_cell`].
-pub(crate) fn changes(cell: Option<&Cell>, cfg: &ScenarioConfig) -> Vec<String> {
+pub(crate) fn changes(cell: Option<&Cell>, cfg: &ScenarioConfig) -> Changes {
     let preset = ScenarioConfig::preset(cfg.id);
     let mut preset = match cell {
         Some(cell) => fit_to_tool(cell, preset),
@@ -78,12 +87,12 @@ pub(crate) fn changes(cell: Option<&Cell>, cfg: &ScenarioConfig) -> Vec<String> 
         &mut out,
     );
     compare("", &run, &preset, &mut out);
-    if out.len() > MAX_TEXTS {
-        let more = out.len() - MAX_TEXTS;
+    let total = out.len();
+    if total > MAX_TEXTS {
         out.truncate(MAX_TEXTS);
-        out.push(format!("{more} other values"));
+        out.push(format!("{} other values", total - MAX_TEXTS));
     }
-    out
+    Changes { texts: out, total }
 }
 
 /// `preset` with the values of `cfg` that depend on the cell: those of the tool, and the panel,
@@ -189,7 +198,9 @@ mod tests {
     use vg_eval::{ScenarioId, ScenarioOverrides, ShapePreset, list_scenarios};
 
     fn of(cfg: &ScenarioConfig) -> Vec<String> {
-        changes(Some(Cell::built_in()), cfg)
+        let found = changes(Some(Cell::built_in()), cfg);
+        assert_eq!(found.total, found.texts.len());
+        found.texts
     }
 
     #[test]
@@ -210,18 +221,41 @@ mod tests {
         run.tool_gap_mm = Some(5.0);
         let texts = of(&cfg);
         assert_eq!(texts.len(), 2, "{texts:?}");
-        assert_eq!(changes(None, &cfg), Vec::<String>::new());
+        assert_eq!(changes(None, &cfg), Changes::default());
         assert!(depends_on_cell(&cfg));
 
         // Also with the panel of a seam written out, as the editor does it.
         let seam = ScenarioConfig::preset(ScenarioId::E5LapJointLaser);
         cfg = with_editable_fields(Cell::built_in(), seam).unwrap();
         assert!(cfg.seam().unwrap().surface_3d.is_some());
-        assert_eq!(changes(None, &cfg), Vec::<String>::new());
+        assert_eq!(changes(None, &cfg), Changes::default());
         assert!(depends_on_cell(&cfg));
         assert!(!depends_on_cell(&ScenarioConfig::preset(cfg.id)));
         cfg.seed += 1;
-        assert_eq!(changes(None, &cfg).len(), 1);
+        assert_eq!(changes(None, &cfg).total, 1);
+    }
+
+    #[test]
+    fn a_long_list_is_cut_and_the_number_of_changes_is_not() {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        cfg.seed += 1;
+        cfg.duration_s = 1.5;
+        cfg.dt_s = 0.02;
+        cfg.actuator.velocity_scale = 0.45;
+        cfg.timing.camera_fps = 31.0;
+        cfg.timing.delay_s = 0.011;
+        cfg.timing.jitter_s = 0.0017;
+        cfg.render.noise_std_dn = 3.5;
+        cfg.render.bg_dn = 41.0;
+        cfg.render.fg_dn = 151.0;
+        cfg.calibration_mismatch.eih_dx_mm = 0.1;
+        cfg.calibration_mismatch.eih_dy_mm = 0.1;
+        cfg.calibration_mismatch.eih_dz_mm = 0.1;
+        cfg.calibration_mismatch.eih_dyaw_deg = 0.1;
+        let found = changes(Some(Cell::built_in()), &cfg);
+        assert_eq!(found.total, 14, "{found:?}");
+        assert_eq!(found.texts.len(), MAX_TEXTS + 1);
+        assert_eq!(found.texts.last().unwrap(), "2 other values");
     }
 
     #[test]

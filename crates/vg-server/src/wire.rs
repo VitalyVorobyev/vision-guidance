@@ -214,8 +214,11 @@ pub struct RunResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<ScenarioConfig>,
     /// How the configuration of the run differs from the scenario that it names, one text for each
-    /// value. Empty for a run of the scenario as it is.
+    /// value. Empty for a run of the scenario as it is. A long list is cut, and its last text says how
+    /// many are missing.
     pub changes: Vec<String>,
+    /// How many values differ, also those that `changes` leaves out.
+    pub changes_total: usize,
     /// What an older configuration has and its run never used, one sentence each: the blocks that were
     /// left out, and an `external_prior_mode` that was replaced.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -246,6 +249,8 @@ pub struct LoggedRun {
     pub config: Option<ScenarioConfig>,
     /// As in [`RunResponse`]; empty if the configuration in the log cannot be read.
     pub changes: Vec<String>,
+    /// As in [`RunResponse`]; 0 if the configuration in the log cannot be read.
+    pub changes_total: usize,
     /// As in [`RunResponse`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,

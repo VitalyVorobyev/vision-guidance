@@ -66,8 +66,8 @@ fn a_name_with_line_breaks_makes_no_line_of_its_own() {
     assert_eq!(
         notes,
         format!(
-            "note: custom_title is now \"{now}\", because a name has at most 80 characters, and no \
-             line breaks or other control characters."
+            "note: custom_title is now \"{now}\", because a name has at most 80 characters, at least \
+             one that can be seen, and no line breaks or other control characters."
         )
     );
 }

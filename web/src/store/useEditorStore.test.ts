@@ -34,7 +34,7 @@ vi.mock("../api/client", () => ({
   },
 }));
 
-const { CHECK_DELAY_MS, buildCliCommand, slugifyTitle, useEditorStore } = await import("./useEditorStore");
+const { CHECK_DELAY_MS, buildCliCommand, numbered, slugifyTitle, useEditorStore } = await import("./useEditorStore");
 
 function sampleConfig(): ScenarioConfig {
   return {
@@ -396,6 +396,21 @@ describe("saved scenarios in the browser's storage", () => {
     expect(stored()).toEqual(["from b", "from a", "older"]);
     b.deleteSaved("older");
     expect(stored()).toEqual(["from b", "from a"]);
+    vi.unstubAllGlobals();
+  });
+
+  it("does not make a long name longer", async () => {
+    expect(numbered("part", 2)).toBe("part (2)");
+    for (const name of ["x".repeat(80), "x".repeat(77), "🔧".repeat(80)]) {
+      expect([...numbered(name, 2)]).toHaveLength([...name].length);
+      expect([...numbered(name, 10)]).toHaveLength([...name].length);
+    }
+    const long = `${"x".repeat(76)}🔧yz`;
+    const { a, b, stored } = await twoTabs([]);
+    a.saveCurrent(long);
+    const short = `${"x".repeat(75)} (2)`;
+    expect(b.saveCurrent(long)).toMatchObject({ saved: { name: short, config: { custom_title: short } }, taken: long });
+    expect(stored()).toEqual([short, long]);
     vi.unstubAllGlobals();
   });
 

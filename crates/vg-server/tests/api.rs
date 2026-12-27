@@ -1775,8 +1775,8 @@ async fn a_name_that_does_not_fit_is_refused_in_the_editor_and_replaced_in_a_fil
 
     let (status, body) = post_json(&app, "/api/preview-scene", sent.clone()).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let text = "custom_title must have at most 80 characters, and no line breaks or other control \
-                characters";
+    let text = "custom_title must have at most 80 characters, at least one that can be seen, and no line \
+                breaks or other control characters";
     let expected = serde_json::json!([{ "path": "custom_title", "text": text }]);
     assert_eq!(body["validation_errors"], expected);
 

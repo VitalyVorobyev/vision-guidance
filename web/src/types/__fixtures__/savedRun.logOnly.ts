@@ -5,6 +5,7 @@ import type { LoggedRun } from "../api";
 
 export default {
   "changes": ["Seed: 9007199254740993 (scenario: 401)"],
+  "changes_total": 1,
   "description": {
     "fidelity_note": "Tier B, synthetic image: grayscale camera images are produced by a fast rasteriser that shades the simulated cell analytically (overhead panel light, textured table, 3 mm brushed part with soft shadow and specular highlight) and processed by the classical perception operators. Not physically rendered, not real images; the robot arm is not in the image.",
     "pipeline": [
