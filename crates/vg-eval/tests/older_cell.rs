@@ -5,8 +5,17 @@ mod older_form;
 
 use older_form::{CELL_IN_TASK, with_cell_in_task, with_word, without_task};
 use serde_json::{Value, json};
-use vg_eval::{ReadConfig, ScenarioConfig, ScenarioId, unknown_fields};
-use vg_sim::FIXED_CAMERA_CELL;
+use vg_eval::golden::ScenarioRun;
+use vg_eval::{LoggedConfig, ReadConfig, ScenarioConfig, ScenarioId, unknown_fields};
+use vg_sim::{Cell, FIXED_CAMERA_CELL};
+
+/// `value` at the path `at` of `document`, as the text of an error writes it.
+fn set(document: &mut Value, at: &str, value: Value) {
+    let pointer = format!("/{}", at.replace(['.', '['], "/").replace(']', ""));
+    let (block, setting) = pointer.rsplit_once('/').unwrap();
+    let block = document.pointer_mut(block).expect("a block");
+    block[setting] = value;
+}
 
 type Form = fn(&ScenarioConfig) -> Value;
 
@@ -120,12 +129,9 @@ fn an_older_setting_that_contradicts_the_file_is_refused_with_its_place() {
             let why = refused(&|file| file[block]["static_camera"][setting] = json!("far"));
             assert!(why.contains(&at), "{why}");
         }
-        // Another camera.
-        let why = refused(&|file| file[block]["static_camera"]["range_m"] = json!(0.9));
-        assert!(
-            why.contains("range_m") && why.contains(FIXED_CAMERA_CELL),
-            "{why}"
-        );
+        // A camera that no cell can have.
+        let why = refused(&|file| file[block]["static_camera"]["focal_px"] = json!(0.0));
+        assert!(why.contains("No cell can have this camera: "), "{why}");
         // Two cameras, two errors of one camera and two names of one setting.
         let why = refused(&|file| file["cell"] = json!(FIXED_CAMERA_CELL));
         assert!(why.contains("leave this out"), "{why}");
@@ -138,4 +144,93 @@ fn an_older_setting_that_contradicts_the_file_is_refused_with_its_place() {
         let start = format!("{block}.static_camera.{center}: leave this out");
         assert!(why.starts_with(&start), "{why}");
     }
+}
+
+/// No cell of the program has such a camera. The refusal says how to write a cell file that has it:
+/// who follows it gets the run in the cell of the file with the camera of the file.
+#[test]
+fn an_older_file_with_a_camera_of_its_own_says_how_to_make_its_run() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideCalibError);
+    cfg.duration_s = 0.4;
+    let camera = json!({
+        "aim_mm": [5.0, -7.5, 38.0],
+        "azimuth_deg": 171.0,
+        "elevation_deg": 66.0,
+        "range_m": 0.8,
+        "resolution": [960, 600],
+        "focal_px": 1290.0,
+        "ext_sigma_mm": 0.4,
+        "ext_sigma_deg": 0.03,
+    });
+    let cells = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cells/");
+    let mut runs = Vec::new();
+    for (form, block) in FORMS {
+        let mut file = form(&cfg);
+        let stated = file[block]["static_camera"].as_object_mut().unwrap();
+        stated.extend(camera.as_object().unwrap().clone());
+        let as_saved = file.clone();
+        let why = read(&file).unwrap_err();
+        let (of_the_cell, of_the_file) = why.split_once("\nIn this configuration").expect("both");
+
+        let text = std::fs::read_to_string(format!("{cells}{FIXED_CAMERA_CELL}.json")).unwrap();
+        let mut cell: Value = serde_json::from_str(&text).unwrap();
+        let mut settings = 0;
+        let mut follow = |text: &str, document: &mut Value| {
+            for (at, value) in text
+                .lines()
+                .filter_map(|line| line.strip_prefix("  ")?.split_once(" = "))
+            {
+                set(document, at, serde_json::from_str(value).unwrap());
+                settings += 1;
+            }
+        };
+        follow(of_the_cell, &mut cell);
+        let start = format!("{block}.static_camera.");
+        let named = why.strip_prefix(&start).expect("the place of the settings");
+        let (named, _) = named.split_once(':').unwrap();
+        let block = file[block]["static_camera"].as_object_mut().unwrap();
+        for name in named.split(", ") {
+            assert!(block.remove(name).is_some(), "{name}");
+        }
+        follow(of_the_file, &mut file);
+        assert_eq!(settings, 8, "{why}");
+
+        assert_eq!(unknown_fields(&file).fields, []);
+        let today = read(&file).unwrap();
+        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("older-camera");
+        let robots = path.join("robots/ur5e");
+        std::fs::create_dir_all(&robots).unwrap();
+        std::fs::create_dir_all(path.join("cells")).unwrap();
+        for file in ["robot.json", "robot.urdf"] {
+            std::fs::copy(format!("{cells}../robots/ur5e/{file}"), robots.join(file)).unwrap();
+        }
+        let path = path.join("cells/mine.json");
+        std::fs::write(&path, cell.to_string()).unwrap();
+        let cell = Cell::load(&path).unwrap();
+        let run = ScenarioRun::run(&cell, &today).unwrap();
+        runs.push(run.golden_hashes().unwrap());
+
+        // A saved log is read, and drawn in its cell with that camera.
+        let LoggedConfig(logged) = serde_json::from_value(as_saved).unwrap();
+        let stated = logged.stated_cell.unwrap();
+        assert_eq!(stated.way_to_run().as_deref(), Some(why.as_str()));
+        let drawn = stated.in_cell(Cell::built_in()).unwrap();
+        let external = |cell: &Cell| {
+            let set = cell.assumed_calibration().unwrap();
+            serde_json::to_value(set.external).unwrap()
+        };
+        assert_eq!(external(&drawn), external(&cell));
+        let mut config = logged.config;
+        // Everything but the uncertainty, which nobody can see.
+        let run = ScenarioRun::run(&drawn, &config).unwrap();
+        let motion = &runs.last().unwrap().motion;
+        assert_eq!(run.golden_hashes().unwrap().motion, *motion);
+        // Its own cell is another one.
+        config.duration_s = 0.1;
+        let run = ScenarioRun::run(config.own_cell().unwrap(), &config).unwrap();
+        let usual = run.golden_hashes().unwrap();
+        let run = ScenarioRun::run(&drawn, &config).unwrap();
+        assert_ne!(run.golden_hashes().unwrap().motion, usual.motion);
+    }
+    assert!(runs.iter().all(|run| *run == runs[0]), "{runs:?}");
 }

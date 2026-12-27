@@ -19,7 +19,7 @@ use vg_sim::{
 };
 
 use super::config::default_false_proposal_times_s;
-use super::older_cell::{OlderCell, OlderFollow};
+use super::older_cell::{OlderCell, OlderFollow, StatedCell};
 use super::task::{Task, TaskKind, WrittenTask};
 use super::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, PlanarContourSpec,
@@ -39,7 +39,15 @@ pub struct ReadConfig {
     /// The `external_prior_mode` of an older file that `straight_line` replaces, because its scenario
     /// searched for a line in every mode.
     pub replaced_prior: Option<&'static str>,
+    /// What an older file stated about its cell. A configuration that can be run is in the cell that
+    /// it names now.
+    pub stated_cell: Option<StatedCell>,
 }
+
+/// The configuration in the log of a run. It is also read if its run cannot be made again as it is
+/// written, because the cell that an older version stated in it is none of the built-in ones.
+#[derive(Clone, Debug)]
+pub struct LoggedConfig(pub ReadConfig);
 
 /// Most settings that the note about [`ReadConfig::left_out`] names.
 const MAX_NAMED: usize = 8;
@@ -97,15 +105,25 @@ impl From<ScenarioConfig> for ReadConfig {
             config,
             left_out: Vec::new(),
             replaced_prior: None,
+            stated_cell: None,
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for LoggedConfig {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        let read = Written::deserialize(de)?.current();
+        read.map(Self).map_err(D::Error::custom)
     }
 }
 
 impl<'de> Deserialize<'de> for ReadConfig {
     fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-        Written::deserialize(de)?
-            .current()
-            .map_err(D::Error::custom)
+        let LoggedConfig(read) = LoggedConfig::deserialize(de)?;
+        match read.stated_cell.as_ref().and_then(StatedCell::way_to_run) {
+            Some(way) => Err(D::Error::custom(way)),
+            None => Ok(read),
+        }
     }
 }
 
@@ -226,8 +244,11 @@ impl Written {
             return Err(beside_the_task(&name, task.kind()));
         }
         let mut config = self.with_task(task);
-        older.name_the_cell(&mut config, false)?;
-        Ok(config.into())
+        let stated_cell = older.name_the_cell(&mut config, false)?;
+        Ok(ReadConfig {
+            stated_cell,
+            ..config.into()
+        })
     }
 
     /// The configuration of today that gives the run which the version of this form made of it.
@@ -283,11 +304,12 @@ impl Written {
             name_chosen(&name, &value, &usual_values(), &mut left_out);
         }
         let mut config = self.with_task(task);
-        older.name_the_cell(&mut config, true)?;
+        let stated_cell = older.name_the_cell(&mut config, true)?;
         Ok(ReadConfig {
             config,
             left_out,
             replaced_prior,
+            stated_cell,
         })
     }
 

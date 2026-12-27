@@ -9,9 +9,9 @@ use std::sync::Arc;
 use anyhow::{Context, Result as AnyResult, bail};
 use vg_core::{CellId, ExperimentLog};
 use vg_eval::{
-    ConfigError, ContentRef, ExternalPriorMode, FileDoubt, MAX_RUN_STEPS, ReadConfig, RunFiles,
-    ScenarioConfig, UPSTREAM_PINS, UnknownFields, doubtful_files, file_note, program_note,
-    run_memory, unknown_fields,
+    ConfigError, ContentRef, ExternalPriorMode, FileDoubt, LoggedConfig, MAX_RUN_STEPS, ReadConfig,
+    RunFiles, ScenarioConfig, StatedCell, UPSTREAM_PINS, UnknownFields, doubtful_files, file_note,
+    program_note, run_memory, unknown_fields,
 };
 use vg_program::PROGRAM;
 use vg_sim::Cell;
@@ -88,7 +88,7 @@ impl AppState {
     /// Call it after the cell folder and the workpieces are set: the cell of the log is looked
     /// up here.
     pub fn open_log(&mut self, log: ExperimentLog) -> Option<String> {
-        let read = read_json::<ReadConfig>(&log.config);
+        let read = read_json::<LoggedConfig>(&log.config).map(|LoggedConfig(read)| read);
         let description = read.as_ref().ok().map(|read| read.config.describe());
         let config = read.as_ref().ok();
         let config = config.and_then(|read| read_differently(&log, &read.config));
@@ -96,8 +96,13 @@ impl AppState {
         let cfg = read.as_ref().map(|read| &read.config);
         let events = cfg.map(ScenarioConfig::scheduled_events);
         let notes = cfg.map(ScenarioConfig::notes).unwrap_or_default();
+        let stated = read
+            .as_ref()
+            .ok()
+            .and_then(|read| read.stated_cell.as_ref());
         let made_in = log.cell.as_ref();
         let made_in = made_in.and_then(|id| self.cells.with_content_of(id));
+        let made_in = made_in.and_then(|cell| with_stated(cell, stated).ok());
         let cell = made_in.as_ref().map(|c| &c.cell);
         let changes = cfg.map(|cfg| changes(cell, cfg));
         let changes = changes.unwrap_or_default();
@@ -122,10 +127,16 @@ impl AppState {
             )
         });
         let (mut no_repeat, scene_note, unreadable) = known.unwrap_or_default();
+        let way_to_run = stated.and_then(StatedCell::way_to_run);
+        no_repeat.extend(
+            way_to_run
+                .zip(cfg.ok())
+                .map(|(why, cfg)| refusal(cfg, &why)),
+        );
         let program_note = program_note(&log, PROGRAM);
         let drawn = read
             .map_err(|e| format!("This version cannot read the configuration in the log: {e}."))
-            .and_then(|read| Ok((self.cell_to_draw(&log, &read.config)?, read)))
+            .and_then(|read| Ok((self.cell_to_draw(&log, &read)?, read)))
             .and_then(|(cell, read)| {
                 let cfg = &read.config;
                 let refused = check_config(self, &cell.cell, cfg).err();
@@ -184,8 +195,9 @@ impl AppState {
     fn cell_to_draw(
         &self,
         log: &ExperimentLog,
-        cfg: &ScenarioConfig,
+        read: &ReadConfig,
     ) -> Result<Arc<StudioCell>, String> {
+        let cfg = &read.config;
         let cell = match &log.cell {
             Some(id) => self
                 .cells
@@ -195,6 +207,7 @@ impl AppState {
             None => Arc::clone(self.cells.bench()),
         };
         let unfit = |why: String| format!("The configuration in the log cannot be drawn: {why}.");
+        let cell = with_stated(cell, read.stated_cell.as_ref()).map_err(unfit)?;
         cfg.validate_to_draw()
             .map_err(|errors| unfit(ConfigError::join(&errors)))?;
         check_files_and_workpiece(self, cfg).map_err(|e| unfit(e.error))?;
@@ -219,6 +232,18 @@ impl AppState {
              the server again."
         )
     }
+}
+
+/// `cell` with what the configuration of an older log stated about it.
+fn with_stated(
+    cell: Arc<StudioCell>,
+    stated: Option<&StatedCell>,
+) -> Result<Arc<StudioCell>, String> {
+    let Some(stated) = stated else {
+        return Ok(cell);
+    };
+    let cell = stated.in_cell(&cell.cell).map_err(|e| e.to_string())?;
+    Ok(StudioCell::new(cell))
 }
 
 fn refusal(cfg: &ScenarioConfig, why: &str) -> String {

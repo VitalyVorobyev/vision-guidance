@@ -19,9 +19,9 @@ pub mod workcell;
 pub use actuator::{ActuatorLimits, ActuatorState, ActuatorStep, KinematicActuator};
 pub use appearance::{AreaLight, CellAppearance, PartMaterial, TableMaterial};
 pub use cell::{
-    BUILT_IN_CELL_JSON, BUILT_IN_ROBOT_JSON, CELL_FORMAT, CapsuleSpec, Cell, CellFolder, CellRoles,
-    CellSpec, CellUncertainty, FIXED_CAMERA_CELL, GRAZING_LASER_CELL, StereoRole,
-    StereoUncertainty, TipView, ToolSpec, ToolUncertainty, pixel_in_view,
+    BUILT_IN_CELL_JSON, BUILT_IN_ROBOT_JSON, CELL_FORMAT, CameraUncertainty, CapsuleSpec, Cell,
+    CellFolder, CellRoles, CellSpec, CellUncertainty, FIXED_CAMERA_CELL, GRAZING_LASER_CELL,
+    StereoRole, StereoUncertainty, TipView, ToolSpec, ToolUncertainty, pixel_in_view,
 };
 pub use disturbance::{
     BurstDropModel, CalibrationMismatch, LaserCalibrationMismatch, Motion6Dof,

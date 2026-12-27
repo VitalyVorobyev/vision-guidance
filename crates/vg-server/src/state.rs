@@ -128,6 +128,8 @@ pub(crate) struct CachedRun {
     pub(crate) cfg: ScenarioConfig,
     /// What was left out of the configuration, see [`RunResponse::left_out`].
     pub(crate) left_out: Vec<String>,
+    /// Whether the log is of an older version that stated the cell itself, in part. `cell` has that.
+    pub(crate) states_its_cell: bool,
     pub(crate) log: ExperimentLog,
     pub(crate) cell: Workcell,
     /// Rays of each camera, by [`FrameCamera`]: built for its first image that is rendered
@@ -481,6 +483,7 @@ pub(crate) fn build_cached_run(
 ) -> anyhow::Result<CachedRun> {
     let read = cfg.into();
     let left_out = read.notes();
+    let states_its_cell = read.stated_cell.is_some();
     let cfg = read.config;
     // Draw and re-render with the workcell of the run.
     let given = cell;
@@ -500,6 +503,7 @@ pub(crate) fn build_cached_run(
     Ok(CachedRun {
         cfg,
         left_out,
+        states_its_cell,
         log,
         cell,
         rays: std::array::from_fn(|_| OnceLock::new()),

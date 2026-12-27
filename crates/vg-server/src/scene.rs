@@ -343,7 +343,12 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         border_rays_z1(&true_cal.external.params, true_cal.external.resolution)?;
 
     let stereo_rig = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig);
-    let mut run_notes = cell_notes(cached.cell.cell(), &cached.cfg);
+    let mut made_for = cached.cfg.clone();
+    if cached.states_its_cell {
+        // The cell that it names now has the camera of the log, and so has the one here.
+        made_for.cell = None;
+    }
+    let mut run_notes = cell_notes(cached.cell.cell(), &made_for);
     if cached.log.cell.is_none() {
         // Logs name their cell since there are others than the built-in one.
         run_notes.mismatch.push(
