@@ -10,7 +10,7 @@ import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import { ownCell } from "../lib/cells";
-import { useOtherCell } from "./CellMenu";
+import { useOtherCell, useOtherCellText } from "./CellMenu";
 import {
   FIDELITY_NAME,
   FIDELITY_TAG,
@@ -45,7 +45,7 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
   // The reasons for a failure are known of the cell of the scenario only: its name while another is chosen.
   const isOther = useOtherCell(sc.cell);
   const own = useCellStore((s) => ownCell(s.list, sc.cell)?.name);
-  const chosen = useCellStore((s) => s.selected?.name);
+  const otherCell = useOtherCellText(sc.cell);
   return (
     <div className="flex flex-col gap-3 text-[12px] leading-snug">
       <div>
@@ -63,11 +63,7 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
         <p className="mt-0.5 line-clamp-4 text-fg">{sc.goal || sc.description}</p>
       </section>
 
-      {sc.cell && isOther && (
-        <p className="border-l-2 border-amber-500 pl-2 text-xs text-fg">
-          Made for the cell {sc.cell}. The run would be made in {chosen}, the chosen one, where its limits may not fit.
-        </p>
-      )}
+      {otherCell && <p className="border-l-2 border-amber-500 pl-2 text-xs text-fg">{otherCell}</p>}
 
       {sc.known_failure && (
         <p className="border-l-2 border-amber-500 pl-2 text-xs text-fg">

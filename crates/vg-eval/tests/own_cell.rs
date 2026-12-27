@@ -108,8 +108,39 @@ fn the_choice_of_the_user_comes_before_the_cell_of_the_scenario() {
         assert!(note.contains(name), "{note}");
     }
     assert_eq!(about_the_cell(cfg.own_cell().unwrap(), &cfg), None);
-    // Who names no cell has nothing to say about another one.
+    // Who names no cell has the bench in mind, or a cell of his own.
     let plain = ScenarioConfig::preset(cfg.id);
     let other = Cell::built_in_with_name(GRAZING_LASER_CELL).unwrap();
-    assert_eq!(about_the_cell(other, &plain), None);
+    let note = about_the_cell(other, &plain).expect("a note");
+    for name in [GRAZING_LASER_CELL, bench.id().name.as_str()] {
+        assert!(note.contains(name), "{note}");
+    }
+    assert_eq!(about_the_cell(bench, &plain), None);
+
+    // A cell of the user, also with the name of one of the program.
+    let own = |name: &str| {
+        let robots = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/robots/ur5e/");
+        let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("own-cell");
+        for sub in ["robots/ur5e", "cells"] {
+            std::fs::create_dir_all(folder.join(sub)).unwrap();
+        }
+        for file in ["robot.json", "robot.urdf"] {
+            let copy = folder.join("robots/ur5e").join(file);
+            std::fs::copy(format!("{robots}{file}"), copy).unwrap();
+        }
+        let mut spec = serde_json::to_value(bench.spec()).unwrap();
+        spec["uncertainty"]["pixel_noise_floor_px"] = json!(0.16);
+        let path = folder.join(format!("cells/{name}.json"));
+        std::fs::write(&path, spec.to_string()).unwrap();
+        Cell::load(&path).unwrap()
+    };
+    let bench_name = bench.id().name.as_str();
+    for name in ["mine", bench_name, GRAZING_LASER_CELL] {
+        assert_eq!(about_the_cell(&own(name), &plain), None, "{name}");
+    }
+    let note = about_the_cell(&own("mine"), &cfg).expect("a note");
+    assert!(note.contains("in the cell `mine`"), "{note}");
+    let note = about_the_cell(&own(GRAZING_LASER_CELL), &cfg).expect("a note");
+    assert!(note.contains("content differs"), "{note}");
+    assert_eq!(note.matches(GRAZING_LASER_CELL).count(), 1, "{note}");
 }

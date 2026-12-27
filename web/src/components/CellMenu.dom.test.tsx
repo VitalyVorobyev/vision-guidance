@@ -98,9 +98,18 @@ it("says before the run that the chosen cell is not the one of the scenario", as
   expect(page.textContent).toContain(`The next run is made in the cell ${file.name}`);
   expect(page.textContent).toContain("made for the cell ur5e-fixed-camera");
   expect(page.querySelector('[aria-label="Not the cell of the scenario"]')).not.toBeNull();
-  // One that names no cell is at home in every one.
+  // One that names no cell may be made for the user's own one, but not for another built-in one.
   await act(async () => useGuidanceStore.setState({ activeScenario: "e4_eye_in_hand_contour_follow" }));
   expect(page.textContent).not.toContain("next run");
+  expect(page.querySelector('[aria-label="Not the cell of the scenario"]')).toBeNull();
+  await act(async () => useCellStore.setState({ selected: list.cells.filter((c) => c.built_in)[1]!.id }));
+  expect(page.textContent).toContain(`made for the cell ${list.cells[0]!.name}`);
+  expect(page.querySelector('[aria-label="Not the cell of the scenario"]')).not.toBeNull();
+  // The Vision Lab runs no scenario.
+  await act(async () => useGuidanceStore.setState({ workspaceTab: "vision" }));
+  expect(page.querySelector('[aria-label="Not the cell of the scenario"]')).toBeNull();
+  await act(async () => useGuidanceStore.setState({ workspaceTab: "sweep" }));
+  await act(async () => useCellStore.setState({ selected: file.id }));
   await act(async () => useGuidanceStore.setState({ activeScenario: "g8_static_guide" }));
   await click(button("Use the cell of the scenario"));
   expect(useCellStore.getState().selected).toBeNull();

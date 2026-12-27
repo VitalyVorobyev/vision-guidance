@@ -4,7 +4,7 @@ use anyhow::Result;
 use nalgebra::{Point3, Vector3};
 use serde::Serialize;
 use vg_control::GuidanceLawKind;
-use vg_core::{FidelityTier, StereoRigMode, m_to_mm};
+use vg_core::{CellId, FidelityTier, StereoRigMode, m_to_mm};
 use vg_sim::{Cell, CellDeviations, Shading, SimError, Surface3D, Workcell};
 
 use crate::image_runner::external_render_config;
@@ -526,18 +526,33 @@ pub fn panel_place(cell: &Cell, cfg: &ScenarioConfig) -> Option<PanelPlace> {
     panels_apart(cell, cfg).map(|p| p.place)
 }
 
+/// That `here` is another cell than the one that `cfg` is made for. A scenario that names no cell
+/// may well be made for the user's own one, so only another cell of the program is worth a word then.
+fn other_cell_note(here: &CellId, cfg: &ScenarioConfig) -> Option<String> {
+    let made_for = cfg.own_cell().ok()?.id();
+    let of_the_program = |id: &CellId| Cell::built_in_with_name(&id.name).map(Cell::id) == Some(id);
+    if made_for == here || cfg.cell.is_none() && !of_the_program(here) {
+        return None;
+    }
+    let (made, name) = (&made_for.name, &here.name);
+    let text = if made == name {
+        format!(
+            "this scenario is made for the cell `{made}` of the program, and this run is made in \
+             another cell with this name, whose content differs"
+        )
+    } else {
+        format!(
+            "this scenario is made for the cell `{made}`, and this run is made in the cell `{name}`"
+        )
+    };
+    Some(format!("{text}: its limits may not fit there"))
+}
+
 /// What a user should know about a run of `cfg` in `cell`.
 #[must_use]
 pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
     let mut notes = CellNotes::default();
-    if let (Some(made_for), here) = (&cfg.cell, &cell.id().name)
-        && cfg.own_cell().is_ok_and(|own| own.id() != cell.id())
-    {
-        notes.mismatch.push(format!(
-            "this scenario is made for the cell `{made_for}`, and this run is made in the cell \
-             `{here}`: its limits may not fit there"
-        ));
-    }
+    notes.mismatch.extend(other_cell_note(cell.id(), cfg));
     let (given, joints) = (cfg.actuator.joint_bias_rad.len(), cell.robot().dof());
     if given > 0 && given != joints {
         let effect = if given > joints {
