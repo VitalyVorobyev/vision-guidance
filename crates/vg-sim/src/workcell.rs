@@ -186,6 +186,78 @@ impl CellDeviations {
         }
         Ok(())
     }
+
+    /// A camera pose that the cell states as exact has no error: a run would tell perception that
+    /// it can rely on a wrong value.
+    fn check_exact(
+        &self,
+        cell: &Cell,
+        assumed: &CalibrationSet,
+        truth: &CalibrationSet,
+    ) -> Result<()> {
+        let listed = &cell.spec().uncertainty.assumed_exact;
+        // What the cell states, and the camera and the unit of the errors against it.
+        let mut stated: Vec<(String, &str, &str)> = Vec::new();
+        for name in assumed.exact_with_error(truth)? {
+            let Some((camera, axis)) = name.split_once(".pose.") else {
+                continue;
+            };
+            let (sigma, unit) = if axis.starts_with('r') {
+                ("rotation_sigma_deg", "_deg")
+            } else {
+                ("position_sigma_mm", "_mm")
+            };
+            let says = if listed.iter().any(|exact| exact == name) {
+                format!("uncertainty.assumed_exact of the cell has {name}")
+            } else {
+                format!("uncertainty.{camera}.{sigma} of the cell is 0")
+            };
+            if !stated.iter().any(|(known, ..)| *known == says) {
+                stated.push((says, camera, unit));
+            }
+        }
+        if stated.is_empty() {
+            return Ok(());
+        }
+        let mismatches = [
+            ("calibration_mismatch", serde_json::to_value(self.cameras)?),
+            ("stereo_mismatch", serde_json::to_value(self.stereo)?),
+        ];
+        let is_zero = |value: &serde_json::Value| {
+            let is_zero = |number: &serde_json::Value| number.as_f64() == Some(0.0);
+            value
+                .as_array()
+                .map_or_else(|| is_zero(value), |axes| axes.iter().all(is_zero))
+        };
+        let problems = stated.into_iter().map(|(says, camera, unit)| {
+            let mut errors = Vec::new();
+            for (group, fields) in &mismatches {
+                for (field, value) in fields.as_object().into_iter().flatten() {
+                    let (of_mounting, right_unit) =
+                        (*group == "calibration_mismatch", field.ends_with(unit));
+                    let concerns = match camera {
+                        "wrist_camera" => of_mounting && field.starts_with("eih_") && right_unit,
+                        "external_camera" => of_mounting && field.starts_with("ext_") && right_unit,
+                        // The eyes of the wrist pair, which move with the wrist camera. A turn
+                        // changes the place of the right one, too.
+                        _ => field.starts_with("eih_"),
+                    };
+                    if concerns && !is_zero(value) {
+                        errors.push(format!("{group}.{field} = {value}"));
+                    }
+                }
+            }
+            format!(
+                "{says}, but the scenario gives this camera an error: {}",
+                errors.join(", ")
+            )
+        });
+        let problems: Vec<_> = problems.collect();
+        Err(SimError::InvalidConfig(format!(
+            "{}. State an uncertainty as large as the error in the cell, or set the error to 0",
+            problems.join("; ")
+        )))
+    }
 }
 
 impl Workcell {
@@ -197,7 +269,8 @@ impl Workcell {
     ///   ([`Cell::assumed_calibration`]);
     /// - [`SimError::InvalidConfig`] for a deviation that is not finite, that puts the laser plane
     ///   behind the camera or the right eye of a stereo pair on the other side of the left one,
-    ///   or that belongs to a laser plane or stereo pair which the cell does not have.
+    ///   that belongs to a laser plane or stereo pair which the cell does not have, or that moves
+    ///   a camera whose pose the cell states as exact.
     pub fn from_cell(cell: &Cell, deviations: &CellDeviations) -> Result<Self> {
         deviations.check_finite()?;
         let assumed = cell.assumed_calibration()?;
@@ -221,6 +294,7 @@ impl Workcell {
                 m_to_mm(told.offset_m)
             )));
         }
+        deviations.check_exact(cell, &assumed, &truth)?;
         Self::assemble(cell.clone(), assumed, truth)
     }
 

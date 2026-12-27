@@ -522,7 +522,8 @@ pub(crate) fn build_cached_run(
 
 /// Reject a configuration that names a file the server does not open for a client or a
 /// workpiece it cannot resolve, whose seed the page cannot keep, or whose run in `cell` needs too
-/// much memory: a configuration error (400), not a failed run.
+/// much memory: a configuration error (400), not a failed run. The same for one that does not fit
+/// `cell`, with the status of [`ApiError::from_run`].
 pub(crate) fn check_config(
     state: &AppState,
     cell: &Cell,
@@ -530,7 +531,9 @@ pub(crate) fn check_config(
 ) -> Result<(), ApiError> {
     check_files_and_workpiece(state, cfg)?;
     check_seed("seed", cfg.seed)?;
-    check_memory(cell, cfg)
+    check_memory(cell, cfg)?;
+    let fits = scenario_workcell(cell, cfg);
+    fits.map(drop).map_err(|e| ApiError::from_run(&e))
 }
 
 /// Refuse a seed above [`MAX_SEED`]; `field` is its name in the request. The value is left out: a

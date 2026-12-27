@@ -2550,3 +2550,119 @@ fn a_tool_that_is_not_complete_is_rejected() {
         "uncertainty.tools.torch.position_sigma_mm"
     );
 }
+
+/// Perception would rely on a camera pose that is wrong. The refusal names what the cell states and
+/// the error against it, and an exact pose without an error is fine.
+#[test]
+fn a_camera_that_the_cell_states_as_exact_may_not_have_an_error() {
+    let refusal = |edit: &dyn Fn(&mut Value), deviations: &CellDeviations| {
+        let mut document = bench();
+        edit(&mut document);
+        let spec = CellSpec::from_json(&document.to_string()).unwrap();
+        let cell = Cell::built_in().with_spec(spec).unwrap();
+        Workcell::nominal(&cell).expect("nothing is wrong with the cell itself");
+        match Workcell::from_cell(&cell, deviations) {
+            Ok(_) => None,
+            Err(SimError::InvalidConfig(text)) => Some(text),
+            Err(other) => panic!("{other}"),
+        }
+    };
+    let zero = |camera: &'static str, sigma: &'static str| {
+        move |d: &mut Value| d["uncertainty"][camera][sigma] = json!(0.0)
+    };
+    let exact = |name: &'static str| {
+        move |d: &mut Value| {
+            d["uncertainty"]["assumed_exact"] = json!([name]);
+        }
+    };
+    let cameras = |cameras| CellDeviations {
+        cameras,
+        ..CellDeviations::default()
+    };
+    let moved = cameras(CalibrationMismatch {
+        eih_dx_mm: 0.5,
+        ext_d_mm: [0.0, 1.5, 0.0],
+        ..CalibrationMismatch::default()
+    });
+    let turned = cameras(CalibrationMismatch {
+        eih_dtilt_deg: [0.0, 0.1],
+        ext_drot_deg: [0.2, 0.0, 0.0],
+        ..CalibrationMismatch::default()
+    });
+    let pair = CellDeviations {
+        stereo: StereoCalibrationMismatch {
+            eih_vergence_deg: 0.1,
+            ..StereoCalibrationMismatch::default()
+        },
+        ..CellDeviations::default()
+    };
+    let (mm, deg) = ("position_sigma_mm", "rotation_sigma_deg");
+    let right = "wrist_stereo.right.pose.ry";
+    let left = "wrist_stereo.left.pose.tx";
+    type Edit<'a> = &'a dyn Fn(&mut Value);
+    let refused: [(Edit, &CellDeviations, &str, &str); 7] = [
+        (
+            &zero("external_camera", mm),
+            &moved,
+            "uncertainty.external_camera.position_sigma_mm of the cell is 0",
+            "an error: calibration_mismatch.ext_d_mm = [0.0,1.5,0.0]. ",
+        ),
+        (
+            &zero("external_camera", deg),
+            &turned,
+            "uncertainty.external_camera.rotation_sigma_deg of the cell is 0",
+            "an error: calibration_mismatch.ext_drot_deg = [0.2,0.0,0.0]. ",
+        ),
+        (
+            &zero("wrist_camera", mm),
+            &moved,
+            "uncertainty.wrist_camera.position_sigma_mm of the cell is 0",
+            "an error: calibration_mismatch.eih_dx_mm = 0.5. ",
+        ),
+        (
+            &zero("wrist_camera", deg),
+            &turned,
+            "uncertainty.wrist_camera.rotation_sigma_deg of the cell is 0",
+            "an error: calibration_mismatch.eih_dtilt_deg = [0.0,0.1]. ",
+        ),
+        (
+            &exact(right),
+            &pair,
+            "uncertainty.assumed_exact of the cell has wrist_stereo.right.pose.ry",
+            "an error: stereo_mismatch.eih_vergence_deg = 0.1. ",
+        ),
+        (
+            &exact(left),
+            &moved,
+            "uncertainty.assumed_exact of the cell has wrist_stereo.left.pose.tx",
+            "an error: calibration_mismatch.eih_dx_mm = 0.5. ",
+        ),
+        (
+            &|d| {
+                zero("wrist_camera", mm)(d);
+                zero("external_camera", mm)(d);
+            },
+            &moved,
+            "uncertainty.wrist_camera.position_sigma_mm of the cell is 0",
+            "uncertainty.external_camera.position_sigma_mm of the cell is 0",
+        ),
+    ];
+    for (edit, deviations, stated, error) in refused {
+        let text = refusal(edit, deviations).expect("refused");
+        assert!(text.contains(stated) && text.contains(error), "{text}");
+        assert!(
+            text.contains("State an uncertainty as large as the error"),
+            "{text}"
+        );
+    }
+    let fine: [(Edit, &CellDeviations); 5] = [
+        (&|_| {}, &moved),
+        (&zero("external_camera", mm), &turned),
+        (&zero("wrist_camera", deg), &moved),
+        (&zero("external_camera", mm), &pair),
+        (&exact(left), &pair),
+    ];
+    for (edit, deviations) in fine {
+        assert_eq!(refusal(edit, deviations), None);
+    }
+}

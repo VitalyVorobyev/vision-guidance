@@ -147,6 +147,27 @@ fn an_older_setting_that_contradicts_the_file_is_refused_with_its_place() {
     }
 }
 
+const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/");
+
+fn fixed_camera_cell() -> Value {
+    let text = std::fs::read_to_string(format!("{ASSETS}cells/{FIXED_CAMERA_CELL}.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+/// The cell of the file `document`, in the folder `name` of its own beside the robot.
+fn cell_of(document: &Value, name: &str) -> Cell {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let robots = path.join("robots/ur5e");
+    std::fs::create_dir_all(&robots).unwrap();
+    std::fs::create_dir_all(path.join("cells")).unwrap();
+    for file in ["robot.json", "robot.urdf"] {
+        std::fs::copy(format!("{ASSETS}robots/ur5e/{file}"), robots.join(file)).unwrap();
+    }
+    let path = path.join("cells/mine.json");
+    std::fs::write(&path, document.to_string()).unwrap();
+    Cell::load(&path).unwrap()
+}
+
 /// No cell of the program has such a camera. The refusal says how to write a cell file that has it:
 /// who follows it gets the run in the cell of the file with the camera of the file.
 #[test]
@@ -163,7 +184,6 @@ fn an_older_file_with_a_camera_of_its_own_says_how_to_make_its_run() {
         "ext_sigma_mm": 0.4,
         "ext_sigma_deg": 0.03,
     });
-    let cells = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cells/");
     let mut runs = Vec::new();
     for (form, block) in FORMS {
         let mut file = form(&cfg);
@@ -173,8 +193,7 @@ fn an_older_file_with_a_camera_of_its_own_says_how_to_make_its_run() {
         let why = read(&file).unwrap_err();
         let (of_the_cell, of_the_file) = why.split_once("\nIn this configuration").expect("both");
 
-        let text = std::fs::read_to_string(format!("{cells}{FIXED_CAMERA_CELL}.json")).unwrap();
-        let mut cell: Value = serde_json::from_str(&text).unwrap();
+        let mut cell = fixed_camera_cell();
         let mut settings = 0;
         let mut follow = |text: &str, document: &mut Value| {
             for (at, value) in text
@@ -198,16 +217,7 @@ fn an_older_file_with_a_camera_of_its_own_says_how_to_make_its_run() {
 
         assert_eq!(unknown_fields(&file).fields, []);
         let today = read(&file).unwrap();
-        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("older-camera");
-        let robots = path.join("robots/ur5e");
-        std::fs::create_dir_all(&robots).unwrap();
-        std::fs::create_dir_all(path.join("cells")).unwrap();
-        for file in ["robot.json", "robot.urdf"] {
-            std::fs::copy(format!("{cells}../robots/ur5e/{file}"), robots.join(file)).unwrap();
-        }
-        let path = path.join("cells/mine.json");
-        std::fs::write(&path, cell.to_string()).unwrap();
-        let cell = Cell::load(&path).unwrap();
+        let cell = cell_of(&cell, "older-camera");
         let run = ScenarioRun::run(&cell, &today).unwrap();
         runs.push(run.golden_hashes().unwrap());
 
@@ -234,6 +244,74 @@ fn an_older_file_with_a_camera_of_its_own_says_how_to_make_its_run() {
         assert_ne!(run.golden_hashes().unwrap().motion, usual.motion);
     }
     assert!(runs.iter().all(|run| *run == runs[0]), "{runs:?}");
+}
+
+/// The older versions ran a camera that counts as exact although it has an error. No cell can state
+/// that, so the refusal does not promise the same run and names an uncertainty that a run can have.
+#[test]
+fn an_older_file_with_an_error_of_an_exact_camera_says_that_its_run_cannot_be_repeated() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideCalibError);
+    cfg.duration_s = 0.4;
+    let cases: [((f64, f64), _, _); 5] = [
+        // The sigmas and errors (mm, deg), then the sigmas of the cell.
+        ((0.0, 0.02), ([1.0, -2.5, 0.0], [0.1; 3]), Some((2.5, 0.02))),
+        ((0.3, 0.0), ([1.0; 3], [0.0, 0.0, -0.4]), Some((0.3, 0.4))),
+        ((0.0, 0.0), ([0.5; 3], [0.2; 3]), Some((0.5, 0.2))),
+        // An exact camera without an error is a cell of today.
+        ((0.0, 0.0), ([0.0; 3], [0.0; 3]), None),
+        ((0.0, 0.02), ([0.0; 3], [0.1; 3]), None),
+    ];
+    for (form, block) in FORMS {
+        for ((sigma_mm, sigma_deg), (error_mm, error_deg), written) in cases {
+            let mut file = form(&cfg);
+            let camera = &mut file[block]["static_camera"];
+            camera["ext_sigma_mm"] = json!(sigma_mm);
+            camera["ext_sigma_deg"] = json!(sigma_deg);
+            camera["ext_mismatch_mm"] = json!(error_mm);
+            camera["ext_mismatch_deg"] = json!(error_deg);
+            let why = read(&file).unwrap_err();
+            assert_eq!(
+                why.contains("cannot be repeated"),
+                written.is_some(),
+                "{why}"
+            );
+            assert_eq!(why.contains("For the same run"), written.is_none(), "{why}");
+            let (mm, deg) = written.unwrap_or((sigma_mm, sigma_deg));
+            let line = why
+                .lines()
+                .find_map(|l| l.strip_prefix("  uncertainty.external_camera = "));
+            let sigmas: Value = serde_json::from_str(line.expect("the uncertainty")).unwrap();
+            assert_eq!(sigmas["position_sigma_mm"], json!(mm), "{why}");
+            assert_eq!(sigmas["rotation_sigma_deg"], json!(deg), "{why}");
+            for (name, contradicts) in [
+                ("ext_sigma_mm is 0", mm != sigma_mm),
+                ("ext_sigma_deg is 0", deg != sigma_deg),
+            ] {
+                assert_eq!(why.contains(name), contradicts, "{why}");
+            }
+            if block != "task" || written.is_none() {
+                continue;
+            }
+
+            // With these sigmas the cell runs, and the robot moves as with a sigma that is nearly 0.
+            let mut today = cfg.clone();
+            today.calibration_mismatch.ext_d_mm = error_mm;
+            today.calibration_mismatch.ext_drot_deg = error_deg;
+            let run = |sigmas: &Value| {
+                let mut cell = fixed_camera_cell();
+                cell["uncertainty"]["external_camera"] = sigmas.clone();
+                let run = ScenarioRun::run(&cell_of(&cell, "exact-camera"), &today)?;
+                run.golden_hashes()
+            };
+            let made = run(&sigmas).unwrap();
+            let mut nearly = sigmas;
+            nearly["position_sigma_mm"] = json!(sigma_mm.max(1e-9));
+            nearly["rotation_sigma_deg"] = json!(sigma_deg.max(1e-9));
+            let nearly = run(&nearly).unwrap();
+            assert_eq!(made.motion, nearly.motion);
+            assert_ne!(made, nearly, "the run states its uncertainty");
+        }
+    }
 }
 
 /// With a grazing laser the older versions took nothing else from `laser_mismatch`.
