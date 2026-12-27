@@ -6,7 +6,7 @@
 contains a simulated robot cell, with a camera on the wrist of the arm and another above
 the table, classical image measurement, several visual-servoing controllers, a
 deterministic experiment runner and a web application, the Studio, for looking at runs.
-The built-in cell has a UR5e; other cells are loaded from a [cell file](cell-file.md).
+The built-in cells have a UR5e; other cells are loaded from a [cell file](cell-file.md).
 
 This book explains that system from first principles. It is written for an engineer or
 student who is comfortable with linear algebra and some programming, and who has not

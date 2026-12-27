@@ -273,7 +273,8 @@ camera frame counts once.
 
 Chapter 13 ("A static camera guides the robot") describes the method. A static camera,
 1920 × 1200 at 0.85 m and 70° elevation (3.21 px/mm at the part), sees the turned housing
-on a fixture plate on the table at 15 Hz. Every row is **tier B, one seed (the
+on a fixture plate on the table at 15 Hz. It is the external camera of the cell
+`ur5e-fixed-camera`, which these scenarios name. Every row is **tier B, one seed (the
 preset's)**. "Measured" is the object pose at the last frame the camera saw it, against the
 truth. "Hidden at the end" is scored on truth: at the last capture the robot at its true
 joints hides more than 60 % of the true part's edge samples from the true camera.
@@ -575,7 +576,7 @@ the scenarios.
 | | |
 |---|---|
 | **Goal** | Refuse to triangulate when viewing rays are nearly parallel to the laser sheet |
-| **Setup** | Assumed laser plane forced to a near-parallel orientation |
+| **Setup** | the cell `ur5e-grazing-laser`, whose light sheet is almost parallel to the viewing rays |
 | **Command** | `vg-cli run e5_grazing_ray_guard` |
 | **Gate** | the controller must reach `Stopped` |
 | **Result** | no valid observation at any step; `Hold` from the first step, `Stopped` at 0.50 s; the robot does not move. **Tier B, seed 504, one run** of 2.5 s |

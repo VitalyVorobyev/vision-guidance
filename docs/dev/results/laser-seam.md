@@ -153,7 +153,7 @@ Two places still use the direction that the tracker supplies: where there is les
 | `e5_overhead_guided_laser_lock` | 0.114 / 0.113 | 0.032 / 0.032 | 0.111 / 0.111 | 0.277 / 0.237 | yes / yes |
 | `e5_spatter_and_moving_seam` | 3.051 / 2.966 | 0.556 / 0.535 | 1.232 / 1.244 | 8.473 / 8.636 | no / no |
 
-`e5_grazing_ray_guard` and `e5_cross_sensor_calib_watchdog` do not change.
+`e5_grazing_ray_guard` and `e5_cross_sensor_calib_watchdog` do not change. (Since 2026-12-27 the laser of `e5_grazing_ray_guard` is that of the cell `ur5e-grazing-laser` and no longer a flag of the scenario; its hashes stay. In the bench the same scenario fails, because the controller does not stop.)
 
 - **`e5_laser_calib_mismatch` no longer turns away from the seam.** The turn of 48° RMS needed both the wrong laser plane and the short baseline. The wrong depth makes the tool climb, and while it climbs the stripe runs back along the seam, by 0.30 and 0.52 mm between the first frames; the old rule took its direction from such pairs. The run still fails its stand-off limit, on purpose: it settles at 16.0 mm, 14.9 mm RMS with the start, of 1.0 mm. Rotation RMS with other laser planes, before / after:
 

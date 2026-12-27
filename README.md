@@ -98,7 +98,7 @@ Nothing here avoids joint limits or collisions, or uses spare joints.
 
 | Function | What it covers | Book chapter |
 |---|---|---|
-| Robot cell | Robot, cameras, table, laser, tool and their uncertainties, read from a JSON file that names the files of the robot. The built-in cell has a UR5e, and there is an example with an ABB IRB 1200 | [Cell file][cell] |
+| Robot cell | Robot, cameras, table, laser, tool and their uncertainties, read from a JSON file that names the files of the robot. The built-in cells have a UR5e, and there is an example with an ABB IRB 1200 | [Cell file][cell] |
 | Arm | Limits on joint position, speed and acceleration, with optional lag, delay and joint errors | [3][ch3] |
 | Images | Exact points with noise, or drawn images of flat parts, 3D parts and laser stripes, with lens distortion, glare, shadows and sensor noise | [4][ch4] |
 | Time | Exposure, delay and lost frames; sweeps over the delay | [8][ch8] |

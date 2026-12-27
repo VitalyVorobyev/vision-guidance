@@ -27,6 +27,8 @@ The mesh renderer already draws the UR5e and a held plate (`vg_sim::robot_occlud
 `F16`). G8 uses that to make the occlusion real in the image and asks whether perception can
 *predict* it without truth.
 
+**Since 2026-12-27 the camera and its uncertainty come from the cell** ([ADR 0020](0020-cell-file-and-task-type.md), decision 9). Where the text below says that the scenario places the camera (`look_at`, `StaticCameraSpec::systematic_covariance`, `ext_sigma_mm`, `ext_sigma_deg`, `static_camera.ext_mismatch_*`), read: the external camera of the cell `ur5e-fixed-camera`, its block in `uncertainty`, and `calibration_mismatch.ext_*`. The numbers are the same.
+
 ## Decision
 
 ### 1. One loop, one runner

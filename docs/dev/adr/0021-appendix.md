@@ -142,7 +142,7 @@ For each view, hand-eye and board pose were re-estimated from the other views wi
 | Simulated edge | `observer.rs`, `cal_var_lat` | as the edge tracker |
 | Stereo edge | both eyes' totals, baseline and vergence sigma | `edge_tracker.rs`, `eyes_agree`: a disagreement is `Ambiguous`; it also sets the step of the plane height (0.5, 1 or 0) and whether the height is confirmed |
 | Part pose | `part_pose.rs`, `cal_var_xy_mm2` | nowhere outside its tests |
-| Static camera | `static_camera.rs`, `systematic_covariance` | `static_cam.rs`, score only |
+| Static camera | `static_camera.rs`, `StaticCameraError`, from the cell | `static_cam.rs`, score only |
 
 The laser limit compares the norm of the three sigmas, which is 1.89 times the seam sigma. It is reached at 2.65 mm. In the simulator the controller defines the torch point in the camera frame, so the hand-eye error cancels in its commands; the score counts it. A real torch sits on the flange, where it does not cancel; the limit is kept for that case.
 

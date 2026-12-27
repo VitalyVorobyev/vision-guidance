@@ -19,6 +19,8 @@ The manipulability at home is 0.0761 (UR5e: 0.0820), so [ADR 0020](../adr/0020-c
 
 ### All 52 presets
 
+**What no longer holds (2026-12-27).** The numbers on this page are not measured again. When they were measured, the five `g8_*` scenarios brought their fixed camera into any cell, and `e5_grazing_ray_guard` its laser. Now both belong to a cell, `ur5e-fixed-camera` and `ur5e-grazing-laser`, and `--cell` with one of the ABB files replaces this cell. A `g8_*` run then uses the overhead camera of the ABB cell, and `e5_grazing_ray_guard` its ordinary laser. In the bench, which has the overhead camera and the laser of the first ABB cell, none of the six passes: the fixed camera never finds the part, and the laser run does not stop. So the lines about these six presets do not describe a run of today: their share in the passes of the tables, `g8_static_guide` in the list of RMS errors, and `e5_grazing_ray_guard` among the laser runs that pass. An ABB cell with such a camera or laser needs a cell file of its own.
+
 Each preset ran once with `--cell`, with no change to a preset, limit or gain (aarch64-macos): 44 pass, 8 fail, none is refused. Six of the eight fail with the UR5e as well: `e5_curved_surface_seam`, `e5_laser_calib_mismatch`, `e5_spatter_and_moving_seam`, `e5_variable_gap_adaptive_speed`, `g1_pose_reach_calib_mismatch` and `g7_clutter_classical`. The other two:
 
 | Preset | Gate | UR5e | ABB |
