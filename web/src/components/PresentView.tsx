@@ -11,6 +11,7 @@ import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import { FIDELITY_NAME } from "../lib/scenarioBrowser";
 import { seedText } from "../lib/runModel";
+import { runName } from "../lib/runName";
 import { FrameView } from "./CameraInset";
 import { frameScene } from "../lib/frameOverlay";
 import { ERROR_SCALE, SIGMA_SCALE, frameStepFor } from "../lib/g7Story";
@@ -67,6 +68,7 @@ export function PresentView({ shape, short }: { shape?: ShapePreset | undefined;
   }, [forceMeshes]);
 
   const sc = scenarios.find((d) => d.slug === runData?.log.scenario_id);
+  const called = sc && runData && runName(runData, sc.title);
   const tierB = runData?.log.fidelity === "synthetic_image";
   const staticCam = isStaticCamera(runData);
 
@@ -82,21 +84,23 @@ export function PresentView({ shape, short }: { shape?: ShapePreset | undefined;
         />
       )}
 
-      {sc && runData && short && (
+      {called && short && (
         <div className="pointer-events-none absolute top-4 left-4 rounded-control bg-black/55 px-4 py-2.5 text-white">
-          <div className="text-[26px] leading-tight font-semibold tracking-tight">{sc.title}</div>
+          <div className="text-[26px] leading-tight font-semibold tracking-tight wrap-anywhere">{called.name}</div>
+          {called.from && <div className="mt-0.5 text-[18px] text-white/85 wrap-anywhere">{called.from}</div>}
           <div className="mt-0.5 text-[18px] text-white/85">
             Simulated{tierB && ", with images drawn by a program"}
           </div>
         </div>
       )}
-      {sc && runData && !short && (
+      {called && !short && (
         <div
           className={`pointer-events-none absolute top-4 left-4 ${runData.object_follow?.scene ? "max-w-[64%]" : "max-w-[46%]"} rounded-control bg-black/45 px-3 py-2 text-white backdrop-blur-sm`}
         >
-          <div className="text-[13px] font-semibold tracking-tight">
-            {sc.title}
+          <div className="text-[13px] font-semibold tracking-tight wrap-anywhere">
+            {called.name}
           </div>
+          {called.from && <div className="mt-0.5 text-[11px] text-white/80 wrap-anywhere">{called.from}</div>}
           <div className="mt-0.5 text-[11px] text-white/80">
             {FIDELITY_NAME[runData.log.fidelity] ?? runData.log.fidelity}
             {tierB && " (rendered, not a real camera)"} · seed {seedText(runData.log.seed)}

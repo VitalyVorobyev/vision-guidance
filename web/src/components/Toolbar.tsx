@@ -2,6 +2,7 @@ import { Badge, Button, ThemeToggle, Tooltip } from "@vitavision/ui";
 import { Play, Radio, RefreshCw, RotateCw, Square } from "lucide-react";
 import { familyFlags } from "../lib/runFamily";
 import { scenarioMeta, verdictText } from "../lib/runModel";
+import { ownName } from "../lib/runName";
 import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { nextFamily, useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT } from "../lib/stale";
@@ -92,6 +93,7 @@ export function Toolbar() {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const activeCustomConfig = useGuidanceStore((s) => s.activeCustomConfig);
+  const customName = ownName(activeCustomConfig);
   const live = useGuidanceStore((s) => s.live);
   const stale = useStaleReason();
   const streaming = live != null && live.status !== "done";
@@ -117,10 +119,12 @@ export function Toolbar() {
         <CellButton />
         {inStudio && <ScenarioButton />}
         {inStudio && activeCustomConfig && (
-          <Tooltip content="The next run uses a configuration of its own, not the settings on the Setup tab">
-            <span className="inline-flex">
-              <Badge tone="warning">
-                {activeCustomConfig.custom_title?.trim() || "Custom"}
+          <Tooltip
+            content={`${customName ? `${customName}. ` : ""}The next run uses a configuration of its own, not the settings on the Setup tab`}
+          >
+            <span className="inline-flex max-w-56 min-w-0 xl:shrink-0">
+              <Badge tone="warning" className="min-w-0">
+                <span className="truncate">{customName ?? "Custom"}</span>
               </Badge>
             </span>
           </Tooltip>

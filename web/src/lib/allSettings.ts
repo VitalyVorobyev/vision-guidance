@@ -57,7 +57,7 @@ export const GROUPS: readonly SettingsGroup[] = [
   { id: "gate", title: "Limits for a passed run", fields: ["gate"] },
 ];
 
-/** `id` is the scenario itself, chosen above the form; a change of the others changes no run. */
+/** `id` is the scenario that this one comes from, chosen above the form; a change of the others changes no run. */
 export const LEFT_OUT: readonly string[] = ["id", "task.ibvs.assumed_depth_m"];
 
 /** Choices whose few names are too long to stand side by side in the column of the form. */
@@ -77,6 +77,7 @@ const axes = (path: string, unit: string) =>
 
 /** Names for settings whose own ones say too little. */
 export const NAMES: Record<string, FieldUi> = {
+  custom_title: { label: "Name of your scenario" },
   "calibration_mismatch.ext_d_mm": { label: "Shift of the external camera" },
   "calibration_mismatch.ext_drot_deg": { label: "Turn of the external camera" },
   ...Object.fromEntries([

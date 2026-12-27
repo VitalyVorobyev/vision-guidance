@@ -263,6 +263,12 @@ describe("cluttered showcases compared", () => {
     expect(sceneCounterpart(h, run("e4_x", "none", changed))?.slug).toBe("g7_clutter_proposals");
     expect(sceneCounterpart([], run("g7_clutter_classical", "none", changed))).toBeNull();
   });
+
+  it("calls the other run by the name that the user gave", () => {
+    const own = run("g7_clutter_proposals", "simulated");
+    own.log.config!.custom_title = "Mine";
+    expect(sceneCounterpart(recordFollow([], own), run("g7_clutter_classical", "none"))?.slug).toBe("Mine");
+  });
 });
 
 describe("hiddenAtEnd", () => {
