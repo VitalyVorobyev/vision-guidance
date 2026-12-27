@@ -1639,6 +1639,41 @@ async fn a_configuration_that_cannot_be_checked_is_refused() {
     assert_eq!(status, StatusCode::OK);
 }
 
+/// A live request is a run or a configuration, and the reason why it cannot be read is that of the
+/// route that takes only this one.
+#[tokio::test]
+async fn a_live_request_that_cannot_be_read_says_why() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(&app, "/api/scenarios/g8_static_guide/config").await;
+    let good: Value = serde_json::from_slice(&raw).unwrap();
+    let mut wrong_type = good.clone();
+    wrong_type["dt_s"] = "fast".into();
+    // The camera of an older version, for which the refusal has the settings of a cell.
+    let preset = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::G8StaticGuide);
+    let mut own_camera = older_form::with_word(&preset);
+    own_camera["object_follow"]["static_camera"]["focal_px"] = 1290.0.into();
+    for (body, uri, expected) in [
+        (
+            serde_json::json!({ "config": wrong_type }),
+            "/api/run-config",
+            "config.dt_s",
+        ),
+        (
+            serde_json::json!({ "config": own_camera }),
+            "/api/run-config",
+            "the static camera is the external camera of the cell now",
+        ),
+        (serde_json::json!({ "scenario": 5 }), "/api/run", "scenario"),
+        (serde_json::json!({}), "/api/run", "scenario"),
+    ] {
+        let (status, live) = post_json(&app, "/api/live", body.clone()).await;
+        assert!(status.is_client_error(), "{status} {live}");
+        let error = live["error"].as_str().unwrap();
+        assert!(error.contains(expected), "{error}");
+        assert_eq!(post_json(&app, uri, body).await, (status, live));
+    }
+}
+
 /// A request that names a scenario too would otherwise run that one, without a word.
 #[tokio::test]
 async fn a_live_request_with_a_configuration_is_never_read_as_a_named_run() {
