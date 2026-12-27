@@ -12,6 +12,7 @@ use http_body_util::BodyExt;
 use nalgebra::Isometry3;
 use serde_json::{Value, json};
 use tower::ServiceExt;
+use vg_eval::{ScenarioConfig, ScenarioId};
 use vg_server::{AppState, LINK_POSE_STRIDE, build_router};
 use vg_sim::{BUILT_IN_CELL_JSON, Cell, CellFolder, Workcell};
 
@@ -369,6 +370,71 @@ async fn every_way_to_run_or_draw_a_scenario_takes_the_cell() {
     assert_eq!(start["response"]["cell"]["id"], id);
 }
 
+/// Without a cell in the request, every preset is run and drawn in the cell that it names, by every
+/// route. Only a run that says in which cell it was made shows that.
+#[tokio::test]
+async fn every_preset_runs_in_the_cell_that_it_names_by_every_route() {
+    let app = build_router(AppState::new(), None);
+    let made_for = |cfg: &ScenarioConfig| json!(cfg.own_cell().unwrap().id());
+    let mut others = 0;
+    for descriptor in vg_eval::list_scenarios() {
+        let slug = descriptor.id.slug();
+        let own = made_for(&ScenarioConfig::preset(descriptor.id));
+        let mut config = ok(&app, &format!("/api/scenarios/{slug}/config"), None).await;
+        config["duration_s"] = json!(0.2);
+        let payload = json!({ "config": config });
+        let drawn = ok(&app, "/api/preview-scene", Some(payload.clone())).await;
+        assert_eq!(drawn["cell"]["id"], own, "{slug}");
+        let read = ok(&app, "/api/read-config", Some(payload.clone())).await;
+        assert_eq!(read["config"]["cell"], config["cell"], "{slug}");
+        let run = ok(&app, "/api/run-config", Some(payload.clone())).await;
+        assert_eq!(run["log"]["cell"], own, "{slug}");
+        assert_eq!(run["cell"]["id"], own, "{slug}");
+        if own == json!(Cell::built_in().id()) {
+            continue;
+        }
+        others += 1;
+        let live = ok(&app, "/api/live", Some(payload)).await;
+        let (_, events) = call(&app, live["events_url"].as_str().unwrap(), None).await;
+        let events = String::from_utf8(events).unwrap();
+        assert!(events.contains("event: done"), "{slug}: {events}");
+        let start = events.lines().find_map(|l| l.strip_prefix("data: "));
+        let start: Value = serde_json::from_str(start.unwrap()).unwrap();
+        assert_eq!(start["response"]["log"]["cell"], own, "{slug}");
+
+        // Another task has the bench, and the one of the scenario brings its cell back.
+        let mut changed = config.clone();
+        let own_kind = config["task"]["kind"].clone();
+        for (kind, cell) in [
+            (json!("planar_contour"), &Value::Null),
+            (own_kind, &config["cell"]),
+        ] {
+            let change = json!({ "config": changed, "change": { "kind": kind } });
+            changed = ok(&app, "/api/change-task", Some(change)).await["config"].take();
+            assert_eq!(changed["cell"], *cell, "{slug}");
+        }
+    }
+    assert_eq!(others, 6);
+
+    // The routes that take only the name of a scenario. This one stops as it must in its own cell
+    // and does not in the bench.
+    let id = ScenarioId::E5GrazingRayGuard;
+    let own = made_for(&ScenarioConfig::preset(id));
+    let named = json!({ "scenario": id.slug() });
+    let run = ok(&app, "/api/run", Some(named.clone())).await;
+    assert_eq!(run["log"]["cell"], own);
+    let both = json!({ "baseline": named, "candidate": { "scenario": SCENARIO } });
+    let both = ok(&app, "/api/compare", Some(both)).await;
+    assert_eq!(both["baseline"]["log"]["cell"], own);
+    assert_eq!(
+        both["candidate"]["log"]["cell"],
+        json!(Cell::built_in().id())
+    );
+    let sweep = json!({ "scenario": id.slug(), "delays_ms": [0.0] });
+    let sweep = ok(&app, "/api/sweep", Some(sweep)).await;
+    assert_eq!(sweep[0]["success"], json!(true), "{sweep}");
+}
+
 /// What was checked is what runs: the files may change or go away in between.
 #[tokio::test]
 async fn a_checked_cell_is_not_read_a_second_time() {
@@ -639,7 +705,7 @@ async fn a_run_that_needs_too_much_memory_is_refused_before_it_starts() {
 #[test]
 fn every_preset_fits_into_the_memory_of_a_run() {
     for descriptor in vg_eval::list_scenarios() {
-        let cfg = vg_eval::ScenarioConfig::preset(descriptor.id);
+        let cfg = ScenarioConfig::preset(descriptor.id);
         let needed = vg_eval::run_memory(Cell::built_in(), &cfg).unwrap();
         assert!(
             needed.total() <= vg_server::MAX_RUN_BYTES / 10,

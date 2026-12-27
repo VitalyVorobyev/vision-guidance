@@ -859,8 +859,8 @@ impl Cell {
         Self::join(id, spec, manifest, Some(robot_folder), &urdf.text)
     }
 
-    /// Name and content of the cell, for the run log. A camera that a scenario replaces
-    /// ([`Self::with_external_camera`]) does not change it: the log has the scenario as well.
+    /// Name and content of the cell, for the run log. A camera or a laser put in for an older log
+    /// ([`Self::with_external_camera`]) does not change it: that log has them in its scenario.
     #[must_use]
     pub fn id(&self) -> &CellId {
         &self.source.id
