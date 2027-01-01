@@ -411,7 +411,8 @@ export type RecoveryEventKind =
   | "seam_locked"
   | "overhead_coarse_localized"
   | "cross_sensor_calibration_fault"
-  | "stereo_pitch_fault";
+  | "stereo_pitch_fault"
+  | "image_without_pose";
 
 /** Pitch check of a stereo pair. `not_checked` is no evidence of a good rig. */
 export type StereoPitchVerdict = "not_checked" | "in_order" | "fault";

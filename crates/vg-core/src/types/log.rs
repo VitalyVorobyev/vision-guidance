@@ -172,6 +172,9 @@ pub enum RecoveryEventKind {
     CrossSensorCalibrationFault,
     /// The pitch check of the wrist stereo pair found one camera turned about the baseline.
     StereoPitchFault,
+    /// The program left an image out, because the robot states give no pose for its time stamp. Told for
+    /// the first image in a row.
+    ImageWithoutPose,
 }
 
 /// Recovery or verification event recorded at a simulation step.

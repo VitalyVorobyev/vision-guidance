@@ -752,3 +752,24 @@ fn e5_a_hand_eye_error_shows_in_the_score() {
         lap.failure_reasons
     );
 }
+
+/// The clock of the camera is 0.2 s ahead, and the angles of the robot are known for 0.15 s ahead at
+/// most. Every image is left out for it, and the run says so once.
+#[test]
+fn images_without_a_pose_are_reported() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+    cfg.duration_s = 1.0;
+    cfg.timing.clock_offset_s = 0.2;
+    let log = run_laser_scenario(&cfg).unwrap().log;
+    let events: Vec<_> = log
+        .steps
+        .iter()
+        .filter_map(|s| s.recovery_event.as_ref())
+        .collect();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(
+        serde_json::to_value(events[0].kind).unwrap(),
+        "image_without_pose"
+    );
+    assert!(events[0].detail.contains("limit 150.0 ms"), "{events:?}");
+}
