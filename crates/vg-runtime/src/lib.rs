@@ -17,9 +17,13 @@
 //!
 //! # A host
 //!
-//! `Machine` stands for the devices of the host; the crate knows no such trait.
+//! An image takes longer to measure than a command is valid, so the perceiver has a thread of its own.
+//! The thread of the robot passes the image and the pose in and takes the update out. `Machine` stands
+//! for the devices of the host; the crate knows no such trait.
 //!
 //! ```no_run
+//! use std::sync::mpsc::{channel, sync_channel};
+//!
 //! use etendue_kinematics::RobotModel;
 //! use vg_control::{ContourControlConfig, GuidedPoint};
 //! use vg_core::AssumedCalibration;
@@ -32,14 +36,16 @@
 //!
 //! trait Machine {
 //!     fn now_s(&self) -> f64;
-//!     fn robot_state(&mut self) -> RobotState;
-//!     /// A new image of the wrist camera and its time stamp, if there is one.
+//!     /// Waits for the next period of the robot, and gives its state.
+//!     fn next_state(&mut self) -> RobotState;
+//!     /// A new image of the wrist camera with the time of its exposure, if there is one.
 //!     fn wrist_image(&mut self) -> Option<(f64, Image<u8>)>;
 //!     fn overhead_image(&mut self) -> Image<u8>;
 //!     /// Brings the camera over the first point of the path.
 //!     fn move_to_start(&mut self, path: &PlannedPath);
 //!     /// Sends joint velocities. The machine stops when `valid_until_s` has passed.
 //!     fn send(&mut self, command: &GuideCommand);
+//!     fn report(&mut self, problem: &str);
 //! }
 //!
 //! fn follow_contour(
@@ -67,33 +73,48 @@
 //!     // A command holds for 20 ms: five periods of a robot that takes one every 4 ms.
 //!     let mut guide = ContourGuide::new(robot, assumed, point, control, 0.02)?;
 //!
-//!     loop {
-//!         guide.push_robot_state(machine.robot_state())?;
-//!         // An image from before the first robot state has no pose and is left out.
-//!         if let Some((stamp_s, image)) = machine.wrist_image()
-//!             && let Ok(world_se3_camera) = guide.camera_pose_at(stamp_s)
-//!         {
-//!             let frame = ContourFrame {
-//!                 capture_time_s: stamp_s,
-//!                 world_se3_camera,
-//!                 images: WristImages::One(&image),
-//!             };
-//!             let update = perceiver.perceive(&frame)?;
-//!             guide.push_update(machine.now_s(), update)?;
+//!     std::thread::scope(|scope| {
+//!         // One image waits at most; while it does, the next ones are left out. The channels are made
+//!         // in the scope, so that they close and the thread ends when the loop ends with an error.
+//!         let (frames, next_frame) = sync_channel(1);
+//!         let (updates, new_updates) = channel();
+//!         scope.spawn(move || {
+//!             for (capture_time_s, world_se3_camera, image) in next_frame {
+//!                 let images = WristImages::One(&image);
+//!                 let frame = ContourFrame { capture_time_s, world_se3_camera, images };
+//!                 if updates.send(perceiver.perceive(&frame)).is_err() {
+//!                     break;
+//!                 }
+//!             }
+//!         });
+//!         let mut waiting = None;
+//!         loop {
+//!             guide.push_robot_state(machine.next_state())?;
+//!             for update in new_updates.try_iter() {
+//!                 guide.push_update(machine.now_s(), update?)?;
+//!             }
+//!             if let Some((stamp_s, image)) = waiting.take().or_else(|| machine.wrist_image()) {
+//!                 match guide.camera_pose_at(stamp_s) {
+//!                     // The next robot state tells better where the arm was.
+//!                     Ok(pose) if pose.extrapolated_s > 0.0 => waiting = Some((stamp_s, image)),
+//!                     Ok(pose) => drop(frames.try_send((stamp_s, pose.value, image))),
+//!                     Err(why) => machine.report(&why.to_string()),
+//!                 }
+//!             }
+//!             machine.send(&guide.command(machine.now_s())?);
 //!         }
-//!         machine.send(&guide.command(machine.now_s())?);
-//!     }
+//!     })
 //! }
 //! ```
-//!
-//! This host runs in one thread to stay short. A host with slow images puts the perceiver on a thread
-//! of its own and passes the pose in and the update out: it calls [`ContourGuide::camera_pose_at`]
-//! before it hands the image over, and [`ContourGuide::push_update`] when the update comes back.
 //!
 //! An error of [`ContourGuide::command`] is not a command and does not extend the last one. The `?`
 //! ends this loop, and the machine must then stop by itself when `valid_until_s` has passed. A host may
 //! also go on and ask again in the next period. If the errors last for `max_dropout_s`, the next
 //! command is a stop.
+//!
+//! The loop has no end. A guide follows the edge as long as it is asked and does not know where the
+//! path ends, so the host decides when to stop asking. It can compare [`ContourPerceiver::place_mm`]
+//! with the length of an open contour, or the camera's pose with the last point of the [`PlannedPath`].
 //!
 //! # Limits
 //!
@@ -114,4 +135,6 @@ pub use contour::{
 };
 pub use error::{Result, RuntimeError};
 pub use newest::{NewestObservation, status_at};
-pub use robot::{GuideCommand, JointHistory, MAX_EXTRAPOLATION_S, RobotState};
+pub use robot::{
+    AtTime, GuideCommand, JointHistory, MAX_EXTRAPOLATION_S, MAX_STATE_GAP_S, RobotState,
+};

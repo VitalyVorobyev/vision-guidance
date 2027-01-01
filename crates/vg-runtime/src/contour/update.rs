@@ -27,7 +27,7 @@ pub enum ContourNotice {
     },
     /// The edge was lost and found again in the image of the same camera, in a wider search.
     FoundAgain,
-    /// The edge was found again where the fixed camera proposed it. The guide starts its filter afresh.
+    /// The edge was found again where the fixed camera proposed it. [`ContourUpdate::track`] changes.
     Relocalized {
         /// Score of the proposal, from 0 to 1.
         score: f64,
@@ -45,6 +45,11 @@ pub struct ContourUpdate {
     /// The measured edge, with a status and without a payload if it was not measured. Its arrival time
     /// is the time stamp of the image until the guide gets it.
     pub observation: ObservationEnvelope<LocalEdgeObservation>,
+    /// Which start of the track the observation belongs to. It changes whenever the perceiver takes up
+    /// the edge anew at another place, and every update says it, so the guide learns of it also if the
+    /// host left some updates out. Two perceivers have different numbers: they begin with one made from
+    /// the time stamp of their first image.
+    pub track: u64,
     /// What else happened.
     pub notices: Vec<ContourNotice>,
     /// If the edge was not measured, what the status does not say: where it was expected, for a run
@@ -60,16 +65,14 @@ pub struct ContourUpdate {
 impl ContourUpdate {
     /// An update with nothing but an observation, for a host with a perception of its own.
     ///
-    /// Such a host gives the numbers (`seq`): one more for each observation. The guide needs them only
-    /// to refuse an observation that comes late or twice, and it compares the time stamps too. A count
-    /// that begins again is therefore no fault if the images are newer. The guide numbers what it
-    /// accepts anew, so [`ContourGuide::newest_observation`] has another number.
-    ///
-    /// [`ContourGuide::newest_observation`]: crate::ContourGuide::newest_observation
+    /// Such a host only has to set the time stamp. It may give any number (`seq`), because the guide
+    /// numbers the observations itself. It changes [`Self::track`] when its next edge has nothing to do
+    /// with the one before.
     #[must_use]
     pub const fn new(observation: ObservationEnvelope<LocalEdgeObservation>) -> Self {
         Self {
             observation,
+            track: 0,
             notices: Vec::new(),
             loss: None,
             overlay: None,

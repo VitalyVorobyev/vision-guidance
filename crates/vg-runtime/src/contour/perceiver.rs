@@ -189,10 +189,9 @@ impl ContourSearch {
 ///
 /// It can run on another thread than the guide. One image takes a few milliseconds, more with a pair.
 ///
-/// It numbers its observations from 1. Keep it when the guide is restarted. A new one can take its
-/// place at any time, also behind a running guide, which accepts the new numbers because the images are
-/// newer. The new one begins at the first point of the contour that it gets, so the camera has to see
-/// that point.
+/// Keep it when the guide is restarted. A new one can take its place at any time, also behind a running
+/// guide, which starts its filter afresh then ([`ContourUpdate::track`]). The new one begins at the first
+/// point of the contour that it gets, so the camera has to see that point.
 #[derive(Clone, Debug)]
 pub struct ContourPerceiver {
     cfg: ContourPerceptionConfig,
@@ -210,6 +209,8 @@ pub struct ContourPerceiver {
     live: Option<LiveFrame>,
     edge_seen: bool,
     seq: u64,
+    /// [`ContourUpdate::track`]; `None` before the first image.
+    track: Option<u64>,
 }
 
 impl ContourPerceiver {
@@ -255,6 +256,7 @@ impl ContourPerceiver {
             live: None,
             edge_seen: true,
             seq: 0,
+            track: None,
         })
     }
 
@@ -281,6 +283,7 @@ impl ContourPerceiver {
     /// whatever the image shows.
     pub fn perceive(&mut self, frame: &ContourFrame<'_>) -> Result<ContourUpdate> {
         self.check(frame)?;
+        self.track.get_or_insert(frame.capture_time_s.to_bits());
         let near = self
             .cfg
             .point
@@ -302,7 +305,7 @@ impl ContourPerceiver {
                 };
                 let (t_s, pose) = (frame.capture_time_s, frame.world_se3_camera);
                 let nothing = self.observation(t_s, pose, (status, 0.0, None));
-                let mut update = ContourUpdate::new(nothing);
+                let mut update = self.update_of(nothing);
                 update.loss = Some(why.to_string());
                 Ok(update)
             }
@@ -539,9 +542,16 @@ impl ContourPerceiver {
             ..
         } = tracked;
         let seen = (status, quality, observation);
-        let mut update =
-            ContourUpdate::new(self.observation(capture_time_s, world_se3_camera, seen));
+        let observation = self.observation(capture_time_s, world_se3_camera, seen);
+        let mut update = self.update_of(observation);
         update.overlay = Some(overlay);
+        update
+    }
+
+    /// An update of the present track.
+    fn update_of(&self, observation: ObservationEnvelope<LocalEdgeObservation>) -> ContourUpdate {
+        let mut update = ContourUpdate::new(observation);
+        update.track = self.track.unwrap_or_default();
         update
     }
 
@@ -634,6 +644,7 @@ impl ContourPerceiver {
         self.prior = contour;
         self.place_mm = track.updated_s_mm;
         self.edge_seen = true;
+        self.track = self.track.map(|track| track.wrapping_add(1));
         let mut update = self.update(capture_time_s, world_se3_camera, track);
         update.notices.push(ContourNotice::Relocalized {
             score: f64::from(proposal.score),
