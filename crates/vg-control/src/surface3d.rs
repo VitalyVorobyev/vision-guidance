@@ -207,6 +207,19 @@ pub fn desired_surface_camera_rotation(
     UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix_unchecked(mat))
 }
 
+/// Why a seam along `seam` is not the one that is meant by the direction `travel`, both unit vectors.
+/// Its sign says nothing.
+fn runs_elsewhere(seam: &Vector3<f64>, travel: &Vector3<f64>) -> Option<String> {
+    let turn_rad = seam.dot(travel).abs().min(1.0).acos();
+    (turn_rad > MAX_SEAM_TURN_RAD).then(|| {
+        format!(
+            "the direction of the seam differs by {:.0} deg from that of the start (limit {:.0} deg)",
+            turn_rad.to_degrees(),
+            MAX_SEAM_TURN_RAD.to_degrees()
+        )
+    })
+}
+
 #[derive(Clone, Copy, Debug)]
 struct SeamSample3D {
     pt: Vector3<f64>,
@@ -218,6 +231,18 @@ struct SeamSample3D {
 /// Shortest approach (s) before the search may start, so that a camera that begins at the approach
 /// target first waits for a frame that may already show the seam.
 const APPROACH_DWELL_S: f64 = 0.3;
+/// How near the camera has to be to the approach target for the search to start (m, rad). The turn is
+/// that of 3 degrees.
+const ARRIVAL_M: f64 = 0.008;
+const ARRIVAL_RAD: f64 = 0.052;
+/// How near the heading of the camera has to come to the direction of the approach target before an
+/// observation may pull the camera in or lock (rad, 5 degrees). It is a little more than the turn that
+/// may be left at the arrival, so that a search after it can lock.
+const MAX_HEADING_RAD: f64 = 0.087;
+/// Largest angle between a seam and the direction of the approach target at which the seam counts as the
+/// one that is meant (rad, 30 degrees). The target may come from the long axis of a level panel. The seam
+/// of the simulated curved panel leaves that by 10 degrees, and a panel may be bent more.
+const MAX_SEAM_TURN_RAD: f64 = 0.524;
 
 /// Shortest chord through two seam samples whose direction counts as measured (m).
 ///
@@ -249,6 +274,14 @@ pub struct Surface3dController {
     last_sample_s: Option<f64>,
     last_commanded_speed_m_s: f64,
     history: VecDeque<SeamSample3D>,
+    /// The camera has looked in the direction of the approach target, since the target was set or the
+    /// controller was reset.
+    has_turned: bool,
+    /// The guide locked after an approach, and `history` was too short so far to compare the direction
+    /// of the seam with that of the approach target.
+    direction_is_open: bool,
+    /// Why the seam is not the one that is meant.
+    other_seam: Option<String>,
 }
 
 impl Surface3dController {
@@ -273,6 +306,9 @@ impl Surface3dController {
             last_sample_s: None,
             last_commanded_speed_m_s: 0.0,
             history: VecDeque::with_capacity(120),
+            has_turned: false,
+            direction_is_open: false,
+            other_seam: None,
             cfg,
         }
     }
@@ -284,6 +320,7 @@ impl Surface3dController {
         self.search_origin_cam = None;
         self.search_started_s = None;
         self.acquisition_started_s = None;
+        self.has_turned = false;
         self.reset_track();
     }
 
@@ -296,6 +333,7 @@ impl Surface3dController {
         self.search_started_s = None;
         self.search_origin_cam = None;
         self.last_commanded_speed_m_s = 0.0;
+        self.has_turned = false;
         self.reset_track();
     }
 
@@ -306,6 +344,7 @@ impl Surface3dController {
         self.last_lock_s = None;
         self.last_sample_s = None;
         self.history.clear();
+        self.other_seam = None;
     }
 
     /// Judge the time stamp of an observation when it arrives at `t_s`. One that is too far ahead stays
@@ -410,7 +449,8 @@ impl Surface3dController {
 
         // Handle acquisition phase transitions (`Approaching` / `Searching` -> `Tracking`).
         // Stay in acquisition while a valid observation pulls the camera within 4 mm of the seam.
-        let mut centering_obs: Option<&LocalSurfaceSeamObservation> = None;
+        let mut centering_obs: Option<(&LocalSurfaceSeamObservation, Vector3<f64>)> = None;
+        let mut other_direction: Option<String> = None;
         if self.phase != LaserGuidancePhase::Tracking {
             if let Some(env) = latest_obs {
                 if env.status.is_usable()
@@ -418,20 +458,27 @@ impl Surface3dController {
                     && self.safety.is_fresh(t_sim, env)
                     && let Some(ref obs) = env.payload
                 {
-                    centering_obs = Some(obs);
                     self.safety.note_view(t_sim, true);
-                    let obs_pt = Vector3::from_row_slice(&obs.seam_point_world_m);
-                    let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
-                    let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
-                    let lock_goal = obs_pt
-                        + obs_n * self.cfg.camera_standoff_m()
-                        + obs_t * self.cfg.lookahead_m();
-                    let raw_err = lock_goal - assumed_world_se3_cam_now.translation.vector;
-                    // Strip longitudinal component along `obs_t` because the laser sheet sits ~18 mm ahead of optical center.
-                    let align_err = (raw_err - obs_t * raw_err.dot(&obs_t)).norm();
+                    let align_err = match self.travel_direction(obs, assumed_world_se3_cam_now) {
+                        Ok(travel) => {
+                            centering_obs = Some((obs, travel));
+                            let obs_pt = Vector3::from_row_slice(&obs.seam_point_world_m);
+                            let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
+                            let lock_goal = obs_pt
+                                + obs_n * self.cfg.camera_standoff_m()
+                                + travel * self.cfg.lookahead_m();
+                            let raw_err = lock_goal - assumed_world_se3_cam_now.translation.vector;
+                            // Strip longitudinal component along `travel` because the laser sheet sits ~18 mm ahead of optical center.
+                            Some((raw_err - travel * raw_err.dot(&travel)).norm())
+                        }
+                        Err(why) => {
+                            other_direction = Some(why);
+                            None
+                        }
+                    };
                     if self.last_lock_s != Some(env.capture_time_s) {
                         self.last_lock_s = Some(env.capture_time_s);
-                        if align_err <= 0.005 {
+                        if align_err.is_some_and(|err_m| err_m <= 0.005) {
                             self.consecutive_lock_frames += 1;
                         } else {
                             self.consecutive_lock_frames = 0;
@@ -447,6 +494,7 @@ impl Surface3dController {
                 self.safety.clear_loss_timer();
                 self.history.clear();
                 self.last_sample_s = None;
+                self.direction_is_open = self.approach_target.is_some();
             }
         }
 
@@ -457,10 +505,13 @@ impl Surface3dController {
                     LaserGuidancePhase::Approaching => "seam approach",
                     _ => "seam search",
                 };
-                let msg = format!(
+                let mut msg = format!(
                     "{what} timed out after {:.2} s without lock-on",
                     self.cfg.search_timeout_s
                 );
+                if let Some(why) = other_direction {
+                    msg = format!("{msg}; {why}");
+                }
                 let cause = StopCause::AcquisitionTimeout;
                 self.safety.latch_stop(cause, msg.clone());
                 return Ok(Halt::stop(cause, msg).into_command(dof));
@@ -469,27 +520,32 @@ impl Surface3dController {
 
         match self.phase {
             LaserGuidancePhase::Approaching => {
-                if let Some(obs) = centering_obs {
+                if let Some(seam) = centering_obs {
                     return self.step_pull_in(
                         robot,
                         q,
                         assumed,
                         assumed_world_se3_cam_now,
-                        obs,
+                        seam,
                         ControllerStatus::Approaching,
                     );
                 } else if let Some(tgt) = self.approach_target {
                     let p_now = assumed_world_se3_cam_now.translation.vector;
                     let e_pos = tgt.translation.vector - p_now;
                     let started = self.acquisition_started_s.unwrap_or(t_sim);
-                    if e_pos.norm() <= 0.008 && t_sim - started > APPROACH_DWELL_S {
+                    let r_err = assumed_world_se3_cam_now.rotation.inverse() * tgt.rotation;
+                    if e_pos.norm() <= ARRIVAL_M
+                        && r_err.angle() <= ARRIVAL_RAD
+                        && t_sim - started > APPROACH_DWELL_S
+                    {
                         self.phase = LaserGuidancePhase::Searching;
-                        self.search_origin_cam = Some(*assumed_world_se3_cam_now);
+                        // The rest of the turn is made during the search.
+                        self.search_origin_cam =
+                            Some(Isometry3::from_parts(p_now.into(), tgt.rotation));
                         self.search_started_s = Some(t_sim);
                         self.acquisition_started_s = Some(t_sim);
                     } else {
                         let mut v_world = e_pos * self.cfg.gain_pos;
-                        let r_err = assumed_world_se3_cam_now.rotation.inverse() * tgt.rotation;
                         let mut w_cam = r_err.scaled_axis() * self.cfg.gain_ori;
                         let limited = self.limit_speed(&mut v_world, &mut w_cam);
                         self.last_commanded_speed_m_s = v_world.norm();
@@ -508,7 +564,7 @@ impl Surface3dController {
                             q,
                             tcp_twist,
                             ControllerStatus::Approaching,
-                            limited,
+                            other_direction.or(limited),
                         );
                     }
                 } else {
@@ -516,13 +572,13 @@ impl Surface3dController {
                 }
             }
             LaserGuidancePhase::Searching => {
-                if let Some(obs) = centering_obs {
+                if let Some(seam) = centering_obs {
                     return self.step_pull_in(
                         robot,
                         q,
                         assumed,
                         assumed_world_se3_cam_now,
-                        obs,
+                        seam,
                         ControllerStatus::Searching,
                     );
                 }
@@ -568,8 +624,72 @@ impl Surface3dController {
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
 
-        self.resolver
-            .resolve(robot, q, tcp_twist, ControllerStatus::Searching, limited)
+        self.resolver.resolve(
+            robot,
+            q,
+            tcp_twist,
+            ControllerStatus::Searching,
+            other_direction.or(limited),
+        )
+    }
+
+    /// The direction in which to go along the seam in `obs` during the approach and the search. Without
+    /// an approach target that is the tangent of the observation, which begins as the +x axis of the
+    /// camera. With one it is the same tangent on the side of the target, but the camera has to be
+    /// turned to the target first: until 14 mm of the seam were seen, the tangent is only the heading of
+    /// the camera.
+    ///
+    /// # Errors
+    /// Why the observation must not pull the camera or lock: the camera was not turned to the target
+    /// yet, or the seam runs in another direction.
+    fn travel_direction(
+        &mut self,
+        obs: &LocalSurfaceSeamObservation,
+        assumed_world_se3_cam_now: &Isometry3<f64>,
+    ) -> std::result::Result<Vector3<f64>, String> {
+        let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
+        let Some(target) = self.approach_target else {
+            return Ok(obs_t);
+        };
+        let to_target = target.rotation * Vector3::x();
+        if !self.has_turned {
+            // About the normal, because the target may not know the tilt of the surface.
+            let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
+            let flat = |v: Vector3<f64>| v - obs_n * v.dot(&obs_n);
+            let heading = flat(assumed_world_se3_cam_now.rotation * Vector3::x());
+            let left_rad = heading.angle(&flat(to_target));
+            if left_rad > MAX_HEADING_RAD {
+                return Err(format!(
+                    "the camera is turned by {:.0} deg from the direction of the start",
+                    left_rad.to_degrees()
+                ));
+            }
+            self.has_turned = true;
+        }
+        match runs_elsewhere(&obs_t, &to_target) {
+            Some(why) => Err(why),
+            None if obs_t.dot(&to_target) < 0.0 => Ok(-obs_t),
+            None => Ok(obs_t),
+        }
+    }
+
+    /// Compare the direction of the seam with that of the approach target, once after the lock, as soon
+    /// as the samples span [`DIRECTION_BASELINE_M`]. It cannot be known before: a camera that is pulled
+    /// sideways over a seam that runs at an angle has the light on the same point all the time.
+    fn check_direction(&mut self) {
+        let (Some(target), true) = (self.approach_target, self.direction_is_open) else {
+            return;
+        };
+        let (Some(first), Some(last)) = (self.history.front(), self.history.back()) else {
+            return;
+        };
+        let chord = last.pt - first.pt;
+        if chord.norm() < DIRECTION_BASELINE_M {
+            return;
+        }
+        self.direction_is_open = false;
+        let travel = target.rotation * Vector3::x();
+        self.other_seam = runs_elsewhere(&chord.normalize(), &travel);
     }
 
     /// Why the seam position in `env` is too uncertain to move by (`max_pos_sigma_mm`).
@@ -607,18 +727,18 @@ impl Surface3dController {
         q: &[f64],
         assumed: &AssumedCalibration,
         assumed_world_se3_cam_now: &Isometry3<f64>,
-        obs: &LocalSurfaceSeamObservation,
+        (obs, travel): (&LocalSurfaceSeamObservation, Vector3<f64>),
         status: ControllerStatus,
     ) -> Result<RobotCommand> {
         let obs_pt = Vector3::from_row_slice(&obs.seam_point_world_m);
-        let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
         let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
         let cam_pos_w = assumed_world_se3_cam_now.translation.vector;
-        let p_goal = obs_pt + obs_n * self.cfg.camera_standoff_m() + obs_t * self.cfg.lookahead_m();
+        let p_goal =
+            obs_pt + obs_n * self.cfg.camera_standoff_m() + travel * self.cfg.lookahead_m();
         let e_pos = p_goal - cam_pos_w;
-        let e_perp = e_pos - obs_t * e_pos.dot(&obs_t);
+        let e_perp = e_pos - travel * e_pos.dot(&travel);
         let mut v_world = e_perp * self.cfg.gain_pos;
-        let r_desired = desired_surface_camera_rotation(obs_t, obs_n);
+        let r_desired = desired_surface_camera_rotation(travel, obs_n);
         let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
         let mut w_cam = r_err.scaled_axis() * self.cfg.gain_ori;
         let limited = self.limit_speed(&mut v_world, &mut w_cam);
@@ -643,7 +763,8 @@ impl Surface3dController {
     ) -> Result<RobotCommand> {
         let dof = robot.dof();
         let too_uncertain = latest_obs.and_then(|env| self.too_uncertain(env));
-        if let Err(halt) = self.safety.check_with(t_sim, latest_obs, |_| too_uncertain) {
+        let defect = self.other_seam.clone().or(too_uncertain);
+        if let Err(halt) = self.safety.check_with(t_sim, latest_obs, |_| defect) {
             return Ok(halt.into_command(dof));
         }
         let seen = latest_obs.and_then(|env| Some((env.capture_time_s, env.payload.as_ref()?)));
@@ -677,6 +798,7 @@ impl Surface3dController {
             if self.history.len() > 120 {
                 self.history.pop_front();
             }
+            self.check_direction();
         }
 
         // Control the physical torch point trailing `tool_lookahead_m` behind the laser line.
@@ -1027,6 +1149,30 @@ mod tests {
                 .status;
         }
         assert_eq!(last, ControllerStatus::Stopped);
+    }
+
+    /// The seam runs along +x and the approach target says 45 degrees to it, with the camera in place.
+    #[test]
+    fn a_seam_in_another_direction_does_not_lock() {
+        let (robot, assumed, env) = seam_setup();
+        let mut ctrl = searching(1.0);
+        let start = desired_surface_camera_rotation(Vector3::new(1.0, 1.0, 0.0), Vector3::z());
+        let payload = env.payload.as_ref().unwrap();
+        let above = Vector3::from(payload.seam_point_world_m)
+            + Vector3::z() * Surface3dControlConfig::default().camera_standoff_m();
+        let pose = Isometry3::from_parts(above.into(), start);
+        ctrl.set_approach_target(pose);
+        for i in 0..90 {
+            let t = f64::from(i) * 0.01;
+            let mut env = env.clone();
+            (env.capture_time_s, env.arrival_time_s) = (t, t);
+            let command = ctrl
+                .step(t, &robot, &Q, &assumed, &pose, Some(&env))
+                .unwrap();
+            assert_ne!(ctrl.phase(), LaserGuidancePhase::Tracking);
+            let why = command.reason.unwrap_or_default();
+            assert!(why.contains("differs by 45 deg"), "{t} s: {why}");
+        }
     }
 
     #[test]

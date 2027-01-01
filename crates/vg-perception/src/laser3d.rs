@@ -78,6 +78,10 @@ impl Default for LaserSeamTrackerConfig {
     }
 }
 
+/// How far the camera may turn before its heading at an earlier image no longer stands for the direction
+/// of travel (rad, 5 degrees). Only until the tracker has seen enough of the seam to measure it.
+const MAX_OLD_HEADING_RAD: f64 = 0.087;
+
 /// Stateful 3D laser-stripe surface & seam tracker maintaining camera-facing,
 /// sign-continuous surface normals and multi-frame travel tangents.
 #[derive(Clone, Debug)]
@@ -86,6 +90,8 @@ pub struct LaserSeamTracker {
     extractor: LaserExtractor,
     prev_normal_world: Option<Vector3<f64>>,
     prev_tangent_world: Option<Vector3<f64>>,
+    /// The tangent comes from points of the seam, and no longer from the heading of the camera.
+    tangent_is_measured: bool,
     seam_history: VecDeque<Vector3<f64>>,
 }
 
@@ -614,6 +620,7 @@ impl LaserSeamTracker {
             extractor: LaserExtractor::new(),
             prev_normal_world: None,
             prev_tangent_world: None,
+            tangent_is_measured: false,
             seam_history: VecDeque::with_capacity(40),
         }
     }
@@ -622,6 +629,7 @@ impl LaserSeamTracker {
     pub fn reset_history(&mut self) {
         self.prev_normal_world = None;
         self.prev_tangent_world = None;
+        self.tangent_is_measured = false;
         self.seam_history.clear();
     }
 
@@ -911,7 +919,7 @@ impl LaserSeamTracker {
             self.seam_history.pop_front();
         }
         let hint_t = Vector3::from(frame.travel_hint_world).normalize();
-        let raw_t = self
+        let chord_t = self
             .seam_history
             .iter()
             .rfind(|prev| (seam_pt - *prev).norm() >= 0.014)
@@ -921,8 +929,16 @@ impl LaserSeamTracker {
                     d = -d;
                 }
                 d
-            })
-            .unwrap_or_else(|| self.prev_tangent_world.unwrap_or(hint_t));
+            });
+        self.tangent_is_measured |= chord_t.is_some();
+        // Without a chord so far, the last tangent is the heading of the camera at an earlier image.
+        if !self.tangent_is_measured
+            && let Some(prev_t) = self.prev_tangent_world
+            && prev_t.angle(&hint_t) > MAX_OLD_HEADING_RAD
+        {
+            self.prev_tangent_world = None;
+        }
+        let raw_t = chord_t.unwrap_or_else(|| self.prev_tangent_world.unwrap_or(hint_t));
 
         let tangent_world = if let Some(prev_t) = self.prev_tangent_world {
             (prev_t * (1.0 - self.cfg.normal_ema_alpha) + raw_t * self.cfg.normal_ema_alpha)

@@ -479,6 +479,122 @@ fn start(x_m: f64, turn_deg: f64) -> SeamStart {
     }
 }
 
+/// The start says where to go. The camera stands over the seam and looks along +x at first.
+#[test]
+fn the_seam_is_followed_in_the_direction_of_the_start() {
+    let control = Surface3dControlConfig {
+        search_timeout_s: 8.0,
+        ..Surface3dControlConfig::default()
+    };
+    let mut cell = Cell::new(control, Isometry3::identity());
+    cell.guide.approach(&start(0.0, 180.0)).unwrap();
+    for _ in 0..1000 {
+        cell.period(true);
+    }
+    assert_eq!(cell.guide.phase(), LaserGuidancePhase::Tracking);
+    let travel_m = cell.surface_se3_camera().translation.vector.x;
+    assert!(travel_m < -0.05, "{travel_m} m along the seam");
+    assert!(cell.error_mm() < 0.1, "{} mm", cell.error_mm());
+
+    // And back, with the same perceiver.
+    cell.guide.approach(&start(travel_m, 0.0)).unwrap();
+    for _ in 0..1000 {
+        cell.period(true);
+    }
+    assert_eq!(cell.guide.phase(), LaserGuidancePhase::Tracking);
+    let back_m = cell.surface_se3_camera().translation.vector.x;
+    assert!(back_m > travel_m + 0.05, "{travel_m} m, then {back_m} m");
+    assert!(cell.error_mm() < 0.1, "{} mm", cell.error_mm());
+}
+
+/// The camera is over the start already, and has to turn. It does that before it searches. A seam that it
+/// sees may lock when 10 degrees are left, and the rest is done while it is followed.
+#[test]
+fn an_approach_ends_when_the_camera_is_turned_too() {
+    for turn_deg in [30.0_f64, 90.0, 180.0] {
+        for line in [false, true] {
+            let control = Surface3dControlConfig {
+                search_timeout_s: 8.0,
+                ..Surface3dControlConfig::default()
+            };
+            // The seam lies in the direction of the start.
+            let turned = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), turn_deg.to_radians());
+            let mut cell = Cell::new(
+                control,
+                Isometry3::from_parts(Translation3::identity(), turned),
+            );
+            cell.guide.approach(&start(0.0, 0.0)).unwrap();
+            while cell.guide.phase() == LaserGuidancePhase::Approaching {
+                let command = cell.period(line);
+                let status = command.command.status;
+                assert_ne!(status, ControllerStatus::Stopped, "{}", reason(&command));
+                if cell.t_s() > 8.0 {
+                    break;
+                }
+            }
+            let left_deg = cell
+                .surface_se3_camera()
+                .rotation
+                .angle_to(&down())
+                .to_degrees();
+            assert!(
+                left_deg < if line { 10.0 } else { 3.0 },
+                "{turn_deg} deg, {line}: {left_deg:.1} deg left"
+            );
+        }
+    }
+}
+
+/// With the default settings, as the documentation of `SeamGuide::approach` says.
+#[test]
+fn half_a_turn_takes_longer_than_the_default_search_timeout() {
+    for (turn_deg, expected) in [
+        (160.0_f64, ControllerStatus::Searching),
+        (180.0, ControllerStatus::Stopped),
+    ] {
+        let turned = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), turn_deg.to_radians());
+        let from = Isometry3::from_parts(Translation3::identity(), turned);
+        let mut cell = Cell::new(Surface3dControlConfig::default(), from);
+        cell.guide.approach(&start(0.0, 0.0)).unwrap();
+        let end = loop {
+            let status = cell.period(false).command.status;
+            if status != ControllerStatus::Approaching {
+                break status;
+            }
+        };
+        assert_eq!(end, expected, "{turn_deg} deg");
+    }
+}
+
+/// The start says 45 degrees to the seam, so another one is meant. While the camera comes sideways, the
+/// light stays on one point of the seam. Its direction shows 14 mm after the lock.
+#[test]
+fn a_seam_in_another_direction_than_the_start_is_not_followed() {
+    let turned = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), -45_f64.to_radians());
+    let beside = Isometry3::from_parts(Translation3::new(-0.03, 0.03, 0.0), turned);
+    let mut cell = Cell::new(Surface3dControlConfig::default(), beside);
+    cell.guide.approach(&start(0.0, 45.0)).unwrap();
+    let mut locked_at = None;
+    let stop = loop {
+        let command = cell.period(true);
+        if cell.guide.phase() == LaserGuidancePhase::Tracking {
+            locked_at.get_or_insert(cell.surface_se3_camera().translation.vector);
+        }
+        if command.command.status == ControllerStatus::Stopped || cell.t_s() > 10.0 {
+            break command;
+        }
+    };
+    assert_eq!(stop.command.stop_cause, Some(StopCause::ObservationLost));
+    let why = reason(&stop);
+    assert!(
+        why.contains("direction of the seam differs by 45 deg"),
+        "{why}"
+    );
+    let end = cell.surface_se3_camera().translation.vector;
+    let way_mm = (end - locked_at.unwrap()).norm() * 1e3;
+    assert!(way_mm < 20.0, "{way_mm:.1} mm after the lock");
+}
+
 /// Starts that lead the camera or the tool into the part, or out of reach.
 fn wrong_starts() -> [(&'static str, Isometry3<f64>, SeamStart); 3] {
     let good = start(0.02, 0.0);

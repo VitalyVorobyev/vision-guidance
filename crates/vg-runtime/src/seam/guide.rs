@@ -46,6 +46,20 @@ use crate::settings::check_seam_control;
 /// That is two periods of the exposures, up to the next control period. The time from an exposure to its
 /// [`Self::push_update`] comes on top.
 ///
+/// # Direction of travel
+///
+/// A laser line alone does not tell in which direction to go along the seam.
+///
+/// - **After [`Self::approach`] it is the one of the start.** The approach ends when the camera is within
+///   8 mm and 3 degrees of its place. Before the camera has turned to within 5 degrees of that direction,
+///   a seam does not pull it in and does not lock. At the lock up to 10 degrees can be left, which the arm
+///   turns while it follows the seam. A seam that runs at more than 30 degrees to the start
+///   is not locked; the reason of the commands says so. Where the camera comes from the side, the
+///   direction of the seam shows only after the lock, when 14 mm of it were seen. The arm then holds with
+///   the same reason, and stops.
+/// - **Without a start it is the +x axis of the camera,** as the arm stands when it begins. Nothing
+///   compares it with the seam, so turn the camera before.
+///
 /// # Where it ends
 ///
 /// The guide does not know where the seam ends. When the laser line leaves the part, there is no seam in
@@ -106,7 +120,8 @@ impl SeamGuide {
     /// it, ahead of it by the look-ahead of the tool.
     ///
     /// The way there is straight, without a look at obstacles or at the seam. It has to be done within
-    /// `search_timeout_s`. Call this before the first command, or after [`Self::restart`]; in between it
+    /// `search_timeout_s`, and so has the turn: with the default settings a turn by 160 degrees fits in,
+    /// and half a turn does not. Call this before the first command, or after [`Self::restart`]; in between it
     /// breaks off what the guide does.
     ///
     /// # Errors
