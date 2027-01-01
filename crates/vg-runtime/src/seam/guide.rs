@@ -35,6 +35,19 @@ use crate::robot::{AtTime, GuideCommand, RobotState};
 /// `search_timeout_s` each. As soon as the seam is seen it is pulled over it, and after
 /// `lock_frames_required` exposures in a row with less than 5 mm of error the guide follows the seam.
 ///
+/// The lock counts exposures and not time, so every exposure that the host leaves out makes it longer.
+/// With the default of three exposures and a control period of 10 ms it takes, from the first exposure
+/// with the camera over the seam:
+///
+/// | Exposures per second that reach the guide | Time until the lock |
+/// |---:|---:|
+/// | 60 | 0.04 s |
+/// | 25 | 0.08 s |
+/// | 10 | 0.20 s |
+///
+/// That is two periods of the exposures, up to the next control period. The time from an exposure to its
+/// [`Self::push_update`] comes on top.
+///
 /// # Where it ends
 ///
 /// The guide does not know where the seam ends. When the laser line leaves the part, there is no seam in
