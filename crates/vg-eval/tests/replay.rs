@@ -221,3 +221,40 @@ fn a_lost_frame_does_not_dilute_the_cross_track_error_of_a_replay() {
     assert!(log["steps"][1]["error"].get("cross_track_mm").is_none());
     assert_eq!(error(&log, "cross_track_rms_mm"), seen.abs());
 }
+
+/// A manifest of another version is refused by its version, before one of its fields is.
+#[test]
+fn a_manifest_of_another_version_is_refused_with_both_versions() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/datasets/e4_tier_c_cycles/manifest.json");
+    let current: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(source).unwrap()).unwrap();
+    assert_eq!(current["schema_version"], 2);
+    let dir = std::env::temp_dir().join(format!("vg_replay_version_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("manifest.json");
+    for (version, found) in [
+        (Some(1), "schema version 1"),
+        (Some(3), "schema version 3"),
+        (None, "no schema version"),
+    ] {
+        let mut other = current.clone();
+        let fields = other.as_object_mut().unwrap();
+        fields.remove("schema_version");
+        if let Some(version) = version {
+            fields.insert("schema_version".to_owned(), version.into());
+        }
+        // The name that the camera had in version 1.
+        let cameras = fields["assumed_calibration"].as_object_mut().unwrap();
+        let wrist = cameras.remove("wrist_camera").unwrap();
+        cameras.insert("eye_in_hand".to_owned(), wrist);
+        std::fs::write(&path, other.to_string()).unwrap();
+        let error = run_replay_dataset(vg_sim::Cell::built_in(), &path).unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains(found) && error.contains("version 2"),
+            "{error}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -313,7 +313,7 @@ pub fn export_blender_trajectory(
     };
 
     let manifest_lit = ReplayDatasetManifest {
-        schema_version: 1,
+        schema_version: ReplayDatasetManifest::SCHEMA_VERSION,
         dataset_id: format!("{}_tier_b_lit", cfg.id.slug()),
         fidelity: FidelityTier::SyntheticImage,
         provenance: Some(ReplayDatasetProvenance {
@@ -340,7 +340,7 @@ pub fn export_blender_trajectory(
     )?;
 
     let manifest_photo = ReplayDatasetManifest {
-        schema_version: 1,
+        schema_version: ReplayDatasetManifest::SCHEMA_VERSION,
         dataset_id: format!("{}_tier_b_photometric", cfg.id.slug()),
         fidelity: FidelityTier::SyntheticImage,
         provenance: Some(ReplayDatasetProvenance {
@@ -370,7 +370,7 @@ pub fn export_blender_trajectory(
     )?;
 
     let manifest_template = ReplayDatasetManifest {
-        schema_version: 1,
+        schema_version: ReplayDatasetManifest::SCHEMA_VERSION,
         dataset_id: format!("{}_tier_c_cycles", cfg.id.slug()),
         fidelity: FidelityTier::PhysicallyRendered,
         provenance: Some(ReplayDatasetProvenance {
