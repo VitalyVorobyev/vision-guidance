@@ -1,12 +1,11 @@
 //! Conservative observation-loss and staleness safety monitor (`Hold` -> `Stopped`).
 
-use etendue_kinematics::RobotModel;
 use serde::{Deserialize, Serialize};
 use vg_core::{
     CameraId, ControllerStatus, ObservationEnvelope, ObservationStatus, RobotCommand, StopCause,
 };
 
-use crate::error::{self, check_joints};
+use crate::error;
 use crate::jacobian::DlsVelocityResolver;
 
 /// Tolerance of the comparisons of times (s), far above the rounding of a sum of control steps.
@@ -463,25 +462,27 @@ impl SafetyMonitor {
         Err(halt)
     }
 
-    /// Refuse joint angles `q` that do not fit the robot. The caller gets an error and no command,
-    /// so the arm stands still, and the time counts as a hold: after `max_dropout_s` of it the next
-    /// good joint angles find a latched stop. A controller calls this first in every step.
-    pub(crate) fn check_joints<T>(
+    /// End a step of a controller for a robot with `dof` joints: every step returns through here,
+    /// with the command or the error that it came to. A command goes through [`Self::judge`]. With an
+    /// error there is no command, so the arm stands still, and the time counts as a hold, whatever the
+    /// error: after `max_dropout_s` of it the next good step finds a latched stop.
+    pub(crate) fn finish_step<T>(
         &mut self,
         t_sim: f64,
-        model: &RobotModel,
-        q: &[f64],
+        dof: usize,
         latest: Option<&ObservationEnvelope<T>>,
-    ) -> error::Result<()> {
-        let Err(error) = check_joints(model, q) else {
-            return Ok(());
+        result: error::Result<RobotCommand>,
+    ) -> error::Result<RobotCommand> {
+        let error = match result {
+            Ok(command) => return Ok(self.judge(t_sim, command)),
+            Err(error) => error,
         };
         // The clock and the stamp of the frame are judged in every step, as in a good one.
         let halt = match self.check_clock(t_sim, latest) {
             Err(halt) => halt,
             Ok(()) => Halt::hold(error.to_string()),
         };
-        let _ = self.judge(t_sim, halt.into_command(model.dof()));
+        let _ = self.judge(t_sim, halt.into_command(dof));
         Err(error)
     }
 

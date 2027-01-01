@@ -273,8 +273,8 @@ impl ObjectFollowController {
     ///
     /// # Errors
     /// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot. The observation is then
-    /// not used. The time counts as a hold: after `max_dropout_s` of it the next good joint angles
-    /// find a latched stop.
+    /// not used. The time of any error counts as a hold: after `max_dropout_s` of it the next good
+    /// step finds a latched stop.
     pub fn step(
         &mut self,
         t_sim: f64,
@@ -283,21 +283,23 @@ impl ObjectFollowController {
         assumed: &AssumedCalibration,
         latest: Option<&ObservationEnvelope<ObjectPoseObservation>>,
     ) -> Result<RobotCommand> {
-        if let Err(error) = check_joints(model, q) {
-            self.info = ObjectFollowStepInfo::default();
-            // The stamp and the clock are judged in every step, as in a good one.
-            if let Some(env) = latest {
-                self.time.refusal(t_sim, env);
-            }
-            self.time.advance(t_sim);
-            if self.stopped.is_none() {
-                let hold = Halt::hold(error.to_string()).into_command(model.dof());
-                self.judge(t_sim, hold, latest);
-            }
-            return Err(error);
+        let result =
+            check_joints(model, q).and_then(|()| self.command(t_sim, model, q, assumed, latest));
+        let error = match result {
+            Ok(command) => return Ok(self.judge(t_sim, command, latest)),
+            Err(error) => error,
+        };
+        self.info = ObjectFollowStepInfo::default();
+        // The stamp and the clock are judged in every step, as in a good one.
+        if let Some(env) = latest {
+            self.time.refusal(t_sim, env);
         }
-        let command = self.command(t_sim, model, q, assumed, latest)?;
-        Ok(self.judge(t_sim, command, latest))
+        self.time.advance(t_sim);
+        if self.stopped.is_none() {
+            let hold = Halt::hold(error.to_string()).into_command(model.dof());
+            self.judge(t_sim, hold, latest);
+        }
+        Err(error)
     }
 
     /// Count the time on hold, and make a stop of a hold that has lasted too long.

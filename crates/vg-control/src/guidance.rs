@@ -23,7 +23,7 @@ use vg_core::{
     PointSetObservation, RobotCommand,
 };
 
-use crate::error::Result;
+use crate::error::{Result, check_joints};
 use crate::hybrid25d::{Hybrid25dConfig, Hybrid25dController};
 use crate::ibvs::{IbvsConfig, IbvsController};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver};
@@ -217,9 +217,10 @@ impl LookThenMoveController {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
-        self.safety.check_joints(t_sim, model, q, latest_obs)?;
-        let command = self.command(t_sim, model, q, assumed, latest_obs)?;
-        Ok(self.safety.judge(t_sim, command))
+        let result = check_joints(model, q)
+            .and_then(|()| self.command(t_sim, model, q, assumed, latest_obs));
+        self.safety
+            .finish_step(t_sim, model.dof(), latest_obs, result)
     }
 
     fn command(
@@ -286,8 +287,8 @@ pub struct GuidanceConfig {
 ///
 /// Implementations must use only their arguments (no ground truth) and must report loss of
 /// the target through the returned [`ControllerStatus`] rather than keep moving. Joint angles that
-/// do not fit the robot are [`crate::ControlError::InvalidInput`]; the time that this lasts counts as
-/// a hold, so it ends in a latched stop.
+/// do not fit the robot are [`crate::ControlError::InvalidInput`]. The time of steps that return an
+/// error, whichever it is, counts as a hold, so it ends in a latched stop.
 pub trait GuidanceLaw: Send {
     /// Which law this is.
     fn kind(&self) -> GuidanceLawKind;
@@ -304,7 +305,8 @@ pub trait GuidanceLaw: Send {
 
     /// Judge the command that the robot gets instead of the one that [`Self::step`] returned at the
     /// same time `t_sim`. Whoever changes a command of the law calls this in every step, so that a
-    /// hold which the change caused ends in a stop too ([`SafetyMonitor::judge`]). `predicted` says
+    /// hold which the change caused ends in a stop too ([`SafetyMonitor::judge`]). If the change fails
+    /// and the arm gets no command, that is a hold to judge as well. `predicted` says
     /// that the observation given to [`Self::step`] was a prediction because the newest image does not
     /// show the target ([`crate::TargetPoseFilter::is_predicting`]); motion on it takes no bad time
     /// away.
@@ -710,6 +712,68 @@ mod tests {
                         } else {
                             assert!(cmd.status.is_following(), "{what}: {cmd:?}");
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A step can also fail on what the camera or its calibration says: four pixels in one place, to
+    /// which no rigid part fits, or a lens model that cannot be built. The law gives an error and no
+    /// command, and the time counts as a hold: after the dropout limit of 0.5 s a good view finds a
+    /// latched stop, after less the law goes on.
+    #[test]
+    fn a_law_whose_steps_fail_for_too_long_has_stopped() {
+        use GuidanceLawKind::{Hybrid25d, Ibvs, LookThenMove, Pbvs};
+        for (kind, bad_lens) in [
+            (Pbvs, false),
+            (Pbvs, true),
+            (LookThenMove, false),
+            (LookThenMove, true),
+            (Ibvs, true),
+            (Hybrid25d, true),
+        ] {
+            for (bad_steps, stops) in [(40, false), (51, true), (200, true)] {
+                let (robot, assumed, task, good) = off_goal_setup();
+                let mut law = build_guidance_law(kind, &task, &GuidanceConfig::default());
+                let mut wrong = good.clone();
+                let mut wrong_set = assumed.inner().clone();
+                if bad_lens {
+                    wrong_set.eye_in_hand.params.sensor =
+                        SensorParams::Homography { h: [[0.0; 3]; 3] };
+                } else {
+                    wrong.payload.as_mut().unwrap().observed_pixels = vec![[160.0, 120.0]; 4];
+                }
+                let wrong_set = AssumedCalibration::new(wrong_set);
+                let what = format!("{kind:?}, bad lens {bad_lens}, {bad_steps} steps");
+                for i in 0..=bad_steps {
+                    let t = f64::from(i) * 0.01;
+                    let (env, set) = if i < bad_steps {
+                        (&mut wrong, &wrong_set)
+                    } else {
+                        (&mut good.clone(), &assumed)
+                    };
+                    (env.seq, env.capture_time_s) = (u64::from(i as u32), t);
+                    let result = law.step(t, &robot, &Q, set, Some(env));
+                    if i < bad_steps {
+                        // An error, a hold of at least 30 ms after the first one, and then the stop.
+                        let status = result.as_ref().ok().map(|cmd| cmd.status);
+                        let expected = match i {
+                            1 | 2 => Some(ControllerStatus::Hold),
+                            51.. => Some(ControllerStatus::Stopped),
+                            _ => None,
+                        };
+                        assert_eq!(status, expected, "{what}, step {i}: {result:?}");
+                        continue;
+                    }
+                    let cmd = result.unwrap();
+                    assert_eq!(
+                        cmd.status == ControllerStatus::Stopped,
+                        stops,
+                        "{what}: {cmd:?}"
+                    );
+                    if stops {
+                        assert_eq!(cmd.joint_vel_rad_s, [0.0; 6], "{what}");
                     }
                 }
             }
