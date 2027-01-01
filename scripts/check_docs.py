@@ -43,7 +43,7 @@ RUST_ALLOWANCE: dict[str, int] = {
     "vg-cli": 13,
     "vg-control": 5,
     "vg-core": 3,
-    "vg-eval": 29,
+    "vg-eval": 25,
     "vg-perception": 7,
     "vg-server": 6,
     "vg-sim": 21,
