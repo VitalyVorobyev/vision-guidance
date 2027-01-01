@@ -27,7 +27,9 @@ use crate::error::{Result, check_joints};
 use crate::hybrid25d::{Hybrid25dConfig, Hybrid25dController};
 use crate::ibvs::{IbvsConfig, IbvsController};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver};
-use crate::pbvs::{PbvsConfig, PbvsController, cartesian_pose_twist, estimate_world_se3_object};
+use crate::pbvs::{
+    PbvsConfig, PbvsController, cartesian_pose_twist, check_table, estimate_world_se3_object,
+};
 use crate::safety::{SafetyConfig, SafetyMonitor, not_the_wrist_camera};
 
 /// Guidance law selected for a pose-reach run.
@@ -239,6 +241,7 @@ impl LookThenMoveController {
         // Before the look, which is taken only once.
         assumed.wrist_camera()?;
         if self.goal_world_se3_cam.is_none() {
+            check_table(latest_obs.and_then(|env| env.payload.as_ref()), assumed)?;
             if let Err(halt) = self
                 .safety
                 .check_with(t_sim, latest_obs, not_the_wrist_camera)

@@ -931,6 +931,37 @@ mod tests {
         })
     }
 
+    /// Valid frames with the camera at the lock-on point. They must not end the search for a law
+    /// that cannot run.
+    #[test]
+    fn without_a_wrist_camera_the_search_does_not_become_tracking() {
+        let (robot, assumed, mut env) = seam_setup();
+        let mut ctrl = searching(10.0);
+        let cfg = Surface3dControlConfig::default();
+        let pose = Isometry3::translation(0.4 + cfg.lookahead_m(), 0.0, cfg.camera_standoff_m());
+        let mut blind = assumed.inner().clone();
+        blind.wrist_camera = None;
+        let blind = AssumedCalibration::new(blind);
+        let before = ctrl.phase();
+        let frames = cfg.lock_frames_required as u64;
+        for seq in 1..=frames + 1 {
+            env.seq = seq;
+            let result = ctrl.step(0.01, &robot, &Q, &blind, &pose, Some(&env));
+            assert!(
+                matches!(result, Err(ControlError::MissingRole(_))),
+                "frame {seq}: {result:?}"
+            );
+            assert_eq!(ctrl.phase(), before, "frame {seq}");
+        }
+        // With the camera the same frames do end it.
+        for seq in frames + 2..=2 * frames + 2 {
+            env.seq = seq;
+            ctrl.step(0.01, &robot, &Q, &assumed, &pose, Some(&env))
+                .unwrap();
+        }
+        assert_eq!(ctrl.phase(), LaserGuidancePhase::Tracking);
+    }
+
     #[test]
     fn search_timeout_counts_from_the_start_of_the_search() {
         let (robot, assumed, _) = seam_setup();
