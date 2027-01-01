@@ -119,6 +119,10 @@ impl<T> GuideCore<T> {
         })
     }
 
+    pub const fn assumed(&self) -> &AssumedCalibration {
+        &self.assumed
+    }
+
     /// Take a new robot state, and remember a fault of its clock.
     ///
     /// # Errors

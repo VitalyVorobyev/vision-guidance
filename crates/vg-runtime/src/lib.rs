@@ -133,6 +133,7 @@ mod error;
 mod frame;
 mod guide_core;
 mod newest;
+mod pose_reach;
 mod robot;
 
 pub use contour::{
@@ -143,6 +144,10 @@ pub use contour::{
 pub use error::{Result, RuntimeError};
 pub use frame::WristImages;
 pub use newest::{NewestObservation, status_at};
+pub use pose_reach::{
+    PartImages, PoseReachControl, PoseReachFrame, PoseReachGuide, PoseReachPerceiver,
+    PoseReachUpdate, Reached,
+};
 pub use robot::{
     AtTime, GuideCommand, JointHistory, MAX_EXTRAPOLATION_S, MAX_STATE_GAP_S, RobotState,
 };
