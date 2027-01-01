@@ -28,7 +28,7 @@ fn fov_governor_runs_cleanly_on_wide_start() {
 }
 
 /// The law gives a motion in every step, and the governor makes a hold of it: its retreat speed is
-/// not a number, and with this margin it acts on every view. That hold ends in a stop like one of
+/// so large that the joint velocities are not finite, and with this margin it acts on every view. That hold ends in a stop like one of
 /// the law itself, 0.5 s after it began.
 #[test]
 fn a_hold_of_the_governor_ends_in_a_stop() {
@@ -40,7 +40,7 @@ fn a_hold_of_the_governor_ends_in_a_stop() {
         pr.fov_governor = FovGovernorConfig {
             enabled: true,
             margin_px: 1e4,
-            retreat_z_gain: f64::NAN,
+            retreat_z_gain: f64::MAX,
             ..FovGovernorConfig::default()
         };
         let steps = run_pose_reach(&cfg).unwrap().log.steps;
