@@ -75,7 +75,20 @@ Result: the laws separate. Unfiltered IBVS and hybrid servo the apparent size of
 
 Expected for the image-based laws was the whole calibration error, 3.905 mm. The measured value is smaller because the camera itself ends 0.33 mm too close to the part, against the 3 mm of the calibration error along the optical axis: √(2.01² + 1.53² + 2.67²) = 3.67. Without a calibration error the tool misses by the same 0.33 mm as the camera. For the tool, the laws that win here are the worst ones in these runs.
 
-**No law rejects a tilt of the camera.** The same runs with a hand-eye error of 1° about the camera's x axis and nothing else: IBVS and hybrid end 5.263 mm and 1.00° from the goal, PBVS 5.256 mm and 1.00°, look-then-move 5.472 mm and 1.00°. About the y axis it is 5.33 mm for IBVS, hybrid and PBVS. "Image-based laws reject the hand-eye error" therefore holds for the shift and the yaw of the preset, not in general.
+**On rendered images no law rejects a tilt of the camera.** The same runs with a hand-eye error of 1° about the camera's x axis and nothing else: IBVS and hybrid end 5.263 mm and 1.00° from the goal, PBVS 5.256 mm and 1.00°, look-then-move 5.472 mm and 1.00°. About the y axis it is 5.33 mm for IBVS, hybrid and PBVS. Ten trials per law from base seed 1000 (2027-01-01, scenario `g1_pose_reach_nominal`) agree: 0/10 for every law about either axis, median 5.263 mm (x) and 5.331 mm (y) for IBVS and hybrid. "Image-based laws reject the hand-eye error" therefore holds at tier B for the shift and the yaw of the preset, not in general.
+
+**With corners measured directly in the image, IBVS and hybrid reject the tilt** (2027-01-01, tier A, N = 200, base seed 1000). This corrects the earlier text, which said without the restriction to tier B that no law rejects a tilt. Scenario `g1_pose_reach_reference` with `calibration_mismatch.eih_dtilt_deg = [1, 0]` and the corner noise `timing.pixel_noise_std_px` of the first column; success and median position error:
+
+| Corner noise (px) | Look-then-move | PBVS | IBVS | Hybrid 2.5D | PBVS, IBVS, hybrid + estimator |
+|---:|---:|---:|---:|---:|---:|
+| 0.01 | 0/200, 5.897 mm | 0/200, 5.272 mm | 200/200, 0.060 mm | 200/200, 0.075 mm | 0/200, 5.272 mm |
+| 0.05 | 0/200, 5.900 mm | 0/200, 5.272 mm | 200/200, 0.295 mm | 196/200, 0.386 mm | 0/200, 5.272 mm |
+| 0.10 | 0/200, 5.905 mm | 0/200, 5.272 mm | 168/200, 0.598 mm | 132/200, 0.781 mm | 0/200, 5.272 mm |
+| 0.15 | 0/200, 5.903 mm | 0/200, 5.272 mm | 112/200, 0.900 mm | 65/200, 1.258 mm | 0/200, 5.272 mm |
+
+About the y axis the success counts differ by at most one trial, and PBVS ends at 5.301 mm. At 0.15 px IBVS and hybrid do as well as in the tier A reference table, which has no calibration error (112/200 and 66/200): what limits them is the noise, not the tilt.
+
+The two tiers differ in the features. At tier B the corners come from a similarity fit to the outline (position, yaw, size) that is lifted to the table and projected back through the assumed camera (`part_pose.rs`). Lifting and projecting cancel for a shift, a yaw and a change of size, but the fit has no parameter for the perspective that a tilt adds. A calculation outside this repository with an ideal pinhole camera, no noise and a minimal IBVS supports this: with the corners themselves it ends at 0.000 mm, with such a fit at 5.272 mm and 1.000°. Not measured: an outline fit with perspective inside the loop. `vg-cli pose-reach-mc` has no option for the two settings; the table comes from a call of `run_pose_reach_monte_carlo` with the changed configuration, and `vg-cli run --config` repeats single trials.
 
 **Tier B latency** — staged pipeline latency of about 118 ms ± 20 ms between exposure and arrival, N = 50. Scenario `g1_pose_reach_latency`. Perturbations: image noise 2.0 DN; hand-eye error [0.0, 0.0, 0.0] mm / 0.0 deg; staged latency 118 ms ± 20 ms; camera 25 Hz. Wall time 72.7 s for 350 runs of 5.0 s simulated time each (flat model: 40.3 s; measured while a light single-run job shared the machine).
 
