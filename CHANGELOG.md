@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A new goal: a guidance library to embed in your own program** ([`docs/ROADMAP.md`](docs/ROADMAP.md)). Two decisions go with it: a guidance session does no input or output ([ADR 0023](docs/dev/adr/0023-session-api-without-io.md)), and a task is complete only with seven parts, from the theory to the steps on a user's own cell ([ADR 0024](docs/dev/adr/0024-task-contract.md)).
+- **Literature by method** in [`docs/literature/topics/`](docs/literature/topics/): calibration, pose from points, calibration errors in filters, motion limits, model tracking, seams and conveyors, reporting of accuracy, learned proposers and learned servoing. The index has 61 new entries.
 - **One script runs the verification gates (#330):** `python3 scripts/run_gates.py`. It prints the commit and the output of every gate, counts the tests, and ends with the names of the gates that failed and exit code 1.
 - **A scenario can name the built-in cell that it is made for** in its field `cell`; without it, it is made for the bench. `--cell`, the Studio or a request can choose another one, and a note then says for which cell the scenario is made. A scenario without `cell` gets the note only in another built-in cell, because it may be made for your own. New built-in cells: `ur5e-fixed-camera` and `ur5e-grazing-laser`. The cell menu of the Studio starts with "As the scenario says".
 - **The Studio says before a run that the chosen cell is not the one that the scenario is made for,** in the cell menu, in the list of scenarios and beside the run.
