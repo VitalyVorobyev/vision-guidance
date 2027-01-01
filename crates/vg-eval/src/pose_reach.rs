@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use vg_control::{
     FovGovernorConfig, FovReferenceGovernor, GuidanceConfig, GuidanceLaw, GuidanceLawKind,
     Hybrid25dConfig, IbvsConfig, LookThenMoveConfig, PbvsConfig, PoseReachTask, TargetFilterConfig,
-    TargetPoseFilter, build_guidance_law, estimate_world_se3_object,
+    TargetPoseFilter, build_guidance_law, estimate_world_se3_object, face_normal_cam,
 };
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::stats::percentile_nearest_rank;
@@ -651,14 +651,10 @@ fn project_measured_part_into_eih(
         pixels.push([px.x, px.y]);
         depths_m.push(p.z);
     }
-    let mut n = (cam_se3_part.rotation * Vector3::z()).normalize();
-    if n.z > 0.0 {
-        n = -n;
-    }
     Ok(Some(ProjectedPartFeatures {
         pixels,
         depths_m,
-        normal_cam: [n.x, n.y, n.z],
+        normal_cam: face_normal_cam(&cam_se3_part, object_points_m),
     }))
 }
 
@@ -1972,5 +1968,23 @@ mod tests {
         let q = quantiles(&[5.0, 1.0, 3.0, 2.0, 4.0]).unwrap();
         assert_eq!((q.p50, q.p95, q.max), (3.0, 5.0, 5.0));
         assert!(quantiles(&[]).is_none());
+    }
+
+    /// A face 0.1 m beside the optical axis at 0.4 m depth whose normal points a little away from the
+    /// image plane (n.z = 0.1). The camera sees its front, so the normal is that of the part.
+    #[test]
+    fn the_normal_of_a_face_seen_at_a_flat_angle_points_to_the_camera() {
+        let part = Isometry3::from_parts(
+            Translation3::new(0.1, 0.0, 0.4),
+            UnitQuaternion::from_axis_angle(&Vector3::y_axis(), -0.1_f64.acos()),
+        );
+        let points = [[-0.02, -0.02, 0.0], [0.02, -0.02, 0.0], [0.0, 0.02, 0.0]];
+        let assumed = AssumedCalibration::new(Cell::built_in().assumed_calibration().unwrap());
+        let seen = project_measured_part_into_eih(&assumed, &Isometry3::identity(), &part, &points)
+            .unwrap()
+            .unwrap();
+        let normal = part.rotation * Vector3::z();
+        let agreement = normal.dot(&Vector3::from_row_slice(&seen.normal_cam));
+        assert!((agreement - 1.0).abs() < 1e-9, "{agreement}");
     }
 }
