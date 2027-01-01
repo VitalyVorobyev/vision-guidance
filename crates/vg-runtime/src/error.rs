@@ -2,7 +2,11 @@
 
 use thiserror::Error;
 
-/// Why a call was refused. Nothing changed in the session, and there is no command.
+/// Why a call was refused. What it brought is not used, and there is no command.
+///
+/// Nothing else changes, except where the time itself is at fault: after [`Self::ControlTime`], and
+/// after a [`Self::RobotState`] whose time goes back or is not finite, the following commands hold and
+/// then stop. The time of a [`Self::Control`] error counts as a hold.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum RuntimeError {
@@ -17,6 +21,10 @@ pub enum RuntimeError {
     /// A robot state that does not fit the robot, or a time at which the robot's pose is not known.
     #[error("robot state: {0}")]
     RobotState(String),
+
+    /// A robot state came a little after a newer one. That is harmless: report it and go on.
+    #[error("robot state overtaken: {0}")]
+    Overtaken(String),
 
     /// The time of a command is not a time.
     #[error("control time: {0}")]

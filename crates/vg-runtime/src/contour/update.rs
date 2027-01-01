@@ -47,8 +47,8 @@ pub struct ContourUpdate {
     pub observation: ObservationEnvelope<LocalEdgeObservation>,
     /// Which start of the track the observation belongs to. It changes whenever the perceiver takes up
     /// the edge anew at another place, and every update says it, so the guide learns of it also if the
-    /// host left some updates out. Two perceivers have different numbers: they begin with one made from
-    /// the time stamp of their first image.
+    /// host left some updates out. The first number of a perceiver is made from the time stamp of its
+    /// first image, so two perceivers have the same one only if they began with the same image.
     pub track: u64,
     /// What else happened.
     pub notices: Vec<ContourNotice>,

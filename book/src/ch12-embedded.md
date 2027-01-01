@@ -74,7 +74,7 @@ The replay does not ask the guide where the camera was: the manifest has the pos
 frame. A program at a robot does ask, with the time stamp of the image, and the answer is as
 good as the time stamps. `ContourGuide::camera_pose_at` says how far it had to extrapolate
 and how far apart the two robot states around the exposure are. It refuses an answer if they
-are more than 0.1 s apart. What it cannot see is a stamp that was made on arrival instead of
+are more than 0.12 s apart. What it cannot see is a stamp that was made on arrival instead of
 at the source: at 45 mm/s, each 10 ms of delay is 0.45 mm.
 
 The output is an `ExperimentLog` like that of any simulated run.

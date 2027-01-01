@@ -30,7 +30,7 @@
 //! use vg_perception::LocalTrackerConfig;
 //! use vg_runtime::{
 //!     ContourFrame, ContourGuide, ContourPerceiver, ContourPerceptionConfig, GuideCommand,
-//!     PlannedPath, RobotState, WristEyes, WristImages, find_contour,
+//!     PlannedPath, RobotState, RuntimeError, WristEyes, WristImages, find_contour,
 //! };
 //! use vision_metrology::Image;
 //!
@@ -74,9 +74,10 @@
 //!     let mut guide = ContourGuide::new(robot, assumed, point, control, 0.02)?;
 //!
 //!     std::thread::scope(|scope| {
-//!         // One image waits at most; while it does, the next ones are left out. The channels are made
-//!         // in the scope, so that they close and the thread ends when the loop ends with an error.
-//!         let (frames, next_frame) = sync_channel(1);
+//!         // No image waits in the channel: it would be old when its turn comes. The perceiver gets the
+//!         // next one that is taken after it is ready. The channels are made in the scope, so that they
+//!         // close and the thread ends when the loop ends with an error.
+//!         let (frames, next_frame) = sync_channel(0);
 //!         let (updates, new_updates) = channel();
 //!         scope.spawn(move || {
 //!             for (capture_time_s, world_se3_camera, image) in next_frame {
@@ -89,7 +90,11 @@
 //!         });
 //!         let mut waiting = None;
 //!         loop {
-//!             guide.push_robot_state(machine.next_state())?;
+//!             match guide.push_robot_state(machine.next_state()) {
+//!                 Err(why @ RuntimeError::Overtaken(_)) => machine.report(&why.to_string()),
+//!                 // A wrong robot or a fault of the clock ends the loop.
+//!                 result => result?,
+//!             }
 //!             for update in new_updates.try_iter() {
 //!                 guide.push_update(machine.now_s(), update?)?;
 //!             }

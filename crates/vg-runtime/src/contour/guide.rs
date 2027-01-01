@@ -14,8 +14,7 @@ use super::update::{ContourNotice, ContourUpdate};
 use crate::error::{Result, RuntimeError};
 use crate::newest::NewestObservation;
 use crate::robot::{
-    AtTime, GuideCommand, JointHistory, MAX_EXTRAPOLATION_S, MAX_STATE_DISORDER_S, RobotState,
-    TIME_EPS_S,
+    AtTime, GuideCommand, JointHistory, MAX_EXTRAPOLATION_S, RobotState, TIME_EPS_S,
 };
 
 /// What is known of a loss, for the reason of a hold or a stop.
@@ -102,21 +101,18 @@ impl ContourGuide {
     /// Take a new robot state. One with the time of the newest state replaces it.
     ///
     /// # Errors
-    /// [`RuntimeError::RobotState`] for a state that cannot be used; it is not stored. A wrong number of
-    /// joints, an angle that is not finite, and a state that is up to 10 ms older than the newest one,
-    /// because another overtook it, change nothing else. A time that goes back further or is not finite
-    /// is a fault of the clock: the following commands hold and then stop the arm, until
-    /// [`Self::restart`].
+    /// The state is not stored then.
+    /// - [`RuntimeError::Overtaken`] if it is up to 10 ms older than the newest one. Report it and go on.
+    /// - [`RuntimeError::RobotState`] for a wrong number of joints or an angle that is not finite.
+    /// - [`RuntimeError::RobotState`] for a time that goes back further or is not finite. That is a fault
+    ///   of the clock: the following commands hold and then stop the arm, until [`Self::restart`].
     pub fn push_robot_state(&mut self, state: RobotState) -> Result<()> {
-        let (t_s, newest_s) = (state.t_s, self.joints.newest().map(|s| s.t_s));
         let joints_are_good =
             state.q.len() == self.robot.dof() && state.q.iter().all(|q| q.is_finite());
-        let oldest_s = newest_s.map(|s| s - MAX_STATE_DISORDER_S - TIME_EPS_S);
-        let clock_is_good = t_s.is_finite() && oldest_s.is_none_or(|oldest_s| t_s >= oldest_s);
         let result = self.joints.push(state);
-        if joints_are_good
-            && !clock_is_good
-            && let Err(why) = &result
+        // With good joints, only the time can be at fault.
+        if let Err(why @ RuntimeError::RobotState(_)) = &result
+            && joints_are_good
         {
             self.state_clock_fault
                 .get_or_insert_with(|| why.to_string());
@@ -160,26 +156,27 @@ impl ContourGuide {
     /// host may leave out all but the newest.
     ///
     /// An observation from the future, or one that is too old, is taken as well: the commands say that
-    /// it is refused, and why. The guide gives the observation its number, the count of those that it
-    /// has taken. A new [`ContourUpdate::track`] starts the filter of the controller afresh.
+    /// it is refused, and why. One from the future stays refused if it comes again. The guide gives the
+    /// observation its number, the count of those that it has taken. A new [`ContourUpdate::track`]
+    /// starts the filter of the controller afresh.
     ///
     /// # Errors
     /// [`RuntimeError::Frame`] for an arrival time that is not finite, and for an observation that was
-    /// exposed before the one that the guide has. Nothing changes.
+    /// exposed before the newest one whose time stamp was good. Nothing changes.
     pub fn push_update(&mut self, t_now_s: f64, mut update: ContourUpdate) -> Result<()> {
         if !t_now_s.is_finite() {
             return Err(RuntimeError::Frame(format!("it arrives at {t_now_s} s")));
         }
-        // A time stamp from the future orders nothing: every later image would be refused.
-        if let Some(newest) = self
+        // A stamp from the future orders nothing: every later image would be refused.
+        let stamp_s = update.observation.capture_time_s;
+        if let Some(good_s) = self
             .newest
-            .latest()
-            .filter(|_| !self.newest.came_from_future())
-            && update.observation.capture_time_s < newest.capture_time_s
+            .newest_good_s()
+            .filter(|&good_s| stamp_s < good_s)
         {
             return Err(RuntimeError::Frame(format!(
                 "its observation is {:.1} ms older than the newest one",
-                (newest.capture_time_s - update.observation.capture_time_s) * 1000.0
+                (good_s - stamp_s) * 1000.0
             )));
         }
         if self
@@ -203,7 +200,8 @@ impl ContourGuide {
         // The controller tells observations apart by their number, and a new perceiver counts from 1.
         self.arrived += 1;
         update.observation.seq = self.arrived;
-        self.controller.note_arrival(t_now_s, &update.observation);
+        let judged_s = self.newest.judged_at(t_now_s, stamp_s);
+        self.controller.note_arrival(judged_s, &update.observation);
         self.newest.put(t_now_s, update.observation);
         Ok(())
     }
@@ -268,8 +266,8 @@ impl ContourGuide {
     }
 
     /// End a stop, and begin in a new time base: robot states, the newest observation, filter and timers
-    /// are forgotten. An observation that was refused for its time stamp stays refused. Call it when
-    /// somebody has removed the cause of the stop.
+    /// are forgotten, and which time stamps were refused. Updates that are still on their way have times
+    /// of the old base, so drop them. Call it when somebody has removed the cause of the stop.
     pub fn restart(&mut self) {
         self.controller.reset_safety();
         self.joints.clear();
