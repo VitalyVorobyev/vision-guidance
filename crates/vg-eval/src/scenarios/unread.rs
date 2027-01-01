@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use vg_control::{GuidanceLawKind, SafetyConfig};
+use vg_control::GuidanceLawKind;
 use vg_core::{FidelityTier, StereoRigMode};
 use vg_sim::{RenderConfig, Shading, StereoCalibrationMismatch};
 
@@ -224,12 +224,7 @@ fn laws(cfg: &ScenarioConfig, notes: &mut Vec<String>) {
         }
     };
     let (pbvs, ibvs) = match (cfg.set_point(), cfg.pose_reach()) {
-        (Some(run), _) => {
-            let mut pbvs = run.pbvs;
-            // The log takes the age limit of a picture from here for both laws.
-            pbvs.safety.max_stale_s = SafetyConfig::default().max_stale_s;
-            (pbvs, run.ibvs)
-        }
+        (Some(run), _) => (run.pbvs, run.ibvs),
         (_, Some(run)) => {
             let usual = PoseReachSpec::default();
             let at = "task.look_then_move";

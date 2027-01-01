@@ -628,7 +628,7 @@ fn a_changed_setting_that_the_run_does_not_read_has_a_note() {
         (
             Id::E0IbvsConverge,
             |c| c.set_point_mut().unwrap().pbvs.safety.max_stale_s = 0.1,
-            None,
+            Some("task.pbvs.safety.max_stale_s has no effect: ibvs guides the arm"),
         ),
         (
             Id::G1PoseReachNominal,

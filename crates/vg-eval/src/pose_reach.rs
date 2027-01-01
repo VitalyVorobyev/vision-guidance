@@ -23,24 +23,23 @@ use nalgebra::{Isometry3, Vector3};
 use vg_control::{GuidanceConfig, PoseReachTask, estimate_world_se3_object};
 use vg_core::frames::m_to_mm;
 use vg_core::{
-    CalibrationBridge, DeterministicRng, FidelityTier, OverlayPoint2D, OverlayPolyline2D,
-    OverlaySnapshot2D, Pose2D, RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode,
-    StereoStepExt, TaskError,
+    CalibrationBridge, DeterministicRng, FidelityTier, OverlayPolyline2D, OverlaySnapshot2D,
+    Pose2D, RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
 };
 use vg_runtime::{
     PartImages, PoseReachControl, PoseReachFrame, PoseReachPerceiver, PoseReachUpdate, WristImages,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
-    Cell, RayCache, RenderConfig, SceneShapeSpec, Workcell, observe_point_set_mode_a,
-    project_target_points_with_calib, render_planar_image,
+    Cell, RayCache, RenderConfig, SceneShapeSpec, Workcell, project_target_points_with_calib,
+    render_planar_image,
 };
 use vision_metrology::Image;
 
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::joint_limits::add_failures;
 use crate::metrics::summarize_scenario;
-use crate::pose_reach_host::PoseReachHost;
+use crate::pose_reach_host::{PoseReachHost, observe_points};
 use crate::run_files::RunFiles;
 use crate::runner::add_tool_miss;
 use crate::scenarios::ScenarioConfig;
@@ -379,52 +378,6 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
         }
         update.context("the run has no camera")
     }
-
-    /// Tier A: the points of the part in the true wrist camera, with noise.
-    fn observe_points(
-        &self,
-        k: &mut LoopKernel<'_>,
-        s: &StepCtx,
-        world_se3_camera: Isometry3<f64>,
-    ) -> Result<PoseReachUpdate> {
-        let (status, _, points) = observe_point_set_mode_a(
-            k.cell.true_calibration(),
-            &s.poses.world_se3_cam_eih,
-            &s.true_world_se3_object,
-            &self.task.feature_points_m,
-            &[],
-            k.cfg.timing.pixel_noise_std_px,
-            &mut k.rng,
-        )?;
-        let t_s = s.cap_stamp_s;
-        let Some(points) = points else {
-            let why = "a point of the part is outside the image".to_owned();
-            return Ok(PoseReachUpdate::not_measured(
-                t_s,
-                world_se3_camera,
-                status,
-                why,
-            ));
-        };
-        let pixels = points.observed_pixels;
-        let overlay = OverlaySnapshot2D {
-            width: self.resolution[0],
-            height: self.resolution[1],
-            polylines: Vec::new(),
-            points: pixels
-                .iter()
-                .map(|p| OverlayPoint2D {
-                    u: p[0] as f32,
-                    v: p[1] as f32,
-                    valid: true,
-                })
-                .collect(),
-        };
-        let mut update =
-            PoseReachUpdate::measured(t_s, world_se3_camera, points.object_points_m, pixels);
-        update.overlay = Some(overlay);
-        Ok(update)
-    }
 }
 
 impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
@@ -464,7 +417,7 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
         let mut update = if IMAGE {
             self.observe_image(k, s, pose.value, sink)?
         } else {
-            self.observe_points(k, s, pose.value)?
+            observe_points(k, s, pose.value, &self.task.feature_points_m)?
         };
         self.overlay = update.overlay.take();
         if let Some(overlay) = &mut self.overlay {
