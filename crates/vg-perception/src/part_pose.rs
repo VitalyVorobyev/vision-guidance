@@ -250,7 +250,13 @@ pub(crate) fn register_contour(
             .collect(),
     )?;
     let model_uniform = model_curve.resample(cfg.sample_spacing_mm.max(0.1))?;
-    let measured = contour_table_mm.resample(cfg.sample_spacing_mm.max(0.1))?;
+    // The spacing is right for the model, so a contour that it does not suit is endless: seen
+    // almost along the table.
+    let measured = contour_table_mm
+        .resample(cfg.sample_spacing_mm.max(0.1))
+        .map_err(|why| {
+            PerceptionError::NoValidFeature(format!("the contour cannot be sampled: {why}"))
+        })?;
     let c_model = centroid(model_uniform.points());
     let c_meas = centroid(measured.points());
 

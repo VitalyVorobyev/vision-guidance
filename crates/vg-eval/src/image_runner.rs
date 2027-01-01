@@ -841,12 +841,12 @@ impl ImageMode {
 
     /// Global relocalisation stage, capture side: render the external view on the slow
     /// Tier-3 timer and enqueue a shape-matcher proposal, if any.
-    fn capture_global_proposal(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) {
+    fn capture_global_proposal(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
         let Some(ref gmodel) = self.global_model else {
-            return;
+            return Ok(());
         };
         if s.t_sim + 1e-12 < self.next_global_capture_s {
-            return;
+            return Ok(());
         }
         self.next_global_capture_s += self.global_period_s;
         let cell = k.cell;
@@ -859,13 +859,17 @@ impl ImageMode {
             &RenderConfig::default(),
             &mut k.rng,
         );
-        if let Ok(Some(prop)) = find_global_proposal(
+        let found = match find_global_proposal(
             &ext_cur,
             gmodel,
             cell.assumed_calibration(),
             &self.assumed_ext_cam,
             &self.reacq_cfg,
         ) {
+            Err(why) if why.is_wrong_setup() => return Err(why.into()),
+            found => found.ok().flatten(),
+        };
+        if let Some(prop) = found {
             self.global.push_with(
                 &self.global_timing,
                 &mut k.rng,
@@ -883,6 +887,7 @@ impl ImageMode {
                 },
             );
         }
+        Ok(())
     }
 
     /// False-proposal injection stage: at the configured times, enqueue an adversarial
@@ -1470,7 +1475,7 @@ impl LoopMode for ImageMode {
 
         // Slow asynchronous Tier-3 global relocalization capture (when enabled), then the
         // optional adversarial false-proposal injection at scheduled timestamps.
-        self.capture_global_proposal(k, s);
+        self.capture_global_proposal(k, s)?;
         self.inject_false_proposal(k, s);
         Ok(())
     }
@@ -1592,5 +1597,27 @@ impl LoopMode for ImageMode {
             tip.judge(&steps, &mut summary);
         }
         k.experiment_log(steps, summary, self.planned_path_world_m)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenarios::ScenarioId;
+
+    /// A wrong setting of the search must end the run: it would otherwise look as if the part were
+    /// not in the overhead image.
+    #[test]
+    fn a_global_search_that_cannot_run_ends_the_run() {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E3MultirateOcclusionRecovery);
+        cfg.duration_s = 0.4; // the first search is after one of its periods, 0.25 s
+        let cell = scenario_workcell(Cell::built_in(), &cfg).unwrap();
+        let files = RunFiles::for_run(&cfg, None, None).unwrap();
+        let mut rng = DeterministicRng::new(cfg.seed);
+        let (mut mode, q0) = ImageMode::new(&cfg, &cell, &files, &mut rng).unwrap();
+        mode.reacq_cfg.min_shape_score = 2.0; // a score is at most 1
+        let kernel = LoopKernel::new(&cfg, &cell, files, rng, q0, WallClock::start());
+        let error = run_loop(kernel, mode, None, None).unwrap_err();
+        assert!(error.to_string().contains("min_score"), "{error:#}");
     }
 }
