@@ -42,7 +42,7 @@ pub struct ExtractedLine {
 /// assumed workplane via `CalibrationBridge`.
 ///
 /// # Errors
-/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
+/// Among others [`PerceptionError::MissingRole`] without an external camera or a table.
 pub fn extract_line_lsd(
     image: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -207,7 +207,7 @@ pub struct ExtractedContour {
 /// `EdgeTracker` -> `Curve::to_plane` -> `Curve::offset`.
 ///
 /// # Errors
-/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
+/// Among others [`PerceptionError::MissingRole`] without an external camera or a table.
 pub fn extract_unknown_contour(
     image: &Image<u8>,
     assumed: &AssumedCalibration,

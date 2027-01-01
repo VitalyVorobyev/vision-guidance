@@ -95,7 +95,7 @@ pub struct HierarchicalTrackOutcome {
 /// Build a `ShapeModel` on the reference external camera image around `prior_table_mm`.
 ///
 /// # Errors
-/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
+/// Among others [`PerceptionError::MissingRole`] without an external camera or a table.
 pub fn build_global_contour_model(
     ext_image: &Image<u8>,
     prior_table_mm: &Curve,
@@ -164,7 +164,7 @@ pub fn build_global_contour_model(
 /// Run slow Tier-3 global relocalization on `ext_image` via `ShapeMatcher`.
 ///
 /// # Errors
-/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
+/// Among others [`PerceptionError::MissingRole`] without an external camera or a table.
 pub fn find_global_proposal(
     ext_image: &Image<u8>,
     model: &GlobalContourModel,
@@ -248,7 +248,7 @@ pub fn shift_curve_table_mm(curve: &Curve, delta_mm: [f32; 2]) -> Result<Curve> 
 /// `near` as in [`track_local_edge`].
 ///
 /// # Errors
-/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a wrist camera or a table.
+/// Among others [`PerceptionError::MissingRole`] without a wrist camera or a table.
 #[allow(clippy::too_many_arguments)]
 pub fn track_hierarchical_edge(
     curr_image: &Image<u8>,
@@ -365,7 +365,7 @@ pub fn track_hierarchical_edge(
 /// that is the camera.
 ///
 /// # Errors
-/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a wrist camera or a table.
+/// Among others [`PerceptionError::MissingRole`] without a wrist camera or a table.
 pub fn verify_global_proposal(
     eih_image: &Image<u8>,
     assumed: &AssumedCalibration,
