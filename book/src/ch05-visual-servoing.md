@@ -456,6 +456,8 @@ image-based.
 ## The experiment
 
 All laws are run on the same randomly drawn situations (`crates/vg-eval/src/pose_reach.rs`).
+The law, the filter and the stop rules are those of `PoseReachGuide` in the crate `vg-runtime`,
+which a program with a real robot calls in the same way.
 
 - **Part pose**: uniform within ±30 mm and ±30° on the table.
 - **Start pose**: the goal pose plus an offset drawn uniformly from a box: ±35 mm

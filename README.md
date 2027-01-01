@@ -116,7 +116,7 @@ Nothing here avoids joint limits or collisions, or uses spare joints.
    perception (vg-perception): assumed calibration only, never the true one
           ▼
    guidance laws and controllers (vg-control), safety monitor
-          │  for contour following, vg-runtime connects these two parts
+          │  for contour following and pose reach, vg-runtime connects these two
           ▼
    bounded kinematic actuator ──► next simulation state
 
@@ -128,7 +128,7 @@ Nothing here avoids joint limits or collisions, or uses spare joints.
 | `vg-core` | Frames and units, observations with time stamps, the run log. The true and the assumed calibration have different types |
 | `vg-perception` | From an image to an edge, a pose or a seam |
 | `vg-control` | Guidance laws, followers, filters, joint velocities, safety monitor |
-| `vg-runtime` | The online part for your own program: images, times and robot states go in, commands come out. Contour following so far |
+| `vg-runtime` | The online part for your own program: images, times and robot states go in, commands come out. Contour following and pose reach so far |
 | `vg-sim` | Robot cell, arm, moving parts, images, delay |
 | `vg-eval` | Scenarios, the closed loop, scoring, regression set |
 | `vg-studies` | Studies over many seeds and on recorded images |
@@ -141,7 +141,7 @@ Built on [`etendue`](https://github.com/VitalyVorobyev/etendue) (robot kinematic
 
 ### Use a crate in your program
 
-`vg-perception`, `vg-control` and `vg-runtime` do not depend on the simulator. `vg-runtime` is newer than version 0.2.0; its crate page shows the whole loop of a program that follows a contour. None of these crates is on crates.io, so depend on a release tag:
+`vg-perception`, `vg-control` and `vg-runtime` do not depend on the simulator. `vg-runtime` is newer than version 0.2.0; its crate page shows the whole loop of a program that follows a contour, and how pose reach differs from it. None of these crates is on crates.io, so depend on a release tag:
 
 ```toml
 [dependencies]

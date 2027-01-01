@@ -21,7 +21,9 @@ The users of this library own their devices. They receive frames in a callback o
    | Perceiver | image and pose at exposure → observation; owns the tracker's state, loss counting and re-acquisition | once per frame, on any thread; may take tens of milliseconds |
    | Guide | robot states and observations → command; owns pose history, filter, law and stop rules | at the rate of the robot; never waits for an image |
 
-   What one needs from the other passes as a value: the guide gives the pose at exposure time and, where a task needs it, a prediction; the perceiver gives an `ObservationEnvelope`. They share no lock and no reference, so the caller chooses the threads. Nothing may depend on every value arriving, because a caller may keep only the newest one between two threads. A new start of the track is therefore a number in every observation and not an event: the guide starts its filter afresh when the number differs from the last one.
+   The guides share one private, plain struct, `GuideCore`, which each of them owns: the robot states, the order and the numbers of the observations, refused stamps, missing robot states, the validity of the command and the restart. It knows no law and no task, and it is no trait. What a law has to do in a hold, when an observation arrives and at a restart is in the trait `GuidanceLaw` of `vg-control`.
+
+   What one needs from the other passes as a value: the guide gives the pose at exposure time and, where a task needs it, a prediction; the perceiver gives an `ObservationEnvelope`. They share no lock and no reference, so the caller chooses the threads. Nothing may depend on every value arriving, because a caller may keep only the newest one between two threads. A new start of the track is therefore a number in every observation and not an event: the guide starts its filter afresh when the number differs from the last one. Pose reach measures every image on its own, so it has no track.
 4. **One clock.** All times are seconds on the clock of the robot states. The caller maps the camera's clock to it. The guide refuses an observation from the future and one that is too old, and says so. One that was exposed before the newest one is an error, in whatever order the images were measured. Time stamps are made where the image and the joint angles are measured, not where they arrive.
 
    The pose at an exposure comes with how well it is known: how far it was extrapolated, and how far apart the two robot states around it are. Between states more than 0.12 s apart, and after the newest state while the states cover less than 20 ms, there is no pose but an error. To take the arm as standing would be an invented speed.
@@ -36,7 +38,7 @@ The users of this library own their devices. They receive frames in a callback o
 - The world frame is the base of the robot, as in a cell file.
 - Commands are joint velocities and the twist they stand for. Joint positions for servo interfaces, and the limits on position, acceleration and jerk, come with a motion layer in `vg-control`. Until then the host must limit what it sends.
 - A command is computed for the newest joint angles as if they were those of its time. Their age is not made up for.
-- A guide does not know where the path ends. The host decides when to stop asking.
+- The guide of a contour does not know where the path ends. The host decides when to stop asking. The guide of pose reach says when it takes the goal as reached (`goal_reached`). That is a judgement from images and the assumed calibration, not a measurement of the true pose.
 - A host that leaves out images because they have no pose must report that error. The guide only sees that no observation comes, and stops because of that.
 - This is not a safety function. Rated limits belong in the robot's controller.
 
