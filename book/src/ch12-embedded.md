@@ -68,8 +68,16 @@ gives it, with the frame's time and camera pose, to a `ContourPerceiver`, which 
 edge of the manifest's prior outline (chapter 6). A `ContourGuide` gets the recorded joint
 angles and the observation and returns the command of the contour follower (chapter 7).
 Both come from the crate `vg-runtime`, and the simulated runs on images use them too. A
-frame without good joint angles ends the replay with an error that names the frame. The
-output is an `ExperimentLog` like that of any simulated run.
+frame without good joint angles ends the replay with an error that names the frame.
+
+The replay does not ask the guide where the camera was: the manifest has the pose of every
+frame. A program at a robot does ask, with the time stamp of the image, and the answer is as
+good as the time stamps. `ContourGuide::camera_pose_at` says how far it had to extrapolate
+and how far apart the two robot states around the exposure are. It refuses an answer if they
+are more than 0.1 s apart. What it cannot see is a stamp that was made on arrival instead of
+at the source: at 45 mm/s, each 10 ms of delay is 0.45 mm.
+
+The output is an `ExperimentLog` like that of any simulated run.
 
 What replay is and is not:
 
