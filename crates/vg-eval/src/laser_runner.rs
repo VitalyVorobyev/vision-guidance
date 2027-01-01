@@ -2,19 +2,17 @@
 
 use anyhow::{Context, Result};
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
-use vg_control::{
-    LaserGuidancePhase, Surface3dControlConfig, Surface3dController,
-    desired_surface_camera_rotation,
-};
+use vg_control::{LaserGuidancePhase, Surface3dControlConfig, desired_surface_camera_rotation};
 use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
-    DeterministicRng, ExperimentLog, LocalSurfaceSeamObservation, ObservationSummary,
-    OverlaySnapshot2D, Pose2D, RecoveryEvent, RecoveryEventKind, RobotCommand, StepRecord,
-    StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
+    DeterministicRng, ExperimentLog, ObservationSummary, OverlaySnapshot2D, Pose2D, RecoveryEvent,
+    RecoveryEventKind, RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt,
+    TaskError,
 };
-use vg_perception::{
-    LaserSeamTracker, LaserSeamTrackerConfig, check_overhead_stripe_consistency,
-    localize_surface_from_overhead, localize_surface_from_stereo_overhead,
+use vg_perception::LaserSeamTrackerConfig;
+use vg_runtime::{
+    FoundSeam, OverheadCheck, RuntimeError, SeamFrame, SeamPerceiver, SeamPerceptionConfig,
+    SeamUpdate, Stripe, StripeSensor, find_seam, find_seam_in_pair,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
@@ -31,10 +29,9 @@ use crate::joint_limits::add_failures;
 use crate::metrics::summarize_scenario;
 use crate::run_files::RunFiles;
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, SeamKind, SeamSpec};
+use crate::seam_host::SeamHost;
 use crate::seam_travel::SeamTravel;
-use crate::sim_loop::{
-    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
-};
+use crate::sim_loop::{LoopKernel, LoopMode, StepCtx, StepExtras, run_loop, solve_camera_ik};
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
 
@@ -55,12 +52,15 @@ pub fn surface_for_scenario(
     Ok(seam_surface(kind, world_se3_table))
 }
 
+/// Height of the panel over the table, in the drawing and for the overhead view (m).
+const PANEL_HEIGHT_M: f64 = 0.015;
+
 /// The panel with a seam of `kind` in its default sizes, on the middle of the table and along its
 /// axes.
 #[must_use]
 pub fn seam_surface(kind: SeamKind, world_se3_table: &Isometry3<f64>) -> Surface3D {
     let centre = world_se3_table.translation;
-    let origin = [centre.x, centre.y, centre.z + 0.015];
+    let origin = [centre.x, centre.y, centre.z + PANEL_HEIGHT_M];
     // A table is level, so its turn about the vertical is its whole rotation.
     let yaw_deg = world_se3_table.rotation.euler_angles().2.to_degrees();
     match kind {
@@ -212,11 +212,17 @@ pub fn run_laser_scenario_with(
     run_loop(kernel, mode, frame_sink, opts.step_sink)
 }
 
-/// Coarse seam localisation from the overhead view: start, end, tangent, normal, detail.
-type OverheadSeam = ([f64; 3], [f64; 3], [f64; 3], [f64; 3], String);
+/// What the overhead view shows; `None` if there is no panel in it. A calibration or a setting with
+/// which the search cannot run stays an error.
+fn unless_empty(found: vg_runtime::Result<FoundSeam>) -> Result<Option<FoundSeam>> {
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(RuntimeError::Perception(why)) if !why.is_wrong_setup() => Ok(None),
+        Err(why) => Err(why.into()),
+    }
+}
 
-/// The E5 loop: laser-stripe seam tracking on a 3D surface with the 6-DOF surface
-/// controller, optional overhead coarse guidance and cross-sensor watchdog.
+/// The E5 loop: renders what the sensors of a [`SeamHost`] see, and scores the run against the truth.
 struct LaserMode {
     surface: Surface3D,
     world_se3_surf_origin: Isometry3<f64>,
@@ -224,18 +230,12 @@ struct LaserMode {
     surf_cfg: Surface3dControlConfig,
     sensor_mode: LaserSensorMode,
     hazards: LaserRenderHazards,
-    tracker: LaserSeamTracker,
-    controller: Surface3dController,
-    channel: ObsChannel<LocalSurfaceSeamObservation>,
+    host: SeamHost,
     planned_path_world_m: Vec<[f64; 3]>,
     normal_flip_count: usize,
     total_grazing_rejected: usize,
     total_spatter_rejected: usize,
-    consecutive_wd_faults: usize,
     watchdog_tripped: bool,
-    /// Time stamp of the image that showed the fault, and what was measured, until its result has
-    /// arrived at the controller.
-    fault_on_the_way: Option<(f64, String)>,
     /// Why the fault that the watchdog reported does not exist.
     false_alarm: Option<String>,
     seam_lock_emitted: bool,
@@ -289,15 +289,22 @@ impl LaserMode {
         )?;
 
         let f0_raw = surface.eval_seam(path_start_u(seam));
-        let tracker = LaserSeamTracker::new(LaserSeamTrackerConfig {
-            joint_kind: surface.joint_kind(),
-            pixel_sigma_px: cell
-                .assumed_calibration()
-                .inner()
-                .uncertainty
-                .pixel_noise_floor_px,
-            ..LaserSeamTrackerConfig::default()
-        });
+        let assumed = cell.assumed_calibration();
+        let has_watchdog = seam.laser.sensor_mode == LaserSensorMode::OverheadWatchdog;
+        let perception = SeamPerceptionConfig {
+            sensor: StripeSensor::Camera,
+            tracker: LaserSeamTrackerConfig {
+                joint_kind: surface.joint_kind(),
+                pixel_sigma_px: assumed.inner().uncertainty.pixel_noise_floor_px,
+                ..LaserSeamTrackerConfig::default()
+            },
+            overhead_check: has_watchdog.then(|| OverheadCheck {
+                max_residual_px: surf_cfg.watchdog_max_residual_px,
+                fault_images: surf_cfg.watchdog_fault_frames.max(1),
+            }),
+        };
+        let perceiver = SeamPerceiver::new(assumed.clone(), perception)?;
+        let host = SeamHost::new(cell, cfg.dt_s, &q0, surf_cfg, perceiver)?;
         let mode = Self {
             surface,
             world_se3_surf_origin,
@@ -305,16 +312,12 @@ impl LaserMode {
             surf_cfg,
             sensor_mode: seam.laser.sensor_mode,
             hazards: seam.laser.hazards,
-            tracker,
-            controller: Surface3dController::new(surf_cfg),
-            channel: ObsChannel::new(),
+            host,
             planned_path_world_m: Vec::new(),
             normal_flip_count: 0,
             total_grazing_rejected: 0,
             total_spatter_rejected: 0,
-            consecutive_wd_faults: 0,
             watchdog_tripped: false,
-            fault_on_the_way: None,
             false_alarm: None,
             seam_lock_emitted: false,
             travel: SeamTravel::new(path_start_u(seam), TOTAL_TRAVEL_SPAN_M),
@@ -337,8 +340,8 @@ impl LaserMode {
     }
 
     /// Overhead-guided start: localise the seam coarsely in the overhead (mono or stereo)
-    /// image before the loop and hand the approach target to the controller. The event is
-    /// logged on step 0.
+    /// image before the loop and hand its start to the guide. The event is logged on step 0.
+    /// Without a panel in the image the run goes on without a start and without the event.
     fn localize_from_overhead(&mut self, k: &mut LoopKernel<'_>) -> Result<()> {
         let cfg = k.cfg;
         let cell = k.cell;
@@ -348,12 +351,8 @@ impl LaserMode {
             cfg.stereo_rig,
             StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
         );
-        let localized: Option<OverheadSeam> = if ceiling_pair {
+        let (found, detail) = if ceiling_pair {
             let true_stereo_ext = cell.true_calibration().inner().external_stereo()?;
-            let assumed_stereo_ext = cell.assumed_calibration().external_stereo()?;
-            let (assumed_ext_left, _) = cell
-                .assumed_world_se3_cam_ext_stereo()
-                .context("the cell has no external stereo pair")?;
             let (true_left, true_right) = true_poses_0
                 .world_se3_cam_ext_stereo
                 .context("the cell has no external stereo pair")?;
@@ -371,32 +370,16 @@ impl LaserMode {
                 cfg.render.noise_std_dn,
                 &mut k.rng,
             );
-            localize_surface_from_stereo_overhead(
-                &img_l,
-                &img_r,
-                assumed_stereo_ext,
-                &assumed_ext_left,
-                cell.nominal_world_se3_table(),
-            )?
-            .map(|p| {
-                let mut n = Vector3::from_row_slice(&p.normal_world).normalize();
-                if n.z < 0.0 {
-                    n = -n;
-                }
-                (
-                    p.start_world_m,
-                    p.end_world_m,
-                    p.tangent_world,
-                    [n.x, n.y, n.z],
-                    format!(
-                        "stereo overhead start=({:.3}, {:.3}, {:.3}) len={:.1} mm",
-                        p.start_world_m[0],
-                        p.start_world_m[1],
-                        p.start_world_m[2],
-                        p.panel_length_m * 1000.0
-                    ),
-                )
-            })
+            let found = find_seam_in_pair(&img_l, &img_r, cell.assumed_calibration());
+            let Some(found) = unless_empty(found)? else {
+                return Ok(());
+            };
+            let [x, y, z] = found.start.point_world_m;
+            let detail = format!(
+                "stereo overhead start=({x:.3}, {y:.3}, {z:.3}) len={:.1} mm",
+                found.panel_length_m * 1000.0
+            );
+            (found, detail)
         } else {
             let true_ext = cell.true_calibration().inner().external_camera()?;
             let true_laser = cell.true_calibration().inner().laser_plane.as_ref();
@@ -409,54 +392,37 @@ impl LaserMode {
                 cfg.render.noise_std_dn,
                 &mut k.rng,
             );
-            localize_surface_from_overhead(&ov_img, cell.assumed_calibration(), 0.015)?.map(|p| {
-                (
-                    p.start_world_m,
-                    p.end_world_m,
-                    p.tangent_world,
-                    [0.0, 0.0, 1.0],
-                    format!(
-                        "overhead PCA start=({:.3}, {:.3}) len={:.1} mm",
-                        p.start_world_m[0],
-                        p.start_world_m[1],
-                        p.panel_length_m * 1000.0
-                    ),
-                )
-            })
-        };
-
-        if let Some((start_w, end_w, tan_w, norm_w, detail)) = localized {
-            let tgt_t = Vector3::from_row_slice(&tan_w).normalize();
-            let tgt_n = Vector3::from_row_slice(&norm_w).normalize();
-            let tgt_p = Vector3::from_row_slice(&start_w)
-                + tgt_n * self.surf_cfg.camera_standoff_m()
-                + tgt_t * self.surf_cfg.lookahead_m();
-            let tgt_cam = Isometry3::from_parts(
-                Translation3::from(tgt_p),
-                desired_surface_camera_rotation(tgt_t, tgt_n),
+            let found = find_seam(&ov_img, cell.assumed_calibration(), PANEL_HEIGHT_M);
+            let Some(found) = unless_empty(found)? else {
+                return Ok(());
+            };
+            let [x, y, _] = found.start.point_world_m;
+            let detail = format!(
+                "overhead PCA start=({x:.3}, {y:.3}) len={:.1} mm",
+                found.panel_length_m * 1000.0
             );
-            self.controller.set_approach_target(tgt_cam);
-            self.planned_path_world_m.push(start_w);
-            self.planned_path_world_m.push(end_w);
-            // The ceiling pair has no pitch check.
-            self.step_stereo.stereo_pitch_check =
-                ceiling_pair.then_some(StereoPitchVerdict::NotChecked);
-            self.step_recovery_event = Some(RecoveryEvent {
-                kind: RecoveryEventKind::OverheadCoarseLocalized,
-                detail,
-            });
-        }
+            (found, detail)
+        };
+        self.host.approach(&found.start)?;
+        self.planned_path_world_m = vec![found.start.point_world_m, found.end_world_m];
+        // The ceiling pair has no pitch check.
+        self.step_stereo.stereo_pitch_check =
+            ceiling_pair.then_some(StereoPitchVerdict::NotChecked);
+        self.step_recovery_event = Some(RecoveryEvent {
+            kind: RecoveryEventKind::OverheadCoarseLocalized,
+            detail,
+        });
         Ok(())
     }
 
-    /// Cross-sensor watchdog: compare the stripe seen by the overhead camera with the
-    /// wrist profile; latch a fault after `watchdog_fault_frames` consecutive failures.
+    /// Have the overhead image of this exposure checked against the seam in `update`, and score a fault
+    /// that is found.
     fn overhead_watchdog(
         &mut self,
         k: &mut LoopKernel<'_>,
-        stamp_s: f64,
+        s: &StepCtx,
         cam_in_unmoved: &Isometry3<f64>,
-        profile_points_world_m: &[[f64; 3]],
+        update: &mut SeamUpdate,
     ) -> Result<()> {
         let cell = k.cell;
         let true_ext = cell.true_calibration().inner().external_camera()?;
@@ -470,46 +436,28 @@ impl LaserMode {
             k.cfg.render.noise_std_dn,
             &mut k.rng,
         );
-        let wd = check_overhead_stripe_consistency(
-            &ov_img,
-            cell.assumed_calibration(),
-            profile_points_world_m,
-            self.surf_cfg.watchdog_max_residual_px,
-        )?;
-        if !wd.evaluated {
-            // Too little stripe in view to judge: keep the fault count as it is, and log it. The
-            // run goes on, since the arm may hide the stripe.
-            self.step_watchdog_blind = true;
-            return Ok(());
-        }
-        self.step_watchdog_residual = Some(wd.residual_px);
-        if wd.fault {
-            self.consecutive_wd_faults += 1;
-            if self.consecutive_wd_faults >= self.surf_cfg.watchdog_fault_frames.max(1)
-                && !self.watchdog_tripped
-            {
-                self.watchdog_tripped = true;
-                let noise_free_px = stripe_disagreement_px(
-                    cell.true_calibration().inner(),
-                    cell.assumed_calibration().inner(),
-                    &self.surface,
-                    &self.world_se3_surface_delta,
-                    &(self.world_se3_surface_delta * cam_in_unmoved),
-                )?;
-                self.false_alarm =
-                    false_alarm(noise_free_px, self.surf_cfg.watchdog_max_residual_px);
-                let reason = format!(
-                    "cross-sensor stripe residual {:.2} px > {:.2} px",
-                    wd.residual_px, self.surf_cfg.watchdog_max_residual_px
-                );
-                self.fault_on_the_way = Some((stamp_s, reason.clone()));
-                self.step_recovery_event = Some(RecoveryEvent {
-                    kind: RecoveryEventKind::CrossSensorCalibrationFault,
-                    detail: reason,
-                });
-            }
-        } else {
-            self.consecutive_wd_faults = 0;
+        self.host.check_overhead(update, s.cap_stamp_s, &ov_img)?;
+        // The arm may hide the stripe, and the run goes on then. The log says it.
+        self.step_watchdog_blind = update.overhead.is_some_and(|reading| !reading.evaluated);
+        self.step_watchdog_residual = update
+            .overhead
+            .and_then(|reading| reading.evaluated.then_some(reading.residual_px));
+        if let Some(reason) = &update.calibration_fault
+            && !self.watchdog_tripped
+        {
+            self.watchdog_tripped = true;
+            let noise_free_px = stripe_disagreement_px(
+                cell.true_calibration().inner(),
+                cell.assumed_calibration().inner(),
+                &self.surface,
+                &self.world_se3_surface_delta,
+                &(self.world_se3_surface_delta * cam_in_unmoved),
+            )?;
+            self.false_alarm = false_alarm(noise_free_px, self.surf_cfg.watchdog_max_residual_px);
+            self.step_recovery_event = Some(RecoveryEvent {
+                kind: RecoveryEventKind::CrossSensorCalibrationFault,
+                detail: reason.clone(),
+            });
         }
         Ok(())
     }
@@ -520,11 +468,8 @@ impl LaserMode {
         cfg: &ScenarioConfig,
         t_sim: f64,
     ) -> (ObservationSummary, Option<f64>) {
-        let latest = self.channel.latest();
-        let mut summary = self
-            .channel
-            .summary(t_sim, self.surf_cfg.safety.max_stale_s);
-        let Some(env) = latest else {
+        let mut summary = self.host.summary(t_sim);
+        let Some(env) = self.host.guide().newest_observation() else {
             return (summary, None);
         };
         let mut nees = None;
@@ -663,7 +608,8 @@ impl LoopMode for LaserMode {
         self.world_se3_surf_origin * self.panel_offset_local * delta_local
     }
 
-    fn begin_step(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+    fn begin_step(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+        self.host.push_robot_state(s.t_sim, &k.q)?;
         self.world_se3_surface_delta =
             s.true_world_se3_object * self.world_se3_surf_origin.inverse();
         self.surface_delta_inv = self.world_se3_surface_delta.inverse();
@@ -679,6 +625,10 @@ impl LoopMode for LaserMode {
         let cfg = k.cfg;
         let cell = k.cell;
         let t_sim = s.t_sim;
+        // Without a pose for its time stamp an image cannot be used.
+        let Ok(pose) = self.host.guide().camera_pose_at(s.cap_stamp_s) else {
+            return Ok(());
+        };
         let true_eih = cell.true_calibration().inner().wrist_camera()?;
         let true_laser = cell.true_calibration().inner().laser_plane()?;
         let occluded = cfg
@@ -712,23 +662,21 @@ impl LoopMode for LaserMode {
         if let Some(sink) = sink {
             sink.on_eih_frame(s.step_idx, t_sim, &img);
         }
-        let travel_hint = s.assumed_cam_cap.rotation * Vector3::x();
-        let outcome = self.tracker.extract(
-            &img,
-            cell.assumed_calibration(),
-            &s.assumed_cam_cap,
-            [travel_hint.x, travel_hint.y, travel_hint.z],
-        )?;
-        self.total_grazing_rejected += outcome.grazing_rejected;
-        self.step_overlay = outcome.overlay;
-        if let Some(ref obs) = outcome.observation {
+        let mut update = self.host.perceive(&SeamFrame {
+            capture_time_s: s.cap_stamp_s,
+            world_se3_camera: pose.value,
+            stripe: Stripe::Image(&img),
+        })?;
+        self.total_grazing_rejected += update.grazing_rejected;
+        self.step_overlay = update.overlay.take();
+        if let Some(obs) = &update.observation.payload {
             self.total_spatter_rejected += obs.spatter_rejected;
             self.step_profile_3d = obs.profile_points_world_m.clone();
             self.step_est_normal = Some(obs.normal_world);
             self.step_groove_area = Some(obs.groove_area_mm2);
 
             // Check normal sign only once tracking has locked or outside blind/overhead approach.
-            let is_pre_lock = !matches!(self.controller.phase(), LaserGuidancePhase::Tracking);
+            let is_pre_lock = self.host.guide().phase() != LaserGuidancePhase::Tracking;
             if !is_pre_lock {
                 let obs_pt_unmoved = self.surface_delta_inv
                     * Point3::new(
@@ -751,44 +699,22 @@ impl LoopMode for LaserMode {
                 }
             }
 
-            if self.sensor_mode == LaserSensorMode::OverheadWatchdog && !occluded {
-                self.overhead_watchdog(
-                    k,
-                    s.cap_stamp_s,
-                    &cam_in_unmoved,
-                    &obs.profile_points_world_m,
-                )?;
+            if self.sensor_mode == LaserSensorMode::OverheadWatchdog {
+                self.overhead_watchdog(k, s, &cam_in_unmoved, &mut update)?;
             }
         }
-        k.push(
-            &mut self.channel,
-            Capture::eih(s, outcome.status, outcome.quality, outcome.observation),
-        );
+        self.host.send(s.t_sim, &cfg.timing, &mut k.rng, update);
         Ok(())
     }
 
     fn deliver(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
-        self.channel.poll(s.t_sim);
-        let has_arrived =
-            |stamp_s: f64| (self.channel.latest()).is_some_and(|env| env.capture_time_s >= stamp_s);
-        if let Some((_, reason)) = self.fault_on_the_way.take_if(|(t_s, _)| has_arrived(*t_s)) {
-            self.controller.report_watchdog_fault(reason);
-        }
-        Ok(())
+        self.host.deliver(s.t_sim)
     }
 
-    fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
-        let cell = k.cell;
-        let prev_phase = self.controller.phase();
-        let command = self.controller.step(
-            s.t_sim,
-            cell.robot(),
-            &k.q,
-            cell.assumed_calibration(),
-            &s.assumed_cam_now,
-            self.channel.latest(),
-        )?;
-        let next_phase = self.controller.phase();
+    fn control(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
+        let prev_phase = self.host.guide().phase();
+        let command = self.host.command(s.t_sim)?;
+        let next_phase = self.host.guide().phase();
         if prev_phase != LaserGuidancePhase::Tracking
             && next_phase == LaserGuidancePhase::Tracking
             && !self.seam_lock_emitted
@@ -801,7 +727,7 @@ impl LoopMode for LaserMode {
                 });
             }
         }
-        self.commanded_feed_mm_s = Some(m_to_mm(self.controller.last_commanded_speed_m_s()));
+        self.commanded_feed_mm_s = Some(m_to_mm(self.host.guide().feed_m_s()));
         Ok(command)
     }
 

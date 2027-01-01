@@ -230,7 +230,10 @@ fn a_stop_an_error_and_a_restart_are_repeated_too() {
         .iter()
         .position(|c| matches!(c, Call::Command(t_s) if *t_s >= 0.5));
     let old_update = run.iter().find(|c| matches!(c, Call::Update(..))).unwrap();
-    let old_image = run.iter().rfind(|c| matches!(c, Call::Perceive(_))).unwrap();
+    let old_image = run
+        .iter()
+        .rfind(|c| matches!(c, Call::Perceive(_)))
+        .unwrap();
     let mut script = run.clone();
     script.push(old_image.clone());
     script.push(Call::State(RobotState {
