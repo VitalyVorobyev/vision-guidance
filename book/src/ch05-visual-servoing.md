@@ -563,9 +563,27 @@ reconstructed with the assumed calibration, and the law then faithfully servos t
 wrong features. The same component that rescued these laws in result 1 removes their
 advantage here.
 
-**This holds for this mounting error.** It has no tilt. If the camera is instead tilted by
-1° about its own $x$ axis, all laws fail: IBVS and the hybrid law end 5.26 mm and 1.0°
-from the goal, the same as PBVS (single runs, seed 703).
+**A tilted camera is different.** The mounting error above has no tilt. If the camera is
+instead tilted by 1° about its own $x$ axis, every law fails on rendered images: IBVS and the
+hybrid law end 5.26 mm and 1.0° from the goal, like PBVS (tier B, 0 of 10 trials each). The
+cause is the features, not the laws. The fit behind them has a position, a rotation and a
+size, and takes the perspective from the *assumed* camera. It cannot represent the
+perspective that a tilt adds, so its corners match the goal image when the assumed camera
+looks straight down.
+
+With corners that are measured directly in the image, IBVS and the hybrid law reject the
+tilt. These are the trials of result 1 with the same 1° tilt (tier A, N = 200; success and
+median position error):
+
+| Corner noise (px) | PBVS | IBVS | Hybrid 2.5D |
+|---:|---:|---:|---:|
+| 0.01 | 0/200, 5.272 mm | 200/200, 0.060 mm | 200/200, 0.075 mm |
+| 0.05 | 0/200, 5.272 mm | 200/200, 0.295 mm | 196/200, 0.386 mm |
+| 0.10 | 0/200, 5.272 mm | 168/200, 0.598 mm | 132/200, 0.781 mm |
+| 0.15 | 0/200, 5.272 mm | 112/200, 0.900 mm | 65/200, 1.258 mm |
+
+The price is the noise of result 1: at 0.15 px the two laws do as well as they do without a
+tilt, which is not well enough. With the filter both fail like PBVS, at every noise level.
 
 **It also holds only for a goal that is a camera pose.** The camera is scored here. PBVS and
 look-then-move get the goal as numbers, the image-based laws as the image that belongs to
@@ -587,6 +605,17 @@ vg-cli run g1_pose_reach_calib_mismatch --law ibvs   # final: pos=0.336mm ... su
 ```
 
 (Tier B, seed 703.)
+
+The tilt is a change of two settings:
+
+```bash
+vg-cli export-config g1_pose_reach_reference \
+  | jq '.calibration_mismatch.eih_dtilt_deg = [1, 0] | .timing.pixel_noise_std_px = 0.01' > tilt.json
+vg-cli run --config tilt.json --law pbvs   # final: pos=5.272mm ... success=false
+vg-cli run --config tilt.json --law ibvs   # final: pos=0.081mm ... success=true
+```
+
+(Tier A, seed 701.)
 
 ### Result 4: large start offsets (tier A, N = 200)
 
