@@ -1172,3 +1172,35 @@ fn a_setting_that_switches_a_guard_off_is_refused() {
     );
     is_refused(&made(&|c| c.min_valid_points = 0), "min_valid_points");
 }
+
+/// Nothing tells the guide that the y axis of the sensor points the wrong way. From 0.5 mm beside the
+/// seam the arm goes away from it, until the line does not show the seam any more. The documentation of
+/// `StripeSensor::Profile` has these numbers.
+#[test]
+fn a_mirrored_sensor_frame_drives_the_arm_aside() {
+    let beside = Isometry3::translation(0.0, 0.0005, 0.0);
+    let mut cell = Cell::new(Surface3dControlConfig::default(), beside);
+    let hold = loop {
+        let (t_s, q) = (cell.t_s(), cell.q.clone());
+        cell.guide.push_robot_state(RobotState { t_s, q }).unwrap();
+        if cell.step.is_multiple_of(FRAME_STEPS) {
+            let pose = cell.guide.camera_pose_at(t_s).unwrap().value;
+            let mut mirrored = profile(&pose);
+            mirrored.iter_mut().for_each(|[_, y, _]| *y = -*y);
+            let update = cell.perceiver.perceive(&frame(t_s, pose, &mirrored));
+            cell.guide.push_update(t_s, update.unwrap()).unwrap();
+        }
+        let command = cell.guide.command(t_s).unwrap();
+        if !command.command.status.is_following() {
+            break command;
+        }
+        for (q, v) in cell.q.iter_mut().zip(&command.command.joint_vel_rad_s) {
+            *q += v * DT_S;
+        }
+        cell.step += 1;
+    };
+    assert_eq!(hold.command.status, ControllerStatus::Hold);
+    let aside_mm = cell.surface_se3_camera().translation.vector.y.abs() * 1e3;
+    assert!((25.0..27.0).contains(&aside_mm), "{aside_mm:.1} mm");
+    assert!((2.3..2.5).contains(&cell.t_s()), "{} s", cell.t_s());
+}
