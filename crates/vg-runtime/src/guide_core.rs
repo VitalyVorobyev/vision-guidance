@@ -2,7 +2,7 @@
 
 use etendue_kinematics::RobotModel;
 use nalgebra::Isometry3;
-use vg_control::MAX_CAPTURE_LEAD_S;
+use vg_control::{ControlError, MAX_CAPTURE_LEAD_S};
 use vg_core::{
     AssumedCalibration, ControllerStatus, ObservationEnvelope, ObservationStatus, RobotCommand,
     StopCause,
@@ -70,6 +70,9 @@ pub(crate) struct Arrival {
     pub judged_s: f64,
     /// It does not continue the track of the one before.
     pub is_new_track: bool,
+    /// Its image was exposed at another time than that of the one before. A result may come more than
+    /// once, and who counts images must count it once.
+    pub is_new_exposure: bool,
 }
 
 /// What a controller has for the command of one control period.
@@ -91,6 +94,18 @@ pub(crate) struct Tick<'a, T> {
 pub(crate) struct NoJoints {
     pub cause: StopCause,
     pub reason: String,
+}
+
+/// The answer to a step in which the controller failed with `why`, and then held with the command
+/// `held`: the error, until the time on hold is over and `held` is a stop.
+pub(crate) fn error_until_stop(
+    held: RobotCommand,
+    why: ControlError,
+) -> vg_control::Result<RobotCommand> {
+    match held.status {
+        ControllerStatus::Stopped => Ok(held),
+        _ => Err(why),
+    }
 }
 
 impl<T> GuideCore<T> {
@@ -207,6 +222,7 @@ impl<T> GuideCore<T> {
         let arrival = Arrival {
             judged_s: self.newest.judged_at(t_now_s, stamp_s),
             is_new_track: self.track.replace(track).is_some_and(|old| old != track),
+            is_new_exposure: (self.newest.latest()).is_none_or(|old| old.capture_time_s != stamp_s),
         };
         self.loss.latest = loss;
         observation.arrival_time_s = t_now_s;

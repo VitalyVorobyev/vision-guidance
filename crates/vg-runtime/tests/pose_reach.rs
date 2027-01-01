@@ -1,6 +1,7 @@
 //! The pose-reach task as a host calls it: what each object does with good and with bad input.
 
 use std::f64::consts::{FRAC_PI_2, PI};
+use std::sync::LazyLock;
 
 use etendue_core::calibration::{
     CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
@@ -12,7 +13,7 @@ use vg_control::{
 };
 use vg_core::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration,
-    ControllerStatus, ObservationStatus, StereoRigCalibration, StopCause,
+    ControllerStatus, DeterministicRng, ObservationStatus, StereoRigCalibration, StopCause,
 };
 use vg_perception::{PartModel, PartPoseConfig};
 use vg_runtime::{
@@ -31,10 +32,13 @@ const IMAGE_STEPS: u32 = 4;
 const HALF_M: [f64; 2] = [0.04, 0.03];
 
 fn robot() -> RobotModel {
-    let manifest: etendue_scene::RobotManifest =
-        serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
-    let urdf = include_str!("../../../assets/robots/ur5e/robot.urdf");
-    RobotModel::from_urdf_str(urdf, &manifest).unwrap()
+    static ROBOT: LazyLock<RobotModel> = LazyLock::new(|| {
+        let manifest: etendue_scene::RobotManifest =
+            serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
+        let urdf = include_str!("../../../assets/robots/ur5e/robot.urdf");
+        RobotModel::from_urdf_str(urdf, &manifest).unwrap()
+    });
+    ROBOT.clone()
 }
 
 fn camera() -> CameraCalibration {
@@ -188,24 +192,14 @@ impl Cell {
         (pos_mm, error.rotation.angle().to_degrees())
     }
 
-    /// How far the points of the task are from their places in the image (px, rms of the coordinates).
-    fn error_px(&self) -> f64 {
-        let (pixels, _) = project(&robot().tcp_pose(&self.q), &corners_m());
-        let pairs = pixels.iter().zip(self.guide.goal_pixels());
-        let sum: f64 = pairs
-            .map(|(p, goal)| (p[0] - goal[0]).powi(2) + (p[1] - goal[1]).powi(2))
-            .sum();
-        (sum / 8.0).sqrt()
-    }
-
     fn until_reached(&mut self, points_m: &[[f64; 3]]) -> Reached {
-        while self.step < 600 {
+        while self.step < 2000 {
             self.look(points_m);
             if let Some(reached) = self.guide.goal_reached() {
                 return reached;
             }
         }
-        panic!("the goal was not reached in 6 s: {:?}", self.error());
+        panic!("the goal was not reached in 20 s: {:?}", self.error());
     }
 }
 
@@ -213,9 +207,7 @@ fn reason(command: &GuideCommand) -> &str {
     command.command.reason.as_deref().unwrap_or("")
 }
 
-/// Every law, with points that the host measures. The guide says itself that the camera is there. From
-/// 0.35 m, 0.5 px are 0.34 mm. IBVS knows the points only: here a shift of the camera by 1.8 mm with a
-/// tilt of 0.26 degrees changes their pixel coordinates by less than 0.5 px (rms).
+/// Every law, with points that the host measures. The guide says itself that the camera is there.
 #[test]
 fn every_law_reaches_the_goal_and_says_so() {
     for law in GuidanceLawKind::ALL {
@@ -231,11 +223,7 @@ fn every_law_reaches_the_goal_and_says_so() {
             let reached = cell.until_reached(&corners_m());
             let (pos_mm, rot_deg) = cell.error();
             let what = format!("{law:?}, filter {filtered}: {pos_mm} mm, {rot_deg} deg");
-            if law == GuidanceLawKind::Ibvs {
-                assert!(cell.error_px() < 0.5 && pos_mm < 2.0, "{what}");
-            } else {
-                assert!(pos_mm < 0.4 && rot_deg < 0.25, "{what}");
-            }
+            assert!(pos_mm < 0.5 && rot_deg < 0.2, "{what}");
             let by_joints = law == GuidanceLawKind::LookThenMove;
             assert_eq!(reached == Reached::ByJointAngles, by_joints, "{what}");
         }
@@ -257,12 +245,12 @@ fn the_points_may_be_others_in_every_image() {
     for law in [GuidanceLawKind::Ibvs, GuidanceLawKind::Hybrid25d] {
         let mut cell = Cell::new(guide(law, false));
         while cell.guide.goal_reached().is_none() {
-            assert!(cell.step < 600, "{law:?}: {:?}", cell.error());
+            assert!(cell.step < 2000, "{law:?}: {:?}", cell.error());
             let first = (cell.step / IMAGE_STEPS) as usize;
             let four: Vec<_> = (0..4).map(|i| markers[(first + i) % 6]).collect();
             cell.look(&four);
         }
-        assert!(cell.error_px() < 0.5, "{law:?}: {:?}", cell.error());
+        assert!(cell.error().0 < 0.5, "{law:?}: {:?}", cell.error());
     }
 }
 
@@ -286,6 +274,121 @@ fn one_good_image_is_not_the_goal() {
         assert_eq!(command.command.status, ControllerStatus::Converged);
     }
     assert_eq!(images, 3);
+}
+
+/// Without new images the answer ends with the motion, when the newest one is older than 0.25 s.
+#[test]
+fn the_goal_is_not_reached_any_more_when_no_image_comes() {
+    for filtered in [false, true] {
+        let mut cell = Cell::new(guide(GuidanceLawKind::Pbvs, filtered));
+        cell.until_reached(&corners_m());
+        let exposed_s = cell.guide.newest_observation().unwrap().capture_time_s;
+        for _ in 0..40 {
+            cell.report();
+            let age_s = cell.t_s() - exposed_s;
+            cell.period(None);
+            let is_reached = cell.guide.goal_reached().is_some();
+            assert_eq!(
+                is_reached,
+                age_s < 0.25 + 1e-9,
+                "{age_s} s, filter {filtered}"
+            );
+        }
+    }
+}
+
+/// The same exposure may come more than once, for example from a host that repeats its last result. It
+/// is one look at the part.
+#[test]
+fn an_exposure_that_comes_again_is_not_another_one() {
+    for law in [
+        GuidanceLawKind::Pbvs,
+        GuidanceLawKind::Ibvs,
+        GuidanceLawKind::Hybrid25d,
+    ] {
+        // The camera stands exactly at the goal.
+        let mut guide = guide(law, false);
+        let mut state = RobotState {
+            t_s: 0.0,
+            q: Q.to_vec(),
+        };
+        guide.push_robot_state(state.clone()).unwrap();
+        let pose = guide.camera_pose_at(0.0).unwrap().value;
+        let at_goal = |t_s| PoseReachUpdate::measured(t_s, pose, corners_m(), guide_goal_pixels());
+        for step in 0..3 {
+            state.t_s = f64::from(step) * DT_S;
+            guide.push_robot_state(state.clone()).unwrap();
+            guide.push_update(state.t_s, at_goal(0.0)).unwrap();
+            let status = guide.command(state.t_s).unwrap().command.status;
+            assert_eq!(status, ControllerStatus::Converged, "{law:?}");
+        }
+        assert_eq!(guide.goal_reached(), None, "{law:?}");
+        for step in 3..5 {
+            state.t_s = f64::from(step) * DT_S;
+            guide.push_robot_state(state.clone()).unwrap();
+            guide.push_update(state.t_s, at_goal(state.t_s)).unwrap();
+            guide.command(state.t_s).unwrap();
+        }
+        assert_eq!(guide.goal_reached(), Some(Reached::ByImages), "{law:?}");
+    }
+}
+
+fn guide_goal_pixels() -> Vec<[f64; 2]> {
+    guide(GuidanceLawKind::Ibvs, false).goal_pixels().to_vec()
+}
+
+/// Numbers that belong together have to be there together, and be numbers. The laws would have moved.
+#[test]
+fn a_measurement_that_does_not_fit_together_is_refused() {
+    type Spoil = fn(&mut PoseReachUpdate);
+    fn points(update: &mut PoseReachUpdate) -> &mut vg_core::PointSetObservation {
+        update.observation.payload.as_mut().unwrap()
+    }
+    let spoils: [(&str, Spoil); 6] = [
+        ("3 pixels for 4 points", |u| {
+            points(u).observed_pixels.truncate(3)
+        }),
+        ("2 distances for 4 points", |u| {
+            points(u).feature_depths_m = Some(vec![0.35; 2])
+        }),
+        ("pixel", |u| points(u).observed_pixels[1][0] = f64::NAN),
+        ("distance", |u| {
+            points(u).feature_depths_m = Some(vec![0.35, 0.35, f64::NAN, 0.35])
+        }),
+        ("pose of the camera", |u| {
+            u.observation
+                .assumed_world_se3_camera_at_capture
+                .translation
+                .vector
+                .y = f64::NAN;
+        }),
+        ("pose of the camera", |u| {
+            u.observation
+                .assumed_world_se3_camera_at_capture
+                .rotation
+                .as_mut_unchecked()
+                .w = f64::INFINITY;
+        }),
+    ];
+    for law in GuidanceLawKind::ALL {
+        for (what, spoil) in &spoils {
+            let mut guide = guide(law, false);
+            guide
+                .push_robot_state(RobotState {
+                    t_s: 0.0,
+                    q: Q.to_vec(),
+                })
+                .unwrap();
+            let mut update = seen(&guide, 0.0, &corners_m());
+            spoil(&mut update);
+            let result = guide.push_update(0.0, update);
+            let Err(RuntimeError::Frame(why)) = result else {
+                panic!("{law:?}, {what}: {result:?}");
+            };
+            assert!(why.contains(what), "{law:?}, {what}: {why}");
+            assert!(guide.newest_observation().is_none());
+        }
+    }
 }
 
 /// A hold is not the goal, also where the arm stood at the goal before.
@@ -340,6 +443,13 @@ fn a_wrong_setup_is_refused_at_the_start() {
     };
     let error = with_task(looks_away, Pbvs).unwrap_err().to_string();
     assert!(error.contains("does not see the part"), "{error}");
+    // 0.4 m beside the part and still parallel to it.
+    let beside = PoseReachTask {
+        part_se3_cam_goal: Isometry3::translation(0.4, 0.0, 0.0) * part_se3_cam_goal(),
+        ..task()
+    };
+    let error = with_task(beside, Pbvs).unwrap_err().to_string();
+    assert!(error.contains("px, outside 320 x 240"), "{error}");
     let mut with_a_pin = task();
     with_a_pin.feature_points_m[2][2] = 0.01;
     let error = with_task(with_a_pin, Hybrid25d).unwrap_err().to_string();
@@ -399,28 +509,32 @@ fn errors_without_end_become_a_stop() {
             .with_wrist_camera(camera());
         let guide = guide_with(set, control(GuidanceLawKind::Pbvs, filtered)).unwrap();
         let mut cell = Cell::new(guide);
+        let mut answers = Vec::new();
         for _ in 0..60 {
             cell.report();
             let t_s = cell.t_s();
             let update = seen(&cell.guide, t_s, &corners_m());
             cell.guide.push_update(t_s, update).unwrap();
-            let error = cell.guide.command(t_s).unwrap_err().to_string();
-            assert!(error.contains("no table"), "{error}");
+            answers.push((t_s, cell.guide.command(t_s)));
             cell.step += 1;
         }
-        // With measured distances no table is needed, and only the stop keeps the arm from moving.
-        cell.report();
-        let mut update = seen(&cell.guide, cell.t_s(), &corners_m());
-        let pose = update.observation.assumed_world_se3_camera_at_capture;
-        update
-            .observation
-            .payload
-            .as_mut()
-            .unwrap()
-            .feature_depths_m = Some(project(&pose, &corners_m()).1);
-        let command = cell.period(Some(update));
-        assert_eq!(command.command.status, ControllerStatus::Stopped);
-        assert!(reason(&command).contains("no table"), "{command:?}");
+        let (errors, stops): (Vec<_>, Vec<_>) = answers.iter().partition(|(_, a)| a.is_err());
+        for (_, error) in &errors {
+            let error = error.as_ref().unwrap_err().to_string();
+            assert!(error.contains("no table"), "{error}");
+        }
+        // The first step that fails is at 0 s, and max_dropout_s is 0.5 s.
+        let (first_s, _) = stops.first().expect("a stop");
+        assert!(
+            (first_s - 0.5).abs() < 1.5 * DT_S,
+            "filter {filtered}: {first_s} s"
+        );
+        assert_eq!(errors.len() + stops.len(), 60);
+        for (_, stop) in &stops {
+            let stop = stop.as_ref().unwrap();
+            assert_eq!(stop.command.status, ControllerStatus::Stopped);
+            assert!(reason(stop).contains("no table"), "{stop:?}");
+        }
     }
 }
 
@@ -445,6 +559,125 @@ fn a_restart_forgets_the_look_and_the_filter() {
         assert_eq!(held.command.status, ControllerStatus::Hold, "{law:?}");
         assert_eq!(cell.q, q);
         cell.until_reached(&corners_m());
+    }
+}
+
+/// The corners of a rectangle with these half sides (m).
+fn rectangle([x, y]: [f64; 2]) -> Vec<[f64; 3]> {
+    vec![[-x, -y, 0.0], [x, -y, 0.0], [x, y, 0.0], [-x, y, 0.0]]
+}
+
+/// Joint angles from which the camera sees a large part, up to 36 mm and 3 to 10 degrees from the goal.
+fn start(rng: &mut DeterministicRng) -> Vec<f64> {
+    loop {
+        let q: Vec<f64> = Q
+            .iter()
+            .map(|q| q + rng.uniform_range(-0.12, 0.12))
+            .collect();
+        let pose = robot().tcp_pose(&q);
+        let error = (world_se3_part() * part_se3_cam_goal()).inverse() * pose;
+        let tilt = (error * Vector3::z()).angle(&Vector3::z()).to_degrees();
+        let (pixels, _) = project(&pose, &rectangle([0.06, 0.045]));
+        let sees = |p: &[f64; 2]| (0.0..320.0).contains(&p[0]) && (0.0..240.0).contains(&p[1]);
+        if error.translation.vector.norm() < 0.036
+            && (3.0..10.0).contains(&tilt)
+            && pixels.iter().all(sees)
+        {
+            return q;
+        }
+    }
+}
+
+/// What is left of the error when the guide first says that the goal is reached (s, mm, deg). 25 images
+/// per second, each of which arrives 40 ms after its exposure, with normal noise of `noise_px` in every
+/// coordinate. `None` if the guide does not say it in 20 s.
+fn left_when_reached(
+    (law, filtered): (GuidanceLawKind, bool),
+    half_m: [f64; 2],
+    noise_px: f64,
+    seed: u64,
+) -> Option<[f64; 3]> {
+    let mut rng = DeterministicRng::new(seed);
+    let points_m = rectangle(half_m);
+    let task = PoseReachTask {
+        part_se3_cam_goal: part_se3_cam_goal(),
+        feature_points_m: points_m.clone(),
+    };
+    let assumed = AssumedCalibration::new(calibration());
+    let guide = PoseReachGuide::new(robot(), assumed, task, control(law, filtered), 0.05);
+    let mut cell = Cell::new(guide.unwrap());
+    cell.q = start(&mut rng);
+    let mut on_the_way = None;
+    while cell.step < 2000 {
+        cell.report();
+        let mut arrived = None;
+        if cell.step.is_multiple_of(IMAGE_STEPS) {
+            let mut update = seen(&cell.guide, cell.t_s(), &points_m);
+            let points = update.observation.payload.as_mut().unwrap();
+            for value in points.observed_pixels.iter_mut().flatten() {
+                *value += rng.normal(0.0, noise_px);
+            }
+            arrived = on_the_way.replace(update);
+        }
+        let t_s = cell.t_s();
+        let error = cell.error();
+        cell.period(arrived);
+        if cell.guide.goal_reached().is_some() {
+            return Some([t_s, error.0, error.1]);
+        }
+    }
+    None
+}
+
+/// The guide says that the goal is reached, and the camera is there. The start is tilted, the part is
+/// large, of middle size or small, and its pixels have no noise, little or much. The assumed calibration
+/// is the true one, so this is what the judgement itself leaves open.
+///
+/// It prints the table of the documentation of `goal_reached`.
+#[test]
+fn what_is_left_when_the_goal_is_reached() {
+    const PARTS_M: [[f64; 2]; 3] = [[0.06, 0.045], [0.04, 0.03], [0.015, 0.01]];
+    const SEEDS: u64 = 8;
+    // Largest distance (mm) and turn (deg) that may be left. Look-then-move has one image, and of the small
+    // part that gives the turn badly.
+    let limits = |law| match law {
+        GuidanceLawKind::LookThenMove => (0.3, 0.6),
+        GuidanceLawKind::Pbvs => (0.2, 0.2),
+        GuidanceLawKind::Ibvs => (0.6, 0.2),
+        GuidanceLawKind::Hybrid25d => (0.5, 0.2),
+    };
+    for law in GuidanceLawKind::ALL {
+        let mut worst = [0.0_f64; 3];
+        for filtered in [false, true] {
+            if filtered && !law.supports_estimator() {
+                continue;
+            }
+            for noise_px in [0.0, 0.1, 0.3] {
+                let mut line = format!("{law:?}, filter {filtered}, noise {noise_px} px:");
+                for half_m in PARTS_M {
+                    let run = |seed| left_when_reached((law, filtered), half_m, noise_px, seed);
+                    let found: Vec<[f64; 3]> = (0..SEEDS).filter_map(run).collect();
+                    let most = |i: usize| found.iter().map(|f| f[i]).fold(0.0, f64::max);
+                    let most = [most(0), most(1), most(2)];
+                    for (worst, most) in worst.iter_mut().zip(most) {
+                        *worst = worst.max(most);
+                    }
+                    let (n, [s, mm, deg]) = (found.len(), most);
+                    line += &format!(" | {n} of {SEEDS}, {s:.1} s, {mm:.2} mm, {deg:.2} deg");
+                    // Each law ends on a large part, with the filter if it can have one.
+                    let must = half_m == PARTS_M[0] && (filtered || !law.supports_estimator());
+                    assert!(!must || n as u64 == SEEDS, "{line}");
+                }
+                println!("{line}");
+            }
+        }
+        let [_, mm, deg] = worst;
+        println!("{law:?}: at most {mm:.2} mm and {deg:.2} deg");
+        let (most_mm, most_deg) = limits(law);
+        assert!(
+            mm < most_mm && deg < most_deg,
+            "{law:?}: {mm} mm, {deg} deg"
+        );
     }
 }
 

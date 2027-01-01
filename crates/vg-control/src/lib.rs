@@ -12,6 +12,7 @@ pub mod ibvs;
 pub mod jacobian;
 pub mod object_follow;
 pub mod pbvs;
+pub mod pose_from_pixels;
 pub mod safety;
 pub mod se3_filter;
 pub mod surface3d;
@@ -40,6 +41,7 @@ pub use pbvs::{
     CameraPoseError, PbvsConfig, PbvsController, cartesian_pose_error_cam,
     cartesian_pose_error_frame, cartesian_pose_twist, estimate_world_se3_object,
 };
+pub use pose_from_pixels::part_pose_from_pixels;
 pub use safety::{Halt, MAX_CAPTURE_LEAD_S, SafetyConfig, SafetyMonitor};
 pub use se3_filter::{
     CHI2_6_999, Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
