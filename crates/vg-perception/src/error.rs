@@ -26,5 +26,19 @@ pub enum PerceptionError {
     OutOfView(String),
 }
 
+impl PerceptionError {
+    /// Whether the function could not run with this calibration or these settings, whatever the
+    /// image shows. `false` for an image in which it found nothing that it can use, which the
+    /// next image may change.
+    #[must_use]
+    pub const fn is_wrong_setup(&self) -> bool {
+        use vision_metrology::Error;
+        match self {
+            Self::Core(_) | Self::MissingRole(_) | Self::Metrology(Error::InvalidConfig(_)) => true,
+            Self::Metrology(_) | Self::NoValidFeature(_) | Self::OutOfView(_) => false,
+        }
+    }
+}
+
 /// Result alias for `vg-perception`.
 pub type Result<T> = std::result::Result<T, PerceptionError>;

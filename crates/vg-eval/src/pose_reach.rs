@@ -809,6 +809,19 @@ type FovCheck = Box<dyn Fn(&Isometry3<f64>, &Isometry3<f64>) -> bool>;
 /// Measurement of one frame: status, quality and the point-set payload.
 type PartObservation = (ObservationStatus, f64, Option<PointSetObservation>);
 
+/// The observation of an image that gave no measurement: a lost frame, never a substitute
+/// measurement.
+///
+/// # Errors
+/// `why`, if the measurement cannot run with this calibration or these settings.
+fn unmeasured(why: PerceptionError) -> Result<PartObservation> {
+    match why {
+        why if why.is_wrong_setup() => Err(why.into()),
+        PerceptionError::OutOfView(_) => Ok((ObservationStatus::OutOfView, 0.0, None)),
+        _ => Ok((ObservationStatus::Lost, 0.0, None)),
+    }
+}
+
 /// The G1 pose-reach loop: measure the part (tier A projection or tier B perception,
 /// mono or stereo), feed the guidance law (optionally through the target pose filter and
 /// the FOV governor), and score the camera pose against the true part.
@@ -1044,8 +1057,7 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
                 self.overlay = ov;
                 Ok((st, qv, obs))
             }
-            Err(PerceptionError::OutOfView(_)) => Ok((ObservationStatus::OutOfView, 0.0, None)),
-            Err(_) => Ok((ObservationStatus::Lost, 0.0, None)),
+            Err(why) => unmeasured(why),
         }
     }
 
@@ -1071,39 +1083,34 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
         if let Some(sink) = sink {
             sink.on_eih_frame(s.step_idx, s.t_sim, &image);
         }
-        Ok(
-            match measure_part_pose(
-                &image,
-                &self.part_model,
-                cell.assumed_calibration(),
-                &s.assumed_cam_cap,
-                &self.spec.perception,
-            ) {
-                Ok(m) => {
-                    let mut ov = m.overlay;
-                    ov.polylines.push(goal_polyline(&self.goal_pixels));
-                    self.overlay = Some(ov);
-                    let quality = (m.support
-                        * (1.0 - m.residual_rms_mm / self.spec.perception.max_residual_rms_mm))
-                        .clamp(0.0, 1.0);
-                    (
-                        ObservationStatus::Valid,
-                        quality,
-                        Some(PointSetObservation {
-                            object_points_m: self.task.feature_points_m.clone(),
-                            observed_pixels: m.feature_pixels,
-                            goal_pixels: self.goal_pixels.clone(),
-                            feature_depths_m: None,
-                            surface_normal_cam: None,
-                        }),
-                    )
-                }
-                Err(PerceptionError::OutOfView(_)) => (ObservationStatus::OutOfView, 0.0, None),
-                // Any other perception failure is a lost frame, never a crash and never a
-                // substitute measurement.
-                Err(_) => (ObservationStatus::Lost, 0.0, None),
-            },
-        )
+        match measure_part_pose(
+            &image,
+            &self.part_model,
+            cell.assumed_calibration(),
+            &s.assumed_cam_cap,
+            &self.spec.perception,
+        ) {
+            Ok(m) => {
+                let mut ov = m.overlay;
+                ov.polylines.push(goal_polyline(&self.goal_pixels));
+                self.overlay = Some(ov);
+                let quality = (m.support
+                    * (1.0 - m.residual_rms_mm / self.spec.perception.max_residual_rms_mm))
+                    .clamp(0.0, 1.0);
+                Ok((
+                    ObservationStatus::Valid,
+                    quality,
+                    Some(PointSetObservation {
+                        object_points_m: self.task.feature_points_m.clone(),
+                        observed_pixels: m.feature_pixels,
+                        goal_pixels: self.goal_pixels.clone(),
+                        feature_depths_m: None,
+                        surface_normal_cam: None,
+                    }),
+                ))
+            }
+            Err(why) => unmeasured(why),
+        }
     }
 
     /// Tier B: render the configured rig and measure the part pose.
@@ -1158,11 +1165,11 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
                 if let Some(sink) = sink {
                     sink.on_eih_frame(s.step_idx, t_sim, &img_wl);
                 }
-                if let Ok(m) = w_meas {
-                    self.stereo_observation(k, s, Ok(m))
-                } else {
+                if w_meas.as_ref().is_err_and(|why| !why.is_wrong_setup()) {
                     let (c_meas, _) = self.sample_stereo(k, s, &render_cfg, true)?;
                     self.stereo_observation(k, s, c_meas)
+                } else {
+                    self.stereo_observation(k, s, w_meas)
                 }
             }
         }
@@ -1945,6 +1952,54 @@ mod tests {
             .sum::<f64>()
             * 0.5;
         assert!(area > 0.0);
+    }
+
+    /// A wrong setting of the measurement must end the run, whichever camera measures: it would
+    /// otherwise look as if the part were lost in every image.
+    #[test]
+    fn a_measurement_that_cannot_run_ends_the_run() {
+        for rig in [
+            StereoRigMode::Mono,
+            StereoRigMode::WristStereo,
+            StereoRigMode::CeilingStereo,
+            StereoRigMode::DualStereo,
+        ] {
+            let mut cfg = ScenarioConfig::preset(crate::scenarios::ScenarioId::G1PoseReachNominal);
+            cfg.duration_s = 0.1;
+            cfg.stereo_rig = rig;
+            let mut spec = cfg.pose_reach().unwrap().clone();
+            spec.perception.rdp_eps_px = f32::NAN;
+            let cell = scenario_workcell(Cell::built_in(), &cfg).unwrap();
+            let draw = sample_draw(&spec, cfg.seed, &cell).unwrap();
+            let files = RunFiles::for_run(&cfg, None, None).unwrap();
+            let mode = PoseReachMode::<true>::new(&cfg, &spec, &cell, draw, false).unwrap();
+            let (q0, rng) = (mode.draw.initial_q.clone(), DeterministicRng::new(cfg.seed));
+            let kernel = LoopKernel::new(&cfg, &cell, files, rng, q0, WallClock::start());
+            let Err(error) = run_loop(kernel, mode, None, None) else {
+                panic!("{rig:?} ran with a wrong setting");
+            };
+            assert!(error.to_string().contains("epsilon"), "{rig:?}: {error:#}");
+        }
+    }
+
+    /// What the image does not show is a status, and what the calibration lacks is an error.
+    #[test]
+    fn only_what_the_image_does_not_show_is_a_status() {
+        let why = || "test".to_owned();
+        let status = |e| unmeasured(e).map(|(status, ..)| status);
+        assert_eq!(
+            status(PerceptionError::NoValidFeature(why())).unwrap(),
+            ObservationStatus::Lost
+        );
+        assert_eq!(
+            status(PerceptionError::OutOfView(why())).unwrap(),
+            ObservationStatus::OutOfView
+        );
+        let missing = vg_core::MissingRole {
+            role: vg_core::CalibrationRole::Table,
+        };
+        let error = status(missing.into()).unwrap_err();
+        assert_eq!(error.to_string(), "the calibration has no table");
     }
 
     #[test]
