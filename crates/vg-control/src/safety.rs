@@ -304,15 +304,11 @@ impl SafetyConfig {
             let range = format!("must be above 0 s and at most {longest_s} s");
             return Err(("max_stale_s", range));
         }
-        if !(0.0..=stale_s).contains(&self.stale_clear_margin_s) {
-            let range = "must be at least 0 s and at most max_stale_s".to_owned();
-            return Err(("stale_clear_margin_s", range));
-        }
-        for (name, value_s) in [
-            ("max_dropout_s", self.max_dropout_s),
-            ("min_hold_s", self.min_hold_s),
+        for (name, value_s, longest_s) in [
+            ("stale_clear_margin_s", self.stale_clear_margin_s, longest_s),
+            ("max_dropout_s", self.max_dropout_s, Self::LONGEST_DROPOUT_S),
+            ("min_hold_s", self.min_hold_s, Self::LONGEST_DROPOUT_S),
         ] {
-            let longest_s = Self::LONGEST_DROPOUT_S;
             if !(0.0..=longest_s).contains(&value_s) {
                 let range = format!("must be at least 0 s and at most {longest_s} s");
                 return Err((name, range));

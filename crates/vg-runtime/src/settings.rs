@@ -304,11 +304,11 @@ pub(crate) fn check_proposals(
     positive("gate_max_jump_mm", gate.gate_max_jump_mm, f64::MAX)
 }
 
+/// `rdp_eps_px` is not among them: a measurement with a wrong one is an error.
 pub(crate) fn check_part_search(part: &PartPoseConfig) -> Result<()> {
     not_negative("min_area_px", part.min_area_px, f64::MAX)?;
     not_negative("min_contrast_dn", part.min_contrast_dn, f64::MAX)?;
-    positive("rdp_eps_px", part.rdp_eps_px, f64::MAX)?;
-    positive("min_support", part.min_support, 1.0)?;
+    positive("min_support", part.min_support, f64::MAX)?;
     positive("sample_spacing_mm", part.sample_spacing_mm, f64::MAX)?;
     positive("max_residual_rms_mm", part.max_residual_rms_mm, f64::MAX)?;
     positive("max_scale_deviation", part.max_scale_deviation, f64::MAX)

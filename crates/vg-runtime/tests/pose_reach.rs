@@ -810,6 +810,17 @@ fn only_what_the_image_does_not_show_is_a_status() {
         let error = plain.perceive(&bad).unwrap_err();
         assert!(matches!(error, RuntimeError::Frame(_)), "{error}");
     }
+
+    let wrong = PartPoseConfig {
+        rdp_eps_px: f32::NAN,
+        ..PartPoseConfig::default()
+    };
+    let image = view(&robot().tcp_pose(&Q), [160.0, 120.0]);
+    let images = PartImages::Wrist(WristImages::One(&image));
+    let error = perceiver(calibration(), wrong)
+        .perceive(&frame(images))
+        .unwrap_err();
+    assert!(matches!(error, RuntimeError::Perception(_)), "{error}");
 }
 
 /// Both pairs measure the same part, 30 mm above the table of the calibration. They give the points as
@@ -927,11 +938,10 @@ fn a_setting_that_switches_a_guard_off_is_refused() {
         }
     }
     type PartChange = fn(&mut PartPoseConfig, f64);
-    let of_part: [(&str, PartChange); 4] = [
+    let of_part: [(&str, PartChange); 3] = [
         ("min_support", |c, v| c.min_support = v as f32),
         ("max_residual_rms_mm", |c, v| c.max_residual_rms_mm = v),
         ("max_scale_deviation", |c, v| c.max_scale_deviation = v),
-        ("rdp_eps_px", |c, v| c.rdp_eps_px = v as f32),
     ];
     for (name, change) in of_part {
         for value in BAD {
