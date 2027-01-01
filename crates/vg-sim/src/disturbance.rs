@@ -475,7 +475,10 @@ pub struct TimingPerturbations {
     pub delay_s: f64,
     /// Uniform half-range timing jitter around `delay_s` (s).
     pub jitter_s: f64,
-    /// Intervals `[start, end]` in which the frames of the camera are lost (s).
+    /// Intervals `[start, end]` in which the detector finds nothing in the frames of the camera (s).
+    /// The controller gets each of them in time, with the status `Lost`. This is not a camera or a
+    /// network that goes silent: the controller would hear nothing then, and go on with the newest
+    /// observation until it is too old. The random and the burst losses below are of the same kind.
     pub dropout_windows: Vec<(f64, f64)>,
     /// Independent per-frame random dropout probability in `[0, 1]`.
     pub random_dropout_prob: f64,

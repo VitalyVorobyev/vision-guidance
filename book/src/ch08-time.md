@@ -127,7 +127,12 @@ lost, in bursts of two on average. Its run reports usable observations on 86.0 %
 steps (tier B, seed 405, one run), in agreement.
 
 A lost frame still produces an envelope, with status `Lost` and no payload, so that the
-controller is told about the loss instead of silently reusing the previous frame.
+controller is told about the loss instead of silently reusing the previous frame. In the
+simulator, a dropout therefore means that the detector found nothing. A frame that is lost
+on its way is another case: nothing arrives, and nobody tells the controller. It goes on
+with the newest observation until that is older than `max_stale_s` (0.25 s), then it holds,
+and after `max_dropout_s` (0.5 s) it stops. No scenario simulates this. A test of
+`vg-runtime` does.
 
 ## Exposure-time pose association
 
