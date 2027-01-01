@@ -568,7 +568,7 @@ the scenarios.
 | **Goal** | Detect the wrong laser plane of `e5_laser_calib_mismatch` with the overhead camera |
 | **Command** | `vg-cli run e5_cross_sensor_calib_watchdog` |
 | **Gate** | the controller must reach `Stopped`, the check must report a calibration fault that exists, and it must be able to judge every reading |
-| **Result** | median distance between predicted and seen stripe 5.51 px against a limit of 3 px; stops. With the correct plane 0.50 px. **Tier B, seed 511, one run** |
+| **Result** | median distance between predicted and seen stripe 5.50 px against a limit of 3 px; stops after 0.12 s. With the correct plane 0.50 px. **Tier B, seed 511, one run** |
 | **Used in** | chapter 7 |
 
 ### `e5_grazing_ray_guard`

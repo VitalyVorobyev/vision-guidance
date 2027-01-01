@@ -15,7 +15,7 @@ Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers
 | `e5_variable_gap_adaptive_speed` | 508 | **1.327** | 1.326 | 0.054 | **0.02** | `2.0–4.8 mm` V-groove with trailing torch look-ahead & adaptive feed modulation, **0 normal flips** (`success=true` then; fails since the rotation about the normal is scored, see below; `wall=237.71 ms`) |
 | `e5_blind_search_and_lock` | 509 | — | 0.675 | 0.089 | 0.07 | Wrist-only raster search from `[0, 92 mm, 10°, 6°]` offset; `SeamLocked` at **`0.97 s`** (`coverage=95.9%`, `success=true`, `wall=294.48 ms`) |
 | `e5_overhead_guided_laser_lock` | 510 | — | 0.381 | 0.031 | 0.11 | Shifted `[50, -78 mm, 8°]` seam outside wrist FOV; overhead PCA coarse approach → `SeamLocked` at **`1.12 s`** (`coverage=95.1%`, `success=true`, `wall=255.17 ms`) |
-| `e5_cross_sensor_calib_watchdog` | 511 | — | 0.074 | 4.405 | 0.024 | `1.5° / 2.2 mm` laser fault detected against overhead stripe projection: median residual **`5.51 px`**, latches `Stopped` (`CrossSensorCalibrationFault`, `success=true`, `wall=340.96 ms`). Negative control on nominal cell: **`0.50 px`** |
+| `e5_cross_sensor_calib_watchdog` | 511 | — | 0.074 | 4.405 | 0.024 | `1.5° / 2.2 mm` laser fault detected against overhead stripe projection: median residual **`5.51 px`**, latches `Stopped` (`CrossSensorCalibrationFault`, `success=true`, `wall=340.96 ms`). Negative control on nominal cell: **`0.50 px`**. Stops later since 2027-01-01, see [below](#a-fault-arrives-with-its-result-2027-01-01-tier-b) |
 | `e5_spatter_and_moving_seam` | 512 | — | 1.396 | 0.467 | 1.232 | `R = 320 mm` seam with moving conveyor disturbance, burst spatter (`887` blobs rejected) & ghost reflection (`success=true` then; fails since the rotation about the normal is scored, see below; `wall=195.19 ms`) |
 
 Measured on 2026-12-06 via release `vg-cli run <scenario>` (at the time `vg-cli suite --strict` reported 14/14 passing; since 2026-12-08 every E5 preset is a case of `vg-cli regress`, where `e5_laser_calib_mismatch` is recorded as failing its gate by design) and `cargo test --release -p vg-eval --test e5_laser -- --nocapture` (0.85 s wall for all 6 integration tests).
@@ -284,3 +284,27 @@ python3 scripts/seam_scenes.py compare before.json after.json
 
 - Only the 40 scenes with spatter can show much. In 199 of the 200 others no error differs by more than 0.002 mm or 0.002°. For the 40 alone the interval is 0 to 8.8 %.
 - With spatter and a part that stands still, the median cross-track RMS falls from 0.106 to 0.084 mm and the largest from 0.757 to 0.752 mm. With a moving part the median falls from 1.752 to 1.737 mm, and the largest rises from 4.143 to 4.156 mm.
+
+## A fault arrives with its result (2027-01-01, tier B)
+
+The simulator told the controller of a wrong calibration at the moment of the exposure. A program on a real robot knows of it only when both images are measured and the result has arrived. The laser runs now use `SeamPerceiver` and `SeamGuide` of `vg-runtime`, where the fault travels with the observation. So the robot moves for two control steps longer before it stops.
+
+`e5_cross_sensor_calib_watchdog`, seed 511, one run each, `vg-cli run` in a release build on macOS:
+
+| | Before | Now |
+|---|---:|---:|
+| Stop (s) | 0.10 | 0.12 |
+| Place of the stop along the seam (mm) | 2.52 | 3.11 |
+| Way of the tool from the fault until the arm stands (mm) | 0.64 | 1.66 |
+| Cross-track RMS (mm) | 0.0611 | 0.0786 |
+| Cross-track p95 (mm) | 0.0494 | 0.0689 |
+| Stand-off RMS (mm) | 4.405 | 5.216 |
+| Residual in the overhead image, median (px) | 5.51 | 5.50 |
+| Mean NEES | 527.1 | 530.5 |
+| Passes | yes | yes |
+
+- The stand-off error grows because the wrong laser plane pulls the tool away from the surface until the stop.
+- The fault is found in the images of 0.10 s in both versions. The stop now comes at 0.12 s, and the tool goes 1.2 mm in between. It needs another 0.4 mm to stand.
+- The place along the seam is that of the last step, when the arm stands.
+- `e5_grazing_ray_guard` has a new log hash and the same motion and errors. Only the reason of its holds and its stop is longer: it now says that the camera looks along the light sheet.
+- The other nine E5 presets keep their hashes.
