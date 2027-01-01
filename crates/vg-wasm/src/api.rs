@@ -447,8 +447,12 @@ pub fn dls_sweep(opts: &DlsSweepOptions) -> Result<DlsSweep, String> {
             *qk = opts.q_start[k] + s * (opts.q_end[k] - opts.q_start[k]);
         }
         let manip = model.manipulability(&q);
-        let cmd = resolver.resolve(model, &q, opts.twist, ControllerStatus::Tracking, None);
-        let free = undamped.resolve(model, &q, opts.twist, ControllerStatus::Tracking, None);
+        let cmd = resolver
+            .resolve(model, &q, opts.twist, ControllerStatus::Tracking, None)
+            .map_err(|e| e.to_string())?;
+        let free = undamped
+            .resolve(model, &q, opts.twist, ControllerStatus::Tracking, None)
+            .map_err(|e| e.to_string())?;
         let (_, jac) = model.tcp_jacobian(&q);
         let achieved = &jac * DVector::from_column_slice(&cmd.joint_vel_rad_s);
 

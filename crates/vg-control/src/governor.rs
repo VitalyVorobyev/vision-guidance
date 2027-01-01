@@ -9,6 +9,7 @@ use vg_core::{
     PointSetObservation, RobotCommand,
 };
 
+use crate::error::{Result, check_joints, check_per_joint};
 use crate::ibvs::point_interaction_matrix;
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 
@@ -209,7 +210,10 @@ impl FovReferenceGovernor {
 
     /// Inspect `cmd_in` and backtrack / blend centering+retreat motion if predicted feature
     /// pixels over `horizon_s` would breach `margin_px`.
-    #[must_use]
+    ///
+    /// # Errors
+    /// [`crate::ControlError::InvalidInput`] when `q` or the joint velocities of `cmd_in` do not fit
+    /// the robot, also when the governor is off or has nothing to do.
     pub fn govern(
         &self,
         model: &RobotModel,
@@ -217,18 +221,20 @@ impl FovReferenceGovernor {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
         cmd_in: RobotCommand,
-    ) -> RobotCommand {
+    ) -> Result<RobotCommand> {
+        check_joints(model, q)?;
+        check_per_joint(model, &cmd_in.joint_vel_rad_s, "joint velocities")?;
         if !self.cfg.enabled || !is_servoing(cmd_in.status) {
-            return cmd_in;
+            return Ok(cmd_in);
         }
         let Some(env) = latest_obs else {
-            return cmd_in;
+            return Ok(cmd_in);
         };
         if !env.status.is_usable() {
-            return cmd_in;
+            return Ok(cmd_in);
         }
         let Some(obs) = env.payload.as_ref() else {
-            return cmd_in;
+            return Ok(cmd_in);
         };
         self.govern_pixels(
             model,
@@ -242,7 +248,9 @@ impl FovReferenceGovernor {
 
     /// Core of [`Self::govern`] on explicit feature pixels (and optional depths), for laws
     /// whose observation is not a point set (for example a model-based object pose, G7).
-    #[must_use]
+    ///
+    /// # Errors
+    /// As [`Self::govern`].
     pub fn govern_pixels(
         &self,
         model: &RobotModel,
@@ -251,16 +259,18 @@ impl FovReferenceGovernor {
         observed_pixels: &[[f64; 2]],
         feature_depths_m: Option<&[f64]>,
         cmd_in: RobotCommand,
-    ) -> RobotCommand {
+    ) -> Result<RobotCommand> {
+        check_joints(model, q)?;
+        check_per_joint(model, &cmd_in.joint_vel_rad_s, "joint velocities")?;
         if !self.cfg.enabled || !is_servoing(cmd_in.status) {
-            return cmd_in;
+            return Ok(cmd_in);
         }
         if observed_pixels.is_empty() {
-            return cmd_in;
+            return Ok(cmd_in);
         }
         let Ok(cam_model) = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)
         else {
-            return cmd_in;
+            return Ok(cmd_in);
         };
 
         let [w_px, h_px] = assumed.inner().eye_in_hand.resolution;
@@ -326,7 +336,7 @@ impl FovReferenceGovernor {
 
         let nom_pred_margin = predict_margin(&twist_nom);
         if nom_pred_margin >= self.cfg.margin_px && cur_margin >= self.cfg.margin_px {
-            return cmd_in;
+            return Ok(cmd_in);
         }
 
         // Construct centering + slight `-Z` retreat camera twist to keep features inside the FOV.
@@ -472,7 +482,9 @@ mod tests {
             &assumed.inner().eye_in_hand.parent_se3_camera,
             &[-0.12, 0.0, 0.0, 0.0, 0.0, 0.0],
         );
-        let cmd_in = resolver.resolve(&robot, &q, tcp_twist, ControllerStatus::Tracking, None);
+        let cmd_in = resolver
+            .resolve(&robot, &q, tcp_twist, ControllerStatus::Tracking, None)
+            .unwrap();
 
         let env = ObservationEnvelope {
             seq: 1,
@@ -505,7 +517,9 @@ mod tests {
     #[test]
     fn fov_governor_backtracks_velocity_approaching_border() {
         let (robot, q, assumed, env, cmd_in, gov) = edge_case();
-        let governed = gov.govern(&robot, &q, &assumed, Some(&env), cmd_in.clone());
+        let governed = gov
+            .govern(&robot, &q, &assumed, Some(&env), cmd_in.clone())
+            .unwrap();
         assert_ne!(governed.joint_vel_rad_s, cmd_in.joint_vel_rad_s);
     }
 
@@ -520,11 +534,13 @@ mod tests {
                 status,
                 ..cmd_in.clone()
             };
-            let governed = gov.govern(&robot, &q, &assumed, Some(&env), cmd.clone());
+            let governed = gov
+                .govern(&robot, &q, &assumed, Some(&env), cmd.clone())
+                .unwrap();
             assert_ne!(governed.joint_vel_rad_s, cmd.joint_vel_rad_s, "{status:?}");
         }
         let held = DlsVelocityResolver::zero_command(q.len(), ControllerStatus::Hold, "lost");
-        let governed = gov.govern(&robot, &q, &assumed, Some(&env), held);
+        let governed = gov.govern(&robot, &q, &assumed, Some(&env), held).unwrap();
         assert!(governed.joint_vel_rad_s.iter().all(|v| *v == 0.0));
     }
 }

@@ -15,7 +15,7 @@ use vision_metrology::Point2f;
 use vision_metrology::fit::{FitConfig, fit_rigid};
 use vision_metrology::metric::{Plane3, pixel_to_plane};
 
-use crate::error::Result;
+use crate::error::{Result, check_joints};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::safety::{SafetyConfig, SafetyMonitor, not_the_wrist_camera};
 
@@ -83,6 +83,7 @@ impl PbvsController {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
+        self.safety.check_joints(t_sim, model, q, latest_obs)?;
         let command = self.command(t_sim, model, q, assumed, latest_obs)?;
         Ok(self.safety.judge(t_sim, command))
     }
@@ -126,7 +127,7 @@ impl PbvsController {
             &desired_world_se3_cam,
             self.cfg.gain_pos,
             self.cfg.gain_rot,
-        );
+        )?;
         let status =
             if pos_err_mm <= self.cfg.converge_pos_mm && rot_err_deg <= self.cfg.converge_rot_deg {
                 ControllerStatus::Converged
@@ -134,7 +135,7 @@ impl PbvsController {
                 ControllerStatus::Tracking
             };
 
-        Ok(self.resolver.resolve(model, q, tcp_twist, status, None))
+        self.resolver.resolve(model, q, tcp_twist, status, None)
     }
 }
 
@@ -279,13 +280,15 @@ pub struct CameraPoseError {
 
 /// Error `cam_se3_cam_goal` of the assumed camera pose (forward kinematics through the assumed
 /// hand-eye transform) with respect to `desired_world_se3_cam`.
-#[must_use]
+///
+/// # Errors
+/// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot.
 pub fn cartesian_pose_error_cam(
     model: &RobotModel,
     q: &[f64],
     assumed: &AssumedCalibration,
     desired_world_se3_cam: &Isometry3<f64>,
-) -> CameraPoseError {
+) -> Result<CameraPoseError> {
     cartesian_pose_error_frame(
         model,
         q,
@@ -297,26 +300,29 @@ pub fn cartesian_pose_error_cam(
 /// [`cartesian_pose_error_cam`] for an arbitrary controlled frame rigidly attached to the tool link
 /// (`assumed_tool0_se3_frame`): the wrist camera, the tool tip, or anything else. The
 /// `*_cam` fields of the result then refer to that frame.
-#[must_use]
+///
+/// # Errors
+/// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot.
 pub fn cartesian_pose_error_frame(
     model: &RobotModel,
     q: &[f64],
     assumed_tool0_se3_frame: &Isometry3<f64>,
     desired_world_se3_frame: &Isometry3<f64>,
-) -> CameraPoseError {
+) -> Result<CameraPoseError> {
+    check_joints(model, q)?;
     let base_se3_tool0 = model.tcp_pose(q);
     let assumed_tool0_se3_cam = *assumed_tool0_se3_frame;
     let desired_world_se3_cam = desired_world_se3_frame;
     let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
 
     let cam_se3_cam_goal = assumed_world_se3_cam_now.inverse() * desired_world_se3_cam;
-    CameraPoseError {
+    Ok(CameraPoseError {
         base_se3_tool0,
         assumed_tool0_se3_cam,
         assumed_world_se3_cam_now,
         p_err: cam_se3_cam_goal.translation.vector,
         r_err: cam_se3_cam_goal.rotation.scaled_axis(),
-    }
+    })
 }
 
 /// Proportional Cartesian law driving the assumed camera pose (forward kinematics through
@@ -324,7 +330,9 @@ pub fn cartesian_pose_error_frame(
 ///
 /// Returns the TCP twist in the robot base frame and the remaining position (mm) and
 /// orientation (deg) error as seen through the assumed calibration.
-#[must_use]
+///
+/// # Errors
+/// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot.
 pub fn cartesian_pose_twist(
     model: &RobotModel,
     q: &[f64],
@@ -332,14 +340,14 @@ pub fn cartesian_pose_twist(
     desired_world_se3_cam: &Isometry3<f64>,
     gain_pos: f64,
     gain_rot: f64,
-) -> ([f64; 6], f64, f64) {
+) -> Result<([f64; 6], f64, f64)> {
     let CameraPoseError {
         base_se3_tool0,
         assumed_tool0_se3_cam,
         p_err,
         r_err,
         ..
-    } = cartesian_pose_error_cam(model, q, assumed, desired_world_se3_cam);
+    } = cartesian_pose_error_cam(model, q, assumed, desired_world_se3_cam)?;
 
     let pos_err_mm = m_to_mm(p_err.norm());
     let rot_err_deg = r_err.norm().to_degrees();
@@ -354,7 +362,7 @@ pub fn cartesian_pose_twist(
     ];
     let tcp_twist =
         camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
-    (tcp_twist, pos_err_mm, rot_err_deg)
+    Ok((tcp_twist, pos_err_mm, rot_err_deg))
 }
 
 #[cfg(test)]

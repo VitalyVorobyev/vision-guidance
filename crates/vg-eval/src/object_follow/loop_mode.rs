@@ -121,7 +121,7 @@ impl LoopMode for ObjectFollowMode<'_> {
             &k.q,
             k.cell.assumed_calibration(),
             self.channel.latest(),
-        );
+        )?;
         if self.stat.as_ref().is_some_and(|st| !st.spec.guide) {
             // Measurement only: the filter fused the frame above; the robot stays parked.
             return Ok(vg_control::DlsVelocityResolver::zero_command(

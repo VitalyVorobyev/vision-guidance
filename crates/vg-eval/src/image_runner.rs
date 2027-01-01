@@ -1547,7 +1547,7 @@ impl LoopMode for ImageMode {
     fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
         let (robot, assumed) = (k.cell.robot(), k.cell.assumed_calibration());
         let mut command = match self.run.controller {
-            ControllerMode::OpenLoopBaseline => self.open_loop_ctrl.step(robot, &k.q, assumed),
+            ControllerMode::OpenLoopBaseline => self.open_loop_ctrl.step(robot, &k.q, assumed)?,
             _ => self
                 .contour_ctrl
                 .step(s.t_sim, robot, &k.q, assumed, self.edge.latest())?,

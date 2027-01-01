@@ -9,7 +9,7 @@ use vg_core::{
     StopCause,
 };
 
-use crate::error::Result;
+use crate::error::{Result, check_joints};
 use crate::estimator::{EdgeFilterConfig, EdgeStateEstimator};
 use crate::governor::{BoundMpcConfig, BoundMpcGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
@@ -205,7 +205,9 @@ impl ContourFollowerController {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<LocalEdgeObservation>>,
     ) -> Result<RobotCommand> {
-        let command = self.command(t_sim, model, q, assumed, latest_obs);
+        self.last_is_predicted = false;
+        self.safety.check_joints(t_sim, model, q, latest_obs)?;
+        let command = self.command(t_sim, model, q, assumed, latest_obs)?;
         Ok(self.safety.judge(t_sim, command))
     }
 
@@ -216,17 +218,16 @@ impl ContourFollowerController {
         q: &[f64],
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<LocalEdgeObservation>>,
-    ) -> RobotCommand {
+    ) -> Result<RobotCommand> {
         let dof = model.dof();
         let base_se3_tool0 = model.tcp_pose(q);
         let tool0_se3_point = self.point.tool0_se3_point(assumed);
         let assumed_world_se3_point = base_se3_tool0 * tool0_se3_point;
-        self.last_is_predicted = false;
 
         // A latched stop and a clock fault outrank everything, including the delay filter's
         // coasting, which skips `SafetyMonitor::check` while frames are lost.
         if let Err(halt) = self.safety.check_clock(t_sim, latest_obs) {
-            return halt.into_command(dof);
+            return Ok(halt.into_command(dof));
         }
         let dt_s = self
             .last_t_sim
@@ -257,7 +258,7 @@ impl ContourFollowerController {
                     }
                 })
             {
-                return halt.into_command(dof);
+                return Ok(halt.into_command(dof));
             }
             let est = est.expect("the check refuses a step without an estimate");
             self.last_is_predicted = est.is_predicted;
@@ -271,7 +272,7 @@ impl ContourFollowerController {
             est.observation
         } else {
             if let Err(halt) = self.safety.check(t_sim, latest_obs) {
-                return halt.into_command(dof);
+                return Ok(halt.into_command(dof));
             }
             let env = latest_obs.expect("safety verified payload exists");
             env.payload
@@ -369,15 +370,21 @@ impl OpenLoopPathController {
     }
 
     /// Advance open-loop path tracking without consuming live visual observations.
+    ///
+    /// # Errors
+    /// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot.
     pub fn step(
         &mut self,
         model: &RobotModel,
         q: &[f64],
         assumed: &AssumedCalibration,
-    ) -> RobotCommand {
+    ) -> Result<RobotCommand> {
+        check_joints(model, q)?;
         if self.waypoints_world_m.is_empty() {
-            return Halt::stop(StopCause::NoPath, "open-loop path is empty".to_owned())
-                .into_command(model.dof());
+            return Ok(
+                Halt::stop(StopCause::NoPath, "open-loop path is empty".to_owned())
+                    .into_command(model.dof()),
+            );
         }
 
         let base_se3_tool0 = model.tcp_pose(q);
@@ -408,11 +415,11 @@ impl OpenLoopPathController {
         let is_end = self.idx + 1 == self.waypoints_world_m.len()
             && (point_w.x - wp[0]).hypot(point_w.y - wp[1]) < 0.002;
         if is_end {
-            return DlsVelocityResolver::zero_command(
+            return Ok(DlsVelocityResolver::zero_command(
                 model.dof(),
                 ControllerStatus::Converged,
                 "open-loop path completed",
-            );
+            ));
         }
 
         let v_world = t_w * self.cfg.nominal_speed_m_s

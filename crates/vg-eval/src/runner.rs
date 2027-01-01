@@ -762,7 +762,7 @@ impl LoopMode for AnalyticalMode {
                 self.contour_ctrl
                     .step(t_sim, robot, &k.q, assumed, self.edge.latest())?
             }
-            None => self.open_loop_ctrl.step(robot, &k.q, assumed),
+            None => self.open_loop_ctrl.step(robot, &k.q, assumed)?,
         };
         self.loss.explain(&mut command);
         Ok(command)
