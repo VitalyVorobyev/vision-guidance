@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `PoseReachGuide::goal_reached` says when the guide itself takes the goal as reached: three exposures in succession show the camera within 0.5 mm and 0.2° of it. A hold is never the goal, and neither is a pose that the pixels do not tell, for example of a small part with IBVS. Its documentation has the largest errors that were left, per law.
   - `part_pose_from_pixels` in `vg-control` gives the pose of a part from the pixels of its points alone, or nothing if they do not fix it.
   - Points off the plane of the part are refused where a law takes the part as flat. Nothing said before that the pose would be wrong.
+- **Following a seam with a laser line in your own program, without the simulator:**
+  - `SeamPerceiver` in `vg-runtime` measures the seam in an image of the wrist camera, or in the points of a laser profile sensor. Its documentation says in which frame the points have to be, and that the calibration has no role of its own for such a sensor yet.
+  - `SeamGuide` approaches a start that you give, searches, locks and follows. `find_seam` and `find_seam_in_pair` give the start from the images of a fixed camera. `SeamPerceiver::check_overhead` compares the laser line with the image of an overhead camera.
+  - The guide does not know where the seam ends. There it holds and stops, as after every loss.
 - **The documentation of `timing.dropout_windows` says what it simulates:** the detector finds nothing, and the controller is told so. A camera that goes silent is another case, which the book describes now.
 - **A stop has the new cause `robot_state_lost`** if the joint angles of the robot were missing or too old for too long. Simulated runs have no such stop.
 - **`PerceptionError::is_wrong_setup`** tells a calibration or setting with which a function cannot run from an image in which it found nothing. A simulated run ends with the first and counts the second as a lost frame, in pose reach and in the search in the overhead image.
@@ -37,6 +41,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking: a replay dataset needs the joint angles of every frame.** The home position took the place of missing ones, and the commands were then those of another pose. The error names the frame.
 - **The recovery of a simulated contour run uses only what a real program knows.** It compared the part with the last image in which the simulator drew no occlusion, and now with the last one in which the edge was measured. It also used the true exposure time where a program has only the time stamp. No published result changes.
 - **What perception notices beside the edge arrives with its observation,** no longer before it. A contour run that stops because one camera of a stereo pair is turned stops one delivery later, 20 ms in our runs.
+- **The lock on a seam counts exposures, not results.** `Surface3dController` counted a result again that came twice under another number, so one image could lock. It has the new functions `hold`, `note_arrival` and `reset_track`.
+- **The reason of a hold or a stop says why the laser line was lost:** too few points, a camera that looks along the light sheet, or a line that does not show the joint. `LaserTrackOutcome` has the new field `loss`.
+- **A laser run stops for a wrong calibration when the result of the image arrives,** and not at the moment of the exposure. In the run `e5_cross_sensor_calib_watchdog` the stop comes later by the delay of the camera.
+- **Breaking: `LaserTrackOutcome::overlay` is an `Option`,** because the new `LaserSeamTracker::extract_from_profile` has no image.
 - **Breaking: the trait `GuidanceLaw` has the new functions `hold`, `note_arrival`, `restart` and `boxed_clone`,** and demands `Debug`. A law can now hold for a reason from outside, judge a time stamp when it arrives, and begin again.
 - **A simulated pose-reach run does not use an image whose time stamp has no known robot pose,** for example with a camera clock that is 0.2 s ahead. It used to take the pose from the nearest time of the run. A hold says why the part was not found. No published result changes.
 - **The log of a pose-reach run calls a measurement too old by the limit of the law that runs.** It used that of `pbvs` for every law.

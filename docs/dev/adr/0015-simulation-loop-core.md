@@ -39,7 +39,7 @@ is quoted with its seed.
 2. **Modes.** `AnalyticalMode`, `ImageMode` (acquisition, global relocalisation, false-proposal
    injection, stereo and mono tracking, truth scoring as named stages; it keeps its
    Tier-3 relocalisation channel and gate inside its hooks), `LaserMode` and
-   `PoseReachMode`. The modes that follow a contour are hosts of `vg-runtime`
+   `PoseReachMode`. The modes of contour, pose reach and laser seam are hosts of `vg-runtime`
    ([ADR 0023](0023-session-api-without-io.md)): they render, delay and score, and the crate
    measures and commands. The public `run_*` functions and their signatures are unchanged.
 3. **RNG-order contract.** Per step, `run_loop` calls: resolve poses and the true object
