@@ -468,8 +468,8 @@ final error; *time to converge*, the start of the final uninterrupted stay withi
 tolerance; and counts of trials in which a model point left the image (*FOV exit*), a
 latched stop occurred (*stopped*), or the singularity guard acted.
 
-Each table below is reproduced by one command, and each was re-run while writing this
-chapter with identical results:
+Each table below except the one for a tilted camera is reproduced by one command, and each
+was re-run while writing this chapter with identical results:
 
 ```bash
 vg-cli pose-reach-mc g1_pose_reach_reference --trials 200
@@ -561,11 +561,11 @@ advantage here.
 
 **A tilted camera is different.** The mounting error above has no tilt. If the camera is
 instead tilted by 1° about its own $x$ axis, every law fails on rendered images: IBVS and the
-hybrid law end 5.26 mm and 1.0° from the goal, like PBVS (tier B, 0 of 10 trials each). The
-cause is the features, not the laws. The fit behind them has a position, a rotation and a
-size, and takes the perspective from the *assumed* camera. It cannot represent the
-perspective that a tilt adds, so its corners match the goal image when the assumed camera
-looks straight down.
+hybrid law end 5.26 mm and 1.0° from the goal, like PBVS (tier B, 0 of 10 trials each). For
+IBVS and the hybrid law the cause is the features, not the laws. The fit behind them has a
+position, a rotation and a size, and takes the perspective from the *assumed* camera. It
+cannot represent the perspective that a tilt adds, so its corners match the goal image only
+when the assumed camera looks straight down. PBVS fails with exact corners too.
 
 With corners that are measured directly in the image, IBVS and the hybrid law reject the
 tilt. These are the trials of result 1 with the same 1° tilt (tier A, N = 200; success and
@@ -776,8 +776,9 @@ reproduced with `vg-cli` and in the Studio.
 | 118 ms delay | unaffected | unaffected | faster transient, succeeds | faster transient, succeeds |
 | Needs | hand-eye, plane, model | hand-eye, plane, model | depth estimate, model | plane normal, goal depth, model |
 
-No law wins every row. The choice depends on which error dominates in the cell:
-calibration favours the image-based laws without a pose filter; feature noise favours
+No law wins every row. The choice depends on which error dominates in the cell: a
+calibration error along the optical axis favours the image-based laws without a pose filter,
+a tilt only if the corners are measured directly; feature noise favours
 the pose-based laws or a filter; large rotations rule out plain IBVS. And the estimator
 is not a free improvement: it exchanges noise robustness for calibration robustness.
 

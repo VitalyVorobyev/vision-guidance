@@ -4,7 +4,7 @@ Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers
 
 ## G1 Pose Reach with Guidance-Law Comparison (tiers A and B)
 
-Task, laws, estimator and metric definitions: [ADR 0009](../adr/0009-pose-reach-and-guidance-law-interface.md). Every table below is the unedited output of `cargo run --release -p vg-cli -- pose-reach-mc <scenario> --trials N` (tier B tables re-measured under the lit cell model of ADR 0012; the tier A reference table was re-run and is identical) (base seed 1000; trial `k` uses seed `1000 + k` for every law, so all rows of a table share the same part poses and start poses). Tolerance 1.0 mm / 0.5°. Part pose uniform in ±30 mm, ±30°; start offset from the goal ±35 mm lateral, 0 to +60 mm stand-off, ±25° about the optical axis, ±6° tilt (wide-start scenario: ±60 mm, −40 to +120 mm, ±170°, ±12°), conditioned on the part being fully in view. Run length 5 s (wide start: 8 s), `dt = 0.01 s`, 25 Hz camera.
+Task, laws, estimator and metric definitions: [ADR 0009](../adr/0009-pose-reach-and-guidance-law-interface.md). Every table below except those for a tilted camera is the unedited output of `cargo run --release -p vg-cli -- pose-reach-mc <scenario> --trials N` (tier B tables re-measured under the lit cell model of ADR 0012; the tier A reference table was re-run and is identical) (base seed 1000; trial `k` uses seed `1000 + k` for every law, so all rows of a table share the same part poses and start poses). Tolerance 1.0 mm / 0.5°. Part pose uniform in ±30 mm, ±30°; start offset from the goal ±35 mm lateral, 0 to +60 mm stand-off, ±25° about the optical axis, ±6° tilt (wide-start scenario: ±60 mm, −40 to +120 mm, ±170°, ±12°), conditioned on the part being fully in view. Run length 5 s (wide start: 8 s), `dt = 0.01 s`, 25 Hz camera.
 
 Column meanings: *FOV exit* — trials in which a model point left the true image at any step; *Obs loss* — trials with at least one frame that gave no usable measurement; *Sat. steps* — mean share of steps on which a joint limit clipped the command (every run saturates acceleration briefly at the start); *Sing. guard* — trials in which the singularity guard acted; *Stopped* — trials ending in a latched safety stop. "+ estimator" is the target pose filter with delay compensation; it does not apply to look-then-move.
 
@@ -88,7 +88,26 @@ Expected for the image-based laws was the whole calibration error, 3.905 mm. The
 
 About the y axis the success counts differ by at most one trial, and PBVS ends at 5.301 mm. At 0.15 px IBVS and hybrid do as well as in the tier A reference table, which has no calibration error (112/200 and 66/200): what limits them is the noise, not the tilt.
 
-The two tiers differ in the features. At tier B the corners come from a similarity fit to the outline (position, yaw, size) that is lifted to the table and projected back through the assumed camera (`part_pose.rs`). Lifting and projecting cancel for a shift, a yaw and a change of size, but the fit has no parameter for the perspective that a tilt adds. A calculation outside this repository with an ideal pinhole camera, no noise and a minimal IBVS supports this: with the corners themselves it ends at 0.000 mm, with such a fit at 5.272 mm and 1.000°. Not measured: an outline fit with perspective inside the loop. `vg-cli pose-reach-mc` has no option for the two settings; the table comes from a call of `run_pose_reach_monte_carlo` with the changed configuration, and `vg-cli run --config` repeats single trials.
+The two tiers differ in the features. At tier B the corners come from a similarity fit to the outline (position, yaw, size) that is lifted to the table and projected back through the assumed camera (`part_pose.rs`). Lifting and projecting cancel for a shift, a yaw and a change of size, but the fit has no parameter for the perspective that a tilt adds. Not measured: an outline fit with perspective inside the loop.
+
+Success at 1° about x with the two-sided 95 % Wilson interval and the one-sided 95 % lower bound (%):
+
+| Corner noise (px) | IBVS | Hybrid 2.5D |
+|---:|---|---|
+| 0.01 | 200/200 = 100.0 % [98.1, 100.0], ≥ 98.7 | 200/200 = 100.0 % [98.1, 100.0], ≥ 98.7 |
+| 0.05 | 200/200 = 100.0 % [98.1, 100.0], ≥ 98.7 | 196/200 = 98.0 % [95.0, 99.2], ≥ 95.6 |
+| 0.10 | 168/200 = 84.0 % [78.3, 88.4], ≥ 79.3 | 132/200 = 66.0 % [59.2, 72.2], ≥ 60.3 |
+| 0.15 | 112/200 = 56.0 % [49.1, 62.7], ≥ 50.2 | 65/200 = 32.5 % [26.4, 39.3], ≥ 27.3 |
+
+For 0/200 the upper end of the interval is 1.9 %, for 0/10 it is 27.8 %. Each seed draws a new part pose, start pose and corner noise; the tilt is the same in all trials.
+
+`vg-cli pose-reach-mc` has no option for the two settings. Trial `k` of the table is the run with seed `1000 + k`:
+
+```bash
+vg-cli export-config g1_pose_reach_reference \
+  | jq '.calibration_mismatch.eih_dtilt_deg = [1, 0] | .timing.pixel_noise_std_px = 0.05' > tilt.json
+for k in $(seq 0 199); do vg-cli run --config tilt.json --law ibvs --seed $((1000 + k)); done
+```
 
 **Tier B latency** — staged pipeline latency of about 118 ms ± 20 ms between exposure and arrival, N = 50. Scenario `g1_pose_reach_latency`. Perturbations: image noise 2.0 DN; hand-eye error [0.0, 0.0, 0.0] mm / 0.0 deg; staged latency 118 ms ± 20 ms; camera 25 Hz. Wall time 72.7 s for 350 runs of 5.0 s simulated time each (flat model: 40.3 s; measured while a light single-run job shared the machine).
 
