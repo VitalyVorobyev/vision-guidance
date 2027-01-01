@@ -98,7 +98,7 @@ This distinction is at the root of the results below.
 ## What this project propagates
 
 The observation of the contour follower carries a `TaskCovariance2D`
-(`crates/vg-core/src/types.rs`): variances of the lateral position (mm²) and of the
+(`crates/vg-core/src/types/observation.rs`): variances of the lateral position (mm²) and of the
 direction (deg²), a covariance between the two, and the measurement and calibration
 parts of each as separate standard deviations.
 

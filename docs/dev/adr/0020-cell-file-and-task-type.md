@@ -32,7 +32,7 @@ The task is not explicit either. `runner_kind` infers it from a scenario ID, fro
 
    **What keeps the version.** A change is compatible, and the format stays `vg-cell/1`, when every file that was valid stays valid and means the same. A new optional field, a wider range, and one more accepted value are compatible. A full covariance matrix ([ADR 0021](0021-constant-calibration-error.md)) couples parameters of several blocks, so it will be a new optional field at the top level of the file. Single sigmas may not stand beside it for the same parameters. The absence of a new field must mean what the file meant before. A new required field or block, another name, unit, frame or sign, and a narrower range need `vg-cell/2`. An older program refuses a file with a newer field and names the field; it never ignores it.
 3. **Missing means missing.** A task that needs a role the cell lacks is rejected by validation with the name of the role. Nothing is filled in with a default camera or laser. The format allows more than the simulator can use today, so `Workcell::from_cell` refuses, by name, a valid cell
-   - without a wrist camera or an external camera, which `CalibrationSet` holds in every case;
+   - without a wrist camera or an external camera, because every simulated run draws both;
    - with `null` for an uncertainty that perception computes with, or with different focal or principal point uncertainties for the two cameras, for which `CalibrationSet` has one value;
    - with a laser in the scene, until something draws it;
    - with another value than the built-in cell in a field that nothing reads yet: the uncertainties of the robot and the laser plane, for which it accepts only `null`.

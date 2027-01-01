@@ -28,7 +28,7 @@ Rather than creating an isolated stereo experiment family, calibrated stereo is 
 
 3. **Explicit frame, calibration, and uncertainty contracts (`vg-core`, `vg-sim`)**:
    - Each `StereoRigCalibration` stores `left`, `right`, relative extrinsics `left_se3_right` in SI metres (`f64`), and prior 1-sigma bounds (`baseline_sigma_mm`, `vergence_sigma_deg`).
-   - `StereoCalibrationMismatch` perturbs `left_se3_right` (baseline mm and vergence/pitch/roll degrees) strictly on `TrueCalibration` inside `vg-sim`; `AssumedCalibration` is never mutated. When a hand-eye mount mismatch (`CalibrationMismatch`) is applied to `tool0`, `stereo_eih` translates/rotates rigidly with the wrist mount while preserving internal `left_se3_right`.
+   - `StereoCalibrationMismatch` perturbs `left_se3_right` (baseline mm and vergence/pitch/roll degrees) strictly on `TrueCalibration` inside `vg-sim`; `AssumedCalibration` is never mutated. When a hand-eye mount mismatch (`CalibrationMismatch`) is applied to `tool0`, `wrist_stereo` translates/rotates rigidly with the wrist mount while preserving internal `left_se3_right`.
    - `vg_sim::raster` extends `LitPose` so elevated/tilted `world_se3_object` poses generate genuine 3D stereo parallax and view-dependent specular reflection while keeping coplanar table poses bit-identical to the flat/lit baselines. `vg_sim::surface::render_surface_stereo_view` provides textured passive stereo rendering of 3D seam panels.
 
 4. **Calibrated stereo metrology and observable faults (`vg-perception::stereo`)**:

@@ -46,7 +46,7 @@ them).
 
 `ObservationStatus` describes a measurement: `Valid`, `Delayed` (valid, with a known
 delay), `Stale`, `Lost`, `Ambiguous`, `OutOfView`. Only `Valid` and `Delayed` are
-*usable* (from `crates/vg-core/src/types.rs`):
+*usable* (from `crates/vg-core/src/types/observation.rs`):
 
 ```rust
 pub const fn is_usable(self) -> bool {

@@ -62,7 +62,7 @@ names make the cancellation rule visible in source. From
 ```rust
 pub fn assumed_world_se3_cam_eih(&self, q: &[f64]) -> Isometry3<f64> {
     let base_se3_tcp = self.model.tcp_pose(q);
-    base_se3_tcp * self.assumed_cal.inner().eye_in_hand.parent_se3_camera
+    base_se3_tcp * self.poses.assumed_tcp_se3_cam_eih
 }
 ```
 
@@ -277,11 +277,15 @@ project keeps them in one structure, `vg_core::CalibrationSet`:
 | Part | Content | Role |
 |---|---|---|
 | **Intrinsics** | focal lengths $f_x, f_y$, principal point $c_x, c_y$, distortion coefficients | pixel ↔ viewing ray (chapter 4) |
-| **Hand-eye** (`eye_in_hand.parent_se3_camera`) | ${}^{e}\mathbf{T}_{c}$, camera pose on the flange | joint angles → camera pose |
-| **External camera pose** (`external.parent_se3_camera`) | ${}^{w}\mathbf{T}_{c_\text{ext}}$ | overhead camera → world |
+| **Hand-eye** (`wrist_camera.parent_se3_camera`) | ${}^{e}\mathbf{T}_{c}$, camera pose on the flange | joint angles → camera pose |
+| **External camera pose** (`external_camera.parent_se3_camera`) | ${}^{w}\mathbf{T}_{c_\text{ext}}$ | overhead camera → world |
 | **Table plane** (`world_se3_table`) | ${}^{w}\mathbf{T}_{\pi}$ | lets a single camera turn a pixel into a 3D point by intersecting its ray with the plane |
 | **Laser plane** | plane of the laser light sheet in the camera frame | triangulation in the seam-following scenarios |
 | **Uncertainty priors** | assumed standard deviations of pixel noise, hand-eye and table height | used by uncertainty propagation (chapter 9) |
+
+Every camera, the table and the laser plane is optional, because not every cell has them. A
+function that needs a missing one returns the error `MissingRole`, which names it. It never
+takes another camera instead.
 
 In a real cell these numbers come from calibration procedures: imaging a known target
 for the intrinsics, moving the robot while observing a target for the hand-eye
@@ -296,7 +300,7 @@ really is and what it really sees: the **true** calibration. The controller need
 calibration to interpret pixels: the **assumed** calibration. In an ideal world they are
 equal. In a real cell they never quite are.
 
-The project makes the difference a matter of types (`crates/vg-core/src/types.rs`):
+The project makes the difference a matter of types (`crates/vg-core/src/types/calibration.rs`):
 
 ```rust
 /// Ground-truth calibration used **strictly** by the simulator and independent evaluator.
@@ -330,7 +334,7 @@ axes. `CalibrationMismatch::apply_to_true` builds the true hand-eye transform fr
 assumed one:
 
 ```rust
-out.eye_in_hand.parent_se3_camera *= delta;
+let true_wrist_pose = assumed_wrist.parent_se3_camera * delta;
 ```
 
 that is,
