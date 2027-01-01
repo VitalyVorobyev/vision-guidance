@@ -233,6 +233,9 @@ struct LaserMode {
     total_spatter_rejected: usize,
     consecutive_wd_faults: usize,
     watchdog_tripped: bool,
+    /// Time stamp of the image that showed the fault, and what was measured, until its result has
+    /// arrived at the controller.
+    fault_on_the_way: Option<(f64, String)>,
     /// Why the fault that the watchdog reported does not exist.
     false_alarm: Option<String>,
     seam_lock_emitted: bool,
@@ -311,6 +314,7 @@ impl LaserMode {
             total_spatter_rejected: 0,
             consecutive_wd_faults: 0,
             watchdog_tripped: false,
+            fault_on_the_way: None,
             false_alarm: None,
             seam_lock_emitted: false,
             travel: SeamTravel::new(path_start_u(seam), TOTAL_TRAVEL_SPAN_M),
@@ -450,6 +454,7 @@ impl LaserMode {
     fn overhead_watchdog(
         &mut self,
         k: &mut LoopKernel<'_>,
+        stamp_s: f64,
         cam_in_unmoved: &Isometry3<f64>,
         profile_points_world_m: &[[f64; 3]],
     ) -> Result<()> {
@@ -497,7 +502,7 @@ impl LaserMode {
                     "cross-sensor stripe residual {:.2} px > {:.2} px",
                     wd.residual_px, self.surf_cfg.watchdog_max_residual_px
                 );
-                self.controller.report_watchdog_fault(reason.clone());
+                self.fault_on_the_way = Some((stamp_s, reason.clone()));
                 self.step_recovery_event = Some(RecoveryEvent {
                     kind: RecoveryEventKind::CrossSensorCalibrationFault,
                     detail: reason,
@@ -747,7 +752,12 @@ impl LoopMode for LaserMode {
             }
 
             if self.sensor_mode == LaserSensorMode::OverheadWatchdog && !occluded {
-                self.overhead_watchdog(k, &cam_in_unmoved, &obs.profile_points_world_m)?;
+                self.overhead_watchdog(
+                    k,
+                    s.cap_stamp_s,
+                    &cam_in_unmoved,
+                    &obs.profile_points_world_m,
+                )?;
             }
         }
         k.push(
@@ -759,6 +769,11 @@ impl LoopMode for LaserMode {
 
     fn deliver(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
         self.channel.poll(s.t_sim);
+        let has_arrived =
+            |stamp_s: f64| (self.channel.latest()).is_some_and(|env| env.capture_time_s >= stamp_s);
+        if let Some((_, reason)) = self.fault_on_the_way.take_if(|(t_s, _)| has_arrived(*t_s)) {
+            self.controller.report_watchdog_fault(reason);
+        }
         Ok(())
     }
 
