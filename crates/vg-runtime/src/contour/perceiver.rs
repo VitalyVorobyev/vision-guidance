@@ -18,6 +18,7 @@ use vision_metrology::{Image, Point2f};
 
 use super::update::{ContourNotice, ContourUpdate};
 use crate::error::{Result, RuntimeError};
+use crate::frame::{WristImages, check_images, check_stamp};
 use crate::robot::TIME_EPS_S;
 
 /// Share of a measured offset by which the stored contour follows a part that moves.
@@ -28,23 +29,6 @@ const ANCHOR_RANGE_MM: std::ops::Range<f32> = 0.25..12.0;
 /// An accepted proposal replaces the contour of a tracker that sees the edge only if it is further
 /// away than this (mm).
 const MIN_RELOCALIZATION_MM: f64 = 2.5;
-
-/// The images of one exposure.
-#[derive(Clone, Copy, Debug)]
-pub enum WristImages<'a> {
-    /// The image of the wrist camera.
-    One(&'a Image<u8>),
-    /// The images of a wrist stereo pair, taken at the same time.
-    Pair {
-        /// Image of the left eye.
-        left: &'a Image<u8>,
-        /// Image of the right eye.
-        right: &'a Image<u8>,
-        /// Poses of the left and the right eye in the world at the time of the exposure, from
-        /// [`ContourGuide::stereo_poses_at`](crate::ContourGuide::stereo_poses_at).
-        world_se3_eyes: [Isometry3<f64>; 2],
-    },
-}
 
 /// One exposure: when, from where, and what was seen.
 #[derive(Clone, Copy, Debug)]
@@ -314,10 +298,8 @@ impl ContourPerceiver {
     }
 
     fn check(&self, frame: &ContourFrame<'_>) -> Result<()> {
-        let refuse = |why: String| Err(RuntimeError::Frame(why));
-        if !frame.capture_time_s.is_finite() {
-            return refuse(format!("its time stamp is {}", frame.capture_time_s));
-        }
+        check_stamp(frame.capture_time_s)?;
+        let refuse = |why: &str| Err(RuntimeError::Frame(why.to_owned()));
         let mut poses = vec![&frame.world_se3_camera];
         let images = match (&frame.images, self.cfg.eyes) {
             (WristImages::One(image), WristEyes::One) => {
@@ -336,27 +318,13 @@ impl ContourPerceiver {
                 vec![(*left, &rig.left), (*right, &rig.right)]
             }
             (WristImages::One(_), WristEyes::Pair { .. }) => {
-                return refuse("one image, and the perceiver was made for a pair".to_owned());
+                return refuse("one image, and the perceiver was made for a pair");
             }
             (WristImages::Pair { .. }, WristEyes::One) => {
-                return refuse("a pair, and the perceiver was made for one camera".to_owned());
+                return refuse("a pair, and the perceiver was made for one camera");
             }
         };
-        for (image, camera) in images {
-            let [w, h] = camera.resolution;
-            if [image.width(), image.height()] != [w as usize, h as usize] {
-                return refuse(format!(
-                    "{} x {} px, and the calibration is for {w} x {h} px",
-                    image.width(),
-                    image.height()
-                ));
-            }
-        }
-        let finite = |pose: &Isometry3<f64>| pose.to_matrix().iter().all(|v| v.is_finite());
-        if !poses.into_iter().all(finite) {
-            return refuse("a camera pose is not finite".to_owned());
-        }
-        Ok(())
+        check_images(&images, &poses)
     }
 
     fn perceive_one(

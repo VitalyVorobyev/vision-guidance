@@ -9,6 +9,6 @@ pub use guide::ContourGuide;
 pub use path::{FoundContour, LINE_PATH_SHARE, PlannedPath, find_contour, find_contour_in_pair};
 pub use perceiver::{
     ContourFrame, ContourPerceiver, ContourPerceptionConfig, ContourSearch, ProposalCheck,
-    ProposalOutcome, WristEyes, WristImages,
+    ProposalOutcome, WristEyes,
 };
 pub use update::{ContourNotice, ContourUpdate};
