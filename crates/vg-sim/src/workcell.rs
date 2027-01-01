@@ -10,7 +10,10 @@ use etendue_kinematics::RobotModel;
 use etendue_scene::{FrameGraph, FrameRef, SceneSpec};
 use nalgebra::Isometry3;
 use serde::{Deserialize, Serialize};
-use vg_core::{AssumedCalibration, CalibrationSet, Observer, TrueCalibration, m_to_mm};
+use vg_core::{
+    AssumedCalibration, CalibrationRole, CalibrationSet, MissingRole, Observer, TrueCalibration,
+    m_to_mm,
+};
 
 use crate::appearance::CellAppearance;
 use crate::cell::{Cell, StereoRole, true_scene};
@@ -50,6 +53,7 @@ pub struct Workcell {
     scene: SceneSpec,
     frame_graph: FrameGraph,
     frames: CellFrames,
+    poses: CellPoses,
     true_cal: TrueCalibration,
     assumed_cal: AssumedCalibration,
     appearance: CellAppearance,
@@ -64,8 +68,17 @@ struct CellFrames {
     table: usize,
     cam_eih: usize,
     cam_ext: usize,
-    stereo_eih: Option<[usize; 2]>,
-    stereo_ext: Option<[usize; 2]>,
+    wrist_stereo: Option<[usize; 2]>,
+    external_stereo: Option<[usize; 2]>,
+}
+
+/// Poses that every simulated cell has, because [`Workcell::from_cell`] refuses a cell without a
+/// wrist camera, an external camera or a table.
+#[derive(Clone, Copy, Debug)]
+struct CellPoses {
+    assumed_tcp_se3_cam_eih: Isometry3<f64>,
+    assumed_world_se3_table: Isometry3<f64>,
+    true_world_se3_table: Isometry3<f64>,
 }
 
 /// Build standard pinhole + mild Brown-Conrady camera intrinsics for a given resolution.
@@ -160,8 +173,8 @@ impl CellDeviations {
             ("ext_roll_deg", ext_roll_deg),
         ];
         for (role, rig, fields) in [
-            ("wrist_stereo", &truth.stereo_eih, wrist),
-            ("external_stereo", &truth.stereo_ext, external),
+            ("wrist_stereo", &truth.wrist_stereo, wrist),
+            ("external_stereo", &truth.external_stereo, external),
         ] {
             let problem = if let Some(rig) = rig {
                 let x_mm = m_to_mm(rig.left_se3_right.translation.x);
@@ -274,7 +287,7 @@ impl Workcell {
     pub fn from_cell(cell: &Cell, deviations: &CellDeviations) -> Result<Self> {
         deviations.check_finite()?;
         let assumed = cell.assumed_calibration()?;
-        let truth = deviations.cameras.apply_to_true(&assumed);
+        let truth = deviations.cameras.apply_to_true(&assumed)?;
         let truth = deviations.laser.apply_to_set(&truth);
         let truth = deviations.stereo.apply_to_true(&truth);
         deviations.check_stereo(&truth)?;
@@ -300,7 +313,7 @@ impl Workcell {
 
     fn assemble(cell: Cell, assumed: CalibrationSet, truth: CalibrationSet) -> Result<Self> {
         assumed.check_exact_against(&truth)?;
-        let scene = true_scene(cell.spec(), &assumed, &truth);
+        let scene = true_scene(cell.spec(), &assumed, &truth)?;
         scene.validate()?;
         let robot = cell.robot();
         let graph = FrameGraph::build(&scene, &[robot.links().to_vec()])?;
@@ -317,6 +330,11 @@ impl Workcell {
                 .map(|s| Ok::<_, SimError>([frame(&s.left)?, frame(&s.right)?]))
                 .transpose()
         };
+        let poses = CellPoses {
+            assumed_tcp_se3_cam_eih: assumed.wrist_camera()?.parent_se3_camera,
+            assumed_world_se3_table: *assumed.world_se3_table()?,
+            true_world_se3_table: *truth.world_se3_table()?,
+        };
         let link = |name: &str| frame(FrameRef::robot_link(&roles.robot, name).as_str());
         let frames = CellFrames {
             base: link(&robot.links()[robot.base_link()])?,
@@ -324,8 +342,8 @@ impl Workcell {
             table: frame(&roles.table)?,
             cam_eih: camera(&roles.wrist_camera)?,
             cam_ext: camera(&roles.external_camera)?,
-            stereo_eih: pair(&roles.wrist_stereo)?,
-            stereo_ext: pair(&roles.external_stereo)?,
+            wrist_stereo: pair(&roles.wrist_stereo)?,
+            external_stereo: pair(&roles.external_stereo)?,
         };
         Ok(Self {
             appearance: cell.spec().appearance.for_renderer(),
@@ -333,6 +351,7 @@ impl Workcell {
             scene,
             frame_graph: graph,
             frames,
+            poses,
             true_cal: TrueCalibration::new(truth),
             assumed_cal: AssumedCalibration::new(assumed),
             render_ctx: OnceLock::new(),
@@ -383,7 +402,9 @@ impl Workcell {
         let others = self.scene.cameras.iter().filter(|c| Some(&c.id) != wrist);
         let others = others.map(|c| pixels(c.resolution)).sum::<u64>();
         let scale = |set: &mut CalibrationSet| -> Result<()> {
-            let cal = &mut set.eye_in_hand;
+            let cal = set.wrist_camera.as_mut().ok_or(MissingRole {
+                role: CalibrationRole::WristCamera,
+            })?;
             let res = cal.resolution.map(|r| f64::from(r) * factor);
             if factor.is_nan()
                 || factor <= 0.0
@@ -430,7 +451,7 @@ impl Workcell {
     pub fn render_context(&self) -> &CellRenderContext {
         self.render_ctx.get_or_init(|| {
             Arc::new(CellRenderContext::new(
-                self.true_cal.inner().world_se3_table,
+                self.poses.true_world_se3_table,
                 self.cell.spec().table_size_m,
                 self.cell.spec().floor_z_m,
                 self.appearance().clone(),
@@ -465,7 +486,19 @@ impl Workcell {
     /// Nominal pose of the table: its centre and its direction.
     #[must_use]
     pub fn nominal_world_se3_table(&self) -> &Isometry3<f64> {
-        &self.assumed_cal.inner().world_se3_table
+        &self.poses.assumed_world_se3_table
+    }
+
+    /// True pose of the table (simulator and evaluation only).
+    #[must_use]
+    pub const fn true_world_se3_table(&self) -> &Isometry3<f64> {
+        &self.poses.true_world_se3_table
+    }
+
+    /// Pose of the wrist camera in the robot's tool link, as it was calibrated.
+    #[must_use]
+    pub const fn assumed_tcp_se3_cam_eih(&self) -> &Isometry3<f64> {
+        &self.poses.assumed_tcp_se3_cam_eih
     }
 
     /// Nominal worktable centre in world coordinates (metres).
@@ -485,9 +518,9 @@ impl Workcell {
             world_se3_base: world_frames[f.base],
             world_se3_tcp: world_frames[f.tcp],
             world_se3_cam_eih: world_frames[f.cam_eih],
-            world_se3_cam_eih_stereo: pair(f.stereo_eih),
+            world_se3_cam_eih_stereo: pair(f.wrist_stereo),
             world_se3_cam_ext: world_frames[f.cam_ext],
-            world_se3_cam_ext_stereo: pair(f.stereo_ext),
+            world_se3_cam_ext_stereo: pair(f.external_stereo),
             world_se3_table: world_frames[f.table],
         }
     }
@@ -497,7 +530,7 @@ impl Workcell {
     #[must_use]
     pub fn assumed_world_se3_cam_eih(&self, q: &[f64]) -> Isometry3<f64> {
         let base_se3_tcp = self.robot().tcp_pose(q);
-        base_se3_tcp * self.assumed_cal.inner().eye_in_hand.parent_se3_camera
+        base_se3_tcp * self.poses.assumed_tcp_se3_cam_eih
     }
 
     /// Assumed wrist stereo `(left, right)` camera poses in the world at joint state `q`; `None`
@@ -507,7 +540,7 @@ impl Workcell {
         &self,
         q: &[f64],
     ) -> Option<(Isometry3<f64>, Isometry3<f64>)> {
-        let rig = self.assumed_cal.inner().stereo_eih.as_ref()?;
+        let rig = self.assumed_cal.inner().wrist_stereo.as_ref()?;
         let base_se3_tcp = self.robot().tcp_pose(q);
         Some((
             base_se3_tcp * rig.left.parent_se3_camera,
@@ -519,7 +552,7 @@ impl Workcell {
     /// without the pair.
     #[must_use]
     pub fn assumed_world_se3_cam_ext_stereo(&self) -> Option<(Isometry3<f64>, Isometry3<f64>)> {
-        let rig = self.assumed_cal.inner().stereo_ext.as_ref()?;
+        let rig = self.assumed_cal.inner().external_stereo.as_ref()?;
         Some((rig.left.parent_se3_camera, rig.right.parent_se3_camera))
     }
 
@@ -633,7 +666,7 @@ mod tests {
     fn external_camera_sees_only_tabletop() {
         use nalgebra::Point2;
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
-        let ext = &cell.true_calibration().inner().external;
+        let ext = cell.true_calibration().inner().external_camera().unwrap();
         let model = vg_core::CalibrationBridge::to_calib_camera(&ext.params).unwrap();
         let ctx = cell.render_context();
         let table_size_m = ctx.table_size_m();
@@ -722,15 +755,15 @@ mod tests {
     fn ceiling_stereo_cameras_see_only_tabletop() {
         use nalgebra::Point2;
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
-        let stereo_ext = cell
+        let external_stereo = cell
             .true_calibration()
             .inner()
-            .stereo_ext
+            .external_stereo
             .as_ref()
             .expect("ceiling stereo rig");
         let ctx = cell.render_context();
         let table_size_m = ctx.table_size_m();
-        for cam in [&stereo_ext.left, &stereo_ext.right] {
+        for cam in [&external_stereo.left, &external_stereo.right] {
             let model = vg_core::CalibrationBridge::to_calib_camera(&cam.params).unwrap();
             let table_se3_cam = ctx.world_se3_table().inverse() * cam.parent_se3_camera;
             let [w, h] = [f64::from(cam.resolution[0]), f64::from(cam.resolution[1])];
@@ -780,11 +813,11 @@ mod tests {
         .expect("workcell with stereo mismatch");
         let assumed = cell.assumed_calibration().inner();
         let truth = cell.true_calibration().inner();
-        let a_eih = assumed.stereo_eih.as_ref().unwrap();
-        let t_eih = truth.stereo_eih.as_ref().unwrap();
+        let a_eih = assumed.wrist_stereo.as_ref().unwrap();
+        let t_eih = truth.wrist_stereo.as_ref().unwrap();
         assert_relative_eq!(a_eih.baseline_m(), 0.080, epsilon = 1e-9);
         assert!(t_eih.baseline_m() > 0.080 + 0.0005);
-        // True FrameGraph left/right poses match TruthCalibration::stereo_eih.
+        // True FrameGraph left/right poses match the wrist pair of the true calibration.
         let poses = cell.resolve_true_poses(cell.home_q());
         let rel_poses = poses.world_se3_cam_eih_stereo.unwrap().0.inverse()
             * poses.world_se3_cam_eih_stereo.unwrap().1;

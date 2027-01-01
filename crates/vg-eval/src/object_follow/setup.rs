@@ -186,7 +186,7 @@ pub fn object_follow_true_pose(
     let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {
         bail!("object following needs a rigid6_dof object motion");
     };
-    Ok(cell.true_calibration().inner().world_se3_table
+    Ok(cell.true_calibration().inner().world_se3_table()?
         * motion.table_se3_object(&object_start_pose(cfg)?, t))
 }
 
@@ -239,12 +239,12 @@ pub(super) fn start_q_for_model(
     };
     let assumed = cell.assumed_calibration().inner();
     let world_se3_station =
-        assumed.world_se3_table * motion.table_se3_object(&nominal_station(spec), 0.0);
+        assumed.world_se3_table()? * motion.table_se3_object(&nominal_station(spec), 0.0);
     let start_cam = world_se3_station * goal * offset;
     solve_camera_ik(
         cell,
         &start_cam,
-        &assumed.eye_in_hand.parent_se3_camera,
+        &assumed.wrist_camera()?.parent_se3_camera,
         cell.home_q(),
         "object-follow start pose out of reach",
     )

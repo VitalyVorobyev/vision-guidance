@@ -194,7 +194,7 @@ pub fn observe_point_set_mode_a(
     pixel_noise_std_px: f64,
     rng: &mut DeterministicRng,
 ) -> Result<(ObservationStatus, f64, Option<PointSetObservation>)> {
-    let cam_spec = &true_cal.inner().eye_in_hand;
+    let cam_spec = true_cal.inner().wrist_camera()?;
     let cam_model = CalibrationBridge::to_calib_camera(&cam_spec.params)?;
     let Some(mut pixels) = project_target_points_with_calib(
         &cam_model,
@@ -241,7 +241,7 @@ pub fn observe_local_edge_mode_a(
     pixel_noise_std_px: f64,
     rng: &mut DeterministicRng,
 ) -> Result<(ObservationStatus, f64, Option<LocalEdgeObservation>)> {
-    let true_cam_spec = &true_cal.inner().eye_in_hand;
+    let true_cam_spec = true_cal.inner().wrist_camera()?;
     let true_cam_model = CalibrationBridge::to_calib_camera(&true_cam_spec.params)?;
 
     // Project the point onto the true object's X axis (the edge `y = 0, z = 0`).
@@ -272,12 +272,11 @@ pub fn observe_local_edge_mode_a(
     }
 
     // Reconstruct strictly with AssumedCalibration!
-    let assumed_eih = &assumed_cal.inner().eye_in_hand;
+    let assumed_eih = assumed_cal.wrist_camera()?;
+    let world_se3_table = assumed_cal.world_se3_table()?;
     let vm_cam = CalibrationBridge::to_vm_camera(&assumed_eih.params)?;
-    let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
-        assumed_world_se3_cam,
-        &assumed_cal.inner().world_se3_table,
-    );
+    let vm_pose =
+        CalibrationBridge::world_poses_to_vm_pose3(assumed_world_se3_cam, world_se3_table);
     let plane = Plane3::xy();
 
     let mut table_pts_mm = Vec::with_capacity(pixels.len());
@@ -296,9 +295,9 @@ pub fn observe_local_edge_mode_a(
     let line = line_fit.model;
 
     // Project `near`, or the assumed camera, onto the fitted line (XY on the assumed table).
-    let cam_in_table = assumed_cal.inner().world_se3_table.inverse() * assumed_world_se3_cam;
+    let cam_in_table = world_se3_table.inverse() * assumed_world_se3_cam;
     let query = near.map_or(cam_in_table.translation.vector, |near| {
-        (assumed_cal.inner().world_se3_table.inverse() * near).coords
+        (world_se3_table.inverse() * near).coords
     });
     let query_mm = Point2f::new(m_to_mm(query.x) as f32, m_to_mm(query.y) as f32);
     let mut dir_table = line.dir;
@@ -311,13 +310,13 @@ pub fn observe_local_edge_mode_a(
         vg_core::mm_to_m(f64::from(closest_mm.y)),
         0.0,
     );
-    let closest_world_m = assumed_cal.inner().world_se3_table * closest_m_table;
+    let closest_world_m = world_se3_table * closest_m_table;
 
     // Ensure line direction points along +X of the assumed table (forward travel).
     if dir_table.x < 0.0 {
         dir_table = -dir_table;
     }
-    let dir_world = assumed_cal.inner().world_se3_table.rotation
+    let dir_world = world_se3_table.rotation
         * nalgebra::Vector3::new(f64::from(dir_table.x), f64::from(dir_table.y), 0.0);
     let t_norm = (dir_world.x.hypot(dir_world.y)).max(1e-12);
     let tangent_world = [dir_world.x / t_norm, dir_world.y / t_norm];

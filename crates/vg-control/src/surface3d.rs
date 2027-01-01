@@ -319,6 +319,10 @@ impl Surface3dController {
     /// Compute one control step from joint positions `q` (argument order `(model, q, assumed, …)`
     /// as for every controller), the assumed eye-in-hand camera pose
     /// and the latest [`LocalSurfaceSeamObservation`] envelope.
+    ///
+    /// # Errors
+    /// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot, and
+    /// [`crate::ControlError::MissingRole`] without a wrist camera.
     pub fn step(
         &mut self,
         t_sim: f64,
@@ -363,6 +367,8 @@ impl Surface3dController {
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
         let dof = robot.dof();
+        // Before the phase can change.
+        assumed.wrist_camera()?;
         if let Err(halt) = self.safety.check_clock(t_sim, latest_obs) {
             return Ok(halt.into_command(dof));
         }
@@ -454,7 +460,7 @@ impl Surface3dController {
                         self.last_commanded_speed_m_s = v_world.norm();
                         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
                         let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
-                        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+                        let assumed_tool0_se3_cam = assumed.wrist_camera()?.parent_se3_camera;
                         let base_se3_tool0 =
                             assumed_world_se3_cam_now * assumed_tool0_se3_cam.inverse();
                         let tcp_twist = camera_twist_to_tcp_base_twist(
@@ -522,7 +528,7 @@ impl Surface3dController {
         self.last_commanded_speed_m_s = 0.0;
         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
         let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
-        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+        let assumed_tool0_se3_cam = assumed.wrist_camera()?.parent_se3_camera;
         let base_se3_tool0 = assumed_world_se3_cam_now * assumed_tool0_se3_cam.inverse();
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
@@ -584,7 +590,7 @@ impl Surface3dController {
         self.last_commanded_speed_m_s = 0.0;
         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
         let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
-        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+        let assumed_tool0_se3_cam = assumed.wrist_camera()?.parent_se3_camera;
         let base_se3_tool0 = assumed_world_se3_cam_now * assumed_tool0_se3_cam.inverse();
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
@@ -677,7 +683,7 @@ impl Surface3dController {
 
         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
         let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
-        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+        let assumed_tool0_se3_cam = assumed.wrist_camera()?.parent_se3_camera;
         let base_se3_tool0 = assumed_world_se3_cam_now * assumed_tool0_se3_cam.inverse();
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
@@ -813,18 +819,12 @@ mod tests {
             resolution: [640, 480],
             parent_se3_camera: Isometry3::identity(),
         };
-        let assumed = AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: Some(LaserPlaneCalibration::default()),
-            version: "test".to_owned(),
-        });
+        let assumed = AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_wrist_camera(cam_cal)
+                .with_laser_plane(LaserPlaneCalibration::default())
+                .with_table(Isometry3::identity()),
+        );
         let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
         let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
         let env = ObservationEnvelope {
@@ -886,18 +886,12 @@ mod tests {
             resolution: [640, 480],
             parent_se3_camera: Isometry3::identity(),
         };
-        let assumed = AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: Some(LaserPlaneCalibration::default()),
-            version: "test".to_owned(),
-        });
+        let assumed = AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_wrist_camera(cam_cal)
+                .with_laser_plane(LaserPlaneCalibration::default())
+                .with_table(Isometry3::identity()),
+        );
         let env = ObservationEnvelope {
             seq: 1,
             camera_id: CameraId::EyeInHand,

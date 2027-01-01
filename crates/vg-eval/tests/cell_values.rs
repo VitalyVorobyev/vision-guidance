@@ -277,11 +277,17 @@ fn every_run_has_the_cameras_of_its_cell() {
         let set = cell.true_calibration().inner();
         let pose = |p| serde_json::to_value(p).expect("a pose");
         let mut all = Vec::new();
-        for (name, camera) in [("wrist", &set.eye_in_hand), ("external", &set.external)] {
+        for (name, camera) in [
+            ("wrist", set.wrist_camera().unwrap()),
+            ("external", set.external_camera().unwrap()),
+        ] {
             all.push((name, pose(camera.parent_se3_camera)));
             all.push((name, json!(camera.params.intrinsics.fx)));
         }
-        for (name, rig) in [("wrist", &set.stereo_eih), ("ceiling", &set.stereo_ext)] {
+        for (name, rig) in [
+            ("wrist", &set.wrist_stereo),
+            ("ceiling", &set.external_stereo),
+        ] {
             let rig = rig.as_ref().expect("a pair");
             for side in [&rig.left, &rig.right] {
                 all.push((name, json!(side.params.intrinsics.fx)));
@@ -336,9 +342,19 @@ fn a_run_with_another_resolution_than_the_cell_says_so() {
     for descriptor in list_scenarios() {
         let cfg = ScenarioConfig::preset(descriptor.id);
         let images = scenario_workcell(Cell::built_in(), &cfg).expect("runs");
-        let images = images.true_calibration().inner().eye_in_hand.resolution;
+        let images = images
+            .true_calibration()
+            .inner()
+            .wrist_camera()
+            .unwrap()
+            .resolution;
         let stated = Workcell::nominal(Cell::built_in()).expect("runs");
-        let stated = stated.true_calibration().inner().eye_in_hand.resolution;
+        let stated = stated
+            .true_calibration()
+            .inner()
+            .wrist_camera()
+            .unwrap()
+            .resolution;
         let blind = cfg.object_follow();
         let blind = blind.is_some_and(|f| f.static_camera.is_some());
         let said = sentence(&cfg);

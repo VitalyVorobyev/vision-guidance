@@ -302,7 +302,7 @@ impl CameraMount {
             return None;
         }
         let assumed = cell.assumed_calibration().ok()?;
-        let camera_se3_link = assumed.eye_in_hand.parent_se3_camera.inverse();
+        let camera_se3_link = assumed.wrist_camera().ok()?.parent_se3_camera.inverse();
         let link = camera_se3_link * Point3::origin();
         let along = camera_se3_link.rotation * Vector3::x();
         let tilt = (camera_se3_link.rotation * Vector3::z()).angle(&Vector3::z());
@@ -499,7 +499,7 @@ impl PanelPlace {
 fn panels_apart(cell: &Cell, cfg: &ScenarioConfig) -> Option<PanelsApart> {
     let panel = cfg.seam()?.surface_3d.as_ref()?;
     // A cell that cannot run has no calibration; the run itself reports that.
-    let table = cell.assumed_calibration().ok()?.world_se3_table;
+    let table = cell.assumed_calibration().ok()?.world_se3_table?;
     let own = seam_surface(SeamKind::of(panel), &table);
     let (here, there) = (own.world_se3_origin(), panel.world_se3_origin());
     let by_mm = (there.translation.vector - here.translation.vector).map(m_to_mm);
@@ -616,7 +616,7 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
         && let Some(wrist) = cell
             .assumed_calibration()
             .ok()
-            .map(|c| c.eye_in_hand.resolution)
+            .and_then(|c| Some(c.wrist_camera?.resolution))
     {
         let scale = follow.eih_scale;
         let [w, h] = wrist.map(|n| (f64::from(n) * scale).round());

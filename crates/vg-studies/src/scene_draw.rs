@@ -304,8 +304,8 @@ mod tests {
                 let assumed = cell.assumed_calibration().inner();
                 let truth = cell.true_calibration().inner();
                 assert_ne!(
-                    assumed.eye_in_hand.parent_se3_camera,
-                    truth.eye_in_hand.parent_se3_camera
+                    assumed.wrist_camera().unwrap().parent_se3_camera,
+                    truth.wrist_camera().unwrap().parent_se3_camera
                 );
                 // The flange, through the assumed hand-eye on both sides.
                 let d = cell.assumed_world_se3_cam_eih(q).inverse()

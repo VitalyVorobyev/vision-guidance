@@ -389,6 +389,7 @@ pub(crate) fn extract_refined_pixel_contour(
 /// Only the assumed calibration is used.
 ///
 /// # Errors
+/// - [`PerceptionError::MissingRole`] without a wrist camera or a table.
 /// - [`PerceptionError::OutOfView`] when the only part-sized blob is clipped by the image
 ///   border.
 /// - [`PerceptionError::NoValidFeature`] when no part-sized blob exists, the edge refinement
@@ -400,14 +401,12 @@ pub fn measure_part_pose(
     assumed_world_se3_cam: &Isometry3<f64>,
     cfg: &PartPoseConfig,
 ) -> Result<PartPoseMeasurement> {
+    let (eih, world_se3_table) = (assumed.wrist_camera()?, assumed.world_se3_table()?);
     let extracted = extract_refined_pixel_contour(image, cfg)?;
 
-    let eih = &assumed.inner().eye_in_hand;
     let vm_cam = CalibrationBridge::to_vm_camera(&eih.params)?;
-    let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
-        assumed_world_se3_cam,
-        &assumed.inner().world_se3_table,
-    );
+    let vm_pose =
+        CalibrationBridge::world_poses_to_vm_pose3(assumed_world_se3_cam, world_se3_table);
     let contour_table_mm = extracted.curve.to_plane(&vm_cam, &vm_pose, &Plane3::xy())?;
 
     let reg = register_contour(&contour_table_mm, model, cfg)?;
@@ -432,14 +431,14 @@ pub fn measure_part_pose(
         Translation3::new(mm_to_m(pose[0]), mm_to_m(pose[1]), 0.0),
         UnitQuaternion::from_axis_angle(&Vector3::z_axis(), pose[2]),
     );
-    let world_se3_part = assumed.inner().world_se3_table * table_se3_part;
+    let world_se3_part = world_se3_table * table_se3_part;
 
     // Image features: the model points carried by the *similarity* overlay back into the
     // image through the same assumed camera that lifted the contour. Lifting and
     // re-projecting cancel, so the features sit where the size-free overlay puts them in the
     // image and keep the apparent size of the part (the image-scale cue for stand-off).
     let cam = CalibrationBridge::to_calib_camera(&eih.params)?;
-    let cam_se3_table = assumed_world_se3_cam.inverse() * assumed.inner().world_se3_table;
+    let cam_se3_table = assumed_world_se3_cam.inverse() * world_se3_table;
     let project = |p_part_mm: [f64; 2]| -> Option<[f64; 2]> {
         let t = reg.similarity.apply(p_part_mm);
         let p = cam_se3_table * Point3::new(mm_to_m(t[0]), mm_to_m(t[1]), 0.0);
@@ -495,7 +494,7 @@ pub fn measure_part_pose(
 
     // Propagate contour residual, sample count N, and ray/intrinsics/hand-eye uncertainties (`F9`).
     let unc = &assumed.inner().uncertainty;
-    let cam_in_tbl = assumed_world_se3_cam.inverse() * assumed.inner().world_se3_table;
+    let cam_in_tbl = assumed_world_se3_cam.inverse() * world_se3_table;
     let standoff_mm = m_to_mm(cam_in_tbl.translation.vector.z).abs();
     let fx_px = f64::from(vm_cam.intrinsics.fx).max(1.0);
     let mm_per_px = (standoff_mm / fx_px).max(0.1);
@@ -656,22 +655,18 @@ mod tests {
             parent_se3_camera: Isometry3::identity(),
         };
         let make_assumed = |focal_sigma_px: f64, principal_sigma_px: f64| {
-            AssumedCalibration::new(CalibrationSet {
-                eye_in_hand: cam_cal.clone(),
-                external: cam_cal.clone(),
-                stereo_eih: None,
-                stereo_ext: None,
-                calibration_covariance: None,
-                robot_uncertainty: None,
-                laser_plane: None,
-                world_se3_table: Isometry3::identity(),
-                uncertainty: CalibrationUncertainty {
-                    focal_sigma_px,
-                    principal_sigma_px,
-                    ..CalibrationUncertainty::default()
-                },
-                version: "test".to_owned(),
-            })
+            AssumedCalibration::new(
+                CalibrationSet::new(
+                    "test",
+                    CalibrationUncertainty {
+                        focal_sigma_px,
+                        principal_sigma_px,
+                        ..CalibrationUncertainty::default()
+                    },
+                )
+                .with_wrist_camera(cam_cal.clone())
+                .with_table(Isometry3::identity()),
+            )
         };
 
         // Camera looking down (-Z) from Z = 0.45 m, shifted off-center so tan_ray > 0.

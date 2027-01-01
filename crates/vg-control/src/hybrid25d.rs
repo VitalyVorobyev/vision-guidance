@@ -271,6 +271,7 @@ impl Hybrid25dController {
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
         let dof = model.dof();
+        let wrist = assumed.wrist_camera()?;
         let unusable = |env: &ObservationEnvelope<PointSetObservation>| {
             let obs = env.payload.as_ref()?;
             let n = obs.observed_pixels.len();
@@ -286,7 +287,7 @@ impl Hybrid25dController {
         let obs = env.payload.as_ref().expect("safety verified payload");
         let n = obs.observed_pixels.len();
 
-        let cam_model = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)?;
+        let cam_model = CalibrationBridge::to_calib_camera(&wrist.params)?;
         let normalise = |px: &[f64; 2]| -> [f64; 2] {
             let d = cam_model
                 .backproject_pixel(&Point2::new(px[0], px[1]))
@@ -361,7 +362,7 @@ impl Hybrid25dController {
 
         let twist_cam = [v.x, v.y, v.z, omega.x, omega.y, omega.z];
         let base_se3_tool0 = model.tcp_pose(q);
-        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+        let assumed_tool0_se3_cam = wrist.parent_se3_camera;
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
         self.resolver.resolve(model, q, tcp_twist, status, None)
@@ -455,18 +456,11 @@ mod tests {
             resolution: [320, 240],
             parent_se3_camera: Isometry3::translation(0.0, 0.0, 0.04),
         };
-        let assumed = AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        });
+        let assumed = AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_wrist_camera(cam_cal)
+                .with_table(Isometry3::identity()),
+        );
         let task = PoseReachTask {
             part_se3_cam_goal: Isometry3::from_parts(
                 Translation3::new(0.0, 0.0, 0.35),
@@ -479,7 +473,7 @@ mod tests {
                 [-0.04, 0.03, 0.0],
             ],
         };
-        let goal_px = task.goal_pixels(&assumed).unwrap();
+        let goal_px = task.goal_pixels(&assumed).unwrap().unwrap();
         let obs_px = vec![
             [goal_px[0][0] + 12.0, goal_px[0][1]],
             [goal_px[1][0] + 12.0, goal_px[1][1]],

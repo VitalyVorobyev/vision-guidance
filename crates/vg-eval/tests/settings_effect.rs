@@ -714,7 +714,7 @@ fn cell_of(config: &ScenarioConfig) -> Result<&'static Cell, String> {
     }
     Ok(SMALL.get_or_init(|| {
         let set = cell.assumed_calibration().unwrap();
-        let mut camera = set.external;
+        let mut camera = set.external_camera().unwrap().clone();
         camera.resolution = camera.resolution.map(|n| n / 4);
         let k = &mut camera.params.intrinsics;
         for value in [&mut k.fx, &mut k.fy, &mut k.cx, &mut k.cy] {
@@ -723,7 +723,7 @@ fn cell_of(config: &ScenarioConfig) -> Result<&'static Cell, String> {
         let small = ExternalCameraOverride {
             params: camera.params,
             resolution: camera.resolution,
-            table_se3_camera: set.world_se3_table.inverse() * camera.parent_se3_camera,
+            table_se3_camera: set.world_se3_table().unwrap().inverse() * camera.parent_se3_camera,
         };
         cell.with_external_camera(&small).unwrap()
     }))

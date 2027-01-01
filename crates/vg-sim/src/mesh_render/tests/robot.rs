@@ -11,7 +11,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 
 /// The external overhead camera of the default workcell (640 × 480) and its true pose.
 fn external_camera(wc: &Workcell) -> (CameraParams, Isometry3<f64>) {
-    let ext = &wc.true_calibration().inner().external;
+    let ext = wc.true_calibration().inner().external_camera().unwrap();
     (
         ext.params.clone(),
         wc.resolve_true_poses(wc.home_q()).world_se3_cam_ext,

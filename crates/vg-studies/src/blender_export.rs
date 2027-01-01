@@ -125,7 +125,7 @@ pub fn export_blender_trajectory(
     let log = run_scenario(cfg)?;
     let cell = scenario_workcell(cfg.own_cell()?, cfg)?;
     let true_cal = cell.true_calibration().inner();
-    let eih = &true_cal.eye_in_hand;
+    let eih = true_cal.wrist_camera()?;
     let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
     let scene_shape = scene_shape_for_config(run);
 
@@ -173,7 +173,7 @@ pub fn export_blender_trajectory(
 
     let (spec, appearance) = (cell.cell().spec(), cell.appearance());
     let cell_spec = BlenderCellSpec {
-        world_se3_table: true_cal.world_se3_table,
+        world_se3_table: *true_cal.world_se3_table()?,
         table_size_m: cell.render_context().table_size_m(),
         floor_z_world_m: spec.floor_z_m,
         pedestal_size_m: spec.pedestal_size_m,

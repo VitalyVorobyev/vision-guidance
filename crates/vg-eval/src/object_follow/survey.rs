@@ -80,7 +80,7 @@ impl ObjectFollowMode<'_> {
             vg_core::UnderstandOutcome::NotFound => ObservationStatus::Lost,
         };
         let (mut quality, mut payload) = (0.0, None);
-        let resolution = assumed.inner().eye_in_hand.resolution;
+        let resolution = assumed.wrist_camera()?.resolution;
         let mut overlay = OverlaySnapshot2D {
             width: resolution[0],
             height: resolution[1],

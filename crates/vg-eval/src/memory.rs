@@ -41,13 +41,15 @@ pub fn run_memory(cell: &Cell, cfg: &ScenarioConfig) -> Result<RunMemory> {
     let scale = follow.map_or(1.0, |f| f.eih_scale);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let scaled = |n: u32| (f64::from(n) * scale).ceil() as u32;
-    let wrist = set.eye_in_hand.resolution.map(scaled);
-    let external = set.external.resolution;
+    let wrist = set.wrist_camera()?.resolution.map(scaled);
+    let external = set.external_camera()?.resolution;
     let pair = |rig: Option<&vg_core::StereoRigCalibration>| {
         rig.map_or([[0, 0]; 2], |r| [r.left.resolution, r.right.resolution])
     };
-    let (wrist_pair, external_pair) =
-        (pair(set.stereo_eih.as_ref()), pair(set.stereo_ext.as_ref()));
+    let (wrist_pair, external_pair) = (
+        pair(set.wrist_stereo.as_ref()),
+        pair(set.external_stereo.as_ref()),
+    );
 
     let samples = follow.map(|_| vg_sim::MeshRenderConfig::default().supersample.into());
     let rays = [wrist, external]

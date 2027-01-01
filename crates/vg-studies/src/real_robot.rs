@@ -446,18 +446,12 @@ fn run_image(
     let run = ImageRun {
         cal,
         robot_corrections,
-        assumed: AssumedCalibration::new(CalibrationSet {
-            external: eih.clone(),
-            eye_in_hand: eih,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: cal.marginal_uncertainty(cam)?,
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "calibration-rs".to_owned(),
-        }),
+        assumed: AssumedCalibration::new(
+            CalibrationSet::new("calibration-rs", cal.marginal_uncertainty(cam)?)
+                .with_wrist_camera(eih.clone())
+                .with_external_camera(eih)
+                .with_table(Isometry3::identity()),
+        ),
         cam,
         reported: view.base_se3_gripper,
         raw: PosedCamera::new(cal, cam, &view.base_se3_gripper)?,

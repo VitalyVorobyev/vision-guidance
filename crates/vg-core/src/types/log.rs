@@ -877,18 +877,11 @@ mod tests {
             resolution: [640, 480],
             parent_se3_camera: Isometry3::identity(),
         };
-        let cal_set = CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: Some(LaserPlaneCalibration::default()),
-            version: "test-v1".to_owned(),
-        };
+        let cal_set = CalibrationSet::new("test-v1", CalibrationUncertainty::default())
+            .with_wrist_camera(cam_cal.clone())
+            .with_external_camera(cam_cal)
+            .with_laser_plane(LaserPlaneCalibration::default())
+            .with_table(Isometry3::identity());
         let _true_cal = TrueCalibration::new(cal_set.clone());
         let assumed = AssumedCalibration::new(cal_set);
 

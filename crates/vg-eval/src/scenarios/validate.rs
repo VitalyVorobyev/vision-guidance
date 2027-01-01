@@ -58,6 +58,12 @@ impl ConfigError {
     }
 }
 
+impl From<vg_core::MissingRole> for ConfigError {
+    fn from(missing: vg_core::MissingRole) -> Self {
+        Self::of_no_setting(missing.to_string())
+    }
+}
+
 impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.text)

@@ -103,12 +103,12 @@ fn initial_q(
             tool0_se3_tip,
             gap_m,
         } => (
-            object_on(&assumed.world_se3_table) * offset * straight_down(gap_m),
+            object_on(assumed.world_se3_table()?) * offset * straight_down(gap_m),
             tool0_se3_tip,
         ),
         GuidedPoint::Camera { .. } => (
-            object_on(&truth.world_se3_table) * offset * object_se3_cam_goal(cfg),
-            truth.eye_in_hand.parent_se3_camera,
+            object_on(truth.world_se3_table()?) * offset * object_se3_cam_goal(cfg),
+            truth.wrist_camera()?.parent_se3_camera,
         ),
     };
     solve_camera_ik(
@@ -169,8 +169,6 @@ pub fn resolve_initial_scene(
     cfg: &ScenarioConfig,
     workpieces: &vg_core::WorkpieceLibrary,
 ) -> InitialSceneState {
-    let true_cal = cell.true_calibration().inner();
-    let assumed_cal = cell.assumed_calibration().inner();
     let mut ik_warning = None;
     let kind = runner_kind(cfg);
 
@@ -180,15 +178,14 @@ pub fn resolve_initial_scene(
             Err(err) => {
                 return InitialSceneState {
                     q0: cell.home_q().to_vec(),
-                    world_se3_object: true_cal.world_se3_table,
+                    world_se3_object: *cell.true_world_se3_table(),
                     surface_3d: None,
                     ik_warning: Some(format!("There is no panel to draw: {err}")),
                 };
             }
         };
         let desired_cam_start = initial_wrist_camera_pose(seam, &surf);
-        let base_se3_tool0 =
-            desired_cam_start * assumed_cal.eye_in_hand.parent_se3_camera.inverse();
+        let base_se3_tool0 = desired_cam_start * cell.assumed_tcp_se3_cam_eih().inverse();
         let q0 = match cell
             .robot()
             .ik(&base_se3_tool0, cell.home_q(), &IkOptions::default())
@@ -212,7 +209,7 @@ pub fn resolve_initial_scene(
 
     if kind == RunnerKind::ObjectFollow {
         let world_se3_object = crate::object_follow::object_follow_true_pose(cfg, cell, 0.0)
-            .unwrap_or(true_cal.world_se3_table);
+            .unwrap_or(*cell.true_world_se3_table());
         return match crate::object_follow::object_follow_start_q(cfg, cell, workpieces) {
             Ok(q0) => InitialSceneState {
                 q0,
@@ -239,7 +236,7 @@ pub fn resolve_initial_scene(
                     draw.part_pose_mm_deg[2],
                 );
                 let world_se3_object =
-                    true_cal.world_se3_table * part_plane * part_pose.to_isometry();
+                    cell.true_world_se3_table() * part_plane * part_pose.to_isometry();
                 InitialSceneState {
                     q0: draw.initial_q,
                     world_se3_object,
@@ -249,7 +246,7 @@ pub fn resolve_initial_scene(
             }
             Err(err) => InitialSceneState {
                 q0: cell.home_q().to_vec(),
-                world_se3_object: true_cal.world_se3_table * part_plane,
+                world_se3_object: cell.true_world_se3_table() * part_plane,
                 surface_3d: None,
                 ik_warning: Some(format!("Pose-reach draw fell back to home: {err}")),
             },
@@ -260,7 +257,7 @@ pub fn resolve_initial_scene(
     let object_on = |world_se3_table: &Isometry3<f64>| {
         world_se3_table * part_plane * cfg.object_motion.table_se3_object(&start, 0.0)
     };
-    let world_se3_object = object_on(&true_cal.world_se3_table);
+    let world_se3_object = object_on(cell.true_world_se3_table());
     let q0 = match initial_q(cell, cfg, object_on) {
         Ok(q) => q,
         Err(err) => {
@@ -362,12 +359,7 @@ pub(crate) fn tool_height_error_mm(cell: &Workcell, standoff_m: f64, tool_height
         Translation3::new(0.0, 0.0, standoff_m),
         UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
     );
-    let tool_se3_cam = cell
-        .assumed_calibration()
-        .inner()
-        .eye_in_hand
-        .parent_se3_camera;
-    let goal = object_se3_cam * tool_se3_cam.inverse();
+    let goal = object_se3_cam * cell.assumed_tcp_se3_cam_eih().inverse();
     m_to_mm(tool_height_m - goal.translation.vector.z)
 }
 
@@ -395,13 +387,8 @@ pub(crate) fn add_tool_miss(
     steps: &[StepRecord],
 ) {
     let Some(last) = steps.last() else { return };
-    let tool_se3_cam = &cell
-        .assumed_calibration()
-        .inner()
-        .eye_in_hand
-        .parent_se3_camera;
     let goal = last.true_world_se3_object * object_se3_cam_goal;
-    let reached = last.true_world_se3_tcp * tool_se3_cam;
+    let reached = last.true_world_se3_tcp * cell.assumed_tcp_se3_cam_eih();
     let depth_m = (object_se3_cam_goal.inverse() * Point3::origin()).z;
     let process_point = Point3::new(0.0, 0.0, depth_m);
     summary.tool_miss_if_goal_from_part_mm = Some(m_to_mm(
@@ -451,7 +438,7 @@ impl AnalyticalMode {
         let initial_object_pose = cfg.initial_object_pose().unwrap_or_else(Pose2D::identity);
         let initial_table_se3_obj = initial_object_pose.to_isometry();
         let initial_world_se3_obj =
-            cell.true_calibration().inner().world_se3_table * initial_table_se3_obj;
+            cell.true_calibration().inner().world_se3_table()? * initial_table_se3_obj;
 
         let object_se3_cam_goal = object_se3_cam_goal(cfg);
 
@@ -459,7 +446,7 @@ impl AnalyticalMode {
 
         let target_pts = setpoint_target_points_m();
         let goal_pixels = if set_point.is_some() {
-            let true_eih = &cell.true_calibration().inner().eye_in_hand;
+            let true_eih = cell.true_calibration().inner().wrist_camera()?;
             let true_eih_model = CalibrationBridge::to_calib_camera(&true_eih.params)?;
             let goal_cam_world = initial_world_se3_obj * object_se3_cam_goal;
             project_target_points_with_calib(
@@ -478,7 +465,7 @@ impl AnalyticalMode {
 
         // Open-loop nominal waypoints along the initial t = 0 object X axis (assuming table frame).
         let assumed_world_se3_obj_init =
-            cell.assumed_calibration().inner().world_se3_table * initial_table_se3_obj;
+            cell.assumed_calibration().inner().world_se3_table()? * initial_table_se3_obj;
         let (ol_wps, ol_tans): (Vec<[f64; 3]>, Vec<[f64; 2]>) = (0..=80)
             .map(|i| {
                 let x_m = LINE_START_X_M + i as f64 * 0.004;
@@ -713,7 +700,8 @@ impl LoopMode for AnalyticalMode {
             let above_edge = self.tip.map_or(*link, |tip| tip.stated_at(link));
             let near = self
                 .tip
-                .map(|tip| tip.seen_from(&s.assumed_cam_cap, assumed));
+                .map(|tip| tip.seen_from(&s.assumed_cam_cap, assumed))
+                .transpose()?;
             let (status, quality, payload) = observe_local_edge_mode_a(
                 cell.true_calibration(),
                 assumed,
@@ -730,7 +718,7 @@ impl LoopMode for AnalyticalMode {
             } else if let Some(near) = near {
                 let (origin, along) = &self.expected_edge;
                 let edge = origin + along * (near - origin).dot(along);
-                let camera = &assumed.inner().eye_in_hand;
+                let camera = assumed.wrist_camera()?;
                 self.loss.lost(&edge, &[(camera, s.assumed_cam_cap)]);
             }
             k.push(&mut self.edge, Capture::eih(s, status, quality, payload));

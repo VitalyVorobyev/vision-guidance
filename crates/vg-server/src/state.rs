@@ -712,8 +712,8 @@ mod tests {
     fn look_through(run: &CachedRun, camera: FrameCamera) {
         let truth = run.cell.true_calibration().inner();
         let eye = match camera {
-            FrameCamera::Ext => &truth.external,
-            _ => &truth.eye_in_hand,
+            FrameCamera::Ext => truth.external_camera().unwrap(),
+            _ => truth.wrist_camera().unwrap(),
         };
         run.rays(camera, eye).map_err(|e| e.error).unwrap();
     }
@@ -734,7 +734,7 @@ mod tests {
         look_through(&run, FrameCamera::Eih);
         assert_eq!(run.bytes() - before, 320 * 240 * 24, "built once");
         let truth = run.cell.true_calibration().inner();
-        let rays = run.rays(FrameCamera::Eih, &truth.eye_in_hand);
+        let rays = run.rays(FrameCamera::Eih, truth.wrist_camera().unwrap());
         let samples = rays.map_err(|e| e.error).unwrap().subpixel_rays(2).len();
         assert_eq!(samples, 320 * 240 * 4);
         assert!(run.bytes() - before >= 320 * 240 * (24 + 4 * 16));

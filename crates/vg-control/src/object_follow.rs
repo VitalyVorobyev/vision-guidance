@@ -272,8 +272,9 @@ impl ObjectFollowController {
     /// One control tick at `t_sim` with the latest delivered observation.
     ///
     /// # Errors
-    /// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot. The observation is then
-    /// not used. The time of any error counts as a hold: after `max_dropout_s` of it the next good
+    /// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot, and
+    /// [`crate::ControlError::MissingRole`] without a wrist camera unless the task moves another
+    /// frame ([`ObjectFollowTask::tool0_se3_controlled`]). The observation is then not used. The time of any error counts as a hold: after `max_dropout_s` of it the next good
     /// step finds a latched stop.
     pub fn step(
         &mut self,
@@ -337,6 +338,10 @@ impl ObjectFollowController {
     ) -> Result<RobotCommand> {
         let dof = model.dof();
         self.info = ObjectFollowStepInfo::default();
+        let tool0_se3_controlled = match self.task.tool0_se3_controlled {
+            Some(pose) => pose,
+            None => assumed.wrist_camera()?.parent_se3_camera,
+        };
         // Before any return, so that a frame from the future stays refused after a reset.
         let refused = latest.and_then(|env| self.time.refusal(t_sim, env));
         if let Some(halt) = self.stopped.clone() {
@@ -398,10 +403,6 @@ impl ObjectFollowController {
         }
 
         let base_se3_tool0 = model.tcp_pose(q);
-        let tool0_se3_controlled = self
-            .task
-            .tool0_se3_controlled
-            .unwrap_or(assumed.inner().eye_in_hand.parent_se3_camera);
         let cam_now = base_se3_tool0 * tool0_se3_controlled;
         let k = match self.goal_symmetry {
             Some(k) => k,
@@ -459,8 +460,7 @@ impl ObjectFollowController {
         {
             return Ok(cmd);
         }
-        let Ok(cam) = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)
-        else {
+        let Ok(cam) = CalibrationBridge::to_calib_camera(&assumed.wrist_camera()?.params) else {
             return Ok(cmd);
         };
         let cam_se3_obj = cam_now.inverse() * world_se3_obj;
@@ -521,18 +521,11 @@ mod tests {
             resolution: [640, 480],
             parent_se3_camera: Isometry3::translation(0.0, 0.0, 0.04),
         };
-        AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        })
+        AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_wrist_camera(cam_cal)
+                .with_table(Isometry3::identity()),
+        )
     }
 
     fn goal() -> Isometry3<f64> {
@@ -559,7 +552,7 @@ mod tests {
         let robot = robot();
         let assumed = assumed();
         let mut q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+        let tool0_se3_cam = assumed.wrist_camera().unwrap().parent_se3_camera;
         let start = robot.tcp_pose(&q) * tool0_se3_cam * goal().inverse();
         let cfg = ObjectFollowConfig {
             feedforward,
@@ -652,7 +645,7 @@ mod tests {
         );
         let cmd = ctl.step(0.0, &robot, &q, &assumed, None).unwrap();
         assert_eq!(cmd.status, ControllerStatus::Hold);
-        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         let env = ObservationEnvelope {
             seq: 1,
             camera_id: CameraId::EyeInHand,
@@ -698,7 +691,7 @@ mod tests {
     fn a_pose_with_an_unknown_covariance_is_not_fused() {
         let (robot, assumed) = (robot(), assumed());
         let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         let mut ctl = ObjectFollowController::new(
             ObjectFollowConfig::default(),
             ObjectFollowTask {
@@ -749,7 +742,7 @@ mod tests {
                 tool0_se3_controlled: None,
             },
         );
-        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         let refused_at = |t: f64, seq: u64| ObservationEnvelope {
             seq,
             camera_id: CameraId::EyeInHand,
@@ -913,7 +906,7 @@ mod tests {
         let robot = robot();
         let assumed = assumed();
         let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         let mut ctl = follower();
         // One frame stamped 100 s ahead of the control clock.
         let cmd = ctl
@@ -967,7 +960,7 @@ mod tests {
     fn a_camera_clock_ahead_beyond_the_tolerance_latches_a_stop() {
         let (robot, assumed) = (robot(), assumed());
         let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         for offset_s in [0.05, 0.06, 0.08, 0.10] {
             let mut ctl = follower();
             for i in 0..=110_u32 {
@@ -990,7 +983,7 @@ mod tests {
     fn a_track_lost_to_a_wrong_clock_names_the_clock() {
         let (robot, assumed) = (robot(), assumed());
         let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         for (ahead_s, cause) in [
             (Some(0.5), StopCause::ClockFault),
             (None, StopCause::ObservationLost),
@@ -1017,7 +1010,7 @@ mod tests {
     fn a_control_clock_that_jumps_back_holds_and_then_stops() {
         let (robot, assumed) = (robot(), assumed());
         let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         let mut ctl = follower();
         let cmd = ctl
             .step(5.0, &robot, &q, &assumed, Some(&wrist_env(1, 5.0, cam)))
@@ -1044,7 +1037,7 @@ mod tests {
     fn a_reset_does_not_accept_a_frame_that_came_from_the_future_during_the_stop() {
         let (robot, assumed) = (robot(), assumed());
         let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         let mut ctl = follower();
         for t in [0.0, 5.0] {
             let _ = ctl.step(t, &robot, &q, &assumed, None).unwrap();
@@ -1062,7 +1055,7 @@ mod tests {
     fn a_control_time_that_is_not_a_number_holds_and_then_stops() {
         let (robot, assumed) = (robot(), assumed());
         let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         let mut ctl = follower();
         for (i, (t, expected)) in [
             (1.0, ControllerStatus::Tracking),
@@ -1086,7 +1079,7 @@ mod tests {
     fn a_time_without_good_joint_angles_ends_in_a_stop() {
         let (robot, assumed) = (robot(), assumed());
         let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         let mut not_a_number = q.clone();
         not_a_number[0] = f64::NAN;
         for bad in [&not_a_number[..], &q[..5]] {
@@ -1128,7 +1121,7 @@ mod tests {
     fn an_intermittent_measurement_ends_in_a_stop() {
         let (robot, assumed) = (robot(), assumed());
         let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         for (period, images, stop) in [
             (90, false, Some(246)),
             (60, false, Some(1557)),

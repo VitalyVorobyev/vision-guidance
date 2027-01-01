@@ -426,7 +426,7 @@ pub fn run_e2_hybrid_ablation(cell: &Cell, seed: u64) -> Result<E2HybridAblation
     let run = |cfg: &ScenarioConfig| run_scenario_with(cell, cfg, RunOptions::default());
     let cell = scenario_workcell(cell, &base_cfg)?;
     let poses = cell.resolve_true_poses(cell.home_q());
-    let ext_true = &cell.true_calibration().inner().external;
+    let ext_true = cell.true_calibration().inner().external_camera()?;
     let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
     let obj_pose = base_cfg
         .initial_object_pose()
@@ -447,7 +447,7 @@ pub fn run_e2_hybrid_ablation(cell: &Cell, seed: u64) -> Result<E2HybridAblation
     let assumed_ext_cam = cell
         .assumed_calibration()
         .inner()
-        .external
+        .external_camera()?
         .parent_se3_camera;
 
     let otsu_acq_rms = extract_unknown_contour(
@@ -579,7 +579,7 @@ pub fn generate_frozen_prior_assets(cell: &Cell, out_dir: &Path) -> Result<()> {
         let run = cfg.planar().context("not a contour scenario")?;
         let cell = scenario_workcell(cell, &cfg)?;
         let poses = cell.resolve_true_poses(cell.home_q());
-        let ext_true = &cell.true_calibration().inner().external;
+        let ext_true = cell.true_calibration().inner().external_camera()?;
         let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
         let table_se3_obj = run.initial_object_pose.to_isometry();
         let world_se3_obj = poses.world_se3_table * table_se3_obj;
@@ -634,7 +634,7 @@ pub fn extract_external_overlay_for_run(
         .context("only a contour run looks for its path in the overhead image")?;
     let cell = scenario_workcell(cell, cfg)?;
     let poses = cell.resolve_true_poses(cell.home_q());
-    let ext_true = &cell.true_calibration().inner().external;
+    let ext_true = cell.true_calibration().inner().external_camera()?;
     let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
     let table_se3_obj = run.initial_object_pose.to_isometry();
     let world_se3_obj = poses.world_se3_table * table_se3_obj;
@@ -653,7 +653,7 @@ pub fn extract_external_overlay_for_run(
     let assumed_ext_cam = cell
         .assumed_calibration()
         .inner()
-        .external
+        .external_camera()?
         .parent_se3_camera;
     if run.traces_a_line() {
         let line = vg_perception::extract_line_lsd(

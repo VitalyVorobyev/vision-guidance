@@ -88,17 +88,20 @@ pub(crate) fn cell_wire_from_cell(cell: &Workcell, cfg: &ScenarioConfig) -> Cell
     }
 }
 
-pub(crate) fn stereo_rig_wire(cell: &Workcell, mode: StereoRigMode) -> StereoRigWire {
+pub(crate) fn stereo_rig_wire(
+    cell: &Workcell,
+    mode: StereoRigMode,
+) -> Result<StereoRigWire, ApiError> {
     let cal = cell.true_calibration().inner();
-    let eih_rig = cal.stereo_eih.as_ref();
-    let ext_rig = cal.stereo_ext.as_ref();
+    let eih_rig = cal.wrist_stereo.as_ref();
+    let ext_rig = cal.external_stereo.as_ref();
     let eih_baseline_mm =
         eih_rig.map_or(0.0, |r| m_to_mm(r.left_se3_right.translation.vector.norm()));
     let ext_baseline_mm =
         ext_rig.map_or(0.0, |r| m_to_mm(r.left_se3_right.translation.vector.norm()));
     let (eih_left_in_cam, eih_right_in_cam) =
         if matches!(mode, StereoRigMode::WristStereo | StereoRigMode::DualStereo) {
-            let inv = cal.eye_in_hand.parent_se3_camera.inverse();
+            let inv = cal.wrist_camera()?.parent_se3_camera.inverse();
             (
                 eih_rig.map(|r| inv * r.left.parent_se3_camera),
                 eih_rig.map(|r| inv * r.right.parent_se3_camera),
@@ -117,7 +120,7 @@ pub(crate) fn stereo_rig_wire(cell: &Workcell, mode: StereoRigMode) -> StereoRig
     } else {
         (None, None)
     };
-    StereoRigWire {
+    Ok(StereoRigWire {
         mode,
         eih_left_in_cam,
         eih_right_in_cam,
@@ -125,7 +128,7 @@ pub(crate) fn stereo_rig_wire(cell: &Workcell, mode: StereoRigMode) -> StereoRig
         ext_left_world,
         ext_right_world,
         ext_baseline_mm,
-    }
+    })
 }
 
 pub(crate) fn border_rays_z1(
@@ -335,14 +338,11 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         scene_geometry_wires(&cached.cfg, &cached.scene_shape, cached.surface_3d.as_ref());
 
     let true_cal = cached.cell.true_calibration().inner();
-    let eih_border_rays_z1 = border_rays_z1(
-        &true_cal.eye_in_hand.params,
-        true_cal.eye_in_hand.resolution,
-    )?;
-    let ext_border_rays_z1 =
-        border_rays_z1(&true_cal.external.params, true_cal.external.resolution)?;
+    let (wrist, external) = (true_cal.wrist_camera()?, true_cal.external_camera()?);
+    let eih_border_rays_z1 = border_rays_z1(&wrist.params, wrist.resolution)?;
+    let ext_border_rays_z1 = border_rays_z1(&external.params, external.resolution)?;
 
-    let stereo_rig = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig);
+    let stereo_rig = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig)?;
     let mut made_for = cached.cfg.clone();
     if cached.states_its_cell {
         // It brought its camera or its laser along, so it is made for the cell of the log.
@@ -366,7 +366,7 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         run_id,
         log: cached.log.clone(),
         table_centre_world_m: cached.cell.table_centre_world_m(),
-        external_camera_pose: true_cal.external.parent_se3_camera,
+        external_camera_pose: external.parent_se3_camera,
         eih_border_rays_z1,
         ext_border_rays_z1,
         true_contour_obj_mm,
@@ -460,8 +460,9 @@ pub(crate) fn build_preview_scene(
     let changes = changes(Some(cell), cfg).texts;
     let panel_place = vg_eval::panel_place(cell, cfg);
     let cell = vg_eval::scenario_workcell(cell, cfg).map_err(|e| ApiError::from_run(&e))?;
-    let stereo_rig = stereo_rig_wire(&cell, cfg.stereo_rig);
+    let stereo_rig = stereo_rig_wire(&cell, cfg.stereo_rig)?;
     let true_cal = cell.true_calibration().inner();
+    let (wrist, external) = (true_cal.wrist_camera()?, true_cal.external_camera()?);
     let scene_shape = scene_shape_for_cfg(cfg);
     let initial = resolve_initial_scene(&cell, cfg, workpieces);
 
@@ -470,12 +471,8 @@ pub(crate) fn build_preview_scene(
     let link_frames = pack_link_frames(&cell, cfg.dt_s, std::iter::once(q_disp.as_slice()));
     let (true_contour_obj_mm, workpiece, surface_mesh) =
         scene_geometry_wires(cfg, &scene_shape, initial.surface_3d.as_ref());
-    let eih_border_rays_z1 = border_rays_z1(
-        &true_cal.eye_in_hand.params,
-        true_cal.eye_in_hand.resolution,
-    )?;
-    let ext_border_rays_z1 =
-        border_rays_z1(&true_cal.external.params, true_cal.external.resolution)?;
+    let eih_border_rays_z1 = border_rays_z1(&wrist.params, wrist.resolution)?;
+    let ext_border_rays_z1 = border_rays_z1(&external.params, external.resolution)?;
 
     let mut eih_png_base64 = None;
     let mut ext_png_base64 = None;
@@ -505,15 +502,15 @@ pub(crate) fn build_preview_scene(
                 encode_gray_png_base64(&img)
             };
             eih_png_base64 = Some(view(
-                &true_cal.eye_in_hand.params,
-                true_cal.eye_in_hand.resolution,
+                &wrist.params,
+                wrist.resolution,
                 &poses.world_se3_cam_eih,
                 false,
             )?);
             ext_png_base64 = Some(view(
-                &true_cal.external.params,
-                true_cal.external.resolution,
-                &true_cal.external.parent_se3_camera,
+                &external.params,
+                external.resolution,
+                &external.parent_se3_camera,
                 static_cam,
             )?);
         } else if let Some(ref surf) = initial.surface_3d {
@@ -526,7 +523,7 @@ pub(crate) fn build_preview_scene(
             let eih_img = render_laser_stripe_image_with_hazards(
                 surf,
                 &(delta_inv * poses.world_se3_cam_eih),
-                &true_cal.eye_in_hand,
+                wrist,
                 true_cal
                     .laser_plane
                     .as_ref()
@@ -537,8 +534,8 @@ pub(crate) fn build_preview_scene(
             );
             let ext_img = render_surface_overhead_image(
                 surf,
-                &(delta_inv * true_cal.external.parent_se3_camera),
-                &true_cal.external,
+                &(delta_inv * external.parent_se3_camera),
+                external,
                 Some(&(delta_inv * poses.world_se3_cam_eih)),
                 true_cal.laser_plane.as_ref(),
                 noise_dn,
@@ -547,14 +544,10 @@ pub(crate) fn build_preview_scene(
             eih_png_base64 = Some(encode_gray_png_base64(&eih_img)?);
             ext_png_base64 = Some(encode_gray_png_base64(&ext_img)?);
         } else {
-            let eih_cache = RayCache::build(
-                &true_cal.eye_in_hand.params,
-                true_cal.eye_in_hand.resolution,
-            )
-            .map_err(ApiError::internal)?;
-            let ext_cache =
-                RayCache::build(&true_cal.external.params, true_cal.external.resolution)
-                    .map_err(ApiError::internal)?;
+            let eih_cache =
+                RayCache::build(&wrist.params, wrist.resolution).map_err(ApiError::internal)?;
+            let ext_cache = RayCache::build(&external.params, external.resolution)
+                .map_err(ApiError::internal)?;
             let arm_capsules = arm_capsules_for(&cell, &cfg.render, &q_disp);
             let eih_img = render_planar_image_with_occluders(
                 &eih_cache,
@@ -579,7 +572,7 @@ pub(crate) fn build_preview_scene(
             let ext_img = render_planar_image_with_occluders(
                 &ext_cache,
                 cell.render_context(),
-                &true_cal.external.parent_se3_camera,
+                &external.parent_se3_camera,
                 &initial.world_se3_object,
                 &scene_shape,
                 &ext_render,
@@ -595,7 +588,7 @@ pub(crate) fn build_preview_scene(
 
     Ok(PreviewSceneResponse {
         table_centre_world_m: cell.table_centre_world_m(),
-        external_camera_pose: true_cal.external.parent_se3_camera,
+        external_camera_pose: external.parent_se3_camera,
         eih_border_rays_z1,
         ext_border_rays_z1,
         link_frames,
@@ -609,8 +602,8 @@ pub(crate) fn build_preview_scene(
         cell: cell_wire_from_cell(&cell, cfg),
         eih_png_base64,
         ext_png_base64,
-        image_width: true_cal.eye_in_hand.resolution[0],
-        image_height: true_cal.eye_in_hand.resolution[1],
+        image_width: wrist.resolution[0],
+        image_height: wrist.resolution[1],
         ik_warning: initial.ik_warning,
         cell_notes,
         changes,
@@ -657,7 +650,7 @@ mod tests {
             wire["light"]["ambient_frac"],
             document["appearance"]["ambient_fraction"]
         );
-        let table = cell.true_calibration().inner().world_se3_table;
+        let table = cell.true_calibration().inner().world_se3_table().unwrap();
         let centre: [f64; 3] = serde_json::from_value(light["position_m"].clone()).unwrap();
         let expected = table * nalgebra::Point3::from(centre);
         let shown: [f64; 3] =

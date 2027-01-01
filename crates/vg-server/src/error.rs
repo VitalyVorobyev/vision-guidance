@@ -129,6 +129,12 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl From<vg_core::MissingRole> for ApiError {
+    fn from(missing: vg_core::MissingRole) -> Self {
+        Self::bad_request(missing.to_string())
+    }
+}
+
 impl From<OverrideError> for ApiError {
     fn from(err: OverrideError) -> Self {
         match err {

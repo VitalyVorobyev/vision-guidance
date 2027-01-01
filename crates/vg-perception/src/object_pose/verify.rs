@@ -284,7 +284,8 @@ impl<'a> EdgeOverlay<'a> {
 /// clear winner (see the module docs).
 ///
 /// # Errors
-/// Propagates camera-model construction errors.
+/// [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a
+/// wrist camera, and camera-model construction errors.
 pub fn refine_and_verify_object_pose(
     img: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -295,7 +296,7 @@ pub fn refine_and_verify_object_pose(
 ) -> Result<ObjectDetectOutcome> {
     refine_and_verify_object_pose_in(
         img,
-        &assumed.inner().eye_in_hand,
+        assumed.wrist_camera()?,
         model,
         world_se3_camera,
         search,
@@ -333,7 +334,8 @@ pub fn refine_and_verify_object_pose_in(
 /// returns `true` for everything it is exactly [`refine_and_verify_object_pose`].
 ///
 /// # Errors
-/// Propagates camera-model construction errors.
+/// [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a
+/// wrist camera, and camera-model construction errors.
 pub fn refine_and_verify_object_pose_filtered(
     img: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -345,7 +347,7 @@ pub fn refine_and_verify_object_pose_filtered(
 ) -> Result<ObjectDetectOutcome> {
     refine_and_verify_object_pose_filtered_in(
         img,
-        &assumed.inner().eye_in_hand,
+        assumed.wrist_camera()?,
         model,
         world_se3_camera,
         search,

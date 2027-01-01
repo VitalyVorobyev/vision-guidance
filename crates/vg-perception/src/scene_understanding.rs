@@ -150,7 +150,8 @@ fn appearance_record(
 /// dropped before ranking.
 ///
 /// # Errors
-/// Propagates camera-model construction errors.
+/// [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a
+/// wrist camera, and camera-model construction errors.
 #[allow(clippy::too_many_arguments)]
 pub fn understand_without_proposals(
     img: &Image<u8>,
@@ -201,7 +202,8 @@ pub fn understand_without_proposals(
 /// are dropped before that proposal's verdict.
 ///
 /// # Errors
-/// Propagates camera-model construction errors.
+/// [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a
+/// wrist camera, and camera-model construction errors.
 #[allow(clippy::too_many_arguments)]
 pub fn understand_with_proposals(
     img: &Image<u8>,
@@ -215,6 +217,7 @@ pub fn understand_with_proposals(
     cfg: &ObjectTrackerConfig,
     appearance: Option<&AppearanceGate>,
 ) -> Result<SceneUnderstanding> {
+    assumed.wrist_camera()?;
     let mut log = AppearanceLog::default();
     // Highest confidence first; ties keep the given order.
     let mut order: Vec<usize> = (0..proposals.len()).collect();

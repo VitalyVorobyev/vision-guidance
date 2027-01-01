@@ -85,14 +85,17 @@ pub(crate) fn re_render_frame(
         .get(step_index)
         .ok_or_else(|| ApiError::not_found(format!("step {step_index} out of range")))?;
     let true_cal = cached.cell.true_calibration().inner();
-    let eih_inv = true_cal.eye_in_hand.parent_se3_camera.inverse();
+    let eih_inv = true_cal.wrist_camera()?.parent_se3_camera.inverse();
     let mode = cached.cfg.stereo_rig;
     let (cam_pose, eye_cal) = match camera {
-        FrameCamera::Eih => (step.true_world_se3_cam, &true_cal.eye_in_hand),
-        FrameCamera::Ext => (true_cal.external.parent_se3_camera, &true_cal.external),
+        FrameCamera::Eih => (step.true_world_se3_cam, true_cal.wrist_camera()?),
+        FrameCamera::Ext => {
+            let external = true_cal.external_camera()?;
+            (external.parent_se3_camera, external)
+        }
         FrameCamera::EihLeft | FrameCamera::EihRight => {
             let rig = true_cal
-                .stereo_eih
+                .wrist_stereo
                 .as_ref()
                 .ok_or_else(|| ApiError::bad_request("wrist stereo rig unavailable"))?;
             if !matches!(mode, StereoRigMode::WristStereo | StereoRigMode::DualStereo) {
@@ -110,7 +113,7 @@ pub(crate) fn re_render_frame(
         }
         FrameCamera::ExtLeft | FrameCamera::ExtRight => {
             let rig = true_cal
-                .stereo_ext
+                .external_stereo
                 .as_ref()
                 .ok_or_else(|| ApiError::bad_request("ceiling stereo rig unavailable"))?;
             if !matches!(
@@ -430,7 +433,7 @@ pub(crate) fn build_stereo_frame_response(
             } else {
                 requested_step_index
             };
-            let baseline = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig).eih_baseline_mm;
+            let baseline = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig)?.eih_baseline_mm;
             (
                 FrameCamera::EihLeft,
                 FrameCamera::EihRight,
@@ -439,7 +442,7 @@ pub(crate) fn build_stereo_frame_response(
             )
         }
         "ext" => {
-            let baseline = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig).ext_baseline_mm;
+            let baseline = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig)?.ext_baseline_mm;
             (
                 FrameCamera::ExtLeft,
                 FrameCamera::ExtRight,

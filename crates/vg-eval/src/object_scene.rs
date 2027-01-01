@@ -622,7 +622,7 @@ pub fn scene_instances_for_display(
     let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {
         bail!("object following needs a rigid6_dof object motion");
     };
-    let world_se3_table = cell.true_calibration().inner().world_se3_table;
+    let world_se3_table = cell.true_calibration().inner().world_se3_table()?;
     Ok(layout
         .distractors
         .iter()
@@ -637,7 +637,7 @@ pub fn scene_instances_for_display(
 }
 
 fn distractor_world_pose(
-    world_se3_table: Isometry3<f64>,
+    world_se3_table: &Isometry3<f64>,
     d: &SceneInstance,
     base_height_mm: f64,
 ) -> Isometry3<f64> {
@@ -658,7 +658,7 @@ pub(crate) fn placed_distractors(
     let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {
         bail!("object following needs a rigid6_dof object motion");
     };
-    let world_se3_table = cell.true_calibration().inner().world_se3_table;
+    let world_se3_table = cell.true_calibration().inner().world_se3_table()?;
     layout
         .distractors
         .iter()
@@ -718,7 +718,7 @@ fn assumed_station(cfg: &ScenarioConfig, assumed: &AssumedCalibration) -> Result
     let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {
         bail!("object following needs a rigid6_dof object motion");
     };
-    Ok(assumed.inner().world_se3_table
+    Ok(assumed.world_se3_table()?
         * Translation3::new(station.x_m, station.y_m, motion.base_height_mm * 1e-3))
 }
 
@@ -730,7 +730,7 @@ fn assumed_station(cfg: &ScenarioConfig, assumed: &AssumedCalibration) -> Result
 pub fn survey_world_se3_cam(cfg: &ScenarioConfig, cell: &Workcell) -> Result<Isometry3<f64>> {
     let scene = scene_spec(cfg)?;
     let station = assumed_station(cfg, cell.assumed_calibration())?;
-    let table = cell.assumed_calibration().inner().world_se3_table;
+    let table = cell.assumed_calibration().inner().world_se3_table()?;
     let up = table.rotation * Vector3::z();
     let c = Point3::from(station.translation.vector);
     Ok(look_at(
@@ -753,7 +753,7 @@ pub fn survey_start_q(cfg: &ScenarioConfig, cell: &Workcell) -> Result<Vec<f64>>
         &cell
             .assumed_calibration()
             .inner()
-            .eye_in_hand
+            .wrist_camera()?
             .parent_se3_camera,
         cell.home_q(),
         "survey pose out of reach (lower survey_height_m)",
@@ -770,7 +770,7 @@ pub fn survey_hint(cfg: &ScenarioConfig, assumed: &AssumedCalibration) -> Result
     let scene = scene_spec(cfg)?;
     let station = assumed_station(cfg, assumed)?;
     let t = station.translation.vector;
-    let eih = &assumed.inner().eye_in_hand;
+    let eih = assumed.wrist_camera()?;
     let k = eih.params.intrinsics;
     let [w, h] = eih.resolution.map(f64::from);
     let margin = scene.search_margin_mm * 1e-3;
@@ -828,7 +828,7 @@ pub fn render_survey_frame(
     let true_q = apply_joint_bias(&q0, &cfg.actuator);
     let poses = cell.resolve_true_poses(&true_q);
     let truth = crate::object_follow::object_follow_true_pose(cfg, &cell, 0.0)?;
-    let eih = cell.true_calibration().inner().eye_in_hand.clone();
+    let eih = cell.true_calibration().inner().wrist_camera()?.clone();
     let cache = RayCache::build(&eih.params, eih.resolution)?;
     let render_cfg = MeshRenderConfig {
         threads: spec.render_threads,
@@ -888,7 +888,7 @@ pub fn render_teach_frame(
     let poses = cell.resolve_true_poses(&true_q);
     let [dx, dy, yaw] = teach.teach_offset_mm_deg;
     let st = spec.initial_object_pose;
-    let world_se3_object = cell.true_calibration().inner().world_se3_table
+    let world_se3_object = cell.true_calibration().inner().world_se3_table()?
         * Isometry3::from_parts(
             Translation3::new(
                 st.x_m + dx * 1e-3,
@@ -897,7 +897,7 @@ pub fn render_teach_frame(
             ),
             UnitQuaternion::from_axis_angle(&Vector3::z_axis(), st.yaw_rad + yaw.to_radians()),
         );
-    let eih = cell.true_calibration().inner().eye_in_hand.clone();
+    let eih = cell.true_calibration().inner().wrist_camera()?.clone();
     let cache = RayCache::build(&eih.params, eih.resolution)?;
     let render_cfg = MeshRenderConfig {
         threads: spec.render_threads,
@@ -1002,7 +1002,7 @@ pub fn survey_frame_proposals(
         &frame.image,
         &instances,
         &frame.true_world_se3_cam,
-        &cell.true_calibration().inner().eye_in_hand,
+        cell.true_calibration().inner().wrist_camera()?,
         &mut proposal_rng(cfg.seed, attempt),
     )
 }

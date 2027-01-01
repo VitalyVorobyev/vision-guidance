@@ -17,6 +17,10 @@ pub enum CoreError {
     #[error("degenerate geometry: {0}")]
     DegenerateGeometry(String),
 
+    /// The calibration does not have what the function needs.
+    #[error(transparent)]
+    MissingRole(#[from] crate::types::MissingRole),
+
     /// A calibration export that cannot be used.
     #[error("calibration export: {0}")]
     Calibration(String),

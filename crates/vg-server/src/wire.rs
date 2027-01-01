@@ -136,10 +136,10 @@ pub struct CellList {
 pub struct StereoRigWire {
     /// Active stereo rig configuration.
     pub mode: StereoRigMode,
-    /// Left wrist eye pose expressed in the primary `eye_in_hand` camera frame.
+    /// Left wrist eye pose expressed in the frame of the wrist camera.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub eih_left_in_cam: Option<Isometry3<f64>>,
-    /// Right wrist eye pose expressed in the primary `eye_in_hand` camera frame.
+    /// Right wrist eye pose expressed in the frame of the wrist camera.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub eih_right_in_cam: Option<Isometry3<f64>>,
     /// Wrist stereo baseline (mm).

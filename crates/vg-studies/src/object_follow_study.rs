@@ -168,14 +168,14 @@ pub fn run_cold_start_study(
     };
     let model = &*workpieces.model(&spec.asset)?;
     let cell = scenario_workcell(cfg.own_cell()?, &cfg)?;
-    let eih = cell.true_calibration().inner().eye_in_hand.clone();
+    let eih = cell.true_calibration().inner().wrist_camera()?.clone();
     let cache = RayCache::build(&eih.params, eih.resolution)?;
 
     // The station pose at t = 0 and the start camera the run uses over it (goal pose; the
     // run's start offset is left out so every trial sees the station from the same place).
     let station = object_follow_true_pose(&cfg, &cell, 0.0)?;
     let cam = station * spec.goal.object_se3_cam(model);
-    let assumed_table = cell.assumed_calibration().inner().world_se3_table;
+    let assumed_table = cell.assumed_calibration().inner().world_se3_table()?;
     let hint_station = assumed_table
         * Translation3::new(
             spec.initial_object_pose.x_m,

@@ -26,11 +26,11 @@ fn rig() -> Rig {
     let params = default_camera_params(1040.0, [640, 480]);
     let wc = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
     let mut assumed = wc.assumed_calibration().inner().clone();
-    assumed.eye_in_hand = CameraCalibration {
+    assumed.wrist_camera = Some(CameraCalibration {
         params: params.clone(),
         resolution: [640, 480],
         parent_se3_camera: Isometry3::identity(),
-    };
+    });
     Rig {
         wc,
         cache: RayCache::build(&params, [640, 480]).unwrap(),

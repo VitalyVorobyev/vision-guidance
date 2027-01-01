@@ -39,7 +39,7 @@ impl<'a> ObjectFollowMode<'a> {
     ) -> Result<Self> {
         let symmetry = model.symmetry_transforms();
         let object_se3_cam_goal = spec.goal.object_se3_cam(&model);
-        let true_eih = cell.true_calibration().inner().eye_in_hand.clone();
+        let true_eih = cell.true_calibration().inner().wrist_camera()?.clone();
         let cache = RayCache::build(&true_eih.params, true_eih.resolution)?;
         let render_cfg = MeshRenderConfig {
             threads: spec.render_threads,
@@ -61,8 +61,12 @@ impl<'a> ObjectFollowMode<'a> {
         let stat = match &spec.static_camera {
             None => None,
             Some(sc) => {
-                let true_cal = cell.true_calibration().inner().external.clone();
-                let assumed_cal = cell.assumed_calibration().inner().external.clone();
+                let true_cal = cell.true_calibration().inner().external_camera()?.clone();
+                let assumed_cal = cell
+                    .assumed_calibration()
+                    .inner()
+                    .external_camera()?
+                    .clone();
                 let view = sc.view(cell.assumed_calibration())?;
                 let mut tracker = view.scaled(sc, &spec.tracker);
                 tracker.detect_hidden_lines = true;
@@ -181,8 +185,7 @@ impl<'a> ObjectFollowMode<'a> {
         t: f64,
     ) -> Isometry3<f64> {
         let _ = cfg;
-        cell.true_calibration().inner().world_se3_table
-            * self.motion.table_se3_object(&self.start_pose, t)
+        cell.true_world_se3_table() * self.motion.table_se3_object(&self.start_pose, t)
     }
 
     pub(super) fn initial_q(&self, cell: &Workcell, cfg: &ScenarioConfig) -> Result<Vec<f64>> {

@@ -41,11 +41,11 @@ fn rig() -> Rig {
     let params = default_camera_params(1040.0, [W, H]);
     let wc = Workcell::nominal(vg_sim::Cell::built_in()).expect("default workcell");
     let mut assumed = wc.assumed_calibration().inner().clone();
-    assumed.eye_in_hand = CameraCalibration {
+    assumed.wrist_camera = Some(CameraCalibration {
         params: params.clone(),
         resolution: [W, H],
         parent_se3_camera: Isometry3::identity(),
-    };
+    });
     Rig {
         wc,
         cache: RayCache::build(&params, [W, H]).expect("ray cache"),
@@ -147,7 +147,7 @@ fn bench_render(c: &mut Criterion) {
 /// the table centre) holding a 120 × 90 × 6 mm plate over the dome, with and without the arm.
 fn bench_render_arm(c: &mut Criterion) {
     let wc = Workcell::nominal(vg_sim::Cell::built_in()).expect("default workcell");
-    let ext = &wc.true_calibration().inner().external;
+    let ext = wc.true_calibration().inner().external_camera().unwrap();
     let cache = RayCache::build(&ext.params, ext.resolution).expect("ray cache");
     let cam = wc.resolve_true_poses(wc.home_q()).world_se3_cam_ext;
     let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
@@ -245,7 +245,7 @@ fn bench_render_photometric(c: &mut Criterion) {
         });
     }
     let wc = &rig.wc;
-    let ext = &wc.true_calibration().inner().external;
+    let ext = wc.true_calibration().inner().external_camera().unwrap();
     let cache = RayCache::build(&ext.params, ext.resolution).expect("ray cache");
     let cam = wc.resolve_true_poses(wc.home_q()).world_se3_cam_ext;
     let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);

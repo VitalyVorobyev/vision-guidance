@@ -93,18 +93,13 @@ fn tier_c_calibrated_stereo_recovers_elevated_tilted_part_where_mono_fails() {
         vergence_sigma_deg: 0.05,
     };
     let world_se3_table = m.world_se3_table.to_iso();
-    let assumed = AssumedCalibration::new(CalibrationSet {
-        eye_in_hand: left_cam.clone(),
-        external: left_cam,
-        stereo_eih: Some(rig.clone()),
-        stereo_ext: None,
-        world_se3_table,
-        uncertainty: CalibrationUncertainty::default(),
-        calibration_covariance: None,
-        robot_uncertainty: None,
-        laser_plane: None,
-        version: "q9-tier-c".to_owned(),
-    });
+    let assumed = AssumedCalibration::new(
+        CalibrationSet::new("q9-tier-c", CalibrationUncertainty::default())
+            .with_wrist_camera(left_cam.clone())
+            .with_external_camera(left_cam)
+            .with_wrist_stereo(rig.clone())
+            .with_table(world_se3_table),
+    );
 
     let img_l = load_gray_png(&ds.join(&m.left_image)).expect("left image");
     let img_r = load_gray_png(&ds.join(&m.right_image)).expect("right image");

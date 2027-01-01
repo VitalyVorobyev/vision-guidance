@@ -1073,7 +1073,7 @@ mod tests {
     fn renders_high_contrast_kidney_image_deterministically() {
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let poses = cell.resolve_true_poses(cell.home_q());
-        let ext = &cell.true_calibration().inner().external;
+        let ext = cell.true_calibration().inner().external_camera().unwrap();
         let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
 
@@ -1108,7 +1108,7 @@ mod tests {
     fn texture_glare_and_motion_blur_render_deterministically() {
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let poses = cell.resolve_true_poses(cell.home_q());
-        let eih = &cell.true_calibration().inner().eye_in_hand;
+        let eih = cell.true_calibration().inner().wrist_camera().unwrap();
         let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
 
@@ -1159,7 +1159,7 @@ mod tests {
     fn empty_distractor_styles_is_bit_identical_to_union_rendering() {
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let poses = cell.resolve_true_poses(cell.home_q());
-        let ext = &cell.true_calibration().inner().external;
+        let ext = cell.true_calibration().inner().external_camera().unwrap();
         let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
         let plate = PlanarShape::Plate {
             width_mm: 70.0,
@@ -1207,7 +1207,7 @@ mod tests {
 
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let poses = cell.resolve_true_poses(cell.home_q());
-        let ext = &cell.true_calibration().inner().external;
+        let ext = cell.true_calibration().inner().external_camera().unwrap();
         let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
 
         let plate = PlanarShape::Plate {
@@ -1271,10 +1271,11 @@ mod tests {
     fn elevated_tilted_part_produces_stereo_parallax_matching_3d_projection() {
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let poses = cell.resolve_true_poses(cell.home_q());
-        let stereo_eih = cell.true_calibration().inner().stereo_eih.as_ref().unwrap();
-        let cache_l = RayCache::build(&stereo_eih.left.params, stereo_eih.left.resolution).unwrap();
+        let wrist_stereo = cell.true_calibration().inner().wrist_stereo().unwrap();
+        let cache_l =
+            RayCache::build(&wrist_stereo.left.params, wrist_stereo.left.resolution).unwrap();
         let cache_r =
-            RayCache::build(&stereo_eih.right.params, stereo_eih.right.resolution).unwrap();
+            RayCache::build(&wrist_stereo.right.params, wrist_stereo.right.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::Plate {
             width_mm: 40.0,
             height_mm: 30.0,
@@ -1332,8 +1333,8 @@ mod tests {
 
         let u_l = intensity_centroid_u(&img_l);
         let u_r = intensity_centroid_u(&img_r);
-        let cam_l = CalibrationBridge::to_calib_camera(&stereo_eih.left.params).unwrap();
-        let cam_r = CalibrationBridge::to_calib_camera(&stereo_eih.right.params).unwrap();
+        let cam_l = CalibrationBridge::to_calib_camera(&wrist_stereo.left.params).unwrap();
+        let cam_r = CalibrationBridge::to_calib_camera(&wrist_stereo.right.params).unwrap();
         let p_obj = Point3::origin();
         let p_l = poses.world_se3_cam_eih_stereo.unwrap().0.inverse() * (world_se3_obj * p_obj);
         let p_r = poses.world_se3_cam_eih_stereo.unwrap().1.inverse() * (world_se3_obj * p_obj);

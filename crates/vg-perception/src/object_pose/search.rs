@@ -253,7 +253,8 @@ pub struct ObjectSearchResult {
 /// [`detect_object_pose`](super::detect_object_pose) has always run.
 ///
 /// # Errors
-/// Propagates camera-model construction errors.
+/// [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a
+/// wrist camera, and camera-model construction errors.
 pub fn search_object_hypotheses(
     img: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -265,7 +266,7 @@ pub fn search_object_hypotheses(
 ) -> Result<ObjectSearchResult> {
     search_object_hypotheses_in(
         img,
-        &assumed.inner().eye_in_hand,
+        assumed.wrist_camera()?,
         model,
         world_se3_camera,
         hint,

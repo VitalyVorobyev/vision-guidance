@@ -195,7 +195,7 @@ fn a_run_starts_with_the_stated_tip_at_the_edge() {
         let first = &log.steps[0];
         let mount = first.true_world_se3_tcp.inverse() * first.true_world_se3_cam;
         let link_se3_cam = cell.assumed_calibration().expect("calibrated");
-        let link_se3_cam = link_se3_cam.eye_in_hand.parent_se3_camera;
+        let link_se3_cam = link_se3_cam.wrist_camera().unwrap().parent_se3_camera;
         let off = link_se3_cam.inverse() * mount;
         let errors = [
             first.error.cross_track_mm.expect("a contour run"),

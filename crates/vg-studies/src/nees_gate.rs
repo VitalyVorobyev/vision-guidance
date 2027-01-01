@@ -1097,11 +1097,12 @@ mod tests {
         };
         let cell = scenario_workcell(cfg.own_cell().unwrap(), &cfg).unwrap();
         let assumed = cell.assumed_calibration().inner();
-        let want = perturb_right(&assumed.eye_in_hand.parent_se3_camera, &error);
+        let want = perturb_right(&assumed.wrist_camera().unwrap().parent_se3_camera, &error);
         let truth = &cell
             .true_calibration()
             .inner()
-            .eye_in_hand
+            .wrist_camera()
+            .unwrap()
             .parent_se3_camera;
         let off = want.inverse() * truth;
         assert!(off.translation.vector.norm() < 1e-12, "{off}");

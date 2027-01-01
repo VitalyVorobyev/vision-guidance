@@ -669,14 +669,12 @@ pub fn pose_effect(base_se3_frame: &Isometry3<f64>, base_p_origin: &Point3<f64>)
 
 impl CalibrationSet {
     fn camera_of(&self, observer: Observer) -> Result<&CameraCalibration> {
-        let pair = self.stereo_eih.as_ref();
-        match observer {
-            Observer::WristCamera | Observer::WristLaser => Some(&self.eye_in_hand),
-            Observer::ExternalCamera => Some(&self.external),
-            Observer::WristStereoLeft => pair.map(|p| &p.left),
-            Observer::WristStereoRight => pair.map(|p| &p.right),
-        }
-        .ok_or_else(|| bad(format!("the cell has no {}", observer.camera_label())))
+        Ok(match observer {
+            Observer::WristCamera | Observer::WristLaser => self.wrist_camera()?,
+            Observer::ExternalCamera => self.external_camera()?,
+            Observer::WristStereoLeft => &self.wrist_stereo()?.left,
+            Observer::WristStereoRight => &self.wrist_stereo()?.right,
+        })
     }
 
     /// The calibration covariance, if every parameter it names is one of a camera of this cell
@@ -936,24 +934,19 @@ mod tests {
     /// A cell whose cameras have only the four pinhole parameters.
     fn cell(covariance: Option<CalibrationCovariance>) -> CalibrationSet {
         let pinhole = camera(r#"{"type":"none"}"#);
-        CalibrationSet {
-            eye_in_hand: pinhole.clone(),
-            external: pinhole.clone(),
-            stereo_eih: Some(StereoRigCalibration {
+        let mut set = CalibrationSet::new("test", CalibrationUncertainty::default())
+            .with_wrist_camera(pinhole.clone())
+            .with_external_camera(pinhole.clone())
+            .with_wrist_stereo(StereoRigCalibration {
                 left: pinhole.clone(),
                 right: pinhole,
                 left_se3_right: Isometry3::translation(0.1, 0.0, 0.0),
                 baseline_sigma_mm: 0.05,
                 vergence_sigma_deg: 0.02,
-            }),
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: covariance,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        }
+            })
+            .with_table(Isometry3::identity());
+        set.calibration_covariance = covariance;
+        set
     }
 
     fn parameters(camera: &str, lens: &[&str]) -> Vec<String> {
@@ -1195,6 +1188,10 @@ mod tests {
         assert!(cell(None).assume_exact(&["external_camera.cy"]).is_err());
     }
 
+    fn external(set: &mut CalibrationSet) -> &mut CameraCalibration {
+        set.external_camera.as_mut().unwrap()
+    }
+
     #[test]
     fn an_exact_parameter_may_not_have_a_simulated_error() {
         // The board is not part of the cell: nothing to compare.
@@ -1205,9 +1202,9 @@ mod tests {
         ];
         let stated = zero.map(|n| (n.to_owned(), 0.0));
         let mut assumed = cell(Some(CalibrationCovariance::independent(stated).unwrap()));
-        assumed.external = camera(
+        assumed.external_camera = Some(camera(
             r#"{"type":"brown_conrady5","k1":-0.2,"k2":0.1,"k3":0.0,"p1":0.0,"p2":0.0,"iters":8}"#,
-        );
+        ));
         let mut truth = assumed.clone();
         let names = [
             "external_camera.k3",
@@ -1218,8 +1215,9 @@ mod tests {
         assumed.assume_exact(&names).unwrap();
         assumed.check_exact_against(&truth).unwrap();
         // Errors in parameters that are not on the list are what the covariance is for.
-        truth.external.parent_se3_camera *= Isometry3::translation(1e-3, 0.0, 0.0);
-        let DistortionParams::BrownConrady5 { params } = &mut truth.external.params.distortion
+        external(&mut truth).parent_se3_camera *= Isometry3::translation(1e-3, 0.0, 0.0);
+        let DistortionParams::BrownConrady5 { params } =
+            &mut external(&mut truth).params.distortion
         else {
             panic!("distortion model");
         };
@@ -1232,24 +1230,26 @@ mod tests {
             Isometry3::rotation(r)
         }
         // A turn about y is not on the list.
-        truth.external.parent_se3_camera *= turn(1);
+        external(&mut truth).parent_se3_camera *= turn(1);
         assumed.check_exact_against(&truth).unwrap();
-        truth.external.parent_se3_camera *= turn(1).inverse();
+        external(&mut truth).parent_se3_camera *= turn(1).inverse();
         let planted: [(&str, Fault); 6] = [
             (names[0], |t| {
                 if let DistortionParams::BrownConrady5 { params } =
-                    &mut t.external.params.distortion
+                    &mut external(t).params.distortion
                 {
                     params.k3 = 0.01;
                 }
             }),
             (names[1], |t| {
-                t.external.parent_se3_camera *= Isometry3::translation(0.0, 1e-4, 0.0);
+                external(t).parent_se3_camera *= Isometry3::translation(0.0, 1e-4, 0.0);
             }),
-            (names[2], |t| t.eye_in_hand.params.intrinsics.fx += 0.5),
-            (names[3], |t| t.external.parent_se3_camera *= turn(0)),
-            (zero[0], |t| t.external.parent_se3_camera *= turn(2)),
-            (zero[1], |t| t.external.params.intrinsics.fy += 20.0),
+            (names[2], |t| {
+                t.wrist_camera.as_mut().unwrap().params.intrinsics.fx += 0.5
+            }),
+            (names[3], |t| external(t).parent_se3_camera *= turn(0)),
+            (zero[0], |t| external(t).parent_se3_camera *= turn(2)),
+            (zero[1], |t| external(t).params.intrinsics.fy += 20.0),
         ];
         for (name, plant) in planted {
             let mut wrong = truth.clone();
@@ -1350,7 +1350,7 @@ mod tests {
         }
         let mut no_stereo = with("wrist_stereo.left.fx");
         check(&no_stereo).unwrap();
-        no_stereo.stereo_eih = None;
+        no_stereo.wrist_stereo = None;
         assert!(error(check(&no_stereo)).contains("not a parameter"));
     }
 
@@ -1476,7 +1476,7 @@ mod tests {
         let distorted = camera(
             r#"{"type":"brown_conrady5","k1":-0.2,"k2":0.1,"k3":0.0,"p1":0.0,"p2":0.0,"iters":8}"#,
         );
-        let rig = set.stereo_eih.as_mut().unwrap();
+        let rig = set.wrist_stereo.as_mut().unwrap();
         (rig.left, rig.right) = (distorted.clone(), distorted);
         let flange = RobotError::Flange {
             matrix: robot

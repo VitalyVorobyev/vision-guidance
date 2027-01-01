@@ -119,11 +119,15 @@ pub struct PoseReachTask {
 impl PoseReachTask {
     /// Pixels at which the model points appear from the goal pose, computed with the assumed
     /// intrinsics. `None` when a point is behind the camera or does not project.
-    #[must_use]
-    pub fn goal_pixels(&self, assumed: &AssumedCalibration) -> Option<Vec<[f64; 2]>> {
-        let cam = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params).ok()?;
+    ///
+    /// # Errors
+    /// [`crate::ControlError::MissingRole`] without a wrist camera, or an error for a lens that
+    /// cannot be used.
+    pub fn goal_pixels(&self, assumed: &AssumedCalibration) -> Result<Option<Vec<[f64; 2]>>> {
+        let cam = CalibrationBridge::to_calib_camera(&assumed.wrist_camera()?.params)?;
         let cam_se3_part = self.part_se3_cam_goal.inverse();
-        self.feature_points_m
+        Ok(self
+            .feature_points_m
             .iter()
             .map(|&[x, y, z]| {
                 let p = cam_se3_part * Point3::new(x, y, z);
@@ -132,7 +136,7 @@ impl PoseReachTask {
                 }
                 cam.project_point(&p).map(|px| [px.x, px.y])
             })
-            .collect()
+            .collect())
     }
 
     /// Depth of the part origin along the optical axis at the goal pose (metres).
@@ -232,6 +236,8 @@ impl LookThenMoveController {
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
         let dof = model.dof();
+        // Before the look, which is taken only once.
+        assumed.wrist_camera()?;
         if self.goal_world_se3_cam.is_none() {
             if let Err(halt) = self
                 .safety
@@ -287,7 +293,9 @@ pub struct GuidanceConfig {
 ///
 /// Implementations must use only their arguments (no ground truth) and must report loss of
 /// the target through the returned [`ControllerStatus`] rather than keep moving. Joint angles that
-/// do not fit the robot are [`crate::ControlError::InvalidInput`]. The time of steps that return an
+/// do not fit the robot are [`crate::ControlError::InvalidInput`]. A calibration without a wrist
+/// camera, or without a table where the pose of the part follows from pixels alone, is
+/// [`crate::ControlError::MissingRole`]. The time of steps that return an
 /// error, whichever it is, counts as a hold, so it ends in a latched stop.
 pub trait GuidanceLaw: Send {
     /// Which law this is.
@@ -463,18 +471,11 @@ mod tests {
         let world_se3_part = world_se3_cam
             * Isometry3::translation(0.02, 0.0, 0.0)
             * task.part_se3_cam_goal.inverse();
-        let assumed = AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal.clone(),
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: world_se3_part,
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        });
+        let assumed = AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_wrist_camera(cam_cal.clone())
+                .with_table(world_se3_part),
+        );
         let cam = CalibrationBridge::to_calib_camera(&cam_cal.params).unwrap();
         let cam_se3_part = world_se3_cam.inverse() * world_se3_part;
         let observed_pixels = task
@@ -500,7 +501,7 @@ mod tests {
             payload: Some(PointSetObservation {
                 object_points_m: task.feature_points_m.clone(),
                 observed_pixels,
-                goal_pixels: task.goal_pixels(&assumed).unwrap(),
+                goal_pixels: task.goal_pixels(&assumed).unwrap().unwrap(),
                 feature_depths_m: None,
                 surface_normal_cam: None,
             }),
@@ -541,7 +542,7 @@ mod tests {
     #[test]
     fn the_pose_filter_ignores_another_camera() {
         let (robot, assumed, _, wrist) = off_goal_setup();
-        let cam_now = robot.tcp_pose(&Q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let cam_now = robot.tcp_pose(&Q) * assumed.wrist_camera().unwrap().parent_se3_camera;
         let mut filter = TargetPoseFilter::new(TargetFilterConfig::default());
         let external = ObservationEnvelope {
             camera_id: CameraId::External,
@@ -553,7 +554,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(filter.world_se3_part(&assumed).is_none());
+        assert!(filter.world_se3_part(&assumed).unwrap().is_none());
     }
 
     #[test]
@@ -739,7 +740,7 @@ mod tests {
                 let mut wrong = good.clone();
                 let mut wrong_set = assumed.inner().clone();
                 if bad_lens {
-                    wrong_set.eye_in_hand.params.sensor =
+                    wrong_set.wrist_camera.as_mut().unwrap().params.sensor =
                         SensorParams::Homography { h: [[0.0; 3]; 3] };
                 } else {
                     wrong.payload.as_mut().unwrap().observed_pixels = vec![[160.0, 120.0]; 4];
