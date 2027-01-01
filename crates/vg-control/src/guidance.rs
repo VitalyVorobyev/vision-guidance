@@ -258,6 +258,9 @@ impl LookThenMoveController {
                 ));
             };
             self.goal_world_se3_cam = Some(world_se3_part * self.part_se3_cam_goal);
+        } else if let Err(halt) = self.safety.check_clock(t_sim, latest_obs) {
+            // The goal needs no image any more, but a robot does not move by a clock that is at fault.
+            return Ok(halt.into_command(dof));
         }
         let goal = self.goal_world_se3_cam.expect("goal fixed by the look");
         let (tcp_twist, pos_err_mm, rot_err_deg) = cartesian_pose_twist(
@@ -676,6 +679,38 @@ mod tests {
             env.capture_time_s = 0.61;
             let cmd = law.step(0.61, &robot, &Q, &assumed, Some(&env)).unwrap();
             assert_eq!(cmd.status, ControllerStatus::Stopped, "{kind:?}, {named}");
+        }
+    }
+
+    /// The control clock goes back by 0.5 s in the middle of the motion, and new images go on arriving.
+    /// Nobody knows then how old anything is, so the arm holds, and it stops after the dropout limit of
+    /// 0.5 s. Look-then-move needs no image after its look, but it needs the clock.
+    #[test]
+    fn a_law_does_not_move_after_its_clock_went_back() {
+        let (robot, assumed, task, good) = off_goal_setup();
+        for kind in GuidanceLawKind::ALL {
+            let mut law = build_guidance_law(kind, &task, &GuidanceConfig::default());
+            let mut step = |i: u32, t: f64| {
+                let env = ObservationEnvelope {
+                    seq: u64::from(i),
+                    capture_time_s: t,
+                    ..good.clone()
+                };
+                law.step(t, &robot, &Q, &assumed, Some(&env)).unwrap()
+            };
+            for i in 0..100 {
+                let cmd = step(i, f64::from(i) * 0.01);
+                assert_eq!(cmd.status, ControllerStatus::Tracking, "{kind:?}");
+            }
+            for i in 100..200 {
+                let cmd = step(i, f64::from(i) * 0.01 - 0.5);
+                let what = format!("{kind:?}, step {i}: {cmd:?}");
+                assert_eq!(cmd.joint_vel_rad_s, [0.0; 6], "{what}");
+                let stopped = cmd.status == ControllerStatus::Stopped;
+                assert_eq!(stopped, i >= 150, "{what}");
+                let cause = stopped.then_some(StopCause::ClockFault);
+                assert_eq!(cmd.stop_cause, cause, "{what}");
+            }
         }
     }
 
