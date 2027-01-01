@@ -359,7 +359,8 @@ $$
 The measurement noise $\mathbf{R}$ is diagonal and comes from the *measurement* part of
 the covariance that perception reports (chapter 9). A constant calibration error shifts
 both points alike and cancels in the difference, so it is left out. A displacement is the
-difference of two measurements, so its variance is twice that of one:
+difference of two measurements, so its variance is twice that of one if their errors are
+independent:
 
 $$
 R_{n} = 2\,\sigma_{\text{lat}}^{2}, \qquad
@@ -368,6 +369,14 @@ $$
 
 with $\sigma_{\text{lat}}$ at least 0.15 mm and $\sigma_{\text{yaw}}$ at least 0.5°. The
 second term of $R_\psi$ allows for an error in the measured curvature.
+
+The filter also treats the errors of successive displacements as independent, and they are
+not. Each measurement is in two of them, as the end of one and the start of the next, so its
+error enters with opposite signs. For equal, independent noise in every image the correlation
+is $-\tfrac12$. In the velocity these errors partly cancel, which the filter does not know:
+$\mathbf{P}$ overstates what the image noise contributes to the velocity error. In the
+prediction below, the newest error is in the anchor and in the velocity with the same sign.
+The two add up, and the reported variance leaves this correlation out.
 
 **Gating.** Before the update, the squared *Mahalanobis distance* of the innovation is
 computed:

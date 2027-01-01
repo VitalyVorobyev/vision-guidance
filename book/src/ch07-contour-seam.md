@@ -254,9 +254,12 @@ camera at all. $e_z$ uses the believed camera height above the assumed table. A 
 table height or hand-eye offset along the optical axis goes straight into the true
 stand-off, unseen (chapter 2).
 
-**The controller follows the camera, not a tool.** All errors are defined for the
-camera's optical centre. A tool mounted beside the camera would need its offset added
-to $d^{*}$ and, on curves, a correction for the lever arm.
+**The controlled point is the camera, unless the cell states a tool.** The cell of every run
+in this chapter states none, so all errors are defined for the camera's optical centre, and a
+tool mounted beside the camera would run beside the edge. In a cell with a
+[tool](cell-file.md#tool), contour runs bring the tip of the tool to the edge instead, both in
+closed and in open loop. The offset between camera and tip then needs no correction, on curves
+either, because the error is computed for the tip itself.
 
 The desired orientation is built by `desired_downward_camera_rotation`: columns
 $\mathbf{x}_c = (t_x, t_y, 0)$, $\mathbf{z}_c = (0, 0, -1)$,
@@ -632,8 +635,10 @@ error is 0.07° on a still panel, 9.0° at 5 mm/s and 6.9° to the other side at
 - **Sharp corners are not handled.** At a true corner the curvature is unbounded, the
   tracker's smoother rounds it, and the law cuts it. No scenario contains a path that
   must stop and turn.
-- **On the plane the camera is the controlled point.** No tool offset is modelled there. The
-  seam controller can hold a point that trails the laser line.
+- **No run in this chapter steers the tip of a tool.** On the plane they bring the camera to the
+  edge; a contour run in a cell that states a tool brings its tip there. The seam controller
+  cannot do that, and a seam run is refused in such a cell. It can only hold a point on the
+  axis of the camera, or one that trails this axis along the seam.
 - **The seam detector must be told the kind of joint**, and expects the seam near the middle
   of the stripe. A butt joint without a gap leaves no mark in the profile and is not found.
 - **The end of the seam is not detected.**

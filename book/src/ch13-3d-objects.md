@@ -765,7 +765,7 @@ strip, overlays and chip were looked at in a browser, not measured.
   region proposer with a one-shot identity head; the study is on one scene family, CPU
   float32, with one of the two models (DINOv3) under a custom licence that restricts some uses.
 - **Single seeds in the preset table; single machine in the timings.** The feedforward
-  study (30 seeds) and the cold-start study (N = 200 per part) are multi-seed; the
+  study (30 seeds) and the cold-start study (N = 2,000 per part) are multi-seed; the
   presets are not.
 
 ## References
