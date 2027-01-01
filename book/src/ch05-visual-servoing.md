@@ -425,7 +425,9 @@ $$
 The term $\mathbf{L}_\omega\boldsymbol{\omega}_c$ compensates the image motion that
 the rotation is about to cause, so the reference point is not pushed around by the
 turning camera. The depth in $\mathbf{L}_v$ is $Z = \rho Z^{*}$, with $Z^{*}$ from the
-task. `Hybrid25dController::step` implements exactly these formulae.
+task. If a stereo pair measures the part, $Z$ is the mean of the measured point depths
+instead; $\ln\rho$ still comes from the homography. `Hybrid25dController::step` implements
+these formulae.
 
 For a pure rotation about the optical axis the homography reports a pure rotation,
 $\mathbf{e}_t = 0$ if the reference point is on the axis, and the camera turns on the
@@ -821,9 +823,9 @@ table, the cold start, the covariance and the clutter stages are in chapter 13.
   pair it uses the measured depths, which no result here shows. Other choices of
   $\hat{\mathbf{L}}$, in particular the interaction matrix at the goal or the mean of
   current and goal, change the retreat behaviour and are not implemented.
-- **The hybrid law is given the plane normal and the goal depth** by the task, and its
-  homography needs at least four points in a plane. On a non-planar part it would need
-  a different reconstruction.
+- **The hybrid law is given the plane normal and, with one camera, the goal depth** by the
+  task, and its homography needs at least four points in a plane. On a non-planar part it
+  would need a different reconstruction.
 - **Success is judged at the end of the run** by final pose alone. A latched stop is
   reported separately; a trial that stops within tolerance counts as a success in the
   Monte Carlo tables.
