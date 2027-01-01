@@ -85,8 +85,8 @@
       "rest": "cf8393ec690b1237"
     },
     "e5_cross_sensor_calib_watchdog": {
-      "motion": "61ec41a697056092",
-      "rest": "2801189f79c75c8f"
+      "motion": "ddead5ce6adf4c3b",
+      "rest": "bca28ae4212824bd"
     },
     "e5_curved_surface_seam": {
       "motion": "f45df78cbd48f33c",
@@ -98,7 +98,7 @@
     },
     "e5_grazing_ray_guard": {
       "motion": "7668e119af37c468",
-      "rest": "457550beb9bba230"
+      "rest": "46dc309c38e4e888"
     },
     "e5_lap_joint_laser": {
       "motion": "a51edd901c6d0a97",
