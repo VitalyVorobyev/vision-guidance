@@ -4,41 +4,61 @@ What the project is for, what is being done now, and what comes next. The curren
 
 ## Goal
 
-An engineer can describe their own robot cell, try guidance methods on it in simulation, see what limits the accuracy, and show the result to others.
+An engineer with a robot arm and a camera, a laser line or a depth sensor can take a guidance task from this library, understand its theory in the book, see it work in simulation on their own cell, know what accuracy to expect, and run the same code in their own program.
 
-Three rules hold for every step:
+Four rules hold for every step:
 
-- **Learned models propose, classical geometry measures.** A model may choose a part or a region. Calibrated subpixel methods measure it, and only their output drives the robot.
-- **Uncertainty and time are part of every observation.** The robot stops when the geometry cannot be observed.
+- **The library owns no device.** The user's program passes in images and robot states and receives commands ([ADR 0023](dev/adr/0023-session-api-without-io.md)). Development and CI need no hardware.
+- **Learned models propose, geometry measures.** A model may propose a region, a correspondence, a depth or a first pose. Only a geometric measurement with a checked residual and a stated uncertainty guides the final motion or declares success.
+- **Uncertainty and time are part of every observation.** The library says so when it does not know.
 - **Evidence before claims.** Every result carries its evidence tier ([ADR 0008](dev/adr/0008-fidelity-vocabulary.md)): A analytical, B synthetic image, C physically rendered, R recorded real images, L live hardware.
 
-## This phase: one task, one configuration
+## Tasks
 
-**Done when** a scenario states its task, holds only the settings that this task reads, and a misspelled or unused setting is refused with its name.
+A task is complete when it has the seven parts of [ADR 0024](dev/adr/0024-task-contract.md). None is complete yet.
 
-1. **The robot stops when it should.** Every hold ends in a stop after the dropout limit, and one good image does not reset the count ([#221](https://github.com/VitalyVorobyev/vision-guidance/issues/221), [#224](https://github.com/VitalyVorobyev/vision-guidance/issues/224), [#296](https://github.com/VitalyVorobyev/vision-guidance/issues/296)).
-2. **Split the configuration** that five kinds of run share ([#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194), step 3 of [ADR 0020](dev/adr/0020-cell-file-and-task-type.md)). Scenario files of older versions are converted. No result changes.
+| Task | Sensor | Phase |
+|---|---|---|
+| Follow a contour, still or moving | wrist camera | 1 (first page), 3 |
+| Verify the cell: calibration, delay, error budget | any | 3 |
+| Locate a part on a plane, then move to it | wrist or fixed camera | 3 |
+| Reach a pose relative to a part | wrist camera or stereo pair | 3 |
+| Place a held part with a fixed camera | fixed camera | 3 |
+| Follow a seam | laser line and camera | 3 |
+| Follow a moving 3D part | wrist camera | 3 |
+| Track a conveyor | camera and encoder | 4 |
+| Measure from several views | wrist camera or stereo pair | 4 |
+| Align to a hole, up to contact | wrist camera | 4 |
+| Locate a part in a depth image | depth camera | 4 |
+| Scan a surface | laser line | 4 |
 
-**Not in this phase:** new algorithms, scenarios or studies, and a more exact simulation. A finding becomes an issue only if a result is wrong without saying so.
+## This phase: 1, embed it (0.3.0)
 
-## Next phase: one real measurement
+**Done when** a program outside this workspace computes the commands of a contour run from recorded images, without the simulator among its dependencies, a recorded session replays to identical commands on the same platform, and no numeric result has changed without a listed reason.
 
-Every closed loop so far is simulated, on images drawn from the model that is then matched. The next phase tests that against reality: **one real part, one real camera,** and a reference that does not come from the method under test ([T7](OPEN-PROBLEMS.md)). The accuracy that counts as success is written down before the first image.
+1. Wrong input and impossible geometry are errors, not panics or false numbers.
+2. Calibration by optional roles; robot states and commands with time and validity.
+3. `vg-runtime`: the online part of every task, moved out of the simulator one task at a time.
+4. `vg-session`: record and replay a session as an MCAP file.
+5. `vision-guidance`: one crate to depend on, with examples; import of a calibration into a cell file; a user's own robot description.
+6. The first task page, "Follow a contour", and the check of task pages in CI.
 
-The open issues are the known cases where a result is wrong without saying so, and what a visitor would notice. They are worked on when a phase touches them.
+**Not in this phase:** new algorithms and new accuracy claims.
 
-## Later
+## Next phases
 
-Nothing here is planned. Closed issues with the label [`later`](https://github.com/VitalyVorobyev/vision-guidance/issues?q=label%3Alater) hold the details; reopen one when a phase needs it.
+Each phase ends with a release, and the owner decides whether the next one starts.
 
-- **Accuracy:** the joint calibration covariance in the control loop, and a calibration made inside the simulated cell.
-- **Motion and tasks:** approach and retract, collision limits, pick and place, conveyor tracking.
-- **Interfaces:** robot, camera and clock interfaces, a robot controller in simulation, GenICam cameras.
-- **Rendering and models:** a finer light model, a second offline renderer, learned proposers in a loop. On held-out scenes the real proposer did not beat the classical search with an appearance check ([study](research/g7-scene-identity-study.md)).
+- **2, trust it (0.4.0).** Motion limits up to jerk, ramped stops and a workspace. Each degree of freedom is measured, bounded or unobserved. Calibration errors are reported apart from noise. A lock is checked while it lasts. *Done when* the upper 95 % bound of the rate of silent errors, over at least 100 new scenes per task family, is below a limit set beforehand and no command exceeds a joint limit.
+- **3, seven complete tasks (0.5.0).** The tasks above, chapters on calibration, stereo and filtering on SE(3), an error budget that predicts the accuracy, fiducials and general PnP. *Done when* the seven tasks pass their check and the predicted 95 % error covers 95 % of the simulated runs, within the binomial interval.
+- **4, depth, conveyor, measurement (0.6.0).** Depth images, point clouds, laser profiles and encoders as input, and the five remaining tasks.
+- **5, learned proposers (0.7.0).** Up to three experiments with rules for adoption written down beforehand, each against the classical method with the same refinement. A model that does not win is documented and not integrated.
+
+The literature behind the choices is in [`literature/topics/`](literature/topics/).
 
 ## Out of scope
 
-Contact forces, grasp physics, reinforcement learning, models that output robot motion, and ROS 2 integration. No code in this repository moves a physical robot.
+Device drivers, contact forces, grasp planning, reinforcement learning, models that output robot motion, and ROS 2 integration. The library is not a safety function.
 
 ## Definition of done
 
