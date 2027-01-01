@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use etendue_scene::UNIT_QUATERNION_TOLERANCE;
 use nalgebra::{Isometry3, Point3, Vector3};
 use serde::{Deserialize, Serialize};
-use vg_core::{CameraCalibration, LaserPlaneCalibration, m_to_mm};
+use vg_core::{CameraCalibration, LaserPlaneCalibration, m_to_mm, pixel_in_view};
 
-use super::validate::{COORDINATE_M, Issues, pixel_in_view};
+use super::validate::{COORDINATE_M, Issues};
 use super::{CellSpec, QUATERNION_TOLERANCE};
 
 /// A tool at the robot's tool link. Its tip is the point where the process happens, for a torch

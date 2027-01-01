@@ -41,7 +41,6 @@ pub use built_in::{
 };
 pub use folder::CellFolder;
 pub use tool::{TipView, ToolSpec, ToolUncertainties, ToolUncertainty};
-pub use validate::pixel_in_view;
 
 /// The format this version reads and writes.
 pub const CELL_FORMAT: &str = "vg-cell/1";

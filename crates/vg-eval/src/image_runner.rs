@@ -7,7 +7,8 @@ use anyhow::{Context, Result};
 use nalgebra::{Isometry3, Point3, Translation3, Vector2, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_control::{
-    ContourFollowerController, OpenLoopPathController, desired_downward_camera_rotation,
+    ContourFollowerController, GuidedPoint, OpenLoopPathController,
+    desired_downward_camera_rotation,
 };
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
@@ -643,6 +644,8 @@ struct ImageMode {
     active_world_se3_plane: Isometry3<f64>,
     /// The tool that the run brings to the edge.
     tip: Option<Tip>,
+    /// What the run brings over the edge.
+    point: GuidedPoint,
     loss: LossReport,
     contour_ctrl: ContourFollowerController,
     open_loop_ctrl: OpenLoopPathController,
@@ -781,6 +784,7 @@ impl ImageMode {
             assumed_table: *assumed.world_se3_table()?,
             active_world_se3_plane: acq.world_se3_plane,
             tip: Tip::of(cell.cell(), cfg),
+            point,
             loss: LossReport::default(),
             contour_ctrl: ContourFollowerController::new(run.contour, point),
             open_loop_ctrl: OpenLoopPathController::new(
@@ -975,9 +979,8 @@ impl ImageMode {
         };
         let rig = cell.assumed_calibration().wrist_stereo()?;
         let near = self
-            .tip
-            .map(|tip| tip.seen_from(&s.assumed_cam_cap, cell.assumed_calibration()))
-            .transpose()?;
+            .point
+            .tip_seen_from(&s.assumed_cam_cap, cell.assumed_calibration())?;
         let (assumed_left_now, assumed_right_now) = cell
             .assumed_world_se3_cam_eih_stereo(&s.cap_q)
             .context("the cell has no wrist stereo pair")?;
@@ -1105,9 +1108,8 @@ impl ImageMode {
             ..LocalTrackerConfig::default()
         };
         let near = self
-            .tip
-            .map(|tip| tip.seen_from(&s.assumed_cam_cap, cell.assumed_calibration()))
-            .transpose()?;
+            .point
+            .tip_seen_from(&s.assumed_cam_cap, cell.assumed_calibration())?;
         let outcome = if self.run.global_reloc_fps > 0.0 || self.prev_eih_img.is_some() {
             let hier = track_hierarchical_edge(
                 &eih_img,
@@ -1194,10 +1196,7 @@ impl ImageMode {
         let cur_cam_pose = frame.assumed_world_se3_cam;
         let eih_stamp_s = frame.stamp_s;
         let assumed = k.cell.assumed_calibration();
-        let near = self
-            .tip
-            .map(|tip| tip.seen_from(&cur_cam_pose, assumed))
-            .transpose()?;
+        let near = self.point.tip_seen_from(&cur_cam_pose, assumed)?;
         match verify_global_proposal(
             &frame.image,
             assumed,

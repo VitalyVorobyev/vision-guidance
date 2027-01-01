@@ -6,7 +6,7 @@
 //! holds no pose and no truth of its own: which calibration it is built from is the caller's
 //! business.
 
-use etendue_core::calibration::CameraModel;
+use etendue_core::calibration::{CameraModel, CameraParams};
 use nalgebra::{Point3, Vector3};
 
 use crate::bridge::CalibrationBridge;
@@ -93,6 +93,39 @@ impl CameraProjection {
         }
         .scaled(scale)
     }
+}
+
+/// The pixel at which a camera sees `point`, given in its own frame. The pixel must be at least
+/// `margin_px` from the edge of the image.
+///
+/// # Errors
+/// Why the camera does not see the point there.
+pub fn pixel_in_view(
+    params: &CameraParams,
+    [w, h]: [u32; 2],
+    point: &Point3<f64>,
+    margin_px: f64,
+) -> std::result::Result<[f64; 2], String> {
+    let model = params.build().map_err(|e| e.to_string())?;
+    let px = model
+        .project_point(point)
+        .ok_or_else(|| "it is behind the camera".to_owned())?;
+    let inside = |at: f64, size: u32| (margin_px..=f64::from(size - 1) - margin_px).contains(&at);
+    if !inside(px.x, w) || !inside(px.y, h) {
+        let mut text = format!("it is at ({:.0}, {:.0}) px, outside {w} x {h}", px.x, px.y);
+        if margin_px > 0.0 {
+            text += &format!(" less {margin_px:.0} px on each side");
+        }
+        return Err(text);
+    }
+    if model.backproject_pixel(&px).direction.angle(&point.coords) > 1e-3 {
+        // Strong distortion folds points from outside the view into the image.
+        let angle = point.coords.angle(&Vector3::z()).to_degrees();
+        return Err(format!(
+            "it is {angle:.0} deg off its axis, where the distortion model no longer holds"
+        ));
+    }
+    Ok([px.x, px.y])
 }
 
 #[cfg(test)]
