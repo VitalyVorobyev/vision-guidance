@@ -19,6 +19,7 @@ pub mod metrics;
 pub mod object_follow;
 pub mod object_scene;
 pub mod pose_reach;
+mod pose_reach_host;
 pub mod regression;
 pub mod replay_dataset;
 mod run_files;
