@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **The speed limits of the delay filter are settings** (`max_part_speed_m_s`, 0.08, and `max_part_turn_rate_rad_s`, 0.35), and the reason of a command says when one of them is active.
+- **The speed limits of the delay filter are settings,** and the reason of a command says when one of them is active. `EdgeFilterConfig` has the new public fields `max_part_speed_m_s` (0.08) and `max_part_turn_rate_rad_s` (0.35), and `EstimatedEdgeState` has `velocity_limited`. Code that writes out all fields of these structs has to add them.
+- **`face_normal_cam` in `vg-control`** gives the normal of a part's face on the side that the camera sees.
 - **A new goal: a guidance library to embed in your own program** ([`docs/ROADMAP.md`](docs/ROADMAP.md)). Two decisions go with it: a guidance session does no input or output ([ADR 0023](docs/dev/adr/0023-session-api-without-io.md)), and a task is complete only with seven parts, from the theory to the steps on a user's own cell ([ADR 0024](docs/dev/adr/0024-task-contract.md)).
 - **Literature by method** in [`docs/literature/topics/`](docs/literature/topics/): calibration, pose from points, calibration errors in filters, motion limits, model tracking, seams and conveyors, reporting of accuracy, learned proposers and learned servoing. The index has 61 new entries.
 - **One script runs the verification gates (#330):** `python3 scripts/run_gates.py`. It prints the commit and the output of every gate, counts the tests, and ends with the names of the gates that failed and exit code 1.
@@ -20,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - **Breaking: joint angles that do not fit the robot, or are not finite, are `ControlError::InvalidInput`.** A wrong number of them was a panic, and a value that is not finite gave a hold. These now return a `Result`: `DlsVelocityResolver::resolve`, `FovReferenceGovernor::govern` and `govern_pixels`, `cartesian_pose_error_cam`, `cartesian_pose_error_frame`, `cartesian_pose_twist`, `OpenLoopPathController::step`, `ObjectFollowController::step`.
+- **The time of every step that ends in an error counts as a hold,** in all guidance laws and followers except the open-loop path, which has no clock. After `max_dropout_s` of it the next good step finds a latched stop. Before, four pixels in one place or a lens model that cannot be built gave errors without end, and the next good image moved the arm.
 - **Breaking: the covariance of a part pose is optional.** A pose that the image does not fix is `Lost` and has none. It used to claim near-certainty in five directions.
 - **Each task has a block of its own settings.** `task` in a configuration is a block with the `kind` of the task, `planar_contour`, `seam`, `pose_reach`, `part_following` or `set_point`, and the settings that only this task has. Beside it stand those that several tasks share, for example `render`, `timing` and `gate`. A setting of another task is refused, and the message names its place. What a run does no longer depends on the name of its scenario: `seam_kind` and `external_prior_mode: straight_line` say what the names of the seam scenarios and of `e1_external_line_open_loop` meant.
 - **Files and saved logs of version 0.2.0 and older give the same run as before.** A setting that such a run never used is left out, and a note names it if somebody had chosen its value. Such a setting no longer stops the run if its value is wrong.
@@ -50,7 +52,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- **Pose-based servoing holds when the measured normal contradicts the points of the part.** It used to follow a mirrored pose.
+- **Pose-based servoing holds when the measured normal contradicts the points of the part,** which means that it is turned by more than 90° from the normal of the estimated pose. It used to follow a mirrored pose. A normal without depths is compared with the pose on the table.
+- **An invalid measured depth gives no part pose.** If one depth was missing, not finite or at most 20 mm, the pose came from the table plane without a word, and the arm followed it.
+- **A part seen at a flat angle beside the optical axis keeps its pose.** The pose filter and the stereo measurement of pose reach turned its normal the wrong way, so there was no pose.
+- **A frame with a number that is not finite no longer spoils the pose filter or the delay filter.** One such pixel or edge point made every later good frame useless.
 - **`vg-cli replay` escapes line breaks and control characters in the texts of a log.** A log from somebody else could print a second line `scenario=…` or change what the terminal shows.
 - **Every hold ends in a stop (#221).** Too few points, a failed look, a degenerate view or a joint velocity that cannot be computed held the robot without a time limit. Now the safety monitor judges the command itself, and the stop comes after `max_dropout_s` (0.5 s).
 - **A view that is lost again and again ends in a stop (#224).** Time on hold adds up, and motion takes it away only while the newest image shows the target and is used; before, one good image cleared the count. Motion on a prediction changes nothing. A robot whose view is current at least as long as it holds does not stop. No scenario changes. Runs with an image delay at the age limit, which failed before too, now stop earlier or stop at all: the contour run from 220 ms, the pose run from 230 ms. The seam search ignores positions that are less certain than `max_pos_sigma_mm`.
