@@ -102,16 +102,19 @@ pub struct LaserTrackOutcome {
     pub overlay: Option<OverlaySnapshot2D>,
     /// Number of scan samples rejected due to grazing incidence.
     pub grazing_rejected: usize,
+    /// Why there is no observation; `None` if there is one.
+    pub loss: Option<String>,
 }
 
 impl LaserTrackOutcome {
-    fn lost(overlay: Option<OverlaySnapshot2D>, grazing_rejected: usize) -> Self {
+    fn lost(loss: String, overlay: Option<OverlaySnapshot2D>, grazing_rejected: usize) -> Self {
         Self {
             status: ObservationStatus::Lost,
             quality: 0.0,
             observation: None,
             overlay,
             grazing_rejected,
+            loss: Some(loss),
         }
     }
 }
@@ -715,10 +718,18 @@ impl LaserSeamTracker {
             points: Vec::new(),
         };
 
-        if valid_samples.len() < self.cfg.min_valid_points
-            || grazing_frac > self.cfg.max_grazing_fraction
-        {
-            return Ok(LaserTrackOutcome::lost(Some(overlay), grazing_rejected));
+        // Without a grazing ray no point is valid, and the count says it.
+        let loss = if grazing_rejected > 0 && grazing_frac > self.cfg.max_grazing_fraction {
+            Some(format!(
+                "the camera looks along the light sheet: {:.0} % of the laser line cannot be measured",
+                100.0 * grazing_frac
+            ))
+        } else {
+            self.too_few(valid_samples.len())
+        };
+        if let Some(loss) = loss {
+            let overlay = Some(overlay);
+            return Ok(LaserTrackOutcome::lost(loss, overlay, grazing_rejected));
         }
 
         let pts_w: Vec<Vector3<f64>> = valid_samples
@@ -757,8 +768,12 @@ impl LaserSeamTracker {
             travel_hint_world,
             uncertainty: &assumed.inner().uncertainty,
         };
-        let Some((mut seam, nearest)) = self.locate(&pts_w, breaks, point_error, &frame) else {
-            return Ok(LaserTrackOutcome::lost(Some(overlay), grazing_rejected));
+        let (mut seam, nearest) = match self.locate(&pts_w, breaks, point_error, &frame) {
+            Ok(found) => found,
+            Err(loss) => {
+                let overlay = Some(overlay);
+                return Ok(LaserTrackOutcome::lost(loss, overlay, grazing_rejected));
+            }
         };
         seam.grazing_rejected = grazing_rejected;
         let seam_px = valid_samples[nearest].pixel;
@@ -773,6 +788,7 @@ impl LaserSeamTracker {
             observation: Some(seam),
             overlay: Some(overlay),
             grazing_rejected,
+            loss: None,
         })
     }
 
@@ -796,8 +812,8 @@ impl LaserSeamTracker {
             LaserJointKind::FilletCorner => Some(assumed.laser_plane()?.normal_cam),
             LaserJointKind::VGroove | LaserJointKind::LapStep => None,
         };
-        if points_cam_m.len() < self.cfg.min_valid_points.max(2) {
-            return Ok(LaserTrackOutcome::lost(None, 0));
+        if let Some(loss) = self.too_few(points_cam_m.len()) {
+            return Ok(LaserTrackOutcome::lost(loss, None, 0));
         }
         let pts_w: Vec<Vector3<f64>> = points_cam_m
             .iter()
@@ -813,9 +829,9 @@ impl LaserSeamTracker {
             uncertainty: &assumed.inner().uncertainty,
         };
         let breaks = |i: usize| step_m(i) > max_step_m;
-        let found = self.locate(&pts_w, breaks, |_| (0.0, point_sigma_mm), &frame);
-        let Some((seam, _)) = found else {
-            return Ok(LaserTrackOutcome::lost(None, 0));
+        let seam = match self.locate(&pts_w, breaks, |_| (0.0, point_sigma_mm), &frame) {
+            Ok((seam, _)) => seam,
+            Err(loss) => return Ok(LaserTrackOutcome::lost(loss, None, 0)),
         };
         Ok(LaserTrackOutcome {
             status: ObservationStatus::Valid,
@@ -823,6 +839,7 @@ impl LaserSeamTracker {
             observation: Some(seam),
             overlay: None,
             grazing_rejected: 0,
+            loss: None,
         })
     }
 
@@ -830,18 +847,18 @@ impl LaserSeamTracker {
     /// it. `breaks` is that of [`without_spatter`]. `point_error` gives, for the points that are kept, the
     /// millimetres per pixel (0 without pixels) and the uncertainty of one of them (1σ, mm).
     ///
-    /// `None` if the line does not show the joint. Nothing is remembered then.
+    /// If the line does not show the joint, the error says why, and nothing is remembered.
     fn locate(
         &mut self,
         line_w: &[Vector3<f64>],
         breaks: impl Fn(usize) -> bool,
         point_error: impl FnOnce(&[usize]) -> (f64, f64),
         frame: &LineFrame<'_>,
-    ) -> Option<(LocalSurfaceSeamObservation, usize)> {
+    ) -> std::result::Result<(LocalSurfaceSeamObservation, usize), String> {
         let (max_jump_m, min_keep) = (self.cfg.max_profile_jump_m, self.cfg.min_valid_points);
         let kept = without_spatter(line_w, breaks, max_jump_m, min_keep);
-        if kept.len() < min_keep {
-            return None;
+        if let Some(loss) = self.too_few(kept.len()) {
+            return Err(loss);
         }
         let pts_w: Vec<Vector3<f64>> = kept.iter().map(|&i| line_w[i]).collect();
 
@@ -851,7 +868,7 @@ impl LaserSeamTracker {
         let p_right = pts_w[(m - flank_k)..].iter().sum::<Vector3<f64>>() / flank_k as f64;
         let chord = p_right - p_left;
         if chord.norm_squared() < 1e-10 {
-            return None;
+            return Err("the ends of the laser line lie on one place".to_owned());
         }
 
         // Camera-facing outward direction (-Z_cam in world) determines intrinsic normal polarity.
@@ -878,13 +895,15 @@ impl LaserSeamTracker {
         let fit = match self.cfg.joint_kind {
             LaserJointKind::VGroove => fit_v_groove_seam(&proj, self.cfg.min_seam_prominence_m),
             LaserJointKind::LapStep => fit_lap_step_seam(&proj, self.cfg.min_seam_prominence_m),
-            LaserJointKind::FilletCorner => {
-                let sheet_normal_cam = Vector3::from(frame.sheet_normal_cam?);
-                let sheet_normal = frame.world_se3_cam.rotation * sheet_normal_cam;
+            LaserJointKind::FilletCorner => frame.sheet_normal_cam.and_then(|normal_cam| {
+                let sheet_normal = frame.world_se3_cam.rotation * Vector3::from(normal_cam);
                 let lean = sheet_lean(&sheet_normal, &e1, &e2)?;
                 fit_fillet_corner_seam(&proj, lean)
-            }
-        }?;
+            }),
+        };
+        let Some(fit) = fit else {
+            return Err(format!("the laser line shows no {:?}", self.cfg.joint_kind));
+        };
         let seam_pt = fit.seam_pt;
 
         self.seam_history.push_back(seam_pt);
@@ -978,7 +997,15 @@ impl LaserSeamTracker {
             groove_width_mm: fit.groove_width_mm,
             spatter_rejected: line_w.len() - kept.len(),
         };
-        Some((seam, kept[fit.seam_idx]))
+        Ok((seam, kept[fit.seam_idx]))
+    }
+
+    /// The loss of a laser line with `n` usable points, if that is not enough.
+    fn too_few(&self, n: usize) -> Option<String> {
+        // The direction of the line needs two.
+        let needed = self.cfg.min_valid_points.max(2);
+        (n < needed)
+            .then(|| format!("the laser line has {n} usable points, and {needed} are needed"))
     }
 }
 

@@ -607,7 +607,8 @@ fn a_refused_exposure_changes_nothing() {
     assert_eq!(format!("{next:?}"), format!("{expected:?}"));
 }
 
-/// What a sensor does not see is no error: nothing, too few points, or a surface without a seam.
+/// What a sensor does not see is no error: nothing, too few points, or a surface without a seam. The
+/// stop says which it was.
 #[test]
 fn a_line_without_a_seam_is_a_loss_that_stops_the_arm() {
     let pose = robot().tcp_pose(&Q);
@@ -615,7 +616,11 @@ fn a_line_without_a_seam_is_a_loss_that_stops_the_arm() {
     let flat: Vec<_> = (-80..=80)
         .map(|i| [0.018, f64::from(i) * 5e-4, STANDOFF_M])
         .collect();
-    for points_m in [&[][..], &good[..10], &flat] {
+    for (points_m, why) in [
+        (&[][..], "0 usable points"),
+        (&good[..10], "10 usable points"),
+        (&flat, "no VGroove"),
+    ] {
         let update = perceiver(PROFILE).perceive(&frame(0.0, pose, points_m));
         let update = update.unwrap();
         assert_eq!(update.observation.status, ObservationStatus::Lost);
@@ -626,6 +631,7 @@ fn a_line_without_a_seam_is_a_loss_that_stops_the_arm() {
         let (stop_s, stop) = until_stop(&mut guide, 0.0, true);
         assert!((stop_s - 0.5).abs() < 1.5 * DT_S, "{stop_s} s");
         assert_eq!(stop.command.stop_cause, Some(StopCause::ObservationLost));
+        assert!(reason(&stop).contains(why), "{}", reason(&stop));
     }
 }
 
