@@ -1,6 +1,8 @@
 //! Where a seam begins, from an image of the fixed camera, before the arm moves.
 
-use nalgebra::Vector3;
+use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
+use vg_control::{Surface3dControlConfig, desired_surface_camera_rotation};
+use vg_core::frames::m_to_mm;
 use vg_core::{AssumedCalibration, OverlaySnapshot2D};
 use vg_perception::{
     PerceptionError, localize_surface_from_overhead, localize_surface_from_stereo_overhead,
@@ -12,6 +14,14 @@ use crate::frame::check_images;
 
 /// Smallest length of a vector that still has a direction.
 const MIN_LENGTH: f64 = 1e-6;
+/// Longest way to a start (m), more than the reach of an arm with which a camera is guided. A point in
+/// millimetres is farther away than this.
+const MAX_WAY_M: f64 = 1.0;
+/// How far the tip of the tool may come below the surface on the way to a start (m). A camera that is
+/// tilted and some millimetres lower than the stand-off turns upright first, and the tip dips by that.
+const MAX_DIP_M: f64 = 0.01;
+/// Step in which the way is looked at (s). At 0.14 m/s the camera goes 3 mm in it.
+const WAY_STEP_S: f64 = 0.02;
 
 /// Where a seam begins and how it lies there, in the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +59,98 @@ impl SeamStart {
             return Err(refuse("the normal points along the seam"));
         }
         Ok([point, tangent, normal])
+    }
+}
+
+/// The way to a start.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Way {
+    point: Vector3<f64>,
+    normal: Vector3<f64>,
+    /// Where the camera goes (world): at the stand-off over the start, ahead of it by the look-ahead.
+    pub goal: Isometry3<f64>,
+}
+
+impl Way {
+    /// # Errors
+    /// As [`SeamStart::checked`].
+    pub fn new(start: &SeamStart, control: &Surface3dControlConfig) -> Result<Self> {
+        let [point, tangent, normal] = start.checked()?;
+        let rotation = desired_surface_camera_rotation(tangent, normal);
+        // Ahead on the surface, also if the tangent points a little out of it.
+        let camera = point + normal * control.camera_standoff_m() + tangent * control.lookahead_m();
+        Ok(Self {
+            point,
+            normal,
+            goal: Isometry3::from_parts(Translation3::from(camera), rotation),
+        })
+    }
+
+    /// Why the camera must not go this way from `world_se3_camera`, if so. The surface counts as the
+    /// plane through the start. The camera itself stays above it if it begins and ends there, because it
+    /// goes straight. The tip of the tool turns with it and is looked at along the whole way.
+    pub fn check(
+        &self,
+        world_se3_camera: &Isometry3<f64>,
+        control: &Surface3dControlConfig,
+    ) -> std::result::Result<(), String> {
+        let from = world_se3_camera.translation.vector;
+        let way_m = (self.goal.translation.vector - from).norm();
+        if way_m.is_nan() || way_m > MAX_WAY_M {
+            return Err(format!(
+                "the start of the seam is {way_m:.2} m away from the camera (limit {MAX_WAY_M} m)"
+            ));
+        }
+        let camera_height_m = (from - self.point).dot(&self.normal);
+        if camera_height_m <= 0.0 {
+            return Err(format!(
+                "the normal at the start of the seam points away from the camera, which is {:.0} mm behind \
+                 the surface",
+                m_to_mm(-camera_height_m)
+            ));
+        }
+        if (world_se3_camera.rotation * Vector3::z()).dot(&self.normal) >= 0.0 {
+            return Err(
+                "the camera looks away from the surface at the start of the seam".to_owned(),
+            );
+        }
+
+        let tip_in_camera = Vector3::new(-control.lookahead_m(), 0.0, control.camera_standoff_m());
+        let tip_height_m = |to_go_m: f64, turn: &UnitQuaternion<f64>| {
+            let share = if way_m > 0.0 { to_go_m / way_m } else { 0.0 };
+            let goal_height_m = (self.goal.translation.vector - self.point).dot(&self.normal);
+            let height_m = goal_height_m + (camera_height_m - goal_height_m) * share;
+            height_m + (turn * tip_in_camera).dot(&self.normal)
+        };
+        let begin = world_se3_camera.rotation;
+        let turn = (begin.inverse() * self.goal.rotation).scaled_axis();
+        let full_rad = turn.norm();
+        // A tip that is already below the surface may come up, for example from a low camera.
+        let lowest_m = tip_height_m(way_m, &begin).min(0.0) - MAX_DIP_M;
+        // The law of the approach: each of the two speeds is proportional to what is left, up to its limit.
+        let (mut to_go_m, mut to_turn_rad) = (way_m, full_rad);
+        let steps = (control.search_timeout_s / WAY_STEP_S).ceil() as usize;
+        for _ in 0..steps {
+            to_go_m -= (to_go_m * control.gain_pos).min(control.max_linear_m_s) * WAY_STEP_S;
+            to_turn_rad -=
+                (to_turn_rad * control.gain_ori).min(control.max_angular_rad_s) * WAY_STEP_S;
+            (to_go_m, to_turn_rad) = (to_go_m.max(0.0), to_turn_rad.max(0.0));
+            let turned = if full_rad > 0.0 {
+                turn * (1.0 - to_turn_rad / full_rad)
+            } else {
+                turn
+            };
+            let now = begin * UnitQuaternion::from_scaled_axis(turned);
+            let height_m = tip_height_m(to_go_m, &now);
+            if height_m < lowest_m {
+                return Err(format!(
+                    "the tip of the tool would be {:.0} mm under the surface on the way to the start of \
+                     the seam",
+                    m_to_mm(-height_m)
+                ));
+            }
+        }
+        Ok(())
     }
 }
 

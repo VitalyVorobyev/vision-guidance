@@ -1,19 +1,16 @@
 //! Robot states and observations of a seam in, commands out.
 
 use etendue_kinematics::RobotModel;
-use nalgebra::{Isometry3, Translation3};
-use vg_control::{
-    LaserGuidancePhase, Surface3dControlConfig, Surface3dController,
-    desired_surface_camera_rotation,
-};
+use nalgebra::Isometry3;
+use vg_control::{ControlError, LaserGuidancePhase, Surface3dControlConfig, Surface3dController};
 use vg_core::{
     AssumedCalibration, LocalSurfaceSeamObservation, ObservationEnvelope, ObservationStatus,
 };
 
-use super::start::SeamStart;
+use super::start::{SeamStart, Way};
 use super::update::SeamUpdate;
-use crate::error::Result;
-use crate::guide_core::GuideCore;
+use crate::error::{Result, RuntimeError};
+use crate::guide_core::{GuideCore, error_until_stop};
 use crate::robot::{AtTime, GuideCommand, RobotState};
 use crate::settings::check_seam_control;
 
@@ -62,6 +59,10 @@ pub struct SeamGuide {
     core: GuideCore<LocalSurfaceSeamObservation>,
     controller: Surface3dController,
     control: Surface3dControlConfig,
+    /// The way to the start that the host gave last, and whether it was judged from the place where the
+    /// arm stood at the first command of the approach.
+    way: Option<Way>,
+    way_is_checked: bool,
 }
 
 impl SeamGuide {
@@ -96,6 +97,8 @@ impl SeamGuide {
             )?,
             controller: Surface3dController::new(control),
             control,
+            way: None,
+            way_is_checked: false,
         })
     }
 
@@ -107,17 +110,28 @@ impl SeamGuide {
     /// breaks off what the guide does.
     ///
     /// # Errors
-    /// [`RuntimeError::InvalidSetting`] for a start with a number that is not finite, or without two
-    /// directions. Nothing changes.
+    /// [`RuntimeError::InvalidSetting`], and nothing changes, for a start
+    ///
+    /// - with a number that is not finite, or without two directions;
+    /// - more than 1 m away from the camera;
+    /// - whose normal points away from the camera, or from the side to which it looks;
+    /// - on the way to which the tip of the tool comes more than 10 mm under the surface. The surface is
+    ///   the plane through the start, and the tip is at the stand-off and the look-ahead of the control
+    ///   settings. A tip that is under it from the beginning may come up.
+    ///
+    /// The last three need a robot state. They are judged again at the first command, where the arm may
+    /// stand elsewhere, and after a [`Self::restart`]. If the start is wrong then, the arm does not move:
+    /// the commands are errors with the reason, and then a stop.
     pub fn approach(&mut self, start: &SeamStart) -> Result<()> {
-        let [point, tangent, normal] = start.checked()?;
-        let camera = point
-            + normal * self.control.camera_standoff_m()
-            + tangent * self.control.lookahead_m();
-        self.controller.set_approach_target(Isometry3::from_parts(
-            Translation3::from(camera),
-            desired_surface_camera_rotation(tangent, normal),
-        ));
+        let way = Way::new(start, &self.control)?;
+        if let Some(q) = self.core.newest_joints() {
+            let flange_se3_camera = self.core.assumed().wrist_camera()?.parent_se3_camera;
+            let world_se3_camera = self.core.robot().tcp_pose(q) * flange_se3_camera;
+            way.check(&world_se3_camera, &self.control)
+                .map_err(RuntimeError::InvalidSetting)?;
+        }
+        self.controller.set_approach_target(way.goal);
+        (self.way, self.way_is_checked) = (Some(way), false);
         Ok(())
     }
 
@@ -185,16 +199,29 @@ impl SeamGuide {
     /// # Errors
     /// [`RuntimeError::Control`] if the controller finds no joint velocities. There is no command then,
     /// and the last one is not extended: the host stops the arm when its validity ends. The time counts
-    /// as a hold. [`RuntimeError::ControlTime`] for a time that is not finite: that is a fault of the
+    /// as a hold. The same for a start that is wrong ([`Self::approach`]), before the arm moves.
+    /// [`RuntimeError::ControlTime`] for a time that is not finite: that is a fault of the
     /// clock, and the following commands hold and then stop.
     pub fn command(&mut self, t_now_s: f64) -> Result<GuideCommand> {
-        let controller = &mut self.controller;
+        let (controller, control) = (&mut self.controller, &self.control);
+        let way_is_checked = &mut self.way_is_checked;
+        let way = self.way.as_ref();
         self.core.command(t_now_s, |now| {
             let (t_s, robot, newest) = (now.t_s, now.robot, now.newest);
             match now.joints {
                 Ok(q) => {
                     let flange_se3_camera = now.assumed.wrist_camera()?.parent_se3_camera;
                     let world_se3_camera = robot.tcp_pose(q) * flange_se3_camera;
+                    if let Some(way) = way
+                        && !*way_is_checked
+                        && controller.phase() == LaserGuidancePhase::Approaching
+                    {
+                        if let Err(why) = way.check(&world_se3_camera, control) {
+                            let held = controller.hold(t_s, robot.dof(), newest, None, why.clone());
+                            return error_until_stop(held, ControlError::InvalidInput(why));
+                        }
+                        *way_is_checked = true;
+                    }
                     controller.step(t_s, robot, q, now.assumed, &world_se3_camera, newest)
                 }
                 Err(none) => {
@@ -244,5 +271,6 @@ impl SeamGuide {
     pub fn restart(&mut self) {
         self.controller.reset_safety();
         self.core.restart();
+        self.way_is_checked = false;
     }
 }
