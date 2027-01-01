@@ -97,6 +97,7 @@ impl IbvsController {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
+        self.safety.check_joints(t_sim, model, q, latest_obs)?;
         let command = self.command(t_sim, model, q, assumed, latest_obs)?;
         Ok(self.safety.judge(t_sim, command))
     }
@@ -189,7 +190,7 @@ impl IbvsController {
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
 
-        Ok(self.resolver.resolve(model, q, tcp_twist, status, None))
+        self.resolver.resolve(model, q, tcp_twist, status, None)
     }
 }
 

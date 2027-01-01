@@ -26,6 +26,7 @@ use vg_core::{
     ObjectTrackState, ObservationEnvelope, RobotCommand, StopCause,
 };
 
+use crate::error::{Result, check_joints};
 use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::pbvs::cartesian_pose_error_frame;
@@ -269,6 +270,11 @@ impl ObjectFollowController {
     }
 
     /// One control tick at `t_sim` with the latest delivered observation.
+    ///
+    /// # Errors
+    /// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot. The observation is then
+    /// not used. The time counts as a hold: after `max_dropout_s` of it the next good joint angles
+    /// find a latched stop.
     pub fn step(
         &mut self,
         t_sim: f64,
@@ -276,8 +282,31 @@ impl ObjectFollowController {
         q: &[f64],
         assumed: &AssumedCalibration,
         latest: Option<&ObservationEnvelope<ObjectPoseObservation>>,
+    ) -> Result<RobotCommand> {
+        if let Err(error) = check_joints(model, q) {
+            self.info = ObjectFollowStepInfo::default();
+            // The stamp and the clock are judged in every step, as in a good one.
+            if let Some(env) = latest {
+                self.time.refusal(t_sim, env);
+            }
+            self.time.advance(t_sim);
+            if self.stopped.is_none() {
+                let hold = Halt::hold(error.to_string()).into_command(model.dof());
+                self.judge(t_sim, hold, latest);
+            }
+            return Err(error);
+        }
+        let command = self.command(t_sim, model, q, assumed, latest)?;
+        Ok(self.judge(t_sim, command, latest))
+    }
+
+    /// Count the time on hold, and make a stop of a hold that has lasted too long.
+    fn judge(
+        &mut self,
+        t_sim: f64,
+        command: RobotCommand,
+        latest: Option<&ObservationEnvelope<ObjectPoseObservation>>,
     ) -> RobotCommand {
-        let command = self.command(t_sim, model, q, assumed, latest);
         let clock = self.time.has_fault()
             || latest.is_some_and(|env| self.time.refusal(t_sim, env).is_some());
         let cause = clock.then_some(StopCause::ClockFault);
@@ -290,7 +319,7 @@ impl ObjectFollowController {
         let (cause, why) = self.timer.last_hold();
         let reason = format!("on hold for {:.0} ms in total: {why}", bad_s * 1000.0);
         self.stop(
-            model.dof(),
+            command.joint_vel_rad_s.len(),
             cause.unwrap_or(StopCause::ObservationLost),
             reason,
         )
@@ -303,20 +332,20 @@ impl ObjectFollowController {
         q: &[f64],
         assumed: &AssumedCalibration,
         latest: Option<&ObservationEnvelope<ObjectPoseObservation>>,
-    ) -> RobotCommand {
+    ) -> Result<RobotCommand> {
         let dof = model.dof();
         self.info = ObjectFollowStepInfo::default();
         // Before any return, so that a frame from the future stays refused after a reset.
         let refused = latest.and_then(|env| self.time.refusal(t_sim, env));
         if let Some(halt) = self.stopped.clone() {
-            return halt.into_command(dof);
+            return Ok(halt.into_command(dof));
         }
         if let Some(fault) = self.time.advance(t_sim) {
             let halt = fault.halt(self.cfg.max_dropout_s);
             if halt.status == ControllerStatus::Stopped {
                 self.stopped = Some(halt.clone());
             }
-            return halt.into_command(dof);
+            return Ok(halt.into_command(dof));
         }
         self.info.update = latest.and_then(|env| self.fuse(t_sim, env, refused.is_some()));
         if matches!(
@@ -345,25 +374,25 @@ impl ObjectFollowController {
                     "object not acquired within {:.0} ms",
                     waited * 1000.0
                 ));
-                return self.stop(dof, stop_cause(StopCause::AcquisitionTimeout), reason);
+                return Ok(self.stop(dof, stop_cause(StopCause::AcquisitionTimeout), reason));
             }
             let reason = because("acquiring object".to_owned());
-            return Halt::hold(reason).into_command(dof);
+            return Ok(Halt::hold(reason).into_command(dof));
         };
         // Negative only within the clock tolerance: later stamps are refused.
         let coast = (t_sim - last_update).max(0.0);
         self.info.coast_s = coast;
         if coast > self.cfg.max_dropout_s {
             let reason = because(format!("object track lost for {:.0} ms", coast * 1000.0));
-            return self.stop(dof, stop_cause(StopCause::ObservationLost), reason);
+            return Ok(self.stop(dof, stop_cause(StopCause::ObservationLost), reason));
         }
         let Some(est) = self.filter.predict_to(t_sim + self.cfg.lookahead_s) else {
-            return Halt::hold("acquiring object".to_owned()).into_command(dof);
+            return Ok(Halt::hold("acquiring object".to_owned()).into_command(dof));
         };
         self.info.estimate = Some(est);
         if coast > self.cfg.max_coast_s {
             let reason = because("coasting limit reached".to_owned());
-            return Halt::hold(reason).into_command(dof);
+            return Ok(Halt::hold(reason).into_command(dof));
         }
 
         let base_se3_tool0 = model.tcp_pose(q);
@@ -389,7 +418,7 @@ impl ObjectFollowController {
         let goal = est.world_se3_object * sym * self.task.object_se3_cam_goal;
         self.info.goal_world_se3_cam = Some(goal);
 
-        let err = cartesian_pose_error_frame(model, q, &tool0_se3_controlled, &goal);
+        let err = cartesian_pose_error_frame(model, q, &tool0_se3_controlled, &goal)?;
         self.info.pos_err_mm = err.p_err.norm() * 1000.0;
         self.info.rot_err_deg = err.r_err.norm().to_degrees();
 
@@ -407,9 +436,9 @@ impl ObjectFollowController {
             &err.assumed_tool0_se3_cam,
             &twist_cam,
         );
-        let cmd = self
-            .resolver
-            .resolve(model, q, tcp_twist, ControllerStatus::Tracking, refused);
+        let cmd =
+            self.resolver
+                .resolve(model, q, tcp_twist, ControllerStatus::Tracking, refused)?;
         self.govern_fov(model, q, assumed, &est.world_se3_object, &cam_now, cmd)
     }
 
@@ -421,16 +450,16 @@ impl ObjectFollowController {
         world_se3_obj: &Isometry3<f64>,
         cam_now: &Isometry3<f64>,
         cmd: RobotCommand,
-    ) -> RobotCommand {
+    ) -> Result<RobotCommand> {
         if !self.cfg.fov.enabled
             || self.task.fov_points_obj_m.is_empty()
             || self.task.tool0_se3_controlled.is_some()
         {
-            return cmd;
+            return Ok(cmd);
         }
         let Ok(cam) = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)
         else {
-            return cmd;
+            return Ok(cmd);
         };
         let cam_se3_obj = cam_now.inverse() * world_se3_obj;
         let mut pixels = Vec::with_capacity(self.task.fov_points_obj_m.len());
@@ -462,6 +491,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::error::ControlError;
 
     fn robot() -> RobotModel {
         let manifest: etendue_scene::RobotManifest =
@@ -577,7 +607,7 @@ mod tests {
                     }),
                 });
             }
-            let cmd = ctl.step(t, &robot, &q, &assumed, env.as_ref());
+            let cmd = ctl.step(t, &robot, &q, &assumed, env.as_ref()).unwrap();
             assert_ne!(cmd.status, ControllerStatus::Stopped);
             for (qi, v) in q.iter_mut().zip(&cmd.joint_vel_rad_s) {
                 *qi += v * dt;
@@ -618,7 +648,7 @@ mod tests {
                 tool0_se3_controlled: None,
             },
         );
-        let cmd = ctl.step(0.0, &robot, &q, &assumed, None);
+        let cmd = ctl.step(0.0, &robot, &q, &assumed, None).unwrap();
         assert_eq!(cmd.status, ControllerStatus::Hold);
         let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
         let env = ObservationEnvelope {
@@ -642,17 +672,21 @@ mod tests {
                 track_state: ObjectTrackState::Tracked,
             }),
         };
-        let cmd = ctl.step(0.01, &robot, &q, &assumed, Some(&env));
+        let cmd = ctl.step(0.01, &robot, &q, &assumed, Some(&env)).unwrap();
         assert!(matches!(
             cmd.status,
             ControllerStatus::Tracking | ControllerStatus::Converged
         ));
         assert_eq!(
-            ctl.step(0.5, &robot, &q, &assumed, Some(&env)).status,
+            ctl.step(0.5, &robot, &q, &assumed, Some(&env))
+                .unwrap()
+                .status,
             ControllerStatus::Hold
         );
         assert_eq!(
-            ctl.step(1.2, &robot, &q, &assumed, Some(&env)).status,
+            ctl.step(1.2, &robot, &q, &assumed, Some(&env))
+                .unwrap()
+                .status,
             ControllerStatus::Stopped
         );
     }
@@ -693,7 +727,7 @@ mod tests {
                 track_state: ObjectTrackState::Tracked,
             }),
         };
-        let cmd = ctl.step(0.0, &robot, &q, &assumed, Some(&env));
+        let cmd = ctl.step(0.0, &robot, &q, &assumed, Some(&env)).unwrap();
         assert_eq!(cmd.status, ControllerStatus::Hold);
         assert!(ctl.filter().last_update_s().is_none());
         let rejected = Se3UpdateOutcome::Rejected { nis: f64::INFINITY };
@@ -743,7 +777,7 @@ mod tests {
         };
         let mut step = |t: f64, env: &ObservationEnvelope<_>, refusal: Option<&str>| {
             ctl.explain_search(refusal.map(str::to_owned));
-            let cmd = ctl.step(t, &robot, &q, &assumed, Some(env));
+            let cmd = ctl.step(t, &robot, &q, &assumed, Some(env)).unwrap();
             // A refused search is no clock fault.
             let stopped = cmd.status == ControllerStatus::Stopped;
             assert_eq!(
@@ -880,19 +914,27 @@ mod tests {
         let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
         let mut ctl = follower();
         // One frame stamped 100 s ahead of the control clock.
-        let cmd = ctl.step(0.0, &robot, &q, &assumed, Some(&wrist_env(1, 100.0, cam)));
+        let cmd = ctl
+            .step(0.0, &robot, &q, &assumed, Some(&wrist_env(1, 100.0, cam)))
+            .unwrap();
         assert_eq!(cmd.status, ControllerStatus::Hold);
         assert!(cmd.reason.unwrap().contains("ahead"));
         assert!(!ctl.filter().is_initialized());
         // The next good frame starts the track.
-        let cmd = ctl.step(0.04, &robot, &q, &assumed, Some(&wrist_env(2, 0.04, cam)));
+        let cmd = ctl
+            .step(0.04, &robot, &q, &assumed, Some(&wrist_env(2, 0.04, cam)))
+            .unwrap();
         assert_eq!(cmd.status, ControllerStatus::Tracking);
         assert_eq!(ctl.last_info().update, Some(Se3UpdateOutcome::Initialized));
         // A later future stamp is refused as well, and good frames are still fused.
-        let cmd = ctl.step(0.08, &robot, &q, &assumed, Some(&wrist_env(3, 100.0, cam)));
+        let cmd = ctl
+            .step(0.08, &robot, &q, &assumed, Some(&wrist_env(3, 100.0, cam)))
+            .unwrap();
         assert_eq!(cmd.status, ControllerStatus::Tracking);
         assert!(cmd.reason.unwrap().contains("ahead"));
-        let _ = ctl.step(0.12, &robot, &q, &assumed, Some(&wrist_env(4, 0.12, cam)));
+        let _ = ctl
+            .step(0.12, &robot, &q, &assumed, Some(&wrist_env(4, 0.12, cam)))
+            .unwrap();
         assert!(matches!(
             ctl.last_info().update,
             Some(Se3UpdateOutcome::Accepted { .. })
@@ -911,11 +953,11 @@ mod tests {
             (50.95, ControllerStatus::Hold),
             (51.05, ControllerStatus::Stopped),
         ] {
-            let cmd = ctl.step(t, &robot, &q, &assumed, None);
+            let cmd = ctl.step(t, &robot, &q, &assumed, None).unwrap();
             assert_eq!(cmd.status, expected, "t = {t}");
         }
         ctl.reset();
-        let cmd = ctl.step(52.0, &robot, &q, &assumed, None);
+        let cmd = ctl.step(52.0, &robot, &q, &assumed, None).unwrap();
         assert_eq!(cmd.status, ControllerStatus::Hold);
     }
 
@@ -928,7 +970,9 @@ mod tests {
             let mut ctl = follower();
             for i in 0..=110_u32 {
                 let env = wrist_env(u64::from(i / 5), f64::from(i / 5) * 0.05 + offset_s, cam);
-                let cmd = ctl.step(f64::from(i) * 0.01, &robot, &q, &assumed, Some(&env));
+                let cmd = ctl
+                    .step(f64::from(i) * 0.01, &robot, &q, &assumed, Some(&env))
+                    .unwrap();
                 assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0));
                 // The default dropout limit is 1 s.
                 let stopped = cmd.status == ControllerStatus::Stopped;
@@ -950,12 +994,14 @@ mod tests {
             (None, StopCause::ObservationLost),
         ] {
             let mut ctl = follower();
-            let _ = ctl.step(0.0, &robot, &q, &assumed, Some(&wrist_env(1, 0.0, cam)));
+            let _ = ctl
+                .step(0.0, &robot, &q, &assumed, Some(&wrist_env(1, 0.0, cam)))
+                .unwrap();
             let mut stops = Vec::new();
             for i in 1..=110_u32 {
                 let t = f64::from(i) * 0.01;
                 let env = ahead_s.map(|a| wrist_env(u64::from(i) + 1, t + a, cam));
-                let cmd = ctl.step(t, &robot, &q, &assumed, env.as_ref());
+                let cmd = ctl.step(t, &robot, &q, &assumed, env.as_ref()).unwrap();
                 if cmd.status == ControllerStatus::Stopped {
                     stops.push((i, cmd.stop_cause));
                 }
@@ -971,18 +1017,24 @@ mod tests {
         let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
         let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
         let mut ctl = follower();
-        let cmd = ctl.step(5.0, &robot, &q, &assumed, Some(&wrist_env(1, 5.0, cam)));
+        let cmd = ctl
+            .step(5.0, &robot, &q, &assumed, Some(&wrist_env(1, 5.0, cam)))
+            .unwrap();
         assert_eq!(cmd.status, ControllerStatus::Tracking);
         for i in 0..=100_u32 {
             let t = 4.0 + f64::from(i) * 0.01;
-            let cmd = ctl.step(t, &robot, &q, &assumed, Some(&wrist_env(2, t, cam)));
+            let cmd = ctl
+                .step(t, &robot, &q, &assumed, Some(&wrist_env(2, t, cam)))
+                .unwrap();
             let stopped = cmd.status == ControllerStatus::Stopped;
             assert!(stopped || cmd.status == ControllerStatus::Hold, "t = {t}");
             assert_eq!(stopped, i == 100, "t = {t}");
             assert!(cmd.reason.unwrap().contains("control clock"));
         }
         ctl.reset();
-        let cmd = ctl.step(1.0, &robot, &q, &assumed, Some(&wrist_env(3, 1.0, cam)));
+        let cmd = ctl
+            .step(1.0, &robot, &q, &assumed, Some(&wrist_env(3, 1.0, cam)))
+            .unwrap();
         assert_eq!(cmd.status, ControllerStatus::Tracking);
     }
 
@@ -993,13 +1045,13 @@ mod tests {
         let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
         let mut ctl = follower();
         for t in [0.0, 5.0] {
-            let _ = ctl.step(t, &robot, &q, &assumed, None);
+            let _ = ctl.step(t, &robot, &q, &assumed, None).unwrap();
         }
         let ahead = wrist_env(1, 5.16, cam);
-        let cmd = ctl.step(5.1, &robot, &q, &assumed, Some(&ahead));
+        let cmd = ctl.step(5.1, &robot, &q, &assumed, Some(&ahead)).unwrap();
         assert_eq!(cmd.status, ControllerStatus::Stopped);
         ctl.reset();
-        let cmd = ctl.step(5.14, &robot, &q, &assumed, Some(&ahead));
+        let cmd = ctl.step(5.14, &robot, &q, &assumed, Some(&ahead)).unwrap();
         assert_eq!(cmd.status, ControllerStatus::Hold);
         assert!(!ctl.filter().is_initialized());
     }
@@ -1020,29 +1072,48 @@ mod tests {
         .enumerate()
         {
             let env = wrist_env(i as u64, if t.is_nan() { 1.0 } else { t }, cam);
-            let cmd = ctl.step(t, &robot, &q, &assumed, Some(&env));
+            let cmd = ctl.step(t, &robot, &q, &assumed, Some(&env)).unwrap();
             assert_eq!(cmd.status, expected, "t = {t}");
         }
     }
 
-    /// The object is measured every 10 ms, but one joint angle is not a number, so there is no
-    /// command to give. The robot stops when that has lasted longer than the limit of 1 s.
+    /// The object is measured every 10 ms, but one joint angle is not a number or missing, so there is
+    /// no command to give. That counts as a hold: the follower goes on with good joint angles after
+    /// 1 s, which is the limit, and has stopped when it lasted longer.
     #[test]
-    fn a_hold_without_a_finite_command_ends_in_a_stop() {
+    fn a_time_without_good_joint_angles_ends_in_a_stop() {
         let (robot, assumed) = (robot(), assumed());
-        let mut q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
         let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
-        q[0] = f64::NAN;
-        let mut ctl = follower();
-        for i in 0..=101_u32 {
-            let t = f64::from(i) * 0.01;
-            let env = wrist_env(u64::from(i), t, cam);
-            let cmd = ctl.step(t, &robot, &q, &assumed, Some(&env));
-            let what = format!("t = {t} s: {:?}", cmd.reason);
-            let stopped = cmd.status == ControllerStatus::Stopped;
-            assert!(stopped || cmd.status == ControllerStatus::Hold, "{what}");
-            assert_eq!(stopped, i == 101, "{what}");
-            assert!(cmd.reason.unwrap().contains("non-finite"), "{what}");
+        let mut not_a_number = q.clone();
+        not_a_number[0] = f64::NAN;
+        for bad in [&not_a_number[..], &q[..5]] {
+            for (bad_steps, stops) in [(101_u32, false), (102, true)] {
+                let mut ctl = follower();
+                let mut step = |i: u32, q: &[f64]| {
+                    let t = f64::from(i) * 0.01;
+                    ctl.step(
+                        t,
+                        &robot,
+                        q,
+                        &assumed,
+                        Some(&wrist_env(u64::from(i), t, cam)),
+                    )
+                };
+                for i in 0..bad_steps {
+                    let result = step(i, bad);
+                    assert!(
+                        matches!(result, Err(ControlError::InvalidInput(_))),
+                        "step {i}: {result:?}"
+                    );
+                }
+                let cmd = step(bad_steps, &q).unwrap();
+                let stopped = cmd.status == ControllerStatus::Stopped;
+                assert_eq!(stopped, stops, "{bad_steps} steps: {cmd:?}");
+                if stops {
+                    assert!(cmd.reason.unwrap().contains("joint angles"));
+                }
+            }
         }
     }
 
@@ -1071,7 +1142,9 @@ mod tests {
                 if newest != seen {
                     (env.status, env.payload) = (ObservationStatus::Lost, None);
                 }
-                let cmd = ctl.step(f64::from(i) * 0.01, &robot, &q, &assumed, Some(&env));
+                let cmd = ctl
+                    .step(f64::from(i) * 0.01, &robot, &q, &assumed, Some(&env))
+                    .unwrap();
                 cmd.status == ControllerStatus::Stopped
             });
             assert_eq!(stopped, stop, "every {period} steps, others {images}");

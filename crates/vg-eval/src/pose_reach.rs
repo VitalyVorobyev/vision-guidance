@@ -1284,7 +1284,7 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
         let raw_command = self.law.step(s.t_sim, robot, &k.q, assumed, law_input)?;
         let command = self
             .fov_governor
-            .govern(robot, &k.q, assumed, law_input, raw_command);
+            .govern(robot, &k.q, assumed, law_input, raw_command)?;
         let newest = self.channel.latest();
         let predicted = self
             .filter

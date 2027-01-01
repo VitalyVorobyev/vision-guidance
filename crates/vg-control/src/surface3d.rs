@@ -328,6 +328,10 @@ impl Surface3dController {
         assumed_world_se3_cam_now: &Isometry3<f64>,
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
+        if let Err(error) = self.safety.check_joints(t_sim, robot, q, latest_obs) {
+            self.last_commanded_speed_m_s = 0.0;
+            return Err(error);
+        }
         let command = self.command(
             t_sim,
             robot,
@@ -335,7 +339,7 @@ impl Surface3dController {
             assumed,
             assumed_world_se3_cam_now,
             latest_obs,
-        );
+        )?;
         let command = self.safety.judge(t_sim, command);
         if matches!(
             command.status,
@@ -354,10 +358,10 @@ impl Surface3dController {
         assumed: &AssumedCalibration,
         assumed_world_se3_cam_now: &Isometry3<f64>,
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
-    ) -> RobotCommand {
+    ) -> Result<RobotCommand> {
         let dof = robot.dof();
         if let Err(halt) = self.safety.check_clock(t_sim, latest_obs) {
-            return halt.into_command(dof);
+            return Ok(halt.into_command(dof));
         }
 
         // Handle acquisition phase transitions (`Approaching` / `Searching` -> `Tracking`).
@@ -415,7 +419,7 @@ impl Surface3dController {
                 );
                 let cause = StopCause::AcquisitionTimeout;
                 self.safety.latch_stop(cause, msg.clone());
-                return Halt::stop(cause, msg).into_command(dof);
+                return Ok(Halt::stop(cause, msg).into_command(dof));
             }
         }
 
@@ -561,7 +565,7 @@ impl Surface3dController {
         assumed_world_se3_cam_now: &Isometry3<f64>,
         obs: &LocalSurfaceSeamObservation,
         status: ControllerStatus,
-    ) -> RobotCommand {
+    ) -> Result<RobotCommand> {
         let obs_pt = Vector3::from_row_slice(&obs.seam_point_world_m);
         let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
         let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
@@ -592,11 +596,11 @@ impl Surface3dController {
         assumed: &AssumedCalibration,
         assumed_world_se3_cam_now: &Isometry3<f64>,
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
-    ) -> RobotCommand {
+    ) -> Result<RobotCommand> {
         let dof = robot.dof();
         let too_uncertain = latest_obs.and_then(|env| self.too_uncertain(env));
         if let Err(halt) = self.safety.check_with(t_sim, latest_obs, |_| too_uncertain) {
-            return halt.into_command(dof);
+            return Ok(halt.into_command(dof));
         }
         let env = latest_obs.expect("safety verified payload exists");
         let obs = env
@@ -785,6 +789,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::error::ControlError;
     use crate::jacobian::tests::ur5e_model;
 
     #[test]
@@ -1277,38 +1282,44 @@ mod tests {
         assert!((n - Vector3::z()).norm() < 1e-12);
     }
 
-    /// Good images of the seam arrive every 10 ms, but one joint angle is not a number, so there is
-    /// no command to give. The robot stops after 0.5 s, also in a search that may take 10 s.
+    /// Good images of the seam arrive every 10 ms, but one joint angle is not a number or missing, so
+    /// there is no command to give. The stop is latched after 0.5 s, also in a search that may take
+    /// 10 s, and good joint angles then find it.
     #[test]
-    fn a_hold_without_a_finite_command_ends_in_a_stop() {
+    fn a_time_without_good_joint_angles_ends_in_a_stop() {
         let (robot, assumed, env) = seam_setup();
-        let mut q = Q;
-        q[0] = f64::NAN;
-        for mut ctrl in [
-            Surface3dController::new(Surface3dControlConfig::default()),
-            searching(10.0),
-        ] {
-            let mut feeds_m_s = Vec::new();
-            for i in 0..=50_u32 {
-                let t = f64::from(i) * 0.01;
-                let env = ObservationEnvelope {
-                    seq: u64::from(i),
-                    capture_time_s: t,
-                    ..env.clone()
-                };
-                let cmd = ctrl
-                    .step(t, &robot, &q, &assumed, &Isometry3::identity(), Some(&env))
-                    .unwrap();
-                let what = format!("{:?}, t = {t} s: {:?}", ctrl.phase(), cmd.reason);
-                let stopped = cmd.status == ControllerStatus::Stopped;
-                assert!(stopped || cmd.status == ControllerStatus::Hold, "{what}");
-                assert_eq!(stopped, i == 50, "{what}");
-                if stopped {
-                    assert!(cmd.reason.unwrap().contains("non-finite"), "{what}");
+        let mut not_a_number = Q;
+        not_a_number[0] = f64::NAN;
+        for bad in [&not_a_number[..], &Q[..5]] {
+            for mut ctrl in [
+                Surface3dController::new(Surface3dControlConfig::default()),
+                searching(10.0),
+            ] {
+                for i in 0..=51_u32 {
+                    let t = f64::from(i) * 0.01;
+                    let env = ObservationEnvelope {
+                        seq: u64::from(i),
+                        capture_time_s: t,
+                        ..env.clone()
+                    };
+                    let q = if i <= 50 { bad } else { &Q[..] };
+                    let here = Isometry3::identity();
+                    let result = ctrl.step(t, &robot, q, &assumed, &here, Some(&env));
+                    let what = format!("{:?}, t = {t} s: {result:?}", ctrl.phase());
+                    let latched = ctrl.safety.latched_stop_reason();
+                    assert_eq!(latched.is_some(), i >= 50, "{what}");
+                    assert_eq!(ctrl.last_commanded_speed_m_s(), 0.0, "{what}");
+                    match result {
+                        Err(ControlError::InvalidInput(_)) => assert!(i <= 50, "{what}"),
+                        Ok(cmd) => {
+                            assert_eq!(i, 51, "{what}");
+                            assert_eq!(cmd.status, ControllerStatus::Stopped, "{what}");
+                            assert!(cmd.reason.unwrap().contains("joint angles"), "{what}");
+                        }
+                        Err(_) => panic!("{what}"),
+                    }
                 }
-                feeds_m_s.push(ctrl.last_commanded_speed_m_s());
             }
-            assert!(feeds_m_s.iter().all(|v| *v == 0.0), "{feeds_m_s:?}");
         }
     }
 
@@ -1338,10 +1349,11 @@ mod tests {
                     ..env.clone()
                 };
                 let seen = sees.then_some(&env);
-                let cmd = ctrl.step(t, &robot, &q, &assumed, &beside, seen).unwrap();
+                let result = ctrl.step(t, &robot, &q, &assumed, &beside, seen);
                 assert_eq!(ctrl.phase(), LaserGuidancePhase::Searching);
-                assert_eq!(cmd.status == ControllerStatus::Searching, moves, "step {i}");
-                cmd.status == ControllerStatus::Stopped
+                let searches = result.is_ok_and(|cmd| cmd.status == ControllerStatus::Searching);
+                assert_eq!(searches, moves, "step {i}");
+                ctrl.safety.latched_stop_reason().is_some()
             });
             assert_eq!(stopped, Some(stop), "sees the seam: {sees}");
         }

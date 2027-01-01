@@ -217,6 +217,7 @@ impl LookThenMoveController {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
+        self.safety.check_joints(t_sim, model, q, latest_obs)?;
         let command = self.command(t_sim, model, q, assumed, latest_obs)?;
         Ok(self.safety.judge(t_sim, command))
     }
@@ -256,14 +257,14 @@ impl LookThenMoveController {
             &goal,
             self.cfg.gain_pos,
             self.cfg.gain_rot,
-        );
+        )?;
         let status =
             if pos_err_mm <= self.cfg.converge_pos_mm && rot_err_deg <= self.cfg.converge_rot_deg {
                 ControllerStatus::Converged
             } else {
                 ControllerStatus::Tracking
             };
-        Ok(self.resolver.resolve(model, q, tcp_twist, status, None))
+        self.resolver.resolve(model, q, tcp_twist, status, None)
     }
 }
 
@@ -284,7 +285,9 @@ pub struct GuidanceConfig {
 /// to a joint velocity command.
 ///
 /// Implementations must use only their arguments (no ground truth) and must report loss of
-/// the target through the returned [`ControllerStatus`] rather than keep moving.
+/// the target through the returned [`ControllerStatus`] rather than keep moving. Joint angles that
+/// do not fit the robot are [`crate::ControlError::InvalidInput`]; the time that this lasts counts as
+/// a hold, so it ends in a latched stop.
 pub trait GuidanceLaw: Send {
     /// Which law this is.
     fn kind(&self) -> GuidanceLawKind;
@@ -379,6 +382,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::error::ControlError;
     use crate::jacobian::tests::ur5e_model;
     use crate::target_estimator::{TargetFilterConfig, TargetPoseFilter};
 
@@ -615,48 +619,42 @@ mod tests {
     /// reason, the hold ends in a latched stop after the default dropout limit of 0.5 s.
     #[test]
     fn every_hold_of_a_law_ends_in_a_stop() {
-        type Spoil = fn(&mut ObservationEnvelope<PointSetObservation>, &mut [f64; 6]);
-        let few: Spoil = |env, _| {
+        type Spoil = fn(&mut ObservationEnvelope<PointSetObservation>);
+        let few: Spoil = |env| {
             let obs = env.payload.as_mut().unwrap();
             obs.object_points_m.truncate(2);
             obs.observed_pixels.truncate(2);
             obs.goal_pixels.truncate(2);
         };
         // The camera looks up, away from the table.
-        let looks_up: Spoil = |env, _| {
+        let looks_up: Spoil = |env| {
             let pose = &mut env.assumed_world_se3_camera_at_capture;
             *pose *= UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 3.0);
         };
         // All points on the optical axis.
-        let one_pixel: Spoil = |env, _| {
+        let one_pixel: Spoil = |env| {
             env.payload.as_mut().unwrap().observed_pixels = vec![[160.0, 120.0]; 4];
         };
-        let no_joint_angle: Spoil = |_, q| q[0] = f64::NAN;
         use GuidanceLawKind::{Hybrid25d, Ibvs, LookThenMove, Pbvs};
         let mut undamped = GuidanceConfig::default();
         undamped.ibvs.interaction_damping = 0.0;
         for (kind, spoil, named) in [
             (Pbvs, few, "correspondences"),
             (Pbvs, looks_up, "intersection failed"),
-            (Pbvs, no_joint_angle, "non-finite"),
             (Ibvs, few, "features"),
             (Ibvs, one_pixel, "singular"),
-            (Ibvs, no_joint_angle, "non-finite"),
             (Hybrid25d, few, "four point features"),
             (Hybrid25d, one_pixel, "degenerate"),
-            (Hybrid25d, no_joint_angle, "non-finite"),
             (LookThenMove, few, "look failed"),
             (LookThenMove, looks_up, "look failed"),
-            (LookThenMove, no_joint_angle, "non-finite"),
         ] {
             let (robot, assumed, task, mut env) = off_goal_setup();
             let mut law = build_guidance_law(kind, &task, &undamped);
-            let mut q = Q;
-            spoil(&mut env, &mut q);
+            spoil(&mut env);
             for i in 0..=60_u32 {
                 let t = f64::from(i) * 0.01;
                 (env.seq, env.capture_time_s) = (u64::from(i), t);
-                let cmd = law.step(t, &robot, &q, &assumed, Some(&env)).unwrap();
+                let cmd = law.step(t, &robot, &Q, &assumed, Some(&env)).unwrap();
                 let what = format!("{kind:?}, {named}, t = {t} s: {:?}", cmd.reason);
                 assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0), "{what}");
                 let stopped = cmd.status == ControllerStatus::Stopped;
@@ -675,27 +673,46 @@ mod tests {
         }
     }
 
-    /// After its look the law ignores the camera, but not a hold: a joint angle that is not a
-    /// number stops the robot 0.5 s after it first appears.
+    /// Joint angles that do not fit the robot give an error and no command, and the time counts as a
+    /// hold. After less than the dropout limit of 0.5 s the law goes on, after that it has stopped.
+    /// Look-then-move ignores the camera after its look (the image is 3 s old here), but not this.
     #[test]
-    fn look_then_move_stops_after_a_hold_that_follows_the_look() {
-        let (robot, assumed, task, env) = off_goal_setup();
-        let kind = GuidanceLawKind::LookThenMove;
-        let mut law = build_guidance_law(kind, &task, &GuidanceConfig::default());
-        for i in 0..=350_u32 {
-            let t = f64::from(i) * 0.01;
-            let mut q = Q;
-            if i >= 300 {
-                q[0] = f64::NAN;
+    fn a_law_without_good_joint_angles_for_too_long_has_stopped() {
+        let mut not_a_number = Q;
+        not_a_number[0] = f64::NAN;
+        for kind in GuidanceLawKind::ALL {
+            for bad in [&not_a_number[..], &Q[..5]] {
+                for (bad_steps, expected) in [
+                    (40, ControllerStatus::Tracking),
+                    (51, ControllerStatus::Stopped),
+                ] {
+                    let (robot, assumed, task, mut env) = off_goal_setup();
+                    let mut law = build_guidance_law(kind, &task, &GuidanceConfig::default());
+                    for i in 0..=300 + bad_steps {
+                        let t = f64::from(i) * 0.01;
+                        if kind != GuidanceLawKind::LookThenMove {
+                            (env.seq, env.capture_time_s) = (i as u64, t);
+                        }
+                        let what = format!("{kind:?}, {} angles, t = {t} s", bad.len());
+                        if (300..300 + bad_steps).contains(&i) {
+                            let result = law.step(t, &robot, bad, &assumed, Some(&env));
+                            let refused = matches!(result, Err(ControlError::InvalidInput(_)));
+                            assert!(refused, "{what}: {result:?}");
+                            continue;
+                        }
+                        let cmd = law.step(t, &robot, &Q, &assumed, Some(&env)).unwrap();
+                        if i < 300 {
+                            assert!(cmd.status.is_following(), "{what}: {cmd:?}");
+                        } else if expected == ControllerStatus::Stopped {
+                            assert_eq!(cmd.status, expected, "{what}");
+                            assert_eq!(cmd.joint_vel_rad_s, [0.0; 6], "{what}");
+                            assert!(cmd.reason.unwrap().contains("joint angles"), "{what}");
+                        } else {
+                            assert!(cmd.status.is_following(), "{what}: {cmd:?}");
+                        }
+                    }
+                }
             }
-            // The only image is 3 s old when the joint angle is lost.
-            let cmd = law.step(t, &robot, &q, &assumed, Some(&env)).unwrap();
-            let expected = match i {
-                0..300 => ControllerStatus::Tracking,
-                300..350 => ControllerStatus::Hold,
-                _ => ControllerStatus::Stopped,
-            };
-            assert_eq!(cmd.status, expected, "t = {t} s: {:?}", cmd.reason);
         }
     }
 }

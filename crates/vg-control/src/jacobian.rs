@@ -5,6 +5,8 @@ use nalgebra::{Isometry3, Matrix6, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
 use vg_core::{ControllerStatus, RobotCommand};
 
+use crate::error::{Result, check_joints};
+
 /// Tuning parameters for [`DlsVelocityResolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -102,10 +104,12 @@ impl DlsVelocityResolver {
     /// down as a whole. `Tracking` then becomes `LimitSaturated`; every other status stays, since it
     /// names a phase. The limit is added to the reason in both cases.
     ///
-    /// A non-finite twist, joint position or solution gives a zero `Hold` command: the speed
-    /// clamps below compare with `>`, which a NaN would pass. So does a singular system, which
-    /// only a configuration without damping can produce.
-    #[must_use]
+    /// A non-finite twist or solution gives a zero `Hold` command: the speed clamps below compare
+    /// with `>`, which a NaN would pass. So does a singular system, which only a configuration
+    /// without damping can produce.
+    ///
+    /// # Errors
+    /// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot.
     pub fn resolve(
         &self,
         model: &RobotModel,
@@ -113,13 +117,14 @@ impl DlsVelocityResolver {
         tcp_twist_base: [f64; 6],
         nominal_status: ControllerStatus,
         reason: Option<String>,
-    ) -> RobotCommand {
-        if !tcp_twist_base.iter().chain(q).all(|v| v.is_finite()) {
-            return Self::zero_command(
+    ) -> Result<RobotCommand> {
+        check_joints(model, q)?;
+        if !tcp_twist_base.iter().all(|v| v.is_finite()) {
+            return Ok(Self::zero_command(
                 model.dof(),
                 ControllerStatus::Hold,
-                "non-finite twist or joint position",
-            );
+                "non-finite twist",
+            ));
         }
         let mut twist = tcp_twist_base;
         let mut status = nominal_status;
@@ -161,20 +166,20 @@ impl DlsVelocityResolver {
         let damped = jjt + Matrix6::identity() * (lambda * lambda);
         let twist_vec = Vector6::from_row_slice(&twist);
         let Some(solved) = damped.lu().solve(&twist_vec).map(|y| jac.transpose() * y) else {
-            return Self::zero_command(
+            return Ok(Self::zero_command(
                 model.dof(),
                 ControllerStatus::Hold,
                 "joint velocity system is singular",
-            );
+            ));
         };
 
         let mut q_dot: Vec<f64> = solved.iter().copied().collect();
         if !q_dot.iter().all(|v| v.is_finite()) {
-            return Self::zero_command(
+            return Ok(Self::zero_command(
                 model.dof(),
                 ControllerStatus::Hold,
                 "non-finite joint velocity",
-            );
+            ));
         }
         // Proportionally scale joint velocities so the slowest-ratio joint hits v_lim without skewing Cartesian path.
         let mut joint_scale = 1.0_f64;
@@ -194,13 +199,13 @@ impl DlsVelocityResolver {
             add_reason(&mut out_reason, "joint velocity limit saturated");
         }
 
-        RobotCommand {
+        Ok(RobotCommand {
             joint_vel_rad_s: q_dot,
             tcp_twist_base: twist,
             status,
             reason: out_reason,
             stop_cause: None,
-        }
+        })
     }
 
     /// Emit a zero-velocity command with the provided status and reason. A stop comes from
@@ -257,7 +262,9 @@ pub(crate) mod tests {
             lambda_max: 0.0,
             ..Default::default()
         });
-        let cmd = resolver.resolve(&model, &q, tcp_twist, ControllerStatus::Tracking, None);
+        let cmd = resolver
+            .resolve(&model, &q, tcp_twist, ControllerStatus::Tracking, None)
+            .unwrap();
 
         let dt = 1e-5;
         let q_next: Vec<f64> = q
@@ -282,7 +289,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn non_finite_twist_or_joints_give_a_zero_hold_command() {
+    fn a_non_finite_twist_gives_a_zero_hold_command() {
         let model = ur5e_model();
         let q = [0.1, -FRAC_PI_2, FRAC_PI_2, -FRAC_PI_2, -FRAC_PI_2, 0.2];
         let resolver = DlsVelocityResolver::new(DlsConfig::default());
@@ -290,17 +297,13 @@ pub(crate) mod tests {
         for bad in [f64::NAN, f64::INFINITY] {
             let mut twist = ok;
             twist[4] = bad;
-            let mut q_bad = q;
-            q_bad[2] = bad;
-            for cmd in [
-                resolver.resolve(&model, &q, twist, ControllerStatus::Tracking, None),
-                resolver.resolve(&model, &q_bad, ok, ControllerStatus::Tracking, None),
-            ] {
-                assert_eq!(cmd.status, ControllerStatus::Hold);
-                assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0));
-                assert!(cmd.tcp_twist_base.iter().all(|v| *v == 0.0));
-                assert!(cmd.reason.unwrap().contains("non-finite"));
-            }
+            let cmd = resolver
+                .resolve(&model, &q, twist, ControllerStatus::Tracking, None)
+                .unwrap();
+            assert_eq!(cmd.status, ControllerStatus::Hold);
+            assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0));
+            assert!(cmd.tcp_twist_base.iter().all(|v| *v == 0.0));
+            assert!(cmd.reason.unwrap().contains("non-finite"));
         }
     }
 
@@ -311,16 +314,22 @@ pub(crate) mod tests {
         let resolver = DlsVelocityResolver::new(DlsConfig::default());
         // The default limit is 0.25 m/s; no joint limit is reached here.
         let fast = [0.4, 0.0, 0.0, 0.0, 0.0, 0.0];
-        let cmd = resolver.resolve(&model, &q, fast, ControllerStatus::Tracking, None);
+        let cmd = resolver
+            .resolve(&model, &q, fast, ControllerStatus::Tracking, None)
+            .unwrap();
         assert_eq!(cmd.status, ControllerStatus::LimitSaturated);
         assert!(cmd.reason.unwrap().contains("Cartesian"));
         // 2 rad/s passes the 1.6 rad/s limit and, once clamped, still a joint limit.
         let turning = [0.0, 0.0, 0.0, 0.0, 0.0, 2.0];
-        let cmd = resolver.resolve(&model, &q, turning, ControllerStatus::Tracking, None);
+        let cmd = resolver
+            .resolve(&model, &q, turning, ControllerStatus::Tracking, None)
+            .unwrap();
         assert_eq!(cmd.status, ControllerStatus::LimitSaturated);
         assert!(cmd.reason.unwrap().contains("joint"));
         let slow = [0.2, 0.0, 0.0, 0.0, 0.0, 0.0];
-        let cmd = resolver.resolve(&model, &q, slow, ControllerStatus::Tracking, None);
+        let cmd = resolver
+            .resolve(&model, &q, slow, ControllerStatus::Tracking, None)
+            .unwrap();
         assert_eq!(cmd.status, ControllerStatus::Tracking);
     }
 
@@ -359,7 +368,9 @@ pub(crate) mod tests {
             ..DlsConfig::default()
         });
         let twist = [0.0, 0.05, 0.0, 0.0, 0.0, 0.1];
-        let cmd = resolver.resolve(&model, &[0.0], twist, ControllerStatus::Tracking, None);
+        let cmd = resolver
+            .resolve(&model, &[0.0], twist, ControllerStatus::Tracking, None)
+            .unwrap();
         assert_eq!(cmd.status, ControllerStatus::Hold, "{:?}", cmd.reason);
         assert!(cmd.reason.unwrap().contains("singular"));
         assert_eq!(cmd.joint_vel_rad_s, vec![0.0]);
@@ -374,7 +385,9 @@ pub(crate) mod tests {
         let turning = [0.0, 0.0, 0.0, 0.0, 0.0, 2.0];
         for status in [ControllerStatus::Searching, ControllerStatus::Approaching] {
             for (twist, limit) in [(fast, "Cartesian"), (turning, "joint")] {
-                let cmd = resolver.resolve(&model, &q, twist, status, Some("why".to_owned()));
+                let cmd = resolver
+                    .resolve(&model, &q, twist, status, Some("why".to_owned()))
+                    .unwrap();
                 assert_eq!(cmd.status, status);
                 let reason = cmd.reason.unwrap();
                 assert!(reason.contains(limit), "{reason}");
@@ -385,7 +398,9 @@ pub(crate) mod tests {
         let stretched = [0.1, -FRAC_PI_2, 0.0, 0.0, 0.0, 0.0];
         let slow = [0.01, 0.0, 0.0, 0.0, 0.0, 0.0];
         for nominal in [ControllerStatus::Tracking, ControllerStatus::LimitSaturated] {
-            let cmd = resolver.resolve(&model, &stretched, slow, nominal, None);
+            let cmd = resolver
+                .resolve(&model, &stretched, slow, nominal, None)
+                .unwrap();
             assert_eq!(cmd.status, ControllerStatus::SingularityGuard);
         }
     }
