@@ -13,6 +13,8 @@ Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers
 | `e0_calibration_mismatch` | A | 104 | 2.99 s / ~25 ms | 3.281 / 3.325 | 1.494 | Unmodeled `3 mm / 1.5 deg` hand-eye offset |
 | `e0_lost_observation_stop` | A | 105 | 2.49 s / ~17 ms | 0.004 / 0.015 | 0.021 | Latches `Stopped` safely (`32.0%` coverage) |
 
+**Hash renewed on 2027-01-01: `e0_ibvs_converge`.** The goal pixels came from the true camera. They now come from the assumed calibration, as in every other pose-reach run, because a real program knows no other. The preset has no calibration error, so both are the same up to rounding: no pose of the run moves by more than 1.2e-12 mm, and every number in the table stays.
+
 ## E1, E2, E4 — Tier B, synthetic image (lit cell, ADR 0012; `edge_sigma = 0.24 mm`, `noise_std = 2.0 DN`)
 
 | Scenario / Case | Tier | Seed | Sim / Wall (release) | Cross-track / Boundary RMS (mm) | Yaw RMS (deg) | Notes |
