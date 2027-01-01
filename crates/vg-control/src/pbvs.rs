@@ -114,7 +114,7 @@ impl PbvsController {
             return Ok(DlsVelocityResolver::zero_command(
                 dof,
                 ControllerStatus::Hold,
-                "ray-plane intersection failed for PBVS points",
+                "no part pose: ray-plane intersection failed, or the normal of the part contradicts its points",
             ));
         };
         let desired_world_se3_cam = est_world_se3_obj * self.object_se3_cam_goal;
@@ -145,6 +145,9 @@ impl PbvsController {
 /// lifted to its measured 3D depth and fitted by 6-DOF Kabsch SVD without any `z_table = 0`
 /// assumption. Otherwise, observed pixels are back-projected onto the assumed worktable plane
 /// through the assumed camera pose at exposure time (`env.assumed_world_se3_camera_at_capture`).
+///
+/// Returns `None` when there is no pose: fewer than three rays meet the plane, or the measured
+/// `surface_normal_cam` does not agree with the rotation that the lifted points fix.
 /// Shared by [`PbvsController`], the look-then-move law, and the target pose filter.
 pub fn estimate_world_se3_object(
     env: &ObservationEnvelope<PointSetObservation>,
@@ -241,16 +244,17 @@ fn estimate_world_se3_object_3d(
     } else {
         1.0
     };
-    let mut rot_mat = u * Matrix3::from_diagonal(&Vector3::new(1.0, 1.0, d_sign)) * v_t;
-    // If coplanar points had exact zero third singular value with opposite-signed normal vs camera,
-    // verify consistency with camera viewing half-space (`obs.surface_normal_cam` or camera `-Z`).
+    let rot_mat = u * Matrix3::from_diagonal(&Vector3::new(1.0, 1.0, d_sign)) * v_t;
+    // Coplanar points fix one proper rotation, and with it the side of the face that the camera sees.
+    // If the measured normal points to the other side, only a reflection would agree with both, so
+    // the points or the normal are wrong and there is no pose. A normal that cannot be compared
+    // (not a number, or across the one of the pose) confirms nothing either.
     if let Some(n_cam) = obs.surface_normal_cam {
         let expected_n_w =
             env.assumed_world_se3_camera_at_capture.rotation * Vector3::from_row_slice(&n_cam);
-        if (rot_mat * Vector3::z()).dot(&expected_n_w) < 0.0 {
-            let mut u_corr = u;
-            u_corr.set_column(2, &(-u.column(2)));
-            rot_mat = u_corr * Matrix3::from_diagonal(&Vector3::new(1.0, 1.0, d_sign)) * v_t;
+        let agreement = (rot_mat * Vector3::z()).dot(&expected_n_w);
+        if agreement.is_nan() || agreement <= 0.0 {
+            return Ok(None);
         }
     }
     let rot = UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix_unchecked(rot_mat));
@@ -364,8 +368,13 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn estimate_world_se3_object_recovers_elevated_tilted_6dof_from_stereo_depths() {
+    /// Four corners of a tilted part 25 mm above the table, as a stereo pair reports them: the true
+    /// pose of the part, and an observation with the measured depths (m) and the normal of the face.
+    fn tilted_part() -> (
+        AssumedCalibration,
+        Isometry3<f64>,
+        ObservationEnvelope<PointSetObservation>,
+    ) {
         let cam_cal = CameraCalibration {
             params: CameraParams::new(
                 ProjectionParams::Pinhole,
@@ -425,7 +434,7 @@ mod tests {
         let n_cam = cam_se3_obj.rotation * Vector3::z();
         let env = ObservationEnvelope {
             seq: 1,
-            camera_id: CameraId::EyeInHandLeft,
+            camera_id: CameraId::EyeInHand,
             capture_time_s: 0.0,
             arrival_time_s: 0.0,
             frame_id: "cam".to_owned(),
@@ -433,16 +442,21 @@ mod tests {
             quality: 1.0,
             status: ObservationStatus::Valid,
             timings: Default::default(),
-            payload: None,
+            payload: Some(PointSetObservation {
+                object_points_m: obj_pts.to_vec(),
+                observed_pixels: pixels.clone(),
+                goal_pixels: pixels,
+                feature_depths_m: Some(depths),
+                surface_normal_cam: Some([n_cam.x, n_cam.y, n_cam.z]),
+            }),
         };
-        let obs = PointSetObservation {
-            object_points_m: obj_pts.to_vec(),
-            observed_pixels: pixels.clone(),
-            goal_pixels: pixels,
-            feature_depths_m: Some(depths),
-            surface_normal_cam: Some([n_cam.x, n_cam.y, n_cam.z]),
-        };
-        let recovered = estimate_world_se3_object(&env, &obs, &assumed)
+        (assumed, true_world_se3_obj, env)
+    }
+
+    #[test]
+    fn estimate_world_se3_object_recovers_elevated_tilted_6dof_from_stereo_depths() {
+        let (assumed, true_world_se3_obj, env) = tilted_part();
+        let recovered = estimate_world_se3_object(&env, env.payload.as_ref().unwrap(), &assumed)
             .unwrap()
             .expect("3D rigid fit");
         let pos_err = (recovered.translation.vector - true_world_se3_obj.translation.vector).norm();
@@ -452,5 +466,74 @@ mod tests {
             .to_degrees();
         assert!(pos_err < 1e-6, "6-DOF pos err {pos_err:.3e} m");
         assert!(rot_err_deg < 1e-4, "6-DOF rot err {rot_err_deg:.3e} deg");
+    }
+    /// The corners are coplanar, so exactly one rotation brings them onto the measured points, and it
+    /// turns the face of the part to the camera. Two inputs contradict that: a normal that points away
+    /// from the camera, and the corners of the mirrored part (x and -x swapped), which fit only with
+    /// the face turned away. No pose agrees with all of the data, so there is none to return.
+    #[test]
+    fn a_normal_that_no_rotation_agrees_with_gives_no_pose() {
+        let (assumed, _, env) = tilted_part();
+        let mut turned_normal = env.payload.clone().unwrap();
+        turned_normal.surface_normal_cam = turned_normal.surface_normal_cam.map(|n| n.map(|v| -v));
+        let mut mirrored_part = env.payload.clone().unwrap();
+        for p in &mut mirrored_part.object_points_m {
+            p[0] = -p[0];
+        }
+        let mut unknown_normal = env.payload.clone().unwrap();
+        unknown_normal.surface_normal_cam = Some([f64::NAN; 3]);
+        for (what, obs) in [
+            ("turned normal", turned_normal),
+            ("mirrored part", mirrored_part),
+            ("normal that is not a number", unknown_normal),
+        ] {
+            let pose = estimate_world_se3_object(&env, &obs, &assumed).unwrap();
+            // The distance (mm) between each measured corner and the corner of the returned pose.
+            let miss_mm = pose.map(|world_se3_obj| {
+                let cam = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)
+                    .unwrap();
+                let depths = obs.feature_depths_m.as_ref().unwrap();
+                (obs.object_points_m.iter().zip(&obs.observed_pixels))
+                    .zip(depths)
+                    .map(|((p, px), z)| {
+                        let d = cam.backproject_pixel(&Point2::new(px[0], px[1])).direction;
+                        let seen =
+                            env.assumed_world_se3_camera_at_capture * Point3::from(d / d.z * *z);
+                        m_to_mm((world_se3_obj * Point3::from_slice(p) - seen).norm())
+                    })
+                    .fold(0.0, f64::max)
+            });
+            assert!(
+                pose.is_none(),
+                "{what}: a pose that misses by {miss_mm:?} mm"
+            );
+        }
+    }
+
+    /// Without a pose the arm holds, and a hold that lasts becomes a stop.
+    #[test]
+    fn a_contradicted_normal_holds_the_arm_and_then_stops_it() {
+        let model = crate::jacobian::tests::ur5e_model();
+        let (assumed, _, mut env) = tilted_part();
+        let obs = env.payload.as_mut().unwrap();
+        obs.surface_normal_cam = obs.surface_normal_cam.map(|n| n.map(|v| -v));
+        let cfg = PbvsConfig::default();
+        let mut law = PbvsController::new(cfg, Isometry3::translation(0.0, 0.0, 0.35));
+        let q = [0.1, -1.5, 1.5, -1.5, -1.5, 0.2];
+        let mut status_at = |t_sim: f64| {
+            env.seq += 1;
+            env.capture_time_s = t_sim;
+            let cmd = law.step(t_sim, &model, &q, &assumed, Some(&env)).unwrap();
+            assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0), "{cmd:?}");
+            if t_sim == 0.0 {
+                let reason = cmd.reason.unwrap();
+                assert!(reason.contains("normal of the part"), "{reason}");
+            }
+            cmd.status
+        };
+        assert_eq!(status_at(0.0), ControllerStatus::Hold);
+        let steps = (cfg.safety.max_dropout_s / 0.01).ceil() as usize + 1;
+        let last = (1..=steps).map(|i| status_at(i as f64 * 0.01)).last();
+        assert_eq!(last, Some(ControllerStatus::Stopped));
     }
 }
