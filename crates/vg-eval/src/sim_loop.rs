@@ -343,6 +343,11 @@ pub(crate) struct LoopKernel<'a> {
 /// behind by less than that gives the first images a pose.
 pub(crate) const REST_BEFORE_START_S: f64 = 2.0;
 
+/// Time between two images of the wrist camera (s).
+pub(crate) fn camera_period_s(cfg: &ScenarioConfig) -> f64 {
+    1.0 / cfg.timing.camera_fps.max(1.0)
+}
+
 /// Number of steps of a run, at least one.
 pub(crate) fn step_count(cfg: &ScenarioConfig) -> usize {
     (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize
@@ -370,7 +375,7 @@ impl<'a> LoopKernel<'a> {
             true_q,
             q_dot: vec![0.0_f64; dof],
             next_capture_s: 0.0,
-            cam_period_s: 1.0 / cfg.timing.camera_fps.max(1.0),
+            cam_period_s: camera_period_s(cfg),
             n_steps: step_count(cfg),
             files,
             stages: StageTimer::default(),

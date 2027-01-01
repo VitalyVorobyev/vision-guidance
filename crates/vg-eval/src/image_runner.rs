@@ -6,24 +6,22 @@ use std::rc::Rc;
 use anyhow::{Context, Result};
 use nalgebra::{Isometry3, Point3, Translation3, Vector2, Vector3};
 use serde::{Deserialize, Serialize};
-use vg_control::{
-    ContourFollowerController, GuidedPoint, MAX_CAPTURE_LEAD_S, OpenLoopPathController,
-    desired_downward_camera_rotation,
-};
+use vg_control::{OpenLoopPathController, desired_downward_camera_rotation};
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
-    CameraCalibration, CameraId, ControllerStatus, DeterministicRng, ExperimentLog,
-    LocalEdgeObservation, ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent,
-    RecoveryEventKind, RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt,
-    StopCause, TaskError,
+    CameraId, ControllerStatus, DeterministicRng, ExperimentLog, ObservationStatus,
+    ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RecoveryEventKind, RobotCommand,
+    StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
 };
 use vg_perception::{
-    ContourDiagnostics, ContourExtractConfig, GlobalContourModel, GlobalPoseProposal,
-    GlobalVerifyOutcome, LocalTrackerConfig, ReacquireConfig, StereoEdgeConfig, StereoEdgeTracker,
-    build_global_contour_model, extract_unknown_contour, find_global_proposal,
-    shift_curve_table_mm, track_hierarchical_edge, track_local_edge, verify_global_proposal,
+    ContourDiagnostics, ContourExtractConfig, GlobalPoseProposal, LocalTrackerConfig,
+    ReacquireConfig, extract_unknown_contour,
 };
-use vg_runtime::{FoundContour, PlannedPath, find_contour_in_pair};
+use vg_runtime::{
+    ContourFrame, ContourNotice, ContourPerceiver, ContourPerceptionConfig, ContourSearch,
+    ContourUpdate, FoundContour, PlannedPath, ProposalCheck, ProposalOutcome, WristEyes,
+    WristImages, find_contour_in_pair,
+};
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
     ArmCapsule, Cell, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, TimingPerturbations,
@@ -33,6 +31,7 @@ use vision_metrology::curve::Curve;
 use vision_metrology::{Image, Point2f};
 
 use crate::calibration_fault::{fail_on, false_alarm, right_eye_shift_across_px};
+use crate::contour_host::ContourHost;
 use crate::contour_travel::{ContourTravel, PartJump};
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
@@ -42,10 +41,10 @@ use crate::scenarios::{
     ControllerMode, ExternalPriorMode, PlanarContourSpec, ScenarioConfig, ShapePreset,
 };
 use crate::sim_loop::{
-    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, lost_summary, run_loop,
-    solve_camera_ik,
+    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, camera_period_s, lost_summary,
+    run_loop, solve_camera_ik,
 };
-use crate::tip::{LossReport, Tip, guided_point};
+use crate::tip::{Tip, guided_point};
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
 
@@ -440,25 +439,6 @@ impl ImageCaches {
     }
 }
 
-/// Latest live eye-in-hand capture: time, image, assumed camera pose (H16).
-struct EihFrame {
-    /// Exposure time as stamped (s).
-    stamp_s: f64,
-    image: Image<u8>,
-    /// Assumed camera pose at the stamped time.
-    assumed_world_se3_cam: Isometry3<f64>,
-}
-
-impl EihFrame {
-    fn new(s: &StepCtx, image: &Image<u8>) -> Self {
-        Self {
-            stamp_s: s.cap_stamp_s,
-            image: image.clone(),
-            assumed_world_se3_cam: s.assumed_cam_cap,
-        }
-    }
-}
-
 /// A Tier-3 relocalisation proposal in the evaluation loop, with the evaluation-only mark
 /// of the adversarial proposals the runner injects (scored, never shown to perception).
 #[derive(Clone, Debug)]
@@ -508,9 +488,16 @@ fn make_adversarial_false_proposal(
     })
 }
 
-/// The tier B image loop (E1 open loop, E2/E4/E6 contour following): external acquisition,
-/// eye-in-hand local / hierarchical / stereo edge tracking, slow Tier-3 global
-/// relocalisation with a geometric consistency gate, and scoring against the true SDF.
+/// What steers the arm of an image run.
+enum Steering {
+    /// The path of the start, without looking (the baseline).
+    OpenLoop(Box<OpenLoopPathController>),
+    /// The objects of `vg-runtime`.
+    ClosedLoop(Box<ContourHost>),
+}
+
+/// The tier B image loop (E1 open loop, E2/E4/E6 contour following): it renders what the cameras
+/// see, calls `vg-runtime`, and scores against the true SDF.
 struct ImageMode {
     /// The settings of the contour run.
     run: PlanarContourSpec,
@@ -519,36 +506,24 @@ struct ImageMode {
     caches: ImageCaches,
     world_se3_cam_ext_true: Isometry3<f64>,
     assumed_ext_cam: Isometry3<f64>,
-    assumed_table: Isometry3<f64>,
-    active_world_se3_plane: Isometry3<f64>,
     /// The tool that the run brings to the edge.
     tip: Option<Tip>,
-    /// What the run brings over the edge.
-    point: GuidedPoint,
-    loss: LossReport,
-    contour_ctrl: ContourFollowerController,
-    open_loop_ctrl: OpenLoopPathController,
-    edge: ObsChannel<LocalEdgeObservation>,
-    active_prior_curve: Option<Curve>,
-    global_model: Option<GlobalContourModel>,
+    steering: Steering,
+    /// The contour that the external view gave at the start; `None` for a line.
+    start_contour: Option<Curve>,
+    /// Looks for the part in the external view while the arm moves.
+    search: Option<ContourSearch>,
     global: ObsChannel<RelocProposal>,
     global_timing: TimingPerturbations,
     global_period_s: f64,
     next_global_capture_s: f64,
     next_false_inject_idx: usize,
-    /// The last wrist image in which the edge was measured.
-    prev_eih_img: Option<Image<u8>>,
-    latest_eih_frame: Option<EihFrame>,
-    last_eih_usable: bool,
     stop_event_emitted: bool,
     pitch_fault_emitted: bool,
     /// Why the pitch fault that was reported does not exist.
     false_alarm: Option<String>,
     /// The part in the true left eye for the image pairs that count towards a pitch fault.
     stereo_views: Vec<Isometry3<f64>>,
-    reacq_cfg: ReacquireConfig,
-    stereo_edge_tracker: Option<StereoEdgeTracker>,
-    hint_s_mm: f64,
     /// True travel along the true contour, from the first scored step on.
     travel: Option<ContourTravel>,
     part_jump: PartJump,
@@ -621,36 +596,19 @@ impl ImageMode {
             "IK failed for start contour pose",
         )?;
 
-        let assumed_ext_cam = assumed.external_camera()?.parent_se3_camera;
-        let global_model = if run.global_reloc_fps > 0.0
-            && let Some(ref c) = prior_curve
+        let search = if run.global_reloc_fps > 0.0
+            && let Some(contour) = &prior_curve
         {
-            Some(build_global_contour_model(
+            let gate = ReacquireConfig::default();
+            Some(ContourSearch::new(
+                assumed.clone(),
                 &acq.ext_img,
-                c,
-                assumed,
-                &assumed_ext_cam,
+                contour,
+                gate,
             )?)
         } else {
             None
         };
-        let stereo_edge_tracker = caches.eih_stereo.is_some().then(|| {
-            StereoEdgeTracker::new(
-                StereoEdgeConfig {
-                    local: LocalTrackerConfig {
-                        reject_glare_stations: run.reject_glare_stations,
-                        ..LocalTrackerConfig::default()
-                    },
-                    pixel_sigma_px: cell
-                        .assumed_calibration()
-                        .inner()
-                        .uncertainty
-                        .pixel_noise_floor_px,
-                    ..StereoEdgeConfig::default()
-                },
-                Some(world_se3_plane),
-            )
-        });
         let open_path_len_mm = (!prior_curve.as_ref().is_some_and(Curve::is_closed)).then(|| {
             waypoints_world_m
                 .windows(2)
@@ -658,6 +616,44 @@ impl ImageMode {
                 .sum()
         });
         let path_start_tangent = tangents_world[0];
+        let steering = if run.controller == ControllerMode::OpenLoopBaseline {
+            Steering::OpenLoop(Box::new(OpenLoopPathController::new(
+                run.contour,
+                point,
+                waypoints_world_m,
+                tangents_world,
+            )))
+        } else {
+            let perception = ContourPerceptionConfig {
+                eyes: if caches.eih_stereo.is_some() {
+                    WristEyes::Pair { world_se3_plane }
+                } else {
+                    WristEyes::One
+                },
+                point,
+                follow_part: run.contour.use_delay_filter,
+                tracker: LocalTrackerConfig {
+                    reject_glare_stations: run.reject_glare_stations,
+                    ..LocalTrackerConfig::default()
+                },
+                proposals: (run.global_reloc_fps > 0.0 || run.inject_false_proposals).then(|| {
+                    ProposalCheck {
+                        frame_period_s: camera_period_s(cfg),
+                        max_frame_age_s: run.contour.safety.max_stale_s,
+                        gate: ReacquireConfig::default(),
+                    }
+                }),
+            };
+            // The other controllers have no target in such a run, so their arm holds at the start.
+            let follows = run.is_closed_loop();
+            let perceiver = prior_curve
+                .clone()
+                .filter(|_| follows)
+                .map(|contour| ContourPerceiver::new(assumed.clone(), contour, perception))
+                .transpose()?;
+            let host = ContourHost::new(cell, cfg.dt_s, &q0, point, run.contour, perceiver)?;
+            Steering::ClosedLoop(Box::new(host))
+        };
 
         let mode = Self {
             run: run.clone(),
@@ -665,22 +661,11 @@ impl ImageMode {
             scene_shape: Rc::new(scene_shape),
             caches,
             world_se3_cam_ext_true: true_poses_init.world_se3_cam_ext,
-            assumed_ext_cam,
-            assumed_table: *assumed.world_se3_table()?,
-            active_world_se3_plane: world_se3_plane,
+            assumed_ext_cam: assumed.external_camera()?.parent_se3_camera,
             tip: Tip::of(cell.cell(), cfg),
-            point,
-            loss: LossReport::default(),
-            contour_ctrl: ContourFollowerController::new(run.contour, point),
-            open_loop_ctrl: OpenLoopPathController::new(
-                run.contour,
-                point,
-                waypoints_world_m,
-                tangents_world,
-            ),
-            edge: ObsChannel::new(),
-            active_prior_curve: prior_curve,
-            global_model,
+            steering,
+            start_contour: prior_curve,
+            search,
             global: ObsChannel::new(),
             global_timing: TimingPerturbations {
                 camera_fps: run.global_reloc_fps.max(1.0),
@@ -701,16 +686,10 @@ impl ImageMode {
             },
             next_global_capture_s: 0.25,
             next_false_inject_idx: 0,
-            prev_eih_img: None,
-            latest_eih_frame: None,
-            last_eih_usable: true,
             stop_event_emitted: false,
             pitch_fault_emitted: false,
             false_alarm: None,
             stereo_views: Vec::new(),
-            reacq_cfg: ReacquireConfig::default(),
-            stereo_edge_tracker,
-            hint_s_mm: 0.0,
             travel: None,
             part_jump: PartJump::default(),
             path_start_tangent,
@@ -726,10 +705,22 @@ impl ImageMode {
         Ok((mode, q0))
     }
 
+    /// The contour as the perceiver has it, or the one of the start without a perceiver.
+    fn contour(&self) -> Option<&Curve> {
+        let perceiver = match &self.steering {
+            Steering::ClosedLoop(host) => host.perceiver(),
+            Steering::OpenLoop(_) => None,
+        };
+        match perceiver {
+            Some(perceiver) => Some(perceiver.contour_mm()),
+            None => self.start_contour.as_ref(),
+        }
+    }
+
     /// Global relocalisation stage, capture side: render the external view on the slow
     /// Tier-3 timer and enqueue a shape-matcher proposal, if any.
     fn capture_global_proposal(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
-        let Some(ref gmodel) = self.global_model else {
+        let Some(search) = &self.search else {
             return Ok(());
         };
         if s.t_sim + 1e-12 < self.next_global_capture_s {
@@ -746,17 +737,7 @@ impl ImageMode {
             &RenderConfig::default(),
             &mut k.rng,
         );
-        let found = match find_global_proposal(
-            &ext_cur,
-            gmodel,
-            cell.assumed_calibration(),
-            &self.assumed_ext_cam,
-            &self.reacq_cfg,
-        ) {
-            Err(why) if why.is_wrong_setup() => return Err(why.into()),
-            found => found.ok().flatten(),
-        };
-        if let Some(prop) = found {
+        if let Some(prop) = search.find(&ext_cur)? {
             self.global.push_with(
                 &self.global_timing,
                 &mut k.rng,
@@ -786,10 +767,11 @@ impl ImageMode {
                 .false_proposal_times_s
                 .get(self.next_false_inject_idx)
             && s.t_sim + 1e-12 >= t_inj
-            && let Some(ref cur) = self.active_prior_curve
+            && let Some(cur) = self.contour()
         {
+            let fake = make_adversarial_false_proposal(cur, [28.0, -22.0], 25.0);
             self.next_false_inject_idx += 1;
-            if let Ok(fake) = make_adversarial_false_proposal(cur, [28.0, -22.0], 25.0) {
+            if let Ok(fake) = fake {
                 self.global.push_with(
                     &self.global_timing,
                     &mut k.rng,
@@ -807,360 +789,127 @@ impl ImageMode {
         }
     }
 
-    /// Keep where the edge was expected in the images of `cameras` if they do not show it.
-    fn note_loss(
-        &mut self,
-        usable: bool,
-        near: Option<&Point3<f64>>,
-        world_se3_plane: &Isometry3<f64>,
-        cameras: &[(&CameraCalibration, Isometry3<f64>)],
-    ) -> Result<()> {
-        if usable {
-            self.loss.seen();
-        } else if let (Some(near), Some(prior)) = (near, self.active_prior_curve.as_ref()) {
-            let tip = world_se3_plane.inverse() * near;
-            let tip_mm = Point2f::new(m_to_mm(tip.x) as f32, m_to_mm(tip.y) as f32);
-            let edge = prior.nearest(tip_mm, 2.0)?.point;
-            let [x, y] = [edge.x, edge.y].map(|mm| mm_to_m(f64::from(mm)));
-            let edge = world_se3_plane * Point3::new(x, y, 0.0);
-            self.loss.lost(&edge, cameras);
-        }
-        Ok(())
-    }
-
-    /// Slowly re-anchor the active prior on a moving workpiece from the observation only.
-    fn anchor_prior(&mut self, obs: &LocalEdgeObservation, world_se3_plane: &Isometry3<f64>) {
-        if let Some(cur_curve) = self.active_prior_curve.as_ref()
-            && let Some(ref_pt) = cur_curve.at(self.hint_s_mm as f32)
-        {
-            let obs_t = world_se3_plane.inverse() * Point3::from(obs.edge_point_world_m);
-            let obs_mm = [m_to_mm(obs_t.x) as f32, m_to_mm(obs_t.y) as f32];
-            let dn = (obs_mm[0] - ref_pt.point.x) * ref_pt.normal.x
-                + (obs_mm[1] - ref_pt.point.y) * ref_pt.normal.y;
-            if dn.abs() > 0.25 && dn.abs() < 12.0 {
-                let shift = [0.6 * dn * ref_pt.normal.x, 0.6 * dn * ref_pt.normal.y];
-                if let Ok(shifted) = shift_curve_table_mm(cur_curve, shift) {
-                    self.active_prior_curve = Some(shifted);
+    /// Log what the perceiver noticed in the image or the image pair of this step.
+    fn note(&mut self, cell: &Workcell, s: &StepCtx, update: &ContourUpdate) {
+        if let Some(stereo) = &update.stereo {
+            self.step_stereo = StereoStepExt {
+                stereo_pitch_check: Some(stereo.pitch_check),
+                stereo_pitch_residual_px: stereo.pitch_residual_px,
+            };
+            match stereo.pitch_check {
+                StereoPitchVerdict::Fault => {
+                    if let Some((true_left, _)) = &s.poses.world_se3_cam_eih_stereo {
+                        let left_se3_obj = true_left.inverse() * s.true_world_se3_object;
+                        self.stereo_views.push(left_se3_obj);
+                    }
                 }
+                StereoPitchVerdict::InOrder => self.stereo_views.clear(),
+                StereoPitchVerdict::NotChecked => {}
+            }
+        }
+        for notice in &update.notices {
+            match notice {
+                ContourNotice::FoundAgain => {
+                    self.recovery_event = Some(RecoveryEvent {
+                        kind: RecoveryEventKind::Tier2LocalRecovered,
+                        detail: "Tier-2 local registration recovered tracking".to_owned(),
+                    });
+                }
+                ContourNotice::CalibrationFault { detail, limit_px }
+                    if !self.pitch_fault_emitted =>
+                {
+                    self.pitch_fault_emitted = true;
+                    self.false_alarm = false_alarm(self.noise_free_pitch_px(cell), *limit_px);
+                    self.recovery_event = Some(RecoveryEvent {
+                        kind: RecoveryEventKind::StereoPitchFault,
+                        detail: detail.clone(),
+                    });
+                }
+                _ => {}
             }
         }
     }
 
-    /// Stereo tracking stage: render the wrist pair, track the edge with the stereo
-    /// tracker, apply the pitch check of the pair, and enqueue the observation.
-    fn track_stereo(
-        &mut self,
-        k: &mut LoopKernel<'_>,
-        s: &StepCtx,
-        render: &EihRender<'_>,
-        sink: Option<&mut dyn EihFrameSink>,
-    ) -> Result<()> {
-        let cell = k.cell;
-        let (Some(st_tracker), Some((cache_l, cache_r))) = (
-            self.stereo_edge_tracker.as_mut(),
-            self.caches.eih_stereo.as_ref(),
-        ) else {
+    /// What the calibration errors of the pair alone do to the edges in the image pairs that count
+    /// towards the pitch fault (px).
+    fn noise_free_pitch_px(&self, cell: &Workcell) -> Option<f64> {
+        let outline = self.scene_shape.primary.outline_mm(0.1);
+        let points = outline.outer.iter().chain(outline.holes.iter().flatten());
+        let seen = self.stereo_views.iter().flat_map(|left_se3_obj| {
+            let at = |p: &[f64; 2]| Point3::new(mm_to_m(p[0]), mm_to_m(p[1]), 0.0);
+            points.clone().map(move |p| left_se3_obj * at(p))
+        });
+        right_eye_shift_across_px(
+            cell.true_calibration().inner(),
+            cell.assumed_calibration().inner(),
+            seen,
+        )
+    }
+
+    /// Global relocalisation stage, delivery side: the perceiver checks a proposal that has arrived
+    /// in its newest wrist image.
+    fn check_global_proposal(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+        let Steering::ClosedLoop(host) = &mut self.steering else {
             return Ok(());
         };
-        let rig = cell.assumed_calibration().wrist_stereo()?;
-        let near = self
-            .point
-            .tip_seen_from(&s.assumed_cam_cap, cell.assumed_calibration())?;
-        let (assumed_left_now, assumed_right_now) = cell
-            .assumed_world_se3_cam_eih_stereo(&s.cap_q)
-            .context("the cell has no wrist stereo pair")?;
-        let (true_left, true_right) = s
-            .poses
-            .world_se3_cam_eih_stereo
-            .context("the cell has no wrist stereo pair")?;
-        let eih_l = render.render(cache_l, &true_left, &mut k.rng);
-        let eih_r = render.render(cache_r, &true_right, &mut k.rng);
-        if let Some(sink) = sink {
-            sink.on_eih_frame(s.step_idx, s.t_sim, &eih_l);
-        }
-        self.latest_eih_frame = Some(EihFrame::new(s, &eih_l));
-        let st_outcome = st_tracker.track(
-            &eih_l,
-            &eih_r,
-            rig,
-            &assumed_left_now,
-            &self.active_world_se3_plane,
-            self.active_prior_curve.as_ref().expect("checked some"),
-            self.hint_s_mm,
-            near.as_ref(),
-            &cell.assumed_calibration().inner().uncertainty,
-        )?;
-        if let Some(updated_plane) = st_tracker.last_plane_world() {
-            self.active_world_se3_plane = *updated_plane;
-        }
-        self.hint_s_mm = st_outcome.updated_s_mm;
-        self.step_overlay = Some(st_outcome.overlay_left);
-        if let Some(why) = st_outcome.ambiguity {
-            self.contour_ctrl.explain_ambiguity(why);
-        }
-
-        match st_outcome.diagnostics.pitch_check {
-            StereoPitchVerdict::Fault => self
-                .stereo_views
-                .push(true_left.inverse() * render.true_world_se3_obj),
-            StereoPitchVerdict::InOrder => self.stereo_views.clear(),
-            StereoPitchVerdict::NotChecked => {}
-        }
-        self.step_stereo = StereoStepExt {
-            stereo_pitch_check: Some(st_outcome.diagnostics.pitch_check),
-            stereo_pitch_residual_px: st_outcome.diagnostics.pitch_residual_px,
-        };
-        if st_outcome.diagnostics.pitch_fault {
-            self.last_eih_usable = false;
-            if !self.pitch_fault_emitted {
-                self.pitch_fault_emitted = true;
-                let limit_px = st_tracker.pitch_monitor().limit_px();
-                let detail = format!(
-                    "stereo pitch check: the eyes' edges differ by {:.2} px as after a pitch error \
-                     between the two cameras, limit {limit_px:.2} px",
-                    st_outcome.diagnostics.pitch_residual_px.unwrap_or(f64::NAN),
-                );
-                self.contour_ctrl
-                    .latch_stop(StopCause::CalibrationFault, detail.clone());
-                let outline = self.scene_shape.primary.outline_mm(0.1);
-                let points = outline.outer.iter().chain(outline.holes.iter().flatten());
-                let seen = self.stereo_views.iter().flat_map(|left_se3_obj| {
-                    let at = |p: &[f64; 2]| Point3::new(mm_to_m(p[0]), mm_to_m(p[1]), 0.0);
-                    points.clone().map(move |p| left_se3_obj * at(p))
-                });
-                let noise_free_px = right_eye_shift_across_px(
-                    cell.true_calibration().inner(),
-                    cell.assumed_calibration().inner(),
-                    seen,
-                );
-                self.false_alarm = false_alarm(noise_free_px, limit_px);
-                self.recovery_event = Some(RecoveryEvent {
-                    kind: RecoveryEventKind::StereoPitchFault,
-                    detail,
-                });
-            }
-            k.push(
-                &mut self.edge,
-                Capture::eih(s, ObservationStatus::Lost, 0.0, None),
-            );
-        } else {
-            self.last_eih_usable = st_outcome.status.is_usable();
-            let plane = self.active_world_se3_plane;
-            let cameras = [
-                (&rig.left, assumed_left_now),
-                (&rig.right, assumed_right_now),
-            ];
-            self.note_loss(self.last_eih_usable, near.as_ref(), &plane, &cameras)?;
-            if self.run.contour.use_delay_filter
-                && st_outcome.status.is_usable()
-                && let Some(obs) = st_outcome.observation.as_ref()
-            {
-                self.anchor_prior(obs, &plane);
-            }
-            k.push(
-                &mut self.edge,
-                Capture::eih(
-                    s,
-                    st_outcome.status,
-                    st_outcome.quality,
-                    st_outcome.observation,
-                ),
-            );
-        }
-        Ok(())
-    }
-
-    /// Mono tracking stage: render the wrist image, track locally (or hierarchically with
-    /// Tier-2 recovery), re-anchor the prior, and enqueue at the (possibly mis-synchronised)
-    /// capture stamp.
-    fn track_mono(
-        &mut self,
-        k: &mut LoopKernel<'_>,
-        s: &StepCtx,
-        render: &EihRender<'_>,
-        sink: Option<&mut dyn EihFrameSink>,
-    ) -> Result<()> {
-        let cell = k.cell;
-        let eih_img = render.render(&self.caches.eih, &s.poses.world_se3_cam_eih, &mut k.rng);
-        if let Some(sink) = sink {
-            sink.on_eih_frame(s.step_idx, s.t_sim, &eih_img);
-        }
-        // Record every live eye-in-hand capture (occluded or not) with its exposure timestamp (H16).
-        self.latest_eih_frame = Some(EihFrame::new(s, &eih_img));
-
-        let tracker_cfg = LocalTrackerConfig {
-            reject_glare_stations: self.run.reject_glare_stations,
-            ..LocalTrackerConfig::default()
-        };
-        let near = self
-            .point
-            .tip_seen_from(&s.assumed_cam_cap, cell.assumed_calibration())?;
-        let outcome = if self.run.global_reloc_fps > 0.0 || self.prev_eih_img.is_some() {
-            let hier = track_hierarchical_edge(
-                &eih_img,
-                self.prev_eih_img.as_ref(),
-                cell.assumed_calibration(),
-                &s.assumed_cam_cap,
-                self.active_prior_curve.as_ref().expect("checked some"),
-                self.hint_s_mm,
-                near.as_ref(),
-                &tracker_cfg,
-            )?;
-            if hier.tier2_recovered {
-                if let Some(shifted) = hier.shifted_prior_table_mm {
-                    self.active_prior_curve = Some(shifted);
-                }
-                self.recovery_event = Some(RecoveryEvent {
-                    kind: RecoveryEventKind::Tier2LocalRecovered,
-                    detail: "Tier-2 local registration recovered tracking".to_owned(),
-                });
-            }
-            hier.track
-        } else {
-            track_local_edge(
-                &eih_img,
-                cell.assumed_calibration(),
-                &s.assumed_cam_cap,
-                self.active_prior_curve.as_ref().expect("checked some"),
-                self.hint_s_mm,
-                near.as_ref(),
-                &tracker_cfg,
-            )?
-        };
-
-        // The part may have moved since the last image with the edge, which no later one can show.
-        if outcome.status.is_usable() {
-            self.prev_eih_img = Some(eih_img);
-        }
-        self.hint_s_mm = outcome.updated_s_mm;
-        self.last_eih_usable = outcome.status.is_usable();
-        self.step_overlay = Some(outcome.overlay);
-        let camera = cell.assumed_calibration().inner().wrist_camera()?;
-        let table = self.assumed_table;
-        let cameras = [(camera, s.assumed_cam_cap)];
-        self.note_loss(self.last_eih_usable, near.as_ref(), &table, &cameras)?;
-
-        // Keep active prior curve slowly anchored on moving dynamic workpieces (using observation only).
-        if self.run.contour.use_delay_filter
-            && outcome.status.is_usable()
-            && let Some(obs) = outcome.observation.as_ref()
-        {
-            self.anchor_prior(obs, &table);
-        }
-
-        k.push(
-            &mut self.edge,
-            Capture::eih(s, outcome.status, outcome.quality, outcome.observation),
-        );
-        Ok(())
-    }
-
-    /// Global relocalisation stage, delivery side: run the geometric consistency gate on a
-    /// delivered proposal strictly against a current, un-stale live eye-in-hand frame (H16).
-    fn verify_global_proposal(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
-        let t_sim = s.t_sim;
-        let Some(g_env) = self.global.take_ready(t_sim) else {
+        let Some(arrived) = self.global.take_ready(s.t_sim) else {
             return Ok(());
         };
         let Some(RelocProposal {
-            proposal: prop,
+            proposal,
             is_synthetic_false,
-        }) = g_env.payload
+        }) = arrived.payload
         else {
             return Ok(());
         };
-        let Some(frame) = self.latest_eih_frame.as_ref() else {
-            return Ok(());
+        let accepted = |detail| {
+            Some(RecoveryEvent {
+                kind: RecoveryEventKind::Tier3GlobalProposalAccepted,
+                detail,
+            })
         };
-        if !(frame.stamp_s >= g_env.capture_time_s - k.cam_period_s
-            && (t_sim - frame.stamp_s) <= self.run.contour.safety.max_stale_s + 1e-9
-            && (frame.stamp_s - t_sim) <= MAX_CAPTURE_LEAD_S + 1e-9)
-        {
-            return Ok(());
-        }
-        let cur_cam_pose = frame.assumed_world_se3_cam;
-        let eih_stamp_s = frame.stamp_s;
-        let assumed = k.cell.assumed_calibration();
-        let near = self.point.tip_seen_from(&cur_cam_pose, assumed)?;
-        match verify_global_proposal(
-            &frame.image,
-            assumed,
-            &cur_cam_pose,
-            &prop,
-            near.as_ref(),
-            &self.reacq_cfg,
-        )? {
-            GlobalVerifyOutcome::Accepted {
-                updated_prior_table_mm,
-                track,
-            } => {
-                let shift_mag = self
-                    .active_prior_curve
-                    .as_ref()
-                    .and_then(|cur| {
-                        Some((
-                            cur.points().first()?,
-                            updated_prior_table_mm.points().first()?,
-                        ))
-                    })
-                    .map_or_else(
-                        || prop.shift_table_mm[0].hypot(prop.shift_table_mm[1]),
-                        |(a, b)| f64::from((b.x - a.x).hypot(b.y - a.y)),
-                    );
-                if !self.last_eih_usable || shift_mag > 2.5 {
-                    self.active_prior_curve = Some(updated_prior_table_mm);
-                    self.hint_s_mm = track.updated_s_mm;
-                    self.last_eih_usable = true;
-                    self.contour_ctrl.reset_after_recovery();
-                    // The queue counts from the exposure, of which only the stamp is known.
-                    let delay_s = (t_sim - eih_stamp_s).max(0.0);
-                    let instant_timing = TimingPerturbations {
-                        delay_s,
-                        jitter_s: 0.0,
-                        ..TimingPerturbations::default()
-                    };
-                    self.edge.push_with(
-                        &instant_timing,
-                        &mut k.rng,
-                        Capture {
-                            camera: CameraId::EyeInHand,
-                            capture_time_s: t_sim - delay_s,
-                            stamp_s: eih_stamp_s,
-                            assumed_world_se3_camera: cur_cam_pose,
-                            status: track.status,
-                            quality: track.quality,
-                            payload: track.observation,
-                        },
-                    );
-                    self.step_overlay = Some(track.overlay);
-                    self.recovery_event = Some(RecoveryEvent {
-                        kind: RecoveryEventKind::Tier3GlobalProposalAccepted,
-                        detail: format!(
-                            "Tier-3 ShapeMatcher relocalized (score={:.2}, shift={:.1}mm)",
-                            prop.score, shift_mag
-                        ),
-                    });
+        let outcome = host.check_proposal(s.t_sim, arrived.capture_time_s, &proposal)?;
+        let passed = matches!(
+            outcome,
+            ProposalOutcome::Accepted(_) | ProposalOutcome::Known
+        );
+        match outcome {
+            ProposalOutcome::Accepted(mut update) => {
+                for notice in &update.notices {
+                    if let ContourNotice::Relocalized { score, shift_mm } = notice {
+                        self.recovery_event = accepted(format!(
+                            "Tier-3 ShapeMatcher relocalized (score={score:.2}, \
+                             shift={shift_mm:.1}mm)"
+                        ));
+                    }
                 }
-                if is_synthetic_false {
-                    self.recovery_event = Some(RecoveryEvent {
-                        kind: RecoveryEventKind::Tier3GlobalProposalAccepted,
-                        detail: "FALSE_PROPOSAL_ACCEPTED unexpectedly".to_owned(),
-                    });
-                }
+                self.step_overlay = update.overlay.take();
+                // The queue counts from the exposure, of which only the stamp is known.
+                let delay_s = (s.t_sim - update.observation.capture_time_s).max(0.0);
+                let at_once = TimingPerturbations {
+                    delay_s,
+                    jitter_s: 0.0,
+                    ..TimingPerturbations::default()
+                };
+                host.send(s.t_sim - delay_s, &at_once, &mut k.rng, *update);
             }
-            GlobalVerifyOutcome::Rejected { reason } => {
+            ProposalOutcome::Rejected { reason } => {
                 self.recovery_event = Some(RecoveryEvent {
                     kind: RecoveryEventKind::Tier3GlobalProposalRejected,
                     detail: reason,
                 });
             }
+            _ => {}
+        }
+        if is_synthetic_false && passed {
+            self.recovery_event = accepted("FALSE_PROPOSAL_ACCEPTED unexpectedly".to_owned());
         }
         Ok(())
     }
 
     /// Observation summary and perception NEES against the true SDF at capture time.
     fn edge_summary(&self, cfg: &ScenarioConfig, s: &StepCtx) -> (ObservationSummary, Option<f64>) {
-        if self.run.controller != ControllerMode::ContourClosedLoop {
+        let (true, Steering::ClosedLoop(host)) = (self.run.is_closed_loop(), &self.steering) else {
             return (
                 ObservationSummary {
                     seq: Some(0),
@@ -1170,12 +919,10 @@ impl ImageMode {
                 },
                 None,
             );
-        }
-        let latest = self.edge.latest();
-        let mut summary = self
-            .edge
-            .summary(s.t_sim, self.run.contour.safety.max_stale_s);
-        let Some(env) = latest else {
+        };
+        let mut summary = host.summary(s.t_sim);
+        summary.is_predicted = host.guide().last_command_was_predicted();
+        let Some(env) = host.guide().newest_observation() else {
             return (summary, None);
         };
         let cov = env.payload.as_ref().and_then(|p| p.covariance);
@@ -1241,8 +988,7 @@ impl ImageMode {
             .primary
             .nearest_boundary_and_tangent_mm(tcp_xy_mm);
         let signed_sdf_along_n = if self
-            .active_prior_curve
-            .as_ref()
+            .contour()
             .is_some_and(|c| c.signed_area().unwrap_or(0.0) < 0.0)
         {
             sdf_mm
@@ -1261,11 +1007,11 @@ impl ImageMode {
         // Without a stored curve the path is a straight line, which the tool may follow in either
         // direction. How the tool is turned does not matter.
         let mut path_direction = Vector2::new(true_cw_tan[0], true_cw_tan[1]);
-        if self.active_prior_curve.is_none() && path_direction.dot(&start_in_obj.xy()) < 0.0 {
+        if self.start_contour.is_none() && path_direction.dot(&start_in_obj.xy()) < 0.0 {
             path_direction = -path_direction;
         }
         let mut yaw_deg = wrap_angle_rad(actual_yaw - ref_yaw).to_degrees();
-        if yaw_deg.abs() > 90.0 && self.active_prior_curve.is_none() {
+        if yaw_deg.abs() > 90.0 && self.start_contour.is_none() {
             yaw_deg = wrap_angle_rad(actual_yaw - (ref_yaw + std::f64::consts::PI)).to_degrees();
         }
         let [along_deg, across_deg] =
@@ -1354,6 +1100,9 @@ impl LoopMode for ImageMode {
             [d.x, d.y, d.z]
         });
         self.prev_cam_pos = Some(cam_pos_now);
+        if let Steering::ClosedLoop(host) = &mut self.steering {
+            host.push_robot_state(s.t_sim, &k.q)?;
+        }
 
         // Slow asynchronous Tier-3 global relocalization capture (when enabled), then the
         // optional adversarial false-proposal injection at scheduled timestamps.
@@ -1363,9 +1112,10 @@ impl LoopMode for ImageMode {
     }
 
     fn capture_due(&self, k: &LoopKernel<'_>, s: &StepCtx) -> bool {
-        self.run.controller == ControllerMode::ContourClosedLoop
-            && self.active_prior_curve.is_some()
-            && k.camera_due(s.t_sim)
+        let Steering::ClosedLoop(host) = &self.steering else {
+            return false;
+        };
+        host.perceiver().is_some() && k.camera_due(s.t_sim)
     }
 
     fn capture(
@@ -1407,30 +1157,66 @@ impl LoopMode for ImageMode {
             exposure_s,
             arm_capsules,
         };
-        if self.stereo_edge_tracker.is_some() && self.caches.eih_stereo.is_some() {
-            self.track_stereo(k, s, &render, sink)
-        } else {
-            self.track_mono(k, s, &render, sink)
+        let Steering::ClosedLoop(host) = &mut self.steering else {
+            return Ok(());
+        };
+        let (left, right) = match (&self.caches.eih_stereo, &s.poses.world_se3_cam_eih_stereo) {
+            (Some((cache_l, cache_r)), Some((true_left, true_right))) => (
+                render.render(cache_l, true_left, &mut k.rng),
+                Some(render.render(cache_r, true_right, &mut k.rng)),
+            ),
+            _ => {
+                let pose = &s.poses.world_se3_cam_eih;
+                (render.render(&self.caches.eih, pose, &mut k.rng), None)
+            }
+        };
+        if let Some(sink) = sink {
+            sink.on_eih_frame(s.step_idx, s.t_sim, &left);
         }
+        // A program at a robot knows the time stamp and the robot states, not the exposure. Without a
+        // pose at the time of the stamp it cannot use the image.
+        let guide = host.guide();
+        let Ok(world_se3_camera) = guide.camera_pose_at(s.cap_stamp_s) else {
+            return Ok(());
+        };
+        let images = match &right {
+            Some(right) => WristImages::Pair {
+                left: &left,
+                right,
+                world_se3_eyes: guide.stereo_poses_at(s.cap_stamp_s)?,
+            },
+            None => WristImages::One(&left),
+        };
+        let frame = ContourFrame {
+            capture_time_s: s.cap_stamp_s,
+            world_se3_camera,
+            images,
+        };
+        let Some(mut update) = host.perceive(&frame)? else {
+            return Ok(());
+        };
+        self.step_overlay = update.overlay.take();
+        self.note(cell, s, &update);
+        if let Steering::ClosedLoop(host) = &mut self.steering {
+            host.send(s.t_sim, &cfg.timing, &mut k.rng, update);
+        }
+        Ok(())
     }
 
     fn deliver(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
-        if self.run.controller == ControllerMode::ContourClosedLoop {
-            self.verify_global_proposal(k, s)?;
-            self.edge.poll(s.t_sim);
+        self.check_global_proposal(k, s)?;
+        if let Steering::ClosedLoop(host) = &mut self.steering {
+            host.deliver(s.t_sim)?;
         }
         Ok(())
     }
 
     fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
         let (robot, assumed) = (k.cell.robot(), k.cell.assumed_calibration());
-        let mut command = match self.run.controller {
-            ControllerMode::OpenLoopBaseline => self.open_loop_ctrl.step(robot, &k.q, assumed)?,
-            _ => self
-                .contour_ctrl
-                .step(s.t_sim, robot, &k.q, assumed, self.edge.latest())?,
+        let command = match &mut self.steering {
+            Steering::OpenLoop(path) => path.step(robot, &k.q, assumed)?,
+            Steering::ClosedLoop(host) => host.command(s.t_sim)?,
         };
-        self.loss.explain(&mut command);
         if command.status == ControllerStatus::Stopped && !self.stop_event_emitted {
             self.stop_event_emitted = true;
             if self.recovery_event.is_none() {
@@ -1452,8 +1238,7 @@ impl LoopMode for ImageMode {
         s: &StepCtx,
         _command: &RobotCommand,
     ) -> Result<StepExtras> {
-        let (mut observation, nees) = self.edge_summary(k.cfg, s);
-        observation.is_predicted = self.contour_ctrl.last_step_was_predicted();
+        let (observation, nees) = self.edge_summary(k.cfg, s);
         let error = self.truth_error(k, s);
         Ok(StepExtras {
             nees,
@@ -1496,7 +1281,22 @@ mod tests {
         let files = RunFiles::for_run(&cfg, None, None).unwrap();
         let mut rng = DeterministicRng::new(cfg.seed);
         let (mut mode, q0) = ImageMode::new(&cfg, &cell, &files, &mut rng).unwrap();
-        mode.reacq_cfg.min_shape_score = 2.0; // a score is at most 1
+        let view = render_planar_image(
+            &mode.caches.ext,
+            cell.render_context(),
+            &mode.world_se3_cam_ext_true,
+            &(cell.true_world_se3_table() * cfg.initial_object_pose().unwrap().to_isometry()),
+            &mode.scene_shape,
+            &RenderConfig::default(),
+            &mut DeterministicRng::new(1),
+        );
+        let gate = ReacquireConfig {
+            min_shape_score: 2.0, // a score is at most 1
+            ..ReacquireConfig::default()
+        };
+        let assumed = cell.assumed_calibration().clone();
+        let contour = mode.contour().unwrap();
+        mode.search = Some(ContourSearch::new(assumed, &view, contour, gate).unwrap());
         let kernel = LoopKernel::new(&cfg, &cell, files, rng, q0, WallClock::start());
         let error = run_loop(kernel, mode, None, None).unwrap_err();
         assert!(error.to_string().contains("min_score"), "{error:#}");

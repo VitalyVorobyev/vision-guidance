@@ -22,7 +22,7 @@ pub enum RuntimeError {
     #[error("camera frame: {0}")]
     Frame(String),
 
-    /// The measurement in an image failed for another reason than that the edge is not there.
+    /// The perception cannot run with the calibration or the settings, or the path was not found.
     #[error(transparent)]
     Perception(#[from] vg_perception::PerceptionError),
 

@@ -1,11 +1,11 @@
 //! The tool of the cell in a run that follows an edge or a seam: the check at the start, what the
 //! robot program knows of the tip, and where the tip really is.
 
-use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
+use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
 use vg_control::{DEFAULT_STANDOFF_M, GuidedPoint};
 use vg_core::{
-    CalibrationSet, CameraCalibration, ControllerStatus, ObservationSummary, RobotCommand,
-    RunSummary, StepRecord, StereoRigMode, m_to_mm, mm_to_m, pixel_in_view,
+    CalibrationSet, CameraCalibration, ObservationSummary, RunSummary, StepRecord, StereoRigMode,
+    m_to_mm, mm_to_m,
 };
 use vg_perception::LocalTrackerConfig;
 use vg_sim::{Cell, SimError, TipView, ToolSpec, ToolUncertainty};
@@ -155,57 +155,6 @@ pub(crate) fn camera_height_m(cfg: &ScenarioConfig) -> f64 {
     let contour = cfg.planar().map(PlanarContourSpec::standoff_m);
     let set_point = cfg.set_point().map(|run| run.height_m);
     contour.or(set_point).unwrap_or(DEFAULT_STANDOFF_M)
-}
-
-/// Where a run with a tool expected the edge when it lost it, for the reason of a hold or a stop.
-#[derive(Debug, Default)]
-pub(crate) struct LossReport {
-    latest: Option<String>,
-    at_stop: Option<Option<String>>,
-}
-
-impl LossReport {
-    /// The last image shows the edge.
-    pub(crate) fn seen(&mut self) {
-        self.latest = None;
-    }
-
-    /// The last image does not show the edge, whose point nearest to the tip was expected at
-    /// `edge` (world, m). `cameras` are those that look for it, each with its assumed pose.
-    pub(crate) fn lost(
-        &mut self,
-        edge: &Point3<f64>,
-        cameras: &[(&CameraCalibration, Isometry3<f64>)],
-    ) {
-        let view = |(camera, world_se3_cam): &(&CameraCalibration, Isometry3<f64>)| {
-            let point = world_se3_cam.inverse_transform_point(edge);
-            pixel_in_view(&camera.params, camera.resolution, &point, 0.0)
-        };
-        let views: Result<Vec<_>, _> = cameras.iter().map(view).collect();
-        self.latest = match views.as_deref() {
-            Ok([[x, y], ..]) => Some(format!(
-                "the edge under the tip was expected at ({x:.0}, {y:.0}) px, inside the image, and \
-                 not found there"
-            )),
-            Ok([]) => None,
-            Err(why) => Some(format!(
-                "the edge under the tip was expected outside the image: {why}"
-            )),
-        };
-    }
-
-    /// Add the report to the reason of `command` if that holds or stops the robot. A stop keeps the
-    /// report of the moment when it came.
-    pub(crate) fn explain(&mut self, command: &mut RobotCommand) {
-        let report = match command.status {
-            ControllerStatus::Hold => &self.latest,
-            ControllerStatus::Stopped => self.at_stop.get_or_insert_with(|| self.latest.clone()),
-            _ => return,
-        };
-        if let (Some(reason), Some(report)) = (&mut command.reason, report) {
-            *reason = format!("{reason}; {report}");
-        }
-    }
 }
 
 /// How the cameras of the run see the point that they must measure.
@@ -551,46 +500,4 @@ pub fn describe_tool(cell: &Cell) -> Vec<String> {
         });
     }
     lines
-}
-
-#[cfg(test)]
-mod tests {
-    use vg_core::ControllerStatus::{Hold, Stopped, Tracking};
-
-    use super::*;
-
-    fn reason(loss: &mut LossReport, status: ControllerStatus) -> String {
-        let mut command = RobotCommand {
-            joint_vel_rad_s: Vec::new(),
-            tcp_twist_base: [0.0; 6],
-            status,
-            reason: Some("lost".to_owned()),
-            stop_cause: None,
-        };
-        loss.explain(&mut command);
-        command.reason.expect("a reason")
-    }
-
-    /// The camera of the built-in cell has 520 px of focal length and 320 x 240 px: a point 100 mm
-    /// beside its axis at 350 mm is 149 px from the centre, and one at 120 mm is outside.
-    #[test]
-    fn a_loss_says_on_which_side_of_the_border_the_edge_was_expected() {
-        let set = Cell::built_in().assumed_calibration().expect("a cell");
-        let camera = [(set.wrist_camera().unwrap(), Isometry3::identity())];
-        let mut loss = LossReport::default();
-        loss.lost(&Point3::new(0.10, 0.0, 0.35), &camera);
-        assert_eq!(reason(&mut loss, Tracking), "lost");
-        assert!(reason(&mut loss, Hold).contains("px, inside the image"));
-        loss.lost(&Point3::new(0.12, 0.0, 0.35), &camera);
-        let why = reason(&mut loss, Stopped);
-        assert!(why.starts_with("lost; the edge under the tip"), "{why}");
-        assert!(
-            why.contains("expected outside the image: it is at"),
-            "{why}"
-        );
-        // What comes after the stop is not its cause.
-        loss.seen();
-        assert_eq!(reason(&mut loss, Stopped), why);
-        assert_eq!(reason(&mut loss, Hold), "lost");
-    }
 }

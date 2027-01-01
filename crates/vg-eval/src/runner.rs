@@ -4,20 +4,23 @@ use anyhow::{Context, Result};
 use etendue_kinematics::IkOptions;
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector2, Vector3};
 use vg_control::{
-    ContourControlConfig, ContourFollowerController, GuidanceConfig, GuidanceLaw, GuidedPoint,
-    OpenLoopPathController, PoseReachTask, build_guidance_law,
+    ContourControlConfig, GuidanceConfig, GuidanceLaw, GuidedPoint, OpenLoopPathController,
+    PoseReachTask, build_guidance_law,
 };
 use vg_core::frames::{cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
-    CalibrationBridge, ControllerStatus, DeterministicRng, ExperimentLog, LocalEdgeObservation,
-    PointSetObservation, RobotCommand, StepRecord, TaskError,
+    CalibrationBridge, CameraId, ControllerStatus, DeterministicRng, ExperimentLog,
+    ObservationEnvelope, ObservationTimings, PointSetObservation, RobotCommand, StepRecord,
+    TaskError,
 };
+use vg_runtime::ContourUpdate;
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
     Cell, Workcell, observe_local_edge_mode_a, observe_point_set_mode_a,
     project_target_points_with_calib,
 };
 
+use crate::contour_host::ContourHost;
 use crate::contour_travel::{PartJump, followed};
 use crate::frame_sink::{CancelFlag, EihFrameSink, RunOptions};
 use crate::laser_runner::{
@@ -30,7 +33,7 @@ use crate::scenarios::{PlanarContourSpec, ScenarioConfig, SeamKind, Task};
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
 };
-use crate::tip::{LossReport, Tip, camera_height_m, guided_point};
+use crate::tip::{Tip, camera_height_m, guided_point};
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
 use vg_core::Pose2D;
@@ -419,11 +422,12 @@ struct AnalyticalMode {
     point: GuidedPoint,
     /// A point of the edge where the program expects it (world, m), and its direction.
     expected_edge: (Point3<f64>, Vector3<f64>),
-    loss: LossReport,
-    contour_ctrl: ContourFollowerController,
     open_loop_ctrl: OpenLoopPathController,
     pt: ObsChannel<PointSetObservation>,
-    edge: ObsChannel<LocalEdgeObservation>,
+    /// The guide of a contour run, which sees the edge also if the arm does not follow it.
+    edge: ContourHost,
+    /// Number of observations of the edge so far.
+    edge_seq: u64,
     /// Lowest position of the tool on the line so far, from which the progress counts (m). The way
     /// before the start of the line is no progress.
     lowest_x_m: f64,
@@ -511,11 +515,10 @@ impl AnalyticalMode {
                 Point3::from(assumed_world_se3_obj_init.translation.vector),
                 assumed_world_se3_obj_init.rotation * Vector3::x(),
             ),
-            loss: LossReport::default(),
-            contour_ctrl: ContourFollowerController::new(contour, point),
             open_loop_ctrl: OpenLoopPathController::new(contour, point, ol_wps, ol_tans),
             pt: ObsChannel::new(),
-            edge: ObsChannel::new(),
+            edge: ContourHost::new(cell, cfg.dt_s, &q0, point, contour, None)?,
+            edge_seq: 0,
             lowest_x_m: f64::INFINITY,
             part_jump: PartJump::default(),
             before_jumps: Vec::new(),
@@ -530,8 +533,9 @@ impl AnalyticalMode {
         s: &StepCtx,
     ) -> (vg_core::ObservationSummary, Option<f64>) {
         let t_sim = s.t_sim;
-        let latest = self.edge.latest();
-        let mut summary = self.edge.summary(t_sim, self.contour.safety.max_stale_s);
+        let latest = self.edge.guide().newest_observation();
+        let mut summary = self.edge.summary(t_sim);
+        summary.is_predicted = self.edge.guide().last_command_was_predicted();
         let Some(env) = latest else {
             return (summary, None);
         };
@@ -678,6 +682,10 @@ impl LoopMode for AnalyticalMode {
         poses.world_se3_table * true_table_se3_obj
     }
 
+    fn begin_step(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+        self.edge.push_robot_state(s.t_sim, &k.q)
+    }
+
     fn capture(
         &mut self,
         k: &mut LoopKernel<'_>,
@@ -713,15 +721,26 @@ impl LoopMode for AnalyticalMode {
                 noise_px,
                 &mut k.rng,
             )?;
-            if status.is_usable() {
-                self.loss.seen();
-            } else if let Some(near) = near {
+            self.edge_seq += 1;
+            let seen = ObservationEnvelope {
+                seq: self.edge_seq,
+                camera_id: CameraId::EyeInHand,
+                capture_time_s: s.cap_stamp_s,
+                arrival_time_s: s.cap_stamp_s,
+                frame_id: "world".to_owned(),
+                assumed_world_se3_camera_at_capture: s.assumed_cam_cap,
+                quality,
+                status,
+                timings: ObservationTimings::default(),
+                payload,
+            };
+            let mut update = ContourUpdate::new(seen);
+            if let Some(near) = near.filter(|_| !status.is_usable()) {
                 let (origin, along) = &self.expected_edge;
                 let edge = origin + along * (near - origin).dot(along);
-                let camera = assumed.wrist_camera()?;
-                self.loss.lost(&edge, &[(camera, s.assumed_cam_cap)]);
+                update = update.expecting(&edge, &[(assumed.wrist_camera()?, s.assumed_cam_cap)]);
             }
-            k.push(&mut self.edge, Capture::eih(s, status, quality, payload));
+            self.edge.send(s.t_sim, &k.cfg.timing, &mut k.rng, update);
         }
         Ok(())
     }
@@ -731,7 +750,7 @@ impl LoopMode for AnalyticalMode {
         if self.law.is_some() {
             self.pt.poll(s.t_sim);
         } else {
-            self.edge.poll(s.t_sim);
+            self.edge.deliver(s.t_sim)?;
         }
         Ok(())
     }
@@ -744,16 +763,11 @@ impl LoopMode for AnalyticalMode {
             .cfg
             .planar()
             .is_some_and(PlanarContourSpec::is_closed_loop);
-        let mut command = match self.law.as_mut() {
+        Ok(match self.law.as_mut() {
             Some(law) => law.step(t_sim, robot, &k.q, assumed, self.pt.latest())?,
-            None if closed_loop => {
-                self.contour_ctrl
-                    .step(t_sim, robot, &k.q, assumed, self.edge.latest())?
-            }
+            None if closed_loop => self.edge.command(t_sim)?,
             None => self.open_loop_ctrl.step(robot, &k.q, assumed)?,
-        };
-        self.loss.explain(&mut command);
-        Ok(command)
+        })
     }
 
     fn score(
@@ -763,18 +777,18 @@ impl LoopMode for AnalyticalMode {
         command: &RobotCommand,
     ) -> Result<StepExtras> {
         let cfg = k.cfg;
-        let (mut observation, nees) = if self.law.is_some() {
+        let (observation, nees) = if self.law.is_some() {
             (self.pt.summary(s.t_sim, self.points_max_stale_s), None)
         } else {
             self.edge_summary(cfg, s)
         };
-        observation.is_predicted = self.contour_ctrl.last_step_was_predicted();
 
         // Independent ground-truth evaluation (never visible to controller).
         let error = self.truth_error(k, s, command);
         let overlay = self
             .edge
-            .latest()
+            .guide()
+            .newest_observation()
             .and_then(|e| e.payload.as_ref())
             .and_then(|p| p.overlay.clone());
         Ok(StepExtras {

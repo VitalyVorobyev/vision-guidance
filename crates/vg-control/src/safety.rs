@@ -462,6 +462,22 @@ impl SafetyMonitor {
         Err(halt)
     }
 
+    /// The halt of a step that the caller cannot control in, for `reason`. A latched stop and a clock
+    /// fault come first. `cause` is the kind of the reason, if it has one.
+    pub(crate) fn hold_for<T>(
+        &mut self,
+        t_sim: f64,
+        latest: Option<&ObservationEnvelope<T>>,
+        cause: Option<StopCause>,
+        reason: String,
+    ) -> Halt {
+        if let Err(halt) = self.check_clock(t_sim, latest) {
+            return halt;
+        }
+        self.refused_for = cause;
+        Halt::hold(reason)
+    }
+
     /// End a step of a controller for a robot with `dof` joints: every step returns through here,
     /// with the command or the error that it came to. A command goes through [`Self::judge`]. With an
     /// error there is no command, so the arm stands still, and the time counts as a hold, whatever the

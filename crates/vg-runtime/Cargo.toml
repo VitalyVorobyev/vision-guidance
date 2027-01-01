@@ -19,6 +19,7 @@ vision-metrology = { workspace = true }
 
 [dev-dependencies]
 etendue-core = { workspace = true }
+etendue-scene = { workspace = true }
 serde_json = { workspace = true }
 
 [lints]

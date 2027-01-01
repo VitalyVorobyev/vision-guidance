@@ -137,17 +137,16 @@ impl<T: Clone> ObservationQueue<T> {
         }
     }
 
-    /// Pop the most recent observation whose `arrival_time_s <= current_time_s`.
+    /// Pop the oldest observation if it has arrived by `current_time_s`. They arrive in order: one
+    /// that is delayed holds back those behind it.
+    pub fn pop_ready(&mut self, current_time_s: f64) -> Option<ObservationEnvelope<T>> {
+        self.pending
+            .pop_front_if(|front| front.arrival_time_s <= current_time_s + 1e-12)
+    }
+
+    /// Pop all observations that have arrived by `current_time_s` and return the last one.
     pub fn poll_ready(&mut self, current_time_s: f64) -> Option<ObservationEnvelope<T>> {
-        let mut latest = None;
-        while let Some(front) = self.pending.front() {
-            if front.arrival_time_s <= current_time_s + 1e-12 {
-                latest = self.pending.pop_front();
-            } else {
-                break;
-            }
-        }
-        latest
+        std::iter::from_fn(|| self.pop_ready(current_time_s)).last()
     }
 }
 

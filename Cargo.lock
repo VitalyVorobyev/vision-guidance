@@ -2006,6 +2006,7 @@ version = "0.2.0"
 dependencies = [
  "etendue-core",
  "etendue-kinematics",
+ "etendue-scene",
  "nalgebra",
  "serde_json",
  "thiserror 2.0.24",

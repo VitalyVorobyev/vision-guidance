@@ -15,15 +15,17 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use nalgebra::Isometry3;
 use serde::{Deserialize, Serialize};
-use vg_control::{
-    ContourControlConfig, ContourFollowerController, DEFAULT_STANDOFF_M, GuidedPoint,
-};
+use vg_control::{ContourControlConfig, DEFAULT_STANDOFF_M, GuidedPoint};
 use vg_core::frames::m_to_mm;
 use vg_core::{
-    AssumedCalibration, CalibrationSet, CameraId, DeterministicRng, ExperimentLog, FidelityTier,
-    ObservationEnvelope, ObservationSummary, ObservationTimings, TaskError,
+    AssumedCalibration, CalibrationSet, DeterministicRng, ExperimentLog, FidelityTier,
+    ObservationSummary, TaskError,
 };
-use vg_perception::{LocalTrackerConfig, track_local_edge};
+use vg_perception::LocalTrackerConfig;
+use vg_runtime::{
+    ContourFrame, ContourGuide, ContourPerceiver, ContourPerceptionConfig, RobotState, WristEyes,
+    WristImages,
+};
 use vg_sim::{Cell, PlanarShape, RayCache, SimError, render_planar_image};
 use vision_metrology::{Image, Point2f, curve::Curve};
 
@@ -35,6 +37,9 @@ use crate::sim_loop::{StepCommon, StepExtras, assemble_step_record, build_experi
 /// Smallest share of tracked frames of a replay (%) whose manifest sets no limit of its own. The
 /// camera path of a replay is given, so its error can be small although nothing was seen.
 pub const MIN_REPLAY_COVERAGE_PCT: f64 = 85.0;
+
+/// How long a command of a replay holds (s). There is no arm to use it.
+const COMMAND_VALIDITY_S: f64 = 0.1;
 
 /// Single timestamped PNG frame entry inside a [`ReplayDatasetManifest`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -49,7 +54,8 @@ pub struct ReplayFrameEntry {
     pub image_path: String,
     /// Assumed eye-in-hand camera pose in world frame at `capture_time_s`.
     pub assumed_world_se3_camera: Isometry3<f64>,
-    /// Joint positions `q` recorded at exposure time (rad).
+    /// Joint positions `q` recorded at exposure time (rad), one for each active joint of the robot.
+    /// A frame without them is refused.
     #[serde(default)]
     pub q_at_capture: Vec<f64>,
     /// Optional ground-truth object pose in world (only used for offline accuracy evaluation).
@@ -307,11 +313,15 @@ fn refuse_tool(cell: &Cell) -> Result<()> {
     }
 }
 
-/// Execute deterministic replay of a PNG dataset manifest through `vg-perception` + `vg-control`
-/// and emit a standard [`ExperimentLog`] carrying the manifest's declared fidelity tier.
+/// Replay the images of a dataset manifest through the contour task of `vg-runtime` and emit a
+/// standard [`ExperimentLog`] carrying the manifest's declared fidelity tier.
 ///
 /// Replay is open-loop with respect to the robot: commands are computed and logged but cannot
 /// change the recorded frames.
+///
+/// # Errors
+/// Fails for a cell with a tool and for a manifest or an image that cannot be read. A frame that the
+/// perceiver or the guide refuses, as for missing joint angles, is an error with its `frame_id`.
 pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<ExperimentLog> {
     let run_start = Instant::now();
     refuse_tool(cell)?;
@@ -336,8 +346,6 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
     let camera = GuidedPoint::Camera {
         standoff_m: standoff_m.unwrap_or(DEFAULT_STANDOFF_M),
     };
-    let mut ctrl = ContourFollowerController::new(manifest.contour_control, camera);
-
     let prior_pts: Vec<Point2f> = manifest
         .initial_prior_table_mm
         .iter()
@@ -352,8 +360,21 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
         .shape_preset
         .map(|p| scene_shape_for_preset(p).primary);
 
-    let tracker_cfg = LocalTrackerConfig::default();
-    let mut hint_s_mm = 0.0_f64;
+    let perception = ContourPerceptionConfig {
+        eyes: WristEyes::One,
+        point: camera,
+        follow_part: manifest.contour_control.use_delay_filter,
+        tracker: LocalTrackerConfig::default(),
+        proposals: None,
+    };
+    let mut perceiver = ContourPerceiver::new(assumed.clone(), prior_curve, perception)?;
+    let mut guide = ContourGuide::new(
+        robot.clone(),
+        assumed.clone(),
+        camera,
+        manifest.contour_control,
+        COMMAND_VALIDITY_S,
+    )?;
     let mut steps = Vec::with_capacity(manifest.frames.len());
 
     for (idx, frame) in manifest.frames.iter().enumerate() {
@@ -361,37 +382,29 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
         let img_path = base_dir.join(&frame.image_path);
         let img = load_gray_png(&img_path)?;
 
-        let outcome = track_local_edge(
-            &img,
-            &assumed,
-            &frame.assumed_world_se3_camera,
-            &prior_curve,
-            hint_s_mm,
-            None,
-            &tracker_cfg,
-        )?;
-        hint_s_mm = outcome.updated_s_mm;
-
-        let q = if frame.q_at_capture.len() == robot.dof() {
-            frame.q_at_capture.clone()
-        } else {
-            cell.home_q().to_vec()
+        let refused = || format!("frame {} of the replay dataset", frame.frame_id);
+        let q = &frame.q_at_capture;
+        let state = RobotState {
+            t_s: frame.capture_time_s,
+            q: q.clone(),
         };
-
-        let obs_env = ObservationEnvelope {
-            seq: frame.frame_id,
-            camera_id: CameraId::EyeInHand,
+        guide.push_robot_state(state).with_context(refused)?;
+        let live = ContourFrame {
             capture_time_s: frame.capture_time_s,
-            arrival_time_s: frame.arrival_time_s,
-            frame_id: "cam_eih".to_owned(),
-            assumed_world_se3_camera_at_capture: frame.assumed_world_se3_camera,
-            status: outcome.status,
-            quality: outcome.quality,
-            timings: ObservationTimings::default(),
-            payload: outcome.observation.clone(),
+            world_se3_camera: frame.assumed_world_se3_camera,
+            images: WristImages::One(&img),
         };
-
-        let command = ctrl.step(frame.arrival_time_s, robot, &q, &assumed, Some(&obs_env))?;
+        let update = perceiver.perceive(&live).with_context(refused)?;
+        let seen = update.observation.clone();
+        let edge = seen.payload.as_ref();
+        let overlay = update.overlay.clone();
+        guide
+            .push_update(frame.arrival_time_s, update)
+            .with_context(refused)?;
+        let command = guide
+            .command(frame.arrival_time_s)
+            .with_context(refused)?
+            .command;
 
         let (error, perc_err_mm) = if let (Some(shape), Some(true_obj)) = (
             shape_opt.as_ref(),
@@ -403,14 +416,14 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
                 m_to_mm(p_in_obj.translation.vector.y),
             ]);
             let ct = -sdf_mm;
-            let obs_perc_err = outcome.observation.as_ref().map(|o| {
+            let obs_perc_err = edge.map(|o| {
                 let pe_obj = true_obj.inverse() * nalgebra::Point3::from(o.edge_point_world_m);
                 shape.sdf_mm([m_to_mm(pe_obj.x), m_to_mm(pe_obj.y)]).abs()
             });
             (
                 TaskError {
                     cross_track_mm: Some(ct),
-                    along_track_mm: hint_s_mm,
+                    along_track_mm: perceiver.place_mm(),
                     standoff_mm: None,
                     yaw_deg: None,
                     pose_pos_mm: None,
@@ -423,15 +436,13 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
             )
         } else {
             // Without object truth the tracker's own reading is the error; a lost frame has none.
-            let lat = outcome
-                .observation
-                .as_ref()
-                .filter(|_| outcome.status.is_usable())
+            let lat = edge
+                .filter(|_| seen.status.is_usable())
                 .map(|o| o.lateral_error_mm);
             (
                 TaskError {
                     cross_track_mm: lat,
-                    along_track_mm: hint_s_mm,
+                    along_track_mm: perceiver.place_mm(),
                     standoff_mm: None,
                     yaw_deg: None,
                     pose_pos_mm: None,
@@ -444,16 +455,9 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
             )
         };
 
-        let sigma_lat_mm = outcome
-            .observation
-            .as_ref()
-            .and_then(|o| o.covariance)
-            .map(|c| c.var_lat_mm2.sqrt());
-        let sigma_yaw_deg = outcome
-            .observation
-            .as_ref()
-            .and_then(|o| o.covariance)
-            .map(|c| c.var_yaw_deg2.sqrt());
+        let covariance = edge.and_then(|o| o.covariance);
+        let sigma_lat_mm = covariance.map(|c| c.var_lat_mm2.sqrt());
+        let sigma_yaw_deg = covariance.map(|c| c.var_yaw_deg2.sqrt());
 
         let assumed_tcp =
             frame.assumed_world_se3_camera * assumed.wrist_camera()?.parent_se3_camera.inverse();
@@ -481,7 +485,7 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
                 assumed_calibration_version: assumed.inner().version.clone(),
                 command,
                 actuator_saturated: false,
-                manipulability: robot.manipulability(&q),
+                manipulability: robot.manipulability(q),
                 min_joint_margin_rad: None,
                 joint_limits: None,
                 stage_wall_ms: None,
@@ -489,23 +493,23 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
             StepExtras {
                 observation: ObservationSummary {
                     seq: Some(frame.frame_id),
-                    status: outcome.status,
+                    status: seen.status,
                     age_ms: ((frame.arrival_time_s - frame.capture_time_s) * 1000.0).max(0.0),
-                    quality: outcome.quality,
-                    observed_lateral_mm: outcome.observation.as_ref().map(|o| o.lateral_error_mm),
+                    quality: seen.quality,
+                    observed_lateral_mm: edge.map(|o| o.lateral_error_mm),
                     sigma_lat_mm,
                     sigma_yaw_deg,
                     tip_sigma_lat_mm: None,
                     tip_sigma_yaw_deg: None,
                     perception_lat_err_mm: perc_err_mm,
                     perception_yaw_err_deg: None,
-                    is_predicted: ctrl.last_step_was_predicted(),
+                    is_predicted: guide.last_command_was_predicted(),
                 },
                 error,
                 nees: None,
                 nees_scale: vg_core::NeesScale::default(),
                 recovery_event: None,
-                overlay: Some(outcome.overlay),
+                overlay,
                 profile_3d_world_m: Vec::new(),
                 estimated_normal_world: None,
                 groove_area_mm2: None,
@@ -724,5 +728,26 @@ mod tests {
         assert_eq!(st.true_world_se3_cam, Isometry3::identity());
         assert_eq!(st.assumed_world_se3_cam, Some(assumed_cam));
         assert!(st.assumed_world_se3_tcp.is_some());
+    }
+
+    /// The home pose must not take the place of missing or too few joint angles.
+    #[test]
+    fn a_frame_without_good_joint_angles_is_refused_by_its_number() {
+        let dir = std::env::temp_dir().join("vg_replay_joints_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E4EyeInHandContourFollow);
+        cfg.duration_s = 0.1;
+        let path = write_synthetic_replay_dataset(Cell::built_in(), &dir, &cfg, 3).unwrap();
+        let good = std::fs::read_to_string(&path).unwrap();
+        run_replay_dataset(Cell::built_in(), &path).unwrap();
+        for q in [vec![], vec![0.0; 5]] {
+            let mut manifest = ReplayDatasetManifest::from_json(&good).unwrap();
+            manifest.frames[1].frame_id = 42;
+            manifest.frames[1].q_at_capture = q;
+            std::fs::write(&path, serde_json::to_string(&manifest).unwrap()).unwrap();
+            let error = run_replay_dataset(Cell::built_in(), &path).unwrap_err();
+            assert!(error.to_string().contains("frame 42"), "{error:#}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

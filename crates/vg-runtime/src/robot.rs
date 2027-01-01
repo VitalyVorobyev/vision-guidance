@@ -1,6 +1,8 @@
-//! Where the arm was at a given time.
+//! Where the arm was at a given time, and what it gets to do.
 
 use std::collections::VecDeque;
+
+use vg_core::RobotCommand;
 
 use crate::error::{Result, RuntimeError};
 
@@ -144,6 +146,19 @@ impl JointHistory {
     pub fn clear(&mut self) {
         self.states.clear();
     }
+}
+
+/// A command and the time for which it holds.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct GuideCommand {
+    /// Time for which the command was computed: the argument of the call (s).
+    pub issued_at_s: f64,
+    /// End of the validity (s). Without a newer command the host must stop the arm then. A call that
+    /// ends with an error does not move this time.
+    pub valid_until_s: f64,
+    /// Joint velocities with their status and the reason of a hold or a stop.
+    pub command: RobotCommand,
 }
 
 #[cfg(test)]
