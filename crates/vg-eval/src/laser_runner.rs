@@ -253,6 +253,8 @@ struct LaserMode {
     step_watchdog_residual: Option<f64>,
     step_watchdog_blind: bool,
     step_recovery_event: Option<RecoveryEvent>,
+    /// The last image was left out for want of a pose, and the log says so.
+    no_pose: bool,
     step_stereo: StereoStepExt,
     commanded_feed_mm_s: Option<f64>,
 }
@@ -333,6 +335,7 @@ impl LaserMode {
             step_watchdog_residual: None,
             step_watchdog_blind: false,
             step_recovery_event: None,
+            no_pose: false,
             step_stereo: StereoStepExt::default(),
             commanded_feed_mm_s: None,
         };
@@ -626,9 +629,20 @@ impl LoopMode for LaserMode {
         let cell = k.cell;
         let t_sim = s.t_sim;
         // Without a pose for its time stamp an image cannot be used.
-        let Ok(pose) = self.host.guide().camera_pose_at(s.cap_stamp_s) else {
-            return Ok(());
+        let pose = match self.host.guide().camera_pose_at(s.cap_stamp_s) {
+            Ok(pose) => pose,
+            Err(why) => {
+                if !self.no_pose && self.step_recovery_event.is_none() {
+                    self.no_pose = true;
+                    self.step_recovery_event = Some(RecoveryEvent {
+                        kind: RecoveryEventKind::ImageWithoutPose,
+                        detail: format!("image left out: {why}"),
+                    });
+                }
+                return Ok(());
+            }
         };
+        self.no_pose = false;
         let true_eih = cell.true_calibration().inner().wrist_camera()?;
         let true_laser = cell.true_calibration().inner().laser_plane()?;
         let occluded = cfg

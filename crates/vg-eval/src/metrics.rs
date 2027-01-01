@@ -380,7 +380,8 @@ fn summarize(
                 | vg_core::RecoveryEventKind::SeamLocked
                 | vg_core::RecoveryEventKind::OverheadCoarseLocalized
                 | vg_core::RecoveryEventKind::CrossSensorCalibrationFault
-                | vg_core::RecoveryEventKind::StereoPitchFault => {}
+                | vg_core::RecoveryEventKind::StereoPitchFault
+                | vg_core::RecoveryEventKind::ImageWithoutPose => {}
             }
         }
         if matches!(
