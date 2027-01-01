@@ -715,7 +715,7 @@ impl LoopMode for LaserMode {
             [travel_hint.x, travel_hint.y, travel_hint.z],
         )?;
         self.total_grazing_rejected += outcome.grazing_rejected;
-        self.step_overlay = Some(outcome.overlay);
+        self.step_overlay = outcome.overlay;
         if let Some(ref obs) = outcome.observation {
             self.total_spatter_rejected += obs.spatter_rejected;
             self.step_profile_3d = obs.profile_points_world_m.clone();
