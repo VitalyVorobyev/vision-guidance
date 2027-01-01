@@ -115,7 +115,7 @@ impl PbvsController {
             return Ok(DlsVelocityResolver::zero_command(
                 dof,
                 ControllerStatus::Hold,
-                "no part pose: ray-plane intersection failed, or the normal of the part contradicts its points",
+                "no part pose: ray-plane intersection failed, a measured depth is invalid, or the normal of the part contradicts its points",
             ));
         };
         let desired_world_se3_cam = est_world_se3_obj * self.object_se3_cam_goal;
@@ -139,6 +139,25 @@ impl PbvsController {
     }
 }
 
+/// Smallest measured depth of a feature that counts as a measurement (m). No lens of a wrist camera
+/// gives a sharp image of anything nearer.
+const MIN_DEPTH_M: f64 = 0.02;
+
+/// Whether the measured normal of the face, if there is one, lies within 90 degrees of
+/// `normal_world`, the normal of the face in the estimated pose. A normal that is not a number
+/// confirms nothing.
+fn normal_agrees(
+    env: &ObservationEnvelope<PointSetObservation>,
+    obs: &PointSetObservation,
+    normal_world: &Vector3<f64>,
+) -> bool {
+    obs.surface_normal_cam.is_none_or(|n_cam| {
+        let measured =
+            env.assumed_world_se3_camera_at_capture.rotation * Vector3::from_row_slice(&n_cam);
+        normal_world.dot(&measured) > 0.0
+    })
+}
+
 /// Estimate the target pose `world_se3_object` (in the *assumed* world frame) from a
 /// point-set observation.
 ///
@@ -147,24 +166,28 @@ impl PbvsController {
 /// assumption. Otherwise, observed pixels are back-projected onto the assumed worktable plane
 /// through the assumed camera pose at exposure time (`env.assumed_world_se3_camera_at_capture`).
 ///
-/// Returns `None` when there is no pose: fewer than three rays meet the plane, or the measured
-/// `surface_normal_cam` does not agree with the rotation that the lifted points fix.
+/// Returns `None` when there is no pose: fewer than three rays meet the plane, the depths are not
+/// one valid number above 20 mm for each point, or the measured `surface_normal_cam` is turned by
+/// more than 90 degrees from the normal of the estimated pose.
 /// Shared by [`PbvsController`], the look-then-move law, and the target pose filter.
 pub fn estimate_world_se3_object(
     env: &ObservationEnvelope<PointSetObservation>,
     obs: &PointSetObservation,
     assumed: &AssumedCalibration,
 ) -> Result<Option<Isometry3<f64>>> {
-    if let Some(depths_m) = obs.feature_depths_m.as_ref()
-        && depths_m.len() == obs.object_points_m.len()
-        && depths_m.len() == obs.observed_pixels.len()
-        && depths_m.len() >= 3
-        && depths_m.iter().all(|z| z.is_finite() && *z > 0.02)
-    {
+    if let Some(depths_m) = obs.feature_depths_m.as_ref() {
+        // The table is no substitute for a wrong depth: the caller says that the part was measured.
+        let valid = depths_m.len() == obs.object_points_m.len()
+            && depths_m.len() == obs.observed_pixels.len()
+            && depths_m.len() >= 3
+            && depths_m.iter().all(|z| z.is_finite() && *z > MIN_DEPTH_M);
+        if !valid {
+            return Ok(None);
+        }
         return estimate_world_se3_object_3d(env, obs, depths_m, assumed);
     }
 
-    // Monocular planar fallback: backproject observed pixels onto assumed worktable.
+    // Without depths: backproject the observed pixels onto the assumed worktable.
     let vm_cam = CalibrationBridge::to_vm_camera(&assumed.inner().eye_in_hand.params)?;
     let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
         &env.assumed_world_se3_camera_at_capture,
@@ -199,7 +222,9 @@ pub fn estimate_world_se3_object(
         ),
     );
 
-    Ok(Some(assumed.inner().world_se3_table * table_se3_obj))
+    let world_se3_obj = assumed.inner().world_se3_table * table_se3_obj;
+    let agrees = normal_agrees(env, obs, &(world_se3_obj.rotation * Vector3::z()));
+    Ok(agrees.then_some(world_se3_obj))
 }
 
 /// Full 6-DOF Kabsch SE(3) registration from pixel rays lifted by measured `feature_depths_m`.
@@ -248,15 +273,9 @@ fn estimate_world_se3_object_3d(
     let rot_mat = u * Matrix3::from_diagonal(&Vector3::new(1.0, 1.0, d_sign)) * v_t;
     // Coplanar points fix one proper rotation, and with it the side of the face that the camera sees.
     // If the measured normal points to the other side, only a reflection would agree with both, so
-    // the points or the normal are wrong and there is no pose. A normal that cannot be compared
-    // (not a number, or across the one of the pose) confirms nothing either.
-    if let Some(n_cam) = obs.surface_normal_cam {
-        let expected_n_w =
-            env.assumed_world_se3_camera_at_capture.rotation * Vector3::from_row_slice(&n_cam);
-        let agreement = (rot_mat * Vector3::z()).dot(&expected_n_w);
-        if agreement.is_nan() || agreement <= 0.0 {
-            return Ok(None);
-        }
+    // the points or the normal are wrong and there is no pose.
+    if !normal_agrees(env, obs, &(rot_mat * Vector3::z())) {
+        return Ok(None);
     }
     let rot = UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix_unchecked(rot_mat));
     let trans = c_dst - rot * c_src;
@@ -543,5 +562,62 @@ mod tests {
         let steps = (cfg.safety.max_dropout_s / 0.01).ceil() as usize + 1;
         let last = (1..=steps).map(|i| status_at(i as f64 * 0.01)).last();
         assert_eq!(last, Some(ControllerStatus::Stopped));
+    }
+
+    /// One wrong depth of four, or one too few. The table plane is no substitute: the part lies 25 mm
+    /// above it and is tilted, and the plane cannot contradict a turned normal. So there is no pose,
+    /// whatever the normal says, and the arm holds.
+    #[test]
+    fn an_invalid_depth_gives_no_pose() {
+        let model = crate::jacobian::tests::ur5e_model();
+        let (assumed, _, good) = tilted_part();
+        let q = [0.1, -1.5, 1.5, -1.5, -1.5, 0.2];
+        let wrong = [
+            Some(f64::NAN),
+            Some(0.0),
+            Some(-0.4),
+            Some(f64::INFINITY),
+            None,
+        ];
+        for (depth_m, side) in wrong.into_iter().flat_map(|d| [(d, 1.0), (d, -1.0)]) {
+            let mut env = good.clone();
+            let obs = env.payload.as_mut().unwrap();
+            let depths = obs.feature_depths_m.as_mut().unwrap();
+            match depth_m {
+                Some(z) => depths[2] = z,
+                None => drop(depths.pop()),
+            }
+            obs.surface_normal_cam = obs.surface_normal_cam.map(|n| n.map(|v| v * side));
+            let what = format!("depth {depth_m:?} m, normal times {side}");
+            let mut law = PbvsController::new(
+                PbvsConfig::default(),
+                Isometry3::translation(0.0, 0.0, 0.35),
+            );
+            let cmd = law.step(0.0, &model, &q, &assumed, Some(&env)).unwrap();
+            assert_eq!(cmd.status, ControllerStatus::Hold, "{what}: {cmd:?}");
+            assert!(cmd.reason.unwrap().contains("depth"), "{what}");
+            let pose = estimate_world_se3_object(&env, env.payload.as_ref().unwrap(), &assumed);
+            assert_eq!(pose.unwrap(), None, "{what}");
+        }
+    }
+
+    /// Without depths the part is taken to lie on the table. A measured normal is compared with that
+    /// pose too: the one of the face (13 degrees off the table normal) agrees, a turned one does not.
+    #[test]
+    fn a_normal_without_depths_is_compared_with_the_table() {
+        let (assumed, _, env) = tilted_part();
+        let mut obs = env.payload.clone().unwrap();
+        obs.feature_depths_m = None;
+        let pose =
+            |obs: &PointSetObservation| estimate_world_se3_object(&env, obs, &assumed).unwrap();
+        let agreed = pose(&obs);
+        assert!(agreed.is_some());
+        for side in [-1.0, f64::NAN] {
+            let mut turned = obs.clone();
+            turned.surface_normal_cam = obs.surface_normal_cam.map(|n| n.map(|v| v * side));
+            assert_eq!(pose(&turned), None, "normal times {side}");
+        }
+        obs.surface_normal_cam = None;
+        assert_eq!(pose(&obs), agreed);
     }
 }
