@@ -1976,6 +1976,7 @@ dependencies = [
  "vg-control",
  "vg-core",
  "vg-perception",
+ "vg-runtime",
  "vg-sim",
  "vision-metrology",
 ]
@@ -1998,6 +1999,21 @@ dependencies = [
 [[package]]
 name = "vg-program"
 version = "0.2.0"
+
+[[package]]
+name = "vg-runtime"
+version = "0.2.0"
+dependencies = [
+ "etendue-core",
+ "etendue-kinematics",
+ "nalgebra",
+ "serde_json",
+ "thiserror 2.0.24",
+ "vg-control",
+ "vg-core",
+ "vg-perception",
+ "vision-metrology",
+]
 
 [[package]]
 name = "vg-server"

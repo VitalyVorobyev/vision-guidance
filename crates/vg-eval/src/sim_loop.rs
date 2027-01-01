@@ -25,18 +25,17 @@
 //! The golden-log guard (`crates/vg-eval/tests/golden_logs.rs`) checks this for every preset.
 
 use std::cell::Cell;
-use std::collections::VecDeque;
 
 use anyhow::{Context, Result, ensure};
 use etendue_kinematics::IkOptions;
 use nalgebra::Isometry3;
-use vg_control::MAX_CAPTURE_LEAD_S;
 use vg_core::{
     CalibrationSet, CameraId, CellId, DeterministicRng, ExperimentLog, FidelityTier, FileContent,
     JointLimitsStep, LaserStepExt, NeesScale, ObservationEnvelope, ObservationStatus,
     ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RobotCommand, RunSummary, StageWallMs,
     StepRecord, StereoStepExt, TaskError, TimingStepExt,
 };
+use vg_runtime::{JointHistory, MAX_EXTRAPOLATION_S, NewestObservation, RobotState, status_at};
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{ActuatorLimits, ActuatorState, ObservationQueue, TimingPerturbations, Workcell};
 use vision_metrology::Image;
@@ -131,69 +130,6 @@ fn check_exact_robot(
     })
 }
 
-fn interpolate_q_history(
-    history: &VecDeque<(f64, Vec<f64>)>,
-    t_query: f64,
-    fallback: &[f64],
-) -> Vec<f64> {
-    if history.is_empty() {
-        return fallback.to_vec();
-    }
-    if t_query <= history.front().expect("non-empty").0 {
-        return history.front().expect("non-empty").1.clone();
-    }
-    let last = history.back().expect("non-empty");
-    if t_query >= last.0 {
-        if history.len() >= 2 {
-            let prev = &history[history.len() - 2];
-            let dt = (last.0 - prev.0).max(1e-6);
-            let extra = (t_query - last.0).min(0.15);
-            return last
-                .1
-                .iter()
-                .zip(&prev.1)
-                .map(|(ql, qp)| ql + ((ql - qp) / dt) * extra)
-                .collect();
-        }
-        return last.1.clone();
-    }
-    for ((t0, q0), (t1, q1)) in history.iter().zip(history.iter().skip(1)) {
-        if t_query >= *t0 && t_query <= *t1 {
-            let alpha = ((t_query - t0) / (t1 - t0).max(1e-9)).clamp(0.0, 1.0);
-            return q0
-                .iter()
-                .zip(q1)
-                .map(|(a, b)| a + alpha * (b - a))
-                .collect();
-        }
-    }
-    fallback.to_vec()
-}
-
-/// Whether a frame stamped `stamp_s` and first seen at `t_sim` is one that the controllers
-/// refuse: its stamp is more than [`MAX_CAPTURE_LEAD_S`] ahead of the control clock.
-pub(crate) fn is_from_future(t_sim: f64, stamp_s: f64) -> bool {
-    stamp_s - t_sim > MAX_CAPTURE_LEAD_S + 1e-9
-}
-
-/// Observation status as the controller sees it at `t_sim`: a usable observation older than
-/// `max_stale_s` or from the future ([`is_from_future`]) is reported [`ObservationStatus::Stale`].
-pub(crate) fn effective_obs_status<T>(
-    t_sim: f64,
-    env: &ObservationEnvelope<T>,
-    max_stale_s: f64,
-) -> ObservationStatus {
-    if !env.status.is_usable() {
-        env.status
-    } else if (t_sim - env.capture_time_s) > max_stale_s + 1e-9
-        || is_from_future(t_sim, env.capture_time_s)
-    {
-        ObservationStatus::Stale
-    } else {
-        env.status
-    }
-}
-
 /// Joint configuration that puts the eye-in-hand camera at `world_se3_cam`, given the
 /// flange-to-camera transform `tool0_se3_cam` (true or assumed, as the runner declares).
 pub(crate) fn solve_camera_ik(
@@ -259,7 +195,7 @@ pub(crate) fn base_summary<T>(
     match env {
         Some(env) => ObservationSummary {
             seq: Some(env.seq),
-            status: effective_obs_status(t_sim, env, max_stale_s),
+            status: status_at(t_sim, env, max_stale_s),
             age_ms: (t_sim - env.capture_time_s) * 1000.0,
             quality: env.quality,
             ..lost_summary()
@@ -310,10 +246,7 @@ impl<T> Capture<T> {
 /// envelope. Modes own one channel per sensor stream.
 pub(crate) struct ObsChannel<T> {
     queue: ObservationQueue<T>,
-    latest: Option<ObservationEnvelope<T>>,
-    /// `latest` was delivered with a time stamp too far ahead of the control clock. The
-    /// controllers refuse such a frame for good, also when its lead has shrunk.
-    latest_from_future: bool,
+    newest: NewestObservation<T>,
 }
 
 impl<T: Clone> ObsChannel<T> {
@@ -321,8 +254,7 @@ impl<T: Clone> ObsChannel<T> {
     pub(crate) fn new() -> Self {
         Self {
             queue: ObservationQueue::new(),
-            latest: None,
-            latest_from_future: false,
+            newest: NewestObservation::default(),
         }
     }
 
@@ -354,21 +286,20 @@ impl<T: Clone> ObsChannel<T> {
     /// Deliver the next observation that has arrived by `t_sim` into [`Self::latest`].
     pub(crate) fn poll(&mut self, t_sim: f64) {
         if let Some(env) = self.queue.poll_ready(t_sim) {
-            self.latest_from_future = is_from_future(t_sim, env.capture_time_s);
-            self.latest = Some(env);
+            self.newest.put(t_sim, env);
         }
     }
 
     /// The latest delivered observation.
     pub(crate) const fn latest(&self) -> Option<&ObservationEnvelope<T>> {
-        self.latest.as_ref()
+        self.newest.latest()
     }
 
     /// [`base_summary`] of the latest delivered observation.
     pub(crate) fn summary(&self, t_sim: f64, max_stale_s: f64) -> ObservationSummary {
         let mut summary = base_summary(t_sim, self.latest(), max_stale_s);
-        if self.latest_from_future && summary.status.is_usable() {
-            summary.status = ObservationStatus::Stale;
+        if let Some(status) = self.newest.status(t_sim, max_stale_s) {
+            summary.status = status;
         }
         summary
     }
@@ -401,12 +332,16 @@ pub(crate) struct LoopKernel<'a> {
     pub files: RunFiles,
     /// Per-stage wall time of the current step.
     pub stages: StageTimer,
-    /// Recent encoder angles by robot time; filled only when the camera clock is off (`F10`).
-    q_history: VecDeque<(f64, Vec<f64>)>,
+    /// Recent encoder angles by robot time.
+    joints: JointHistory,
     run_clock: WallClock,
     /// Wall time spent inside the [`StepSink`] (pacing, encoding): not part of the run.
     sink_wall_ms: f64,
 }
+
+/// How long the arm has stood at its start pose before the run begins (s). A camera clock that is
+/// behind by less than that gives the first images a pose.
+pub(crate) const REST_BEFORE_START_S: f64 = 2.0;
 
 /// Number of steps of a run, at least one.
 pub(crate) fn step_count(cfg: &ScenarioConfig) -> usize {
@@ -439,7 +374,7 @@ impl<'a> LoopKernel<'a> {
             n_steps: step_count(cfg),
             files,
             stages: StageTimer::default(),
-            q_history: VecDeque::new(),
+            joints: JointHistory::new(dof),
             run_clock,
             sink_wall_ms: 0.0,
         }
@@ -447,18 +382,22 @@ impl<'a> LoopKernel<'a> {
 
     /// The camera's time stamp for an exposure at `t_sim`, and the encoder angles a consumer
     /// that trusts the stamp looks up for it (unmodelled camera-to-robot clock error, `F10`).
-    fn capture_clock(&mut self, t_sim: f64) -> (f64, Vec<f64>) {
+    fn capture_clock(&mut self, t_sim: f64) -> Result<(f64, Vec<f64>)> {
+        let state = |t_s| RobotState {
+            t_s,
+            q: self.q.clone(),
+        };
+        if self.joints.newest().is_none() {
+            self.joints.push(state(t_sim - REST_BEFORE_START_S))?;
+        }
+        self.joints.push(state(t_sim))?;
         let t = &self.cfg.timing;
-        if t.clock_offset_s == 0.0 && t.clock_drift_ppm == 0.0 {
-            return (t_sim, self.q.clone());
-        }
-        if self.q_history.len() >= 256 {
-            self.q_history.pop_front();
-        }
-        self.q_history.push_back((t_sim, self.q.clone()));
         let stamp_s = t_sim + t.clock_offset_s + 1e-6 * t.clock_drift_ppm * t_sim;
-        let q = interpolate_q_history(&self.q_history, stamp_s, &self.q);
-        (stamp_s, q)
+        let known = t_sim - REST_BEFORE_START_S..=t_sim + MAX_EXTRAPOLATION_S;
+        let q = self
+            .joints
+            .at(stamp_s.clamp(*known.start(), *known.end()))?;
+        Ok((stamp_s, q))
     }
 
     /// The eye-in-hand camera timer has elapsed at `t_sim`.
@@ -819,7 +758,7 @@ pub(crate) fn run_loop<M: LoopMode>(
         let poses = cell.resolve_true_poses(&k.true_q);
         let true_world_se3_object = mode.true_world_se3_object(&k, &poses, t_sim);
         let assumed_cam_now = cell.assumed_world_se3_cam_eih(&k.q);
-        let (cap_stamp_s, cap_q) = k.capture_clock(t_sim);
+        let (cap_stamp_s, cap_q) = k.capture_clock(t_sim)?;
         let assumed_cam_cap = cell.assumed_world_se3_cam_eih(&cap_q);
         let s = StepCtx {
             step_idx,
@@ -1017,8 +956,8 @@ mod deviation_tests {
 
         // The clocks: 20 ms and 50 ppm of the time, and exact without the deviation.
         let t_sim = 2.0;
-        assert_eq!(k_nominal.capture_clock(t_sim).0, t_sim);
-        let stamp_error = k.capture_clock(t_sim).0 - t_sim;
+        assert_eq!(k_nominal.capture_clock(t_sim).unwrap().0, t_sim);
+        let stamp_error = k.capture_clock(t_sim).unwrap().0 - t_sim;
         assert!(
             (stamp_error - (0.02 + 50e-6 * t_sim)).abs() < 1e-12,
             "{stamp_error}"

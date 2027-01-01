@@ -2,9 +2,10 @@
 
 use vg_control::ContourControlConfig;
 use vg_core::{FidelityTier, Pose2D};
+use vg_runtime::LINE_PATH_SHARE;
 
 use super::base;
-use crate::image_runner::{LINE_PATH_SHARE, STRAIGHT_EDGE_HALF_LENGTH_MM};
+use crate::image_runner::STRAIGHT_EDGE_HALF_LENGTH_MM;
 use crate::scenarios::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, PlanarContourSpec, ScenarioConfig,
     ScenarioId, ShapePreset, Task,

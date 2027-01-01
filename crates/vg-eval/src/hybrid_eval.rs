@@ -20,6 +20,7 @@ use vg_perception::{
     JsonFilePriorProvider, PerceptionError, PriorProposal, RegionPriorProvider, TaskPrompt,
     extract_contour_from_prior, extract_unknown_contour, lift_coarse_prior_only,
 };
+use vg_runtime::{FoundContour, find_contour};
 use vg_sim::{Cell, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, render_planar_image};
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
@@ -182,145 +183,80 @@ pub(crate) fn simulate_truth_perturbed_prior(
     Ok(provider.propose(ext_img, &prompt)?)
 }
 
-/// Extracted external initial contour bundle shared across runners and evaluation.
-pub(crate) struct ExternalAcquisitionBundle {
-    pub prior_table_mm: Curve,
-    pub offset_table_mm: Curve,
-    pub overlay: vg_core::OverlaySnapshot2D,
-    pub provenance: Option<String>,
-}
-
-fn offset_curve_to_curve(off: &vision_metrology::curve::OffsetCurve) -> Result<Curve> {
-    if off.closed {
-        Ok(Curve::closed(off.points.clone())?)
-    } else {
-        Ok(Curve::open(off.points.clone())?)
-    }
-}
-
-/// Acquire initial external contour + metric offset path according to [`ExternalPriorMode`].
+/// The contour that a run starts with, found as `mode` says, and who proposed it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn acquire_external_contour_for_mode(
     mode: &ExternalPriorMode,
     files: &RunFiles,
     ext_img: &Image<u8>,
     assumed: &AssumedCalibration,
-    assumed_ext_cam: &nalgebra::Isometry3<f64>,
     ext_true: &vg_core::CameraCalibration,
     true_world_se3_ext_cam: &nalgebra::Isometry3<f64>,
     initial_world_se3_obj: &nalgebra::Isometry3<f64>,
     primary_shape: &PlanarShape,
     offset_mm: f32,
     seed: u64,
-) -> Result<ExternalAcquisitionBundle> {
-    match mode {
+) -> Result<(FoundContour, Option<String>)> {
+    let simulated = || {
+        simulate_truth_perturbed_prior(
+            ext_img,
+            ext_true,
+            true_world_se3_ext_cam,
+            initial_world_se3_obj,
+            primary_shape,
+            seed ^ 0xA5A5_1234,
+        )
+    };
+    let prompt = TaskPrompt::default();
+    let proposal = match mode {
         ExternalPriorMode::Otsu => {
-            let extracted = extract_unknown_contour(
-                ext_img,
-                assumed,
-                assumed_ext_cam,
-                None,
-                offset_mm,
-                &ContourExtractConfig::default(),
-            )?;
-            let otsu = ClassicalOtsuProvider::default()
-                .propose(ext_img, &TaskPrompt::default())
-                .ok()
-                .map(|p| p.provenance_label());
-            let offset_curve = offset_curve_to_curve(&extracted.offset_table_mm)?;
-            Ok(ExternalAcquisitionBundle {
-                prior_table_mm: extracted.refined_table_mm,
-                offset_table_mm: offset_curve,
-                overlay: extracted.overlay,
-                provenance: otsu,
-            })
+            let otsu = ClassicalOtsuProvider::default();
+            let label = otsu.propose(ext_img, &prompt).ok();
+            return Ok((
+                find_contour(ext_img, assumed, None, offset_mm)?,
+                label.map(|p| p.provenance_label()),
+            ));
         }
         ExternalPriorMode::CoarseMaskOnly => {
-            let prior = simulate_truth_perturbed_prior(
-                ext_img,
-                ext_true,
-                true_world_se3_ext_cam,
-                initial_world_se3_obj,
-                primary_shape,
-                seed ^ 0xA5A5_1234,
-            )?;
-            let lifted =
-                lift_coarse_prior_only(ext_img, assumed, assumed_ext_cam, &prior, offset_mm)?;
-            let offset_curve = offset_curve_to_curve(&lifted.offset_table_mm)?;
-            Ok(ExternalAcquisitionBundle {
-                prior_table_mm: lifted.refined_table_mm,
-                offset_table_mm: offset_curve,
-                overlay: lifted.overlay,
-                provenance: Some(format!(
-                    "COARSE MASK ONLY ({})",
-                    lifted.prior.provenance_label()
-                )),
-            })
+            return coarse_contour(ext_img, assumed, &simulated()?, offset_mm);
         }
-        ExternalPriorMode::HybridSubpixelFromPrior => {
-            let prior = simulate_truth_perturbed_prior(
-                ext_img,
-                ext_true,
-                true_world_se3_ext_cam,
-                initial_world_se3_obj,
-                primary_shape,
-                seed ^ 0xA5A5_1234,
-            )?;
-            let hybrid = extract_contour_from_prior(
-                ext_img,
-                assumed,
-                assumed_ext_cam,
-                &prior,
-                offset_mm,
-                &HybridPriorConfig::default(),
-            )?;
-            let prov = hybrid.prior.provenance_label();
-            let offset_curve = offset_curve_to_curve(&hybrid.offset_table_mm)?;
-            Ok(ExternalAcquisitionBundle {
-                prior_table_mm: hybrid.refined_table_mm,
-                offset_table_mm: offset_curve,
-                overlay: hybrid.overlay,
-                provenance: Some(prov),
-            })
-        }
+        ExternalPriorMode::HybridSubpixelFromPrior => simulated()?,
         ExternalPriorMode::FrozenJsonPrior { path } => {
-            let provider = JsonFilePriorProvider::from_json_str(files.text(path)?)
-                .with_context(|| format!("file `{path}`"))?;
-            let prior = provider.propose(ext_img, &TaskPrompt::default())?;
-            acquire_from_proposal(ext_img, assumed, assumed_ext_cam, &prior, offset_mm)
+            JsonFilePriorProvider::from_json_str(files.text(path)?)
+                .with_context(|| format!("file `{path}`"))?
+                .propose(ext_img, &prompt)?
         }
-        ExternalPriorMode::InlinePrior { proposal } => {
-            acquire_from_proposal(ext_img, assumed, assumed_ext_cam, proposal, offset_mm)
-        }
+        ExternalPriorMode::InlinePrior { proposal } => proposal.clone(),
         ExternalPriorMode::StraightLine { .. } => {
             bail!("external_prior_mode straight_line finds a line, which is no contour")
         }
-    }
+    };
+    let found = find_contour(ext_img, assumed, Some(&proposal), offset_mm)?;
+    Ok((found, Some(proposal.provenance_label())))
 }
 
-fn acquire_from_proposal(
+/// The coarse `proposal` as it is, for the comparison with the refined one.
+fn coarse_contour(
     ext_img: &Image<u8>,
     assumed: &AssumedCalibration,
-    assumed_ext_cam: &nalgebra::Isometry3<f64>,
-    prior: &vg_perception::PriorProposal,
+    proposal: &PriorProposal,
     offset_mm: f32,
-) -> Result<ExternalAcquisitionBundle> {
-    let hybrid = extract_contour_from_prior(
-        ext_img,
-        assumed,
-        assumed_ext_cam,
-        prior,
-        offset_mm,
-        &HybridPriorConfig::default(),
-    )?;
-    let prov = hybrid.prior.provenance_label();
-    let offset_curve = offset_curve_to_curve(&hybrid.offset_table_mm)?;
-    Ok(ExternalAcquisitionBundle {
-        prior_table_mm: hybrid.refined_table_mm,
-        offset_table_mm: offset_curve,
-        overlay: hybrid.overlay,
-        provenance: Some(prov),
-    })
+) -> Result<(FoundContour, Option<String>)> {
+    let assumed_ext_cam = assumed.external_camera()?.parent_se3_camera;
+    let lifted = lift_coarse_prior_only(ext_img, assumed, &assumed_ext_cam, proposal, offset_mm)?;
+    let offset = lifted.offset_table_mm;
+    let found = FoundContour {
+        outline_mm: lifted.refined_table_mm,
+        offset_mm: if offset.closed {
+            Curve::closed(offset.points)?
+        } else {
+            Curve::open(offset.points)?
+        },
+        world_se3_plane: *assumed.world_se3_table()?,
+        overlay: lifted.overlay,
+    };
+    let label = format!("COARSE MASK ONLY ({})", proposal.provenance_label());
+    Ok((found, Some(label)))
 }
 
 /// One strategy row inside [`E2HybridAblationReport`].
@@ -650,25 +586,17 @@ pub fn extract_external_overlay_for_run(
         &ext_render_cfg,
         &mut rng,
     );
-    let assumed_ext_cam = cell
-        .assumed_calibration()
-        .inner()
-        .external_camera()?
-        .parent_se3_camera;
     if run.traces_a_line() {
-        let line = vg_perception::extract_line_lsd(
-            &ext_img,
-            cell.assumed_calibration(),
-            &assumed_ext_cam,
-        )?;
+        let assumed = cell.assumed_calibration();
+        let assumed_ext_cam = assumed.external_camera()?.parent_se3_camera;
+        let line = vg_perception::extract_line_lsd(&ext_img, assumed, &assumed_ext_cam)?;
         Ok(line.overlay)
     } else {
-        let acq = acquire_external_contour_for_mode(
+        let (found, _) = acquire_external_contour_for_mode(
             &run.external_prior_mode,
             files,
             &ext_img,
             cell.assumed_calibration(),
-            &assumed_ext_cam,
             ext_true,
             &poses.world_se3_cam_ext,
             &world_se3_obj,
@@ -676,7 +604,7 @@ pub fn extract_external_overlay_for_run(
             run.contour_offset_mm,
             cfg.seed,
         )?;
-        Ok(acq.overlay)
+        Ok(found.overlay)
     }
 }
 

@@ -1,0 +1,35 @@
+//! What a session refuses.
+
+use thiserror::Error;
+
+/// Why a call was refused. Nothing changed in the session, and there is no command.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum RuntimeError {
+    /// The calibration does not have what the task needs.
+    #[error(transparent)]
+    MissingRole(#[from] vg_core::MissingRole),
+
+    /// A setting that the caller gave is out of range.
+    #[error("invalid setting: {0}")]
+    InvalidSetting(String),
+
+    /// A robot state that does not fit the robot, or a time at which the robot's pose is not known.
+    #[error("robot state: {0}")]
+    RobotState(String),
+
+    /// An image, its time stamp or its camera pose cannot be used.
+    #[error("camera frame: {0}")]
+    Frame(String),
+
+    /// The measurement in an image failed for another reason than that the edge is not there.
+    #[error(transparent)]
+    Perception(#[from] vg_perception::PerceptionError),
+
+    /// The controller found no command.
+    #[error(transparent)]
+    Control(#[from] vg_control::ControlError),
+}
+
+/// Result alias for `vg-runtime`.
+pub type Result<T> = std::result::Result<T, RuntimeError>;
