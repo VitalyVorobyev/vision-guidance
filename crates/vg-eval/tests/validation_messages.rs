@@ -128,6 +128,11 @@ fn each_changed_preset(mut visit: impl FnMut(&str, &ScenarioConfig)) {
                 changed["task"][setting] = value;
                 try_one(&format!("task.{setting}"), changed);
             }
+            for setting in ["max_part_speed_m_s", "max_part_turn_rate_rad_s"] {
+                let mut changed = preset.clone();
+                changed["task"]["contour"]["delay_filter"][setting] = (-1.0).into();
+                try_one(&format!("task.contour.delay_filter.{setting}"), changed);
+            }
         }
         let mut changed = preset.clone();
         changed["render_occlusion_window"] = vec![2.0, 1.0].into();

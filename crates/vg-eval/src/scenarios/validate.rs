@@ -110,6 +110,22 @@ fn check_planar(run: &PlanarContourSpec, errors: &mut Vec<ConfigError>) {
             "must be within [0.10, 1.0] m",
         ));
     }
+    let filter = &run.contour.delay_filter;
+    for (setting, limit, unit) in [
+        ("max_part_speed_m_s", filter.max_part_speed_m_s, "m/s"),
+        (
+            "max_part_turn_rate_rad_s",
+            filter.max_part_turn_rate_rad_s,
+            "rad/s",
+        ),
+    ] {
+        if !limit.is_finite() || limit < 0.0 {
+            errors.push(ConfigError::at(
+                format!("task.contour.delay_filter.{setting}"),
+                format!("must be at least 0 {unit}"),
+            ));
+        }
+    }
     if run
         .tool_gap_mm
         .is_some_and(|mm| !(0.0..=100.0).contains(&mm) || mm == 0.0)

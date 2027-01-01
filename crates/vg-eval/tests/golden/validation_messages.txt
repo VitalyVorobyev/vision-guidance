@@ -43,6 +43,8 @@ render.shading | a part_following run renders with lit or photometric shading, n
 render.shading | render.shading has no effect in a laser run, which has its own renderer: leave it at lit
 render_occlusion_window | render_occlusion_window must satisfy 0 <= start_s < end_s
 task | task seam needs seam_kind or surface_3d, and both are missing
+task.contour.delay_filter.max_part_speed_m_s | task.contour.delay_filter.max_part_speed_m_s must be at least 0 m/s
+task.contour.delay_filter.max_part_turn_rate_rad_s | task.contour.delay_filter.max_part_turn_rate_rad_s must be at least 0 rad/s
 task.contour.desired_standoff_m | task.contour.desired_standoff_m must be within [0.10, 1.0] m
 task.contour.safety.max_dropout_s | task.contour.safety.max_dropout_s must be finite and > 0 s
 task.controller | task.controller must be contour_closed_loop or open_loop_baseline in a planar_contour run without images; pbvs and ibvs are controllers of the task set_point

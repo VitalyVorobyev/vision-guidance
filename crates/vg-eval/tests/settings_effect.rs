@@ -635,6 +635,9 @@ fn own_values(at: &str) -> Vec<Value> {
         "object_motion" => vec![step_shift()],
         "task.contour.curvature_slowdown_mm" => vec![json!(500.0)],
         "task.contour.delay_filter.max_predict_s" => vec![json!(2.0)],
+        // Below the speed of every part.
+        "task.contour.delay_filter.max_part_speed_m_s"
+        | "task.contour.delay_filter.max_part_turn_rate_rad_s" => vec![json!(1e-6)],
         "task.follow.filter.reinit_after_rejects" => vec![json!(1)],
         "task.tracker.min_samples" => vec![json!(500)],
         "task.scene.appearance.check.min_pixels" => vec![json!(1_000_000)],
