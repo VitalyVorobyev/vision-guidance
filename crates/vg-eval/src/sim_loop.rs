@@ -343,6 +343,10 @@ pub(crate) struct LoopKernel<'a> {
 /// behind by less than that gives the first images a pose.
 pub(crate) const REST_BEFORE_START_S: f64 = 2.0;
 
+/// Number of control steps for which a command of a guide holds. The simulated arm takes one in every
+/// step.
+pub(crate) const COMMAND_STEPS: f64 = 3.0;
+
 /// Times at which the arm at rest reports its angles before it starts at `start_s` (s): every 50 ms,
 /// less than half of the longest gap that the runtime accepts.
 pub(crate) fn times_at_rest(start_s: f64) -> impl Iterator<Item = f64> {

@@ -1,8 +1,6 @@
 //! The contour task of `vg-runtime` inside a simulated run. It passes the calls on, and the results of
 //! the images reach the guide as late as the scenario says.
 
-use std::collections::VecDeque;
-
 use anyhow::Result;
 use vg_control::{ContourControlConfig, GuidedPoint};
 use vg_core::{DeterministicRng, LocalEdgeObservation, ObservationSummary, RobotCommand};
@@ -10,15 +8,13 @@ use vg_perception::GlobalPoseProposal;
 use vg_runtime::{
     ContourFrame, ContourGuide, ContourPerceiver, ContourUpdate, ProposalOutcome, RobotState,
 };
-use vg_sim::{ObservationQueue, TimingPerturbations, Workcell};
+use vg_sim::{TimingPerturbations, Workcell};
 
-use crate::sim_loop::{base_summary, times_at_rest};
+use crate::delivery::Delivery;
+use crate::sim_loop::{COMMAND_STEPS, base_summary, times_at_rest};
 
 #[cfg(test)]
 mod tape;
-
-/// Number of control steps for which a command holds. The simulated arm takes one in every step.
-const COMMAND_STEPS: f64 = 3.0;
 
 /// Perceiver and guide with the way between them.
 pub(crate) struct ContourHost {
@@ -26,9 +22,7 @@ pub(crate) struct ContourHost {
     /// `None` if the observations of the run do not come from images.
     perceiver: Option<ContourPerceiver>,
     max_stale_s: f64,
-    queue: ObservationQueue<LocalEdgeObservation>,
-    /// The updates of the observations in `queue`, in the same order.
-    on_the_way: VecDeque<ContourUpdate>,
+    on_the_way: Delivery<LocalEdgeObservation, ContourUpdate>,
 }
 
 impl ContourHost {
@@ -54,8 +48,7 @@ impl ContourHost {
             guide,
             perceiver,
             max_stale_s: control.safety.max_stale_s,
-            queue: ObservationQueue::new(),
-            on_the_way: VecDeque::new(),
+            on_the_way: Delivery::new(),
         };
         for t_s in times_at_rest(0.0) {
             host.push_robot_state(t_s, q0)?;
@@ -120,27 +113,14 @@ impl ContourHost {
         rng: &mut DeterministicRng,
         update: ContourUpdate,
     ) {
-        let seen = &update.observation;
-        self.queue.push_capture(
-            seen.camera_id.clone(),
-            exposed_at_s,
-            seen.assumed_world_se3_camera_at_capture,
-            timing,
-            rng,
-            seen.status,
-            seen.quality,
-            seen.payload.clone(),
-        );
-        self.queue.restamp_latest(seen.capture_time_s);
-        self.on_the_way.push_back(update);
+        let seen = update.observation.clone();
+        self.on_the_way
+            .send(exposed_at_s, timing, rng, &seen, update);
     }
 
     /// Hand over to the guide what has arrived by `t_sim`.
     pub(crate) fn deliver(&mut self, t_sim: f64) -> Result<()> {
-        while let Some(observation) = self.queue.pop_ready(t_sim) {
-            let Some(mut update) = self.on_the_way.pop_front() else {
-                break;
-            };
+        while let Some((mut update, observation)) = self.on_the_way.next(t_sim) {
             update.observation = observation;
             #[cfg(test)]
             let call = tape::prepare(|| tape::Call::Update(t_sim, Box::new(update.clone())));
