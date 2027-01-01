@@ -21,7 +21,7 @@ use vg_core::{
 };
 
 use crate::error::Result;
-use crate::pbvs::estimate_world_se3_object;
+use crate::pbvs::{check_table, estimate_world_se3_object};
 use crate::safety::{TimeGuard, not_the_wrist_camera};
 
 /// Unit normal of the face of a part (its local `+Z`) in the camera frame, on the side that the
@@ -161,10 +161,7 @@ impl TargetPoseFilter {
             && self.last_seq != Some(env.seq)
             && self.time.refusal(t_sim, env).is_none()
         {
-            if obs.feature_depths_m.is_none() {
-                // Before the frame counts as used, so that the error stays until it is solved.
-                assumed.world_se3_table()?;
-            }
+            check_table(Some(obs), assumed)?;
             self.last_seq = Some(env.seq);
             if let Some(world_se3_part) = estimate_world_se3_object(env, obs, assumed)? {
                 if obs.feature_depths_m.is_some() {

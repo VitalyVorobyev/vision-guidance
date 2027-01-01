@@ -5,17 +5,17 @@ use etendue_core::calibration::{
     CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
 };
 use etendue_kinematics::RobotModel;
-use nalgebra::{Isometry3, Vector3};
+use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
 use vg_control::{
     ContourControlConfig, ContourFollowerController, ControlError, GuidanceConfig, GuidanceLawKind,
     GuidedPoint, ObjectFollowConfig, ObjectFollowController, ObjectFollowTask,
     OpenLoopPathController, PoseReachTask, Surface3dControlConfig, Surface3dController,
-    build_guidance_law,
+    TargetFilterConfig, TargetPoseFilter, build_guidance_law,
 };
 use vg_core::{
     AssumedCalibration, CalibrationRole, CalibrationSet, CalibrationUncertainty, CameraCalibration,
     CameraId, ControllerStatus, LocalEdgeObservation, ObservationEnvelope, ObservationStatus,
-    ObservationTimings, RobotCommand,
+    ObservationTimings, PointSetObservation, RobotCommand,
 };
 
 /// Joint angles of the arm over the table (rad).
@@ -164,4 +164,88 @@ fn the_taught_path_names_the_table_that_it_lies_on() {
             &assumed,
         );
     assert_eq!(missing("taught path", result), CalibrationRole::Table);
+}
+
+/// Four corners of a part, in metres, as the wrist camera sees them from 0.35 m straight above,
+/// without depths: only the table says how far away they are.
+fn part_without_depths() -> ObservationEnvelope<PointSetObservation> {
+    let corners = [[-0.04, -0.03], [0.04, -0.03], [0.04, 0.03], [-0.04, 0.03]];
+    let pixels = corners.map(|[x, y]| {
+        [
+            160.0 + 520.0 * x / STANDOFF_M,
+            120.0 - 520.0 * y / STANDOFF_M,
+        ]
+    });
+    ObservationEnvelope {
+        seq: 1,
+        camera_id: CameraId::EyeInHand,
+        capture_time_s: 0.0,
+        arrival_time_s: 0.0,
+        frame_id: "cam_eih".to_owned(),
+        assumed_world_se3_camera_at_capture: camera_over_table(),
+        quality: 1.0,
+        status: ObservationStatus::Valid,
+        timings: ObservationTimings::default(),
+        payload: Some(PointSetObservation {
+            object_points_m: corners.map(|[x, y]| [x, y, 0.0]).to_vec(),
+            observed_pixels: pixels.to_vec(),
+            goal_pixels: pixels.to_vec(),
+            feature_depths_m: None,
+            surface_normal_cam: None,
+        }),
+    }
+}
+
+fn camera_over_table() -> Isometry3<f64> {
+    Isometry3::from_parts(
+        Translation3::new(0.0, 0.0, STANDOFF_M),
+        UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+    )
+}
+
+/// The host sends the same frame in every step until the next one arrives.
+#[test]
+fn the_pose_filter_names_the_missing_table_as_long_as_it_is_missing() {
+    let (frame, now) = (part_without_depths(), camera_over_table());
+    let without = nothing().with_wrist_camera(camera());
+    let with = AssumedCalibration::new(without.clone().with_table(Isometry3::identity()));
+    let without = AssumedCalibration::new(without);
+    let mut filter = TargetPoseFilter::new(TargetFilterConfig::default());
+    for step in 0..3 {
+        match filter.step(f64::from(step) * 0.01, Some(&frame), &without, &now) {
+            Err(ControlError::MissingRole(missing)) => {
+                assert_eq!(missing.role, CalibrationRole::Table, "step {step}");
+            }
+            other => panic!("step {step}: {other:?}"),
+        }
+    }
+    // The frame was not used up: with a table it gives the part.
+    let seen = filter.step(0.03, Some(&frame), &with, &now).unwrap();
+    assert!(seen.is_some());
+}
+
+#[test]
+fn a_law_that_lifts_pixels_to_the_table_names_it_in_every_step() {
+    let (robot, frame) = (robot(), part_without_depths());
+    let task = PoseReachTask {
+        part_se3_cam_goal: camera_over_table(),
+        feature_points_m: vec![[0.0; 3]; 4],
+    };
+    let without = nothing().with_wrist_camera(camera());
+    let with = AssumedCalibration::new(without.clone().with_table(Isometry3::identity()));
+    let without = AssumedCalibration::new(without);
+    for kind in [GuidanceLawKind::Pbvs, GuidanceLawKind::LookThenMove] {
+        let mut law = build_guidance_law(kind, &task, &GuidanceConfig::default());
+        for step in 0..3 {
+            let name = format!("{kind:?}, step {step}");
+            let result = law.step(f64::from(step) * 0.01, &robot, &Q, &without, Some(&frame));
+            assert_eq!(missing(&name, result), CalibrationRole::Table, "{name}");
+        }
+        // The look was not taken either: with a table the same frame moves the arm.
+        let command = law.step(0.03, &robot, &Q, &with, Some(&frame)).unwrap();
+        assert!(
+            command.joint_vel_rad_s.iter().any(|v| *v != 0.0),
+            "{kind:?}: {command:?}"
+        );
+    }
 }

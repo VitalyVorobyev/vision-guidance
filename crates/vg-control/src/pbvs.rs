@@ -99,6 +99,7 @@ impl PbvsController {
     ) -> Result<RobotCommand> {
         let dof = model.dof();
         assumed.wrist_camera()?;
+        check_table(latest_obs.and_then(|env| env.payload.as_ref()), assumed)?;
         let unusable = |env: &ObservationEnvelope<PointSetObservation>| {
             let obs = env.payload.as_ref()?;
             let n = obs.object_points_m.len();
@@ -168,6 +169,20 @@ fn normal_agrees(
             env.assumed_world_se3_camera_at_capture.rotation * Vector3::from_row_slice(&n_cam);
         normal_world.dot(&measured) > 0.0
     })
+}
+
+/// A table, if the pose of the part in `obs` rests on one because it has no measured depths.
+///
+/// Checked before the frame counts as used and before the safety monitor holds after an error, so
+/// that every step names the missing table and not only the first one.
+pub(crate) fn check_table(
+    obs: Option<&PointSetObservation>,
+    assumed: &AssumedCalibration,
+) -> Result<()> {
+    if obs.is_some_and(|obs| obs.feature_depths_m.is_none()) {
+        assumed.world_se3_table()?;
+    }
+    Ok(())
 }
 
 /// Estimate the target pose `world_se3_object` (in the *assumed* world frame) from a
