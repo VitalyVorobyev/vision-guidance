@@ -296,7 +296,9 @@ The hat on $\hat{\mathbf{L}}$ says that the matrix is an approximation. Which
 approximation is a design choice with visible consequences. This project uses:
 
 - the **current** feature positions $(x_i, y_i)$, measured in each image;
-- a **constant depth** for all points, the goal stand-off $Z^{*} = 0.30$ m.
+- a **constant depth** for all points, the goal stand-off $Z^{*} = 0.30$ m. Only if a stereo
+  pair measures the part does each point have its own measured depth. Every IBVS result in
+  this chapter has one camera and the constant depth.
 
 The pose-reach experiments use $\lambda = 2.5\ \text{s}^{-1}$ and $\mu = 0.005$.
 Using a constant depth is a standard simplification (Chaumette and Hutchinson 2006
@@ -815,7 +817,8 @@ table, the cold start, the covariance and the clutter stages are in chapter 13.
 - **Only the hand-eye transform is perturbed.** Wrong intrinsics would hurt IBVS as
   well, since it relies on them to normalise pixels and to compute $\mathbf{s}^{*}$;
   no experiment here measures that. A wrong part model (size) would hurt every law.
-- **IBVS uses a constant depth** equal to the goal stand-off. Other choices of
+- **With one camera IBVS uses a constant depth** equal to the goal stand-off. With a stereo
+  pair it uses the measured depths, which no result here shows. Other choices of
   $\hat{\mathbf{L}}$, in particular the interaction matrix at the goal or the mean of
   current and goal, change the retreat behaviour and are not implemented.
 - **The hybrid law is given the plane normal and the goal depth** by the task, and its

@@ -324,9 +324,10 @@ result arrives. Chapter 5 shows how much depends on that.
 
 ### Injecting a calibration error
 
-A scenario may specify a `CalibrationMismatch`: three translations and a rotation about
-the optical axis. `CalibrationMismatch::apply_to_true` builds the true hand-eye
-transform from the assumed one:
+A scenario may specify a `CalibrationMismatch`. For the wrist camera it has three
+translations, a rotation about the optical axis and a tilt about the camera's $x$ and $y$
+axes. `CalibrationMismatch::apply_to_true` builds the true hand-eye transform from the
+assumed one:
 
 ```rust
 out.eye_in_hand.parent_se3_camera *= delta;
@@ -340,10 +341,9 @@ $$
 $$
 
 The error $\boldsymbol{\delta}$ is right-multiplied, so its components are expressed in
-the assumed camera frame. (The field documentation says "along tool0"; the two agree
-here because the nominal hand-eye rotation is the identity.) Only the hand-eye transform
-can be perturbed this way; intrinsics and the table plane are identical on both sides in
-all scenarios used in chapters 1–5.
+the assumed camera frame. The pose of the fixed overhead camera can be made wrong in the
+same way. Intrinsics and the table plane are identical on both sides in every simulated
+run.
 
 ### What a hand-eye error does to a measurement
 
@@ -413,12 +413,13 @@ quantify the bias, not to pass a tolerance.
 
 ## Limitations
 
-- Only the hand-eye transform can be made wrong. There is no scenario with wrong
-  intrinsics, wrong distortion, a tilted or shifted table, or a wrong robot model. A
-  hidden joint offset can be configured in the actuator model (chapter 3) but no
-  experiment in this book uses it.
-- The mismatch has four components (three translations, rotation about the optical
-  axis). Tilt errors of the camera mount are not available.
+- The showcase has an error of the hand-eye transform only, without tilt. The simulator can
+  also make these wrong: the tilt of the wrist camera (chapter 5), the laser plane
+  (chapter 7), the pose of the overhead camera and the joint angles, by a constant offset
+  per joint (both chapter 13), the pose between the two cameras of a stereo pair, and the
+  stated tip of a tool ([cell file](cell-file.md#tool)).
+- Intrinsics, distortion, the pose of the table and the link lengths of the robot cannot be
+  made wrong. A part can be raised or tilted against the table that the controller assumes.
 - The hand-eye transform is constant. Thermal drift or a loose mount are not modelled.
 - Rotation vectors are singular at 180°.
 
