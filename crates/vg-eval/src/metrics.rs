@@ -1405,6 +1405,7 @@ mod tests {
         for (cause, named) in [
             (Some(StopCause::CalibrationFault), "calibration fault"),
             (Some(StopCause::ClockFault), "clock fault"),
+            (Some(StopCause::RobotStateLost), "lost robot states"),
             (Some(StopCause::AcquisitionTimeout), "not found"),
             (Some(StopCause::NoPath), "missing path"),
             (None, "no named cause"),

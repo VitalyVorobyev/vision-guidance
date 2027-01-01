@@ -440,6 +440,7 @@ export interface ObservationSummary {
 /** Kind of the reason why a controller latched a stop. */
 export type StopCause =
   | "observation_lost"
+  | "robot_state_lost"
   | "calibration_fault"
   | "acquisition_timeout"
   | "clock_fault"

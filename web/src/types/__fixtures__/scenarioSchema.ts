@@ -1580,6 +1580,7 @@ export default {
     "StopCause": {
       "oneOf": [
         {"const":"observation_lost","type":"string"},
+        {"const":"robot_state_lost","type":"string"},
         {"const":"calibration_fault","type":"string"},
         {"const":"acquisition_timeout","type":"string"},
         {"const":"clock_fault","type":"string"},
