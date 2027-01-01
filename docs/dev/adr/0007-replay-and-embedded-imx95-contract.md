@@ -17,7 +17,7 @@ Modes A and B evaluate control and perception strictly in closed-loop determinis
 Each Mode C dataset consists of a directory containing:
 - Grayscale/RGB 8-bit PNG images referenced by relative `image_path`
 - `manifest.json` deserializing into `vg_eval::ReplayDatasetManifest`:
-  - `schema_version = 1`
+  - `schema_version = 2`. The version is checked first, and a manifest of another version is refused with the version found and the one expected. Version 2 has the names of the cell file in `assumed_calibration` (`wrist_camera`, `external_camera`, `wrist_stereo`, `external_stereo`), and each of them is optional. Version 1 had `eye_in_hand`, `external`, `stereo_eih` and `stereo_ext`, and is not converted.
   - `fidelity`: `FidelityTier::PhysicallyRendered` or `FidelityTier::ReplayedReal`
   - `assumed_calibration`: `vg_core::CalibrationSet` (`AssumedCalibration` only; true calibration is never required for deployment execution)
   - `initial_prior_table_mm` + `closed`: initial contour prior in table coordinates (mm)

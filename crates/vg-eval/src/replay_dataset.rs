@@ -181,7 +181,7 @@ fn default_replay_gate() -> AcceptanceGate {
 /// Canonical manifest schema for PNG replay datasets (an ingestion format for tier B, C or R data).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReplayDatasetManifest {
-    /// Schema revision (`1`).
+    /// Version of the format, [`Self::SCHEMA_VERSION`].
     pub schema_version: u32,
     /// Dataset / experiment slug.
     pub dataset_id: String,
@@ -209,6 +209,37 @@ pub struct ReplayDatasetManifest {
     pub gate: AcceptanceGate,
     /// Ordered sequence of captured camera frames.
     pub frames: Vec<ReplayFrameEntry>,
+}
+
+impl ReplayDatasetManifest {
+    /// The version that this program writes and reads. In version 2 `assumed_calibration` has the
+    /// names of the cell file (`wrist_camera`, `external_camera`), and each camera is optional.
+    pub const SCHEMA_VERSION: u32 = 2;
+
+    /// Reads a manifest. The version is checked before the rest is parsed, so that an older file
+    /// is not refused for one of its fields.
+    ///
+    /// # Errors
+    /// For another version or none, with the one found and the one expected, and for a text that
+    /// is not a manifest.
+    pub fn from_json(text: &str) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Version {
+            schema_version: Option<serde_json::Value>,
+        }
+        let Version { schema_version } = serde_json::from_str(text)?;
+        let expected = Self::SCHEMA_VERSION;
+        if schema_version.as_ref().and_then(serde_json::Value::as_u64) != Some(expected.into()) {
+            let found = schema_version.map_or_else(
+                || "no schema version".to_owned(),
+                |v| format!("schema version {v}"),
+            );
+            bail!(
+                "the replay dataset manifest has {found}, and this program reads only version {expected}"
+            );
+        }
+        Ok(serde_json::from_str(text)?)
+    }
 }
 
 /// Load an 8-bit PNG (grayscale, RGB or RGBA; colour is converted with the
@@ -286,7 +317,7 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
     refuse_tool(cell)?;
     let raw = std::fs::read_to_string(manifest_path)
         .with_context(|| format!("failed to read manifest {}", manifest_path.display()))?;
-    let manifest: ReplayDatasetManifest = serde_json::from_str(&raw)?;
+    let manifest = ReplayDatasetManifest::from_json(&raw)?;
     if manifest.frames.is_empty() {
         bail!("replay dataset manifest has zero frames");
     }
@@ -581,7 +612,7 @@ pub fn write_synthetic_replay_dataset(
     }
 
     let manifest = ReplayDatasetManifest {
-        schema_version: 1,
+        schema_version: ReplayDatasetManifest::SCHEMA_VERSION,
         dataset_id: format!("{}_replay", cfg.id.slug()),
         fidelity: FidelityTier::SyntheticImage,
         provenance: Some(ReplayDatasetProvenance {
@@ -660,7 +691,7 @@ mod tests {
 
         let assumed_cam = cell.assumed_world_se3_cam_eih(cell.home_q());
         let manifest = ReplayDatasetManifest {
-            schema_version: 1,
+            schema_version: ReplayDatasetManifest::SCHEMA_VERSION,
             dataset_id: "unlabelled_test".to_owned(),
             fidelity: FidelityTier::ReplayedReal,
             provenance: None,

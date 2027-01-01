@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "dataset_id": "e4_eye_in_hand_contour_follow_tier_c_cycles",
   "fidelity": "physically_rendered",
   "provenance": {
