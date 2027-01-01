@@ -1,24 +1,20 @@
 //! Scenario dispatch ([`run_scenario`]), the analytical E0 loop and parameter sweeps.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use etendue_kinematics::IkOptions;
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector2, Vector3};
 use vg_control::{
-    ContourControlConfig, GuidanceConfig, GuidanceLaw, GuidedPoint, OpenLoopPathController,
-    PoseReachTask, build_guidance_law,
+    ContourControlConfig, FovGovernorConfig, GuidanceConfig, GuidedPoint, OpenLoopPathController,
+    PoseReachTask,
 };
 use vg_core::frames::{cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
-    CalibrationBridge, CameraId, ControllerStatus, DeterministicRng, ExperimentLog,
-    ObservationEnvelope, ObservationTimings, PointSetObservation, RobotCommand, StepRecord,
-    TaskError,
+    CameraId, ControllerStatus, DeterministicRng, ExperimentLog, ObservationEnvelope,
+    ObservationTimings, RobotCommand, StepRecord, TaskError,
 };
-use vg_runtime::ContourUpdate;
+use vg_runtime::{ContourUpdate, PoseReachControl};
 use vg_sim::workcell::ResolvedCellPoses;
-use vg_sim::{
-    Cell, Workcell, observe_local_edge_mode_a, observe_point_set_mode_a,
-    project_target_points_with_calib,
-};
+use vg_sim::{Cell, Workcell, observe_local_edge_mode_a};
 
 use crate::contour_host::ContourHost;
 use crate::contour_travel::{PartJump, followed};
@@ -28,11 +24,10 @@ use crate::laser_runner::{
 };
 use crate::metrics::{SweepPoint, compute_2d_nees, summarize_contour};
 use crate::pose_reach::sample_draw;
+use crate::pose_reach_host::{PoseReachHost, observe_points};
 use crate::run_files::RunFiles;
 use crate::scenarios::{PlanarContourSpec, ScenarioConfig, SeamKind, Task};
-use crate::sim_loop::{
-    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
-};
+use crate::sim_loop::{LoopKernel, LoopMode, StepCtx, StepExtras, run_loop, solve_camera_ik};
 use crate::tip::{Tip, camera_height_m, guided_point};
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
@@ -406,16 +401,13 @@ pub(crate) fn add_tool_miss(
 struct AnalyticalMode {
     /// Pose of the part on the table at the start.
     initial_object_pose: Pose2D,
-    /// The settings of a contour run. A set-point run has a [`Self::law`] and never uses them.
+    /// The settings of a contour run. A set-point run has a [`Self::set_point`] and never uses them.
     contour: ContourControlConfig,
-    /// Age from which the log of a set-point run calls the points too old (s).
-    points_max_stale_s: f64,
     table_z_m: f64,
     object_se3_cam_goal: Isometry3<f64>,
     target_pts: Vec<[f64; 3]>,
-    goal_pixels: Vec<[f64; 2]>,
-    /// The set-point guidance law (E0 PBVS / IBVS); `None` for the planar modes.
-    law: Option<Box<dyn GuidanceLaw>>,
+    /// The guide of a set-point run (E0 PBVS / IBVS); `None` for the planar modes.
+    set_point: Option<PoseReachHost>,
     /// The tool that a contour run brings to the edge.
     tip: Option<Tip>,
     /// What a contour run brings over the edge.
@@ -423,7 +415,6 @@ struct AnalyticalMode {
     /// A point of the edge where the program expects it (world, m), and its direction.
     expected_edge: (Point3<f64>, Vector3<f64>),
     open_loop_ctrl: OpenLoopPathController,
-    pt: ObsChannel<PointSetObservation>,
     /// The guide of a contour run, which sees the edge also if the arm does not follow it.
     edge: ContourHost,
     /// Number of observations of the edge so far.
@@ -443,30 +434,12 @@ impl AnalyticalMode {
         let set_point = cfg.set_point();
         let initial_object_pose = cfg.initial_object_pose().unwrap_or_else(Pose2D::identity);
         let initial_table_se3_obj = initial_object_pose.to_isometry();
-        let initial_world_se3_obj =
-            cell.true_calibration().inner().world_se3_table()? * initial_table_se3_obj;
 
         let object_se3_cam_goal = object_se3_cam_goal(cfg);
 
         let q0 = initial_q(cell, cfg, |table| table * initial_table_se3_obj)?;
 
         let target_pts = setpoint_target_points_m();
-        let goal_pixels = if set_point.is_some() {
-            let true_eih = cell.true_calibration().inner().wrist_camera()?;
-            let true_eih_model = CalibrationBridge::to_calib_camera(&true_eih.params)?;
-            let goal_cam_world = initial_world_se3_obj * object_se3_cam_goal;
-            project_target_points_with_calib(
-                &true_eih_model,
-                true_eih.resolution,
-                &goal_cam_world,
-                &initial_world_se3_obj,
-                &target_pts,
-                2.0,
-            )
-            .context("goal pixels must be visible inside eye-in-hand camera")?
-        } else {
-            Vec::new()
-        };
         let point = guided_point(cell.cell(), cfg);
 
         // Open-loop nominal waypoints along the initial t = 0 object X axis (assuming table frame).
@@ -481,34 +454,36 @@ impl AnalyticalMode {
             })
             .unzip();
 
-        // E0 set-point modes build their law like G1 does (`build_guidance_law`).
-        let law = set_point.map(|run| {
+        let set_point = set_point.map(|run| {
             let task = PoseReachTask {
                 part_se3_cam_goal: object_se3_cam_goal,
                 feature_points_m: target_pts.clone(),
             };
-            build_guidance_law(
-                run.controller.into(),
-                &task,
-                &GuidanceConfig {
+            let control = PoseReachControl {
+                law: run.controller.into(),
+                laws: GuidanceConfig {
                     pbvs: run.pbvs,
                     ibvs: run.ibvs,
                     ..GuidanceConfig::default()
                 },
-            )
+                filter: None,
+                fov_governor: FovGovernorConfig {
+                    enabled: false,
+                    ..FovGovernorConfig::default()
+                },
+            };
+            PoseReachHost::new(cell, cfg.dt_s, &q0, task, control, None)
         });
+        let set_point = set_point.transpose()?;
 
         let contour = cfg.planar().map(|run| run.contour).unwrap_or_default();
         let mode = Self {
             initial_object_pose,
             contour,
-            // The one of `pbvs` for both laws.
-            points_max_stale_s: set_point.map_or(0.0, |run| run.pbvs.safety.max_stale_s),
             table_z_m,
             object_se3_cam_goal,
             target_pts,
-            goal_pixels,
-            law,
+            set_point,
             tip: Tip::of(cell.cell(), cfg),
             point,
             expected_edge: (
@@ -516,7 +491,6 @@ impl AnalyticalMode {
                 assumed_world_se3_obj_init.rotation * Vector3::x(),
             ),
             open_loop_ctrl: OpenLoopPathController::new(contour, point, ol_wps, ol_tans),
-            pt: ObsChannel::new(),
             edge: ContourHost::new(cell, cfg.dt_s, &q0, point, contour, None)?,
             edge_seq: 0,
             lowest_x_m: f64::INFINITY,
@@ -579,7 +553,7 @@ impl AnalyticalMode {
         let poses = &s.poses;
         let true_world_se3_obj = &s.true_world_se3_object;
         let table_z_m = self.table_z_m;
-        if self.law.is_some() {
+        if self.set_point.is_some() {
             let desired_true_cam = true_world_se3_obj * self.object_se3_cam_goal;
             let cam_err = desired_true_cam.inverse() * poses.world_se3_cam_eih;
             let pos_mm = m_to_mm(cam_err.translation.vector.norm());
@@ -683,6 +657,9 @@ impl LoopMode for AnalyticalMode {
     }
 
     fn begin_step(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+        if let Some(host) = &mut self.set_point {
+            host.push_robot_state(s.t_sim, &k.q)?;
+        }
         self.edge.push_robot_state(s.t_sim, &k.q)
     }
 
@@ -694,17 +671,12 @@ impl LoopMode for AnalyticalMode {
     ) -> Result<()> {
         let cell = k.cell;
         let noise_px = k.cfg.timing.pixel_noise_std_px;
-        if self.law.is_some() {
-            let (status, quality, payload) = observe_point_set_mode_a(
-                cell.true_calibration(),
-                &s.poses.world_se3_cam_eih,
-                &s.true_world_se3_object,
-                &self.target_pts,
-                &self.goal_pixels,
-                noise_px,
-                &mut k.rng,
-            )?;
-            k.push(&mut self.pt, Capture::eih(s, status, quality, payload));
+        if let Some(host) = &mut self.set_point {
+            // Without a pose for its time stamp an image cannot be used.
+            if let Ok(pose) = host.guide().camera_pose_at(s.cap_stamp_s) {
+                let update = observe_points(k, s, pose.value, &self.target_pts)?;
+                host.send(s.t_sim, &k.cfg.timing, &mut k.rng, update);
+            }
         } else {
             let (link, assumed) = (&s.poses.world_se3_tcp, cell.assumed_calibration());
             // The edge that is seen must not depend on where the tip really is.
@@ -747,12 +719,10 @@ impl LoopMode for AnalyticalMode {
 
     fn deliver(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
         // Deliver ready observations whose arrival_time_s <= t_sim.
-        if self.law.is_some() {
-            self.pt.poll(s.t_sim);
-        } else {
-            self.edge.deliver(s.t_sim)?;
+        match &mut self.set_point {
+            Some(host) => host.deliver(s.t_sim),
+            None => self.edge.deliver(s.t_sim),
         }
-        Ok(())
     }
 
     fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
@@ -763,8 +733,8 @@ impl LoopMode for AnalyticalMode {
             .cfg
             .planar()
             .is_some_and(PlanarContourSpec::is_closed_loop);
-        Ok(match self.law.as_mut() {
-            Some(law) => law.step(t_sim, robot, &k.q, assumed, self.pt.latest())?,
+        Ok(match &mut self.set_point {
+            Some(host) => host.command(t_sim)?,
             None if closed_loop => self.edge.command(t_sim)?,
             None => self.open_loop_ctrl.step(robot, &k.q, assumed)?,
         })
@@ -777,10 +747,9 @@ impl LoopMode for AnalyticalMode {
         command: &RobotCommand,
     ) -> Result<StepExtras> {
         let cfg = k.cfg;
-        let (observation, nees) = if self.law.is_some() {
-            (self.pt.summary(s.t_sim, self.points_max_stale_s), None)
-        } else {
-            self.edge_summary(cfg, s)
+        let (observation, nees) = match &self.set_point {
+            Some(host) => (host.summary(s.t_sim), None),
+            None => self.edge_summary(cfg, s),
         };
 
         // Independent ground-truth evaluation (never visible to controller).
@@ -805,7 +774,7 @@ impl LoopMode for AnalyticalMode {
             k.cfg,
             self.tip.as_ref().map(Tip::link_se3_real),
         );
-        if self.law.is_some() {
+        if self.set_point.is_some() {
             add_tool_miss(&mut summary, k.cell, &self.object_se3_cam_goal, &steps);
         }
         if let Some(tip) = &self.tip {

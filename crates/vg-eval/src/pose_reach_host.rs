@@ -2,16 +2,20 @@
 //! of the images reach the guide as late as the scenario says.
 
 use anyhow::Result;
+use nalgebra::Isometry3;
 use vg_control::PoseReachTask;
-use vg_core::{DeterministicRng, ObservationSummary, PointSetObservation, RobotCommand};
+use vg_core::{
+    DeterministicRng, ObservationSummary, OverlayPoint2D, OverlaySnapshot2D, PointSetObservation,
+    RobotCommand,
+};
 use vg_runtime::{
     PoseReachControl, PoseReachFrame, PoseReachGuide, PoseReachPerceiver, PoseReachUpdate,
     RobotState,
 };
-use vg_sim::{TimingPerturbations, Workcell};
+use vg_sim::{TimingPerturbations, Workcell, observe_point_set_mode_a};
 
 use crate::delivery::Delivery;
-use crate::sim_loop::{COMMAND_STEPS, base_summary, times_at_rest};
+use crate::sim_loop::{COMMAND_STEPS, LoopKernel, StepCtx, base_summary, times_at_rest};
 
 #[cfg(test)]
 mod tape;
@@ -132,4 +136,45 @@ impl PoseReachHost {
         }
         summary
     }
+}
+
+/// The points `points_m` of the part in the true wrist camera, with the noise of the scenario.
+/// `world_se3_camera` is the pose of the camera at the time stamp, as the guide has it.
+pub(crate) fn observe_points(
+    k: &mut LoopKernel<'_>,
+    s: &StepCtx,
+    world_se3_camera: Isometry3<f64>,
+    points_m: &[[f64; 3]],
+) -> Result<PoseReachUpdate> {
+    let truth = k.cell.true_calibration();
+    let (status, _, points) = observe_point_set_mode_a(
+        truth,
+        &s.poses.world_se3_cam_eih,
+        &s.true_world_se3_object,
+        points_m,
+        &[],
+        k.cfg.timing.pixel_noise_std_px,
+        &mut k.rng,
+    )?;
+    let (t_s, camera) = (s.cap_stamp_s, world_se3_camera);
+    let Some(points) = points else {
+        let why = "a point of the part is outside the image".to_owned();
+        return Ok(PoseReachUpdate::not_measured(t_s, camera, status, why));
+    };
+    let [width, height] = truth.inner().wrist_camera()?.resolution;
+    let point = |p: &[f64; 2]| OverlayPoint2D {
+        u: p[0] as f32,
+        v: p[1] as f32,
+        valid: true,
+    };
+    let overlay = OverlaySnapshot2D {
+        width,
+        height,
+        polylines: Vec::new(),
+        points: points.observed_pixels.iter().map(point).collect(),
+    };
+    let mut update =
+        PoseReachUpdate::measured(t_s, camera, points.object_points_m, points.observed_pixels);
+    update.overlay = Some(overlay);
+    Ok(update)
 }
