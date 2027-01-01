@@ -42,7 +42,7 @@ The principal architect (the main session) owns the roadmap, ADRs, crate boundar
 
 | Role | Owns |
 |---|---|
-| `guidance-engineer` | `vg-control`, `vg-perception`, `vg-core` |
+| `guidance-engineer` | `vg-control`, `vg-perception`, `vg-core`, `vg-runtime` |
 | `simulation-engineer` | `vg-sim`, `vg-eval`, `vg-studies`, `vg-cli`, `vg-program`, cell files, Rust CI jobs |
 | `studio-engineer` | `web/`, `vg-server`, `vg-wasm`, book demos |
 | `docs-editor` | `README.md`, `book/`, `docs/`, wording of comments |
@@ -71,7 +71,7 @@ The owner has authorised agents to open and merge pull requests on green CI, and
 
 ## Mandatory Invariants
 
-1. **No truth leakage**: `TrueCalibration`, true workpiece poses, and true object geometry must never be passed into `vg-perception` or `vg-control`.
+1. **No truth leakage**: `TrueCalibration`, true workpiece poses, and true object geometry must never be passed into `vg-perception`, `vg-control` or `vg-runtime`. Nor may their decisions depend on anything else that only the simulator knows, such as the true exposure time or whether the renderer covered an image.
 2. **Explicit frame & unit conventions**: Internal 3D geometry uses SI metres (`f64`) and `a_se3_b` transforms (`etendue` / `calibration-rs`); `vision-metrology::metric` uses millimetres (`f32` storage). All conversions cross `vg_core::bridge` with unit tests.
 3. **Single `nalgebra` and `vision-calibration-core` graph**: `nalgebra = "0.34"` and `etendue_core::calibration` are shared across all workspace crates. The lockfile holds one nalgebra (`tests/upstream_pins.rs` checks it). `vision-metrology` works in millimetres and `f32`, so its geometry types cross only at `vg_core::bridge`.
 4. **Exposure-time pose association**: Every observation carries `capture_time_s`, `arrival_time_s`, `frame_id`, `assumed_world_se3_camera_at_capture`, `quality`, and `ObservationStatus`.
