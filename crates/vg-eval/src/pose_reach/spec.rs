@@ -191,8 +191,7 @@ pub struct PoseReachSpec {
     /// Keeps the part in the image during the motion.
     #[serde(default)]
     pub fov_governor: FovGovernorConfig,
-    /// Settings of the law `pbvs`. The time until an old measurement is no longer used holds for
-    /// every law.
+    /// Settings of the law `pbvs`.
     #[serde(default)]
     pub pbvs: PbvsConfig,
     /// Settings of the law `ibvs`.

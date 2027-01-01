@@ -223,8 +223,13 @@ fn laws(cfg: &ScenarioConfig, notes: &mut Vec<String>) {
             blocks.extend(changed);
         }
     };
-    let (mut pbvs, ibvs) = match (cfg.set_point(), cfg.pose_reach()) {
-        (Some(run), _) => (run.pbvs, run.ibvs),
+    let (pbvs, ibvs) = match (cfg.set_point(), cfg.pose_reach()) {
+        (Some(run), _) => {
+            let mut pbvs = run.pbvs;
+            // The log takes the age limit of a picture from here for both laws.
+            pbvs.safety.max_stale_s = SafetyConfig::default().max_stale_s;
+            (pbvs, run.ibvs)
+        }
         (_, Some(run)) => {
             let usual = PoseReachSpec::default();
             let at = "task.look_then_move";
@@ -240,8 +245,6 @@ fn laws(cfg: &ScenarioConfig, notes: &mut Vec<String>) {
         }
         _ => return,
     };
-    // Every law takes the age limit of a picture from here.
-    pbvs.safety.max_stale_s = SafetyConfig::default().max_stale_s;
     add(Law::Pbvs, chosen_in("pbvs", &pbvs));
     add(Law::Ibvs, chosen_in("ibvs", &ibvs));
     let word = serde_json::to_value(law).unwrap_or_default();
