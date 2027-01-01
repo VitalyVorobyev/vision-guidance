@@ -12,7 +12,7 @@
     "notes": "Rendered 15 frames in 18.12s on METAL; frame0 pinhole_err=0.0001px, distorted_err=0.0001px; ur5e_links_loaded=7"
   },
   "assumed_calibration": {
-    "eye_in_hand": {
+    "wrist_camera": {
       "params": {
         "projection": {
           "type": "pinhole"
@@ -54,7 +54,7 @@
         ]
       }
     },
-    "external": {
+    "external_camera": {
       "params": {
         "projection": {
           "type": "pinhole"
@@ -96,7 +96,7 @@
         ]
       }
     },
-    "stereo_eih": {
+    "wrist_stereo": {
       "left": {
         "params": {
           "projection": {
@@ -197,7 +197,7 @@
       "baseline_sigma_mm": 0.05,
       "vergence_sigma_deg": 0.02
     },
-    "stereo_ext": {
+    "external_stereo": {
       "left": {
         "params": {
           "projection": {

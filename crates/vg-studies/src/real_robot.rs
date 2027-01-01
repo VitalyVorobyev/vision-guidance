@@ -448,8 +448,8 @@ fn run_image(
         robot_corrections,
         assumed: AssumedCalibration::new(
             CalibrationSet::new("calibration-rs", cal.marginal_uncertainty(cam)?)
-                .with_wrist_camera(eih.clone())
-                .with_external_camera(eih)
+                .with_wrist_camera(eih)
+                // The world is the board, and the tracker measures in the board's plane.
                 .with_table(Isometry3::identity()),
         ),
         cam,
