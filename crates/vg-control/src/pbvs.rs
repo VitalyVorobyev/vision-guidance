@@ -116,7 +116,7 @@ impl PbvsController {
             return Ok(DlsVelocityResolver::zero_command(
                 dof,
                 ControllerStatus::Hold,
-                "no part pose: ray-plane intersection failed, a measured depth is invalid, or the normal of the part contradicts its points",
+                "no part pose: ray-plane intersection failed, a pixel or measured depth is invalid, or the normal of the part contradicts its points",
             ));
         };
         let desired_world_se3_cam = est_world_se3_obj * self.object_se3_cam_goal;
@@ -140,9 +140,19 @@ impl PbvsController {
     }
 }
 
-/// Smallest measured depth of a feature that counts as a measurement (m). No lens of a wrist camera
-/// gives a sharp image of anything nearer.
+/// Smallest depth of a feature that counts as a measurement (m). A wrist camera keeps a greater
+/// distance from the part, so a smaller value is an error.
 const MIN_DEPTH_M: f64 = 0.02;
+
+/// Whether the points, the pixels and the camera pose of a frame are finite. Of these one wrong number
+/// makes the whole pose wrong.
+fn is_finite(env: &ObservationEnvelope<PointSetObservation>, obs: &PointSetObservation) -> bool {
+    let camera = &env.assumed_world_se3_camera_at_capture;
+    obs.object_points_m.iter().flatten().all(|v| v.is_finite())
+        && obs.observed_pixels.iter().flatten().all(|v| v.is_finite())
+        && camera.translation.vector.iter().all(|v| v.is_finite())
+        && camera.rotation.coords.iter().all(|v| v.is_finite())
+}
 
 /// Whether the measured normal of the face, if there is one, lies within 90 degrees of
 /// `normal_world`, the normal of the face in the estimated pose. A normal that is not a number
@@ -167,7 +177,8 @@ fn normal_agrees(
 /// assumption. Otherwise, observed pixels are back-projected onto the assumed worktable plane
 /// through the assumed camera pose at exposure time (`env.assumed_world_se3_camera_at_capture`).
 ///
-/// Returns `None` when there is no pose: fewer than three rays meet the plane, the depths are not
+/// Returns `None` when there is no pose: a point, a pixel or the camera pose is not finite, fewer
+/// than three rays meet the plane, the depths are not
 /// one valid number above 20 mm for each point, or the measured `surface_normal_cam` is turned by
 /// more than 90 degrees from the normal of the estimated pose.
 /// Shared by [`PbvsController`], the look-then-move law, and the target pose filter.
@@ -176,6 +187,9 @@ pub fn estimate_world_se3_object(
     obs: &PointSetObservation,
     assumed: &AssumedCalibration,
 ) -> Result<Option<Isometry3<f64>>> {
+    if !is_finite(env, obs) {
+        return Ok(None);
+    }
     if let Some(depths_m) = obs.feature_depths_m.as_ref() {
         // The table is no substitute for a wrong depth: the caller says that the part was measured.
         let valid = depths_m.len() == obs.object_points_m.len()

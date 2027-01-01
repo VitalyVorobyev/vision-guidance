@@ -96,6 +96,24 @@ pub struct EstimatedEdgeState {
     pub velocity_limited: bool,
 }
 
+/// Whether the numbers of `obs` that the filter uses are finite.
+fn is_finite(obs: &LocalEdgeObservation) -> bool {
+    let cov = obs.covariance.map_or([0.0; 4], |c| {
+        [
+            c.var_lat_mm2,
+            c.var_yaw_deg2,
+            c.measurement_sigma_lat_mm,
+            c.measurement_sigma_yaw_deg,
+        ]
+    });
+    (obs.edge_point_world_m.iter())
+        .chain(&obs.tangent_world)
+        .chain(&obs.normal_world)
+        .chain(&[obs.curvature_inv_mm])
+        .chain(&cov)
+        .all(|v| v.is_finite())
+}
+
 /// `v` within `±limit`, and whether the limit changed it. A limit that is negative or not a number
 /// allows no motion.
 fn limited(v: f64, limit: f64) -> (f64, bool) {
@@ -166,7 +184,8 @@ impl EdgeStateEstimator {
         self.p = SMatrix::from_diagonal(&SVector::from([1e-4, 1e-3]));
     }
 
-    /// Whether the most recent candidate measurement update was rejected by the innovation gate.
+    /// Whether the newest frame with an edge was rejected: by the innovation gate, or because one of
+    /// its numbers is not finite.
     #[must_use]
     pub const fn last_update_was_rejected(&self) -> bool {
         self.last_rejected
@@ -273,6 +292,12 @@ impl EdgeStateEstimator {
         env: &ObservationEnvelope<LocalEdgeObservation>,
         obs: &LocalEdgeObservation,
     ) {
+        // As the anchor, a number that is not finite would make the gate reject every later frame.
+        if !is_finite(obs) {
+            self.last_rejected = true;
+            self.last_seq = Some(env.seq);
+            return;
+        }
         let obs_yaw = obs.tangent_world[1].atan2(obs.tangent_world[0]);
         let cov = obs.covariance.unwrap_or(TaskCovariance2D {
             var_lat_mm2: 0.09,
@@ -699,5 +724,55 @@ mod tests {
         assert!(filter.step(f64::NAN, Some(&env), &cam_pose).is_none());
         // The clock went back by 5 s meanwhile: the old edge is no anchor for it.
         assert!(filter.step(5.0, None, &cam_pose).is_none());
+    }
+
+    /// One number of a frame that is not finite, in the first frame or in a later one. The filter
+    /// takes no such frame, and the good frames before and after it give the edge at y = 0.02 m.
+    #[test]
+    fn a_frame_with_a_number_that_is_not_finite_leaves_the_filter_alone() {
+        type Spoil = fn(&mut LocalEdgeObservation, f64);
+        let spoils: [(&str, Spoil); 5] = [
+            ("edge point", |obs, x| obs.edge_point_world_m[1] = x),
+            ("tangent", |obs, x| obs.tangent_world[0] = x),
+            ("normal", |obs, x| obs.normal_world[1] = x),
+            ("curvature", |obs, x| obs.curvature_inv_mm = x),
+            ("variance", |obs, x| {
+                obs.covariance = Some(TaskCovariance2D {
+                    var_lat_mm2: x,
+                    var_yaw_deg2: 0.5,
+                    cov_lat_yaw: 0.0,
+                    measurement_sigma_lat_mm: 0.25,
+                    calibration_sigma_lat_mm: 0.15,
+                    measurement_sigma_yaw_deg: 0.7,
+                    calibration_sigma_yaw_deg: 0.05,
+                    saturated_station_frac: 0.0,
+                });
+            }),
+        ];
+        let cam = Isometry3::identity();
+        for (what, spoil) in spoils {
+            for x in [f64::NAN, f64::INFINITY] {
+                for bad_seq in [0, 2] {
+                    let mut filter = EdgeStateEstimator::new(EdgeFilterConfig::default());
+                    for seq in 0..5_u64 {
+                        let t = seq as f64 * 0.05;
+                        let mut env = make_env(seq, t, [0.0, 0.02, 0.0], 0.0);
+                        if seq == bad_seq {
+                            spoil(env.payload.as_mut().unwrap(), x);
+                        }
+                        let what = format!("{what} {x}, frame {seq}, bad frame {bad_seq}");
+                        let Some(est) = filter.step(t, Some(&env), &cam) else {
+                            assert!(seq == 0 && bad_seq == 0, "{what}: no estimate");
+                            continue;
+                        };
+                        let y = est.observation.edge_point_world_m[1];
+                        assert!((y - 0.02).abs() < 1e-9, "{what}: y = {y} m");
+                        assert_eq!(est.is_predicted, seq == bad_seq, "{what}");
+                        let variance = est.observation.covariance.unwrap().var_lat_mm2;
+                        assert!(variance.is_finite(), "{what}: {variance} mm2");
+                    }
+                }
+            }
+        }
     }
 }

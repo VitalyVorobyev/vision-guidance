@@ -411,4 +411,69 @@ mod tests {
             assert!(miss.is_some_and(|m| m < 1e-6), "n.z = {n_z}: {miss:?} m");
         }
     }
+
+    /// One number of a frame that is not finite, with and without depths. The frame gives no pose, and
+    /// the good frames before and after it do.
+    #[test]
+    fn a_frame_with_a_number_that_is_not_finite_leaves_the_filter_alone() {
+        type Spoil = fn(&mut ObservationEnvelope<PointSetObservation>, f64);
+        let spoils: [(&str, Spoil); 4] = [
+            ("pixel", |env, x| {
+                env.payload.as_mut().unwrap().observed_pixels[1][0] = x;
+            }),
+            ("point of the part", |env, x| {
+                env.payload.as_mut().unwrap().object_points_m[1][0] = x;
+            }),
+            ("camera position", |env, x| {
+                let pose = &mut env.assumed_world_se3_camera_at_capture;
+                pose.translation.vector.x = x;
+            }),
+            ("camera rotation", |env, x| {
+                let pose = &mut env.assumed_world_se3_camera_at_capture;
+                pose.rotation =
+                    UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(x, 1.0, 0.0, 0.0));
+            }),
+        ];
+        let assumed = assumed();
+        let cam = Isometry3::from_parts(
+            Translation3::new(0.0, 0.0, 0.45),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        );
+        let good = seen(&assumed, &cam, &Isometry3::translation(0.02, -0.01, 0.0));
+        for with_depths in [true, false] {
+            for (what, spoil) in spoils {
+                for x in [f64::NAN, f64::INFINITY] {
+                    for bad_seq in [0, 1] {
+                        let mut filter = TargetPoseFilter::new(TargetFilterConfig::default());
+                        for seq in 0..4_u64 {
+                            let t = seq as f64 * 0.05;
+                            let mut env = ObservationEnvelope {
+                                seq,
+                                capture_time_s: t,
+                                ..good.clone()
+                            };
+                            if !with_depths {
+                                env.payload.as_mut().unwrap().feature_depths_m = None;
+                            }
+                            if seq == bad_seq {
+                                spoil(&mut env, x);
+                            }
+                            let out = filter.step(t, Some(&env), &assumed, &cam).unwrap();
+                            let what = format!(
+                                "{what} {x}, depths {with_depths}, frame {seq} of {bad_seq}"
+                            );
+                            let Some(pose) = filter.world_se3_part(&assumed) else {
+                                assert!(seq == 0 && bad_seq == 0 && out.is_none(), "{what}");
+                                continue;
+                            };
+                            let miss =
+                                (pose.translation.vector - Vector3::new(0.02, -0.01, 0.0)).norm();
+                            assert!(miss < 1e-5, "{what}: {miss} m");
+                            assert_eq!(filter.is_predicting(Some(&env)), seq == bad_seq, "{what}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
