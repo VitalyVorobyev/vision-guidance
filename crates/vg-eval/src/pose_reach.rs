@@ -17,36 +17,32 @@
 //! the law, so different laws run under identical conditions.
 
 use anyhow::{Context, Result, ensure};
-use nalgebra::{Isometry3, Point3, Vector3};
-use vg_control::{
-    FovReferenceGovernor, GuidanceConfig, GuidanceLaw, PoseReachTask, TargetPoseFilter,
-    build_guidance_law, estimate_world_se3_object, face_normal_cam,
-};
+use nalgebra::{Isometry3, Vector3};
+use vg_control::{GuidanceConfig, PoseReachTask, estimate_world_se3_object};
 use vg_core::frames::m_to_mm;
 use vg_core::{
-    AssumedCalibration, CalibrationBridge, DeterministicRng, FidelityTier, ObservationEnvelope,
-    ObservationStatus, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, PointSetObservation,
-    Pose2D, RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
+    CalibrationBridge, DeterministicRng, FidelityTier, OverlayPoint2D, OverlayPolyline2D,
+    OverlaySnapshot2D, Pose2D, RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode,
+    StereoStepExt, TaskError,
 };
-use vg_perception::{
-    PartModel, PartPoseConfig, PerceptionError, StereoPartPoseConfig, StereoPartPoseMeasurement,
-    measure_part_pose, measure_stereo_part_pose,
+use vg_runtime::{
+    PartImages, PoseReachControl, PoseReachFrame, PoseReachPerceiver, PoseReachUpdate, WristImages,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
     Cell, RayCache, RenderConfig, SceneShapeSpec, Workcell, observe_point_set_mode_a,
     project_target_points_with_calib, render_planar_image,
 };
+use vision_metrology::Image;
 
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::joint_limits::add_failures;
 use crate::metrics::summarize_scenario;
+use crate::pose_reach_host::PoseReachHost;
 use crate::run_files::RunFiles;
 use crate::runner::add_tool_miss;
 use crate::scenarios::ScenarioConfig;
-use crate::sim_loop::{
-    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, base_summary, run_loop,
-};
+use crate::sim_loop::{LoopKernel, LoopMode, StepCtx, StepExtras, run_loop};
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
 
@@ -65,137 +61,6 @@ pub use score::{
 };
 use score::{detection_stats, score_run};
 pub use spec::{PartPoseBox, PartSpec, PoseReachSpec, PoseTolerance, StartPoseBox};
-
-fn point_overlay(resolution: [u32; 2], obs: &[[f64; 2]], goal: &[[f64; 2]]) -> OverlaySnapshot2D {
-    OverlaySnapshot2D {
-        width: resolution[0],
-        height: resolution[1],
-        polylines: vec![goal_polyline(goal)],
-        points: obs
-            .iter()
-            .map(|p| OverlayPoint2D {
-                u: p[0] as f32,
-                v: p[1] as f32,
-                valid: true,
-            })
-            .collect(),
-    }
-}
-
-struct ProjectedPartFeatures {
-    pixels: Vec<[f64; 2]>,
-    depths_m: Vec<f64>,
-    normal_cam: [f64; 3],
-}
-
-fn project_measured_part_into_eih(
-    assumed: &AssumedCalibration,
-    assumed_cam_now: &Isometry3<f64>,
-    world_se3_part: &Isometry3<f64>,
-    object_points_m: &[[f64; 3]],
-) -> Result<Option<ProjectedPartFeatures>> {
-    let cam = CalibrationBridge::to_calib_camera(&assumed.wrist_camera()?.params)?;
-    let cam_se3_part = assumed_cam_now.inverse() * world_se3_part;
-    let mut pixels = Vec::with_capacity(object_points_m.len());
-    let mut depths_m = Vec::with_capacity(object_points_m.len());
-    for &[x, y, z] in object_points_m {
-        let p = cam_se3_part * Point3::new(x, y, z);
-        if p.z <= 1e-3 {
-            return Ok(None);
-        }
-        let Some(px) = cam.project_point(&p) else {
-            return Ok(None);
-        };
-        pixels.push([px.x, px.y]);
-        depths_m.push(p.z);
-    }
-    Ok(Some(ProjectedPartFeatures {
-        pixels,
-        depths_m,
-        normal_cam: face_normal_cam(&cam_se3_part, object_points_m),
-    }))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn measure_stereo_observation(
-    m: &StereoPartPoseMeasurement,
-    assumed: &AssumedCalibration,
-    assumed_cam_now: &Isometry3<f64>,
-    task: &PoseReachTask,
-    resolution: [u32; 2],
-    goal_pixels: &[[f64; 2]],
-    max_residual_rms_mm: f64,
-) -> Result<(
-    ObservationStatus,
-    f64,
-    Option<PointSetObservation>,
-    Option<OverlaySnapshot2D>,
-)> {
-    let Some(projected) = project_measured_part_into_eih(
-        assumed,
-        assumed_cam_now,
-        &m.world_se3_part,
-        &task.feature_points_m,
-    )?
-    else {
-        return Ok((ObservationStatus::OutOfView, 0.0, None, None));
-    };
-    let support = m.support_left.min(m.support_right);
-    let quality = (support * (1.0 - m.residual_rms_mm / max_residual_rms_mm)).clamp(0.0, 1.0);
-    let overlay = point_overlay(resolution, &projected.pixels, goal_pixels);
-    Ok((
-        ObservationStatus::Valid,
-        quality,
-        Some(PointSetObservation {
-            object_points_m: task.feature_points_m.clone(),
-            observed_pixels: projected.pixels,
-            goal_pixels: goal_pixels.to_vec(),
-            feature_depths_m: Some(projected.depths_m),
-            surface_normal_cam: Some(projected.normal_cam),
-        }),
-        Some(overlay),
-    ))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn sample_stereo_rig_pose(
-    caches: &(RayCache, RayCache),
-    rig: &vg_core::StereoRigCalibration,
-    pose_left: &Isometry3<f64>,
-    pose_right: &Isometry3<f64>,
-    assumed_left: &Isometry3<f64>,
-    render_ctx: &vg_sim::CellRenderContext,
-    true_world_se3_part: &Isometry3<f64>,
-    scene: &SceneShapeSpec,
-    render_cfg: &RenderConfig,
-    part_model: &PartModel,
-    stereo_cfg: &StereoPartPoseConfig,
-    rng: &mut DeterministicRng,
-) -> (
-    std::result::Result<StereoPartPoseMeasurement, PerceptionError>,
-    vision_metrology::Image<u8>,
-) {
-    let img_l = render_planar_image(
-        &caches.0,
-        render_ctx,
-        pose_left,
-        true_world_se3_part,
-        scene,
-        render_cfg,
-        rng,
-    );
-    let img_r = render_planar_image(
-        &caches.1,
-        render_ctx,
-        pose_right,
-        true_world_se3_part,
-        scene,
-        render_cfg,
-        rng,
-    );
-    let meas = measure_stereo_part_pose(&img_l, &img_r, part_model, rig, assumed_left, stereo_cfg);
-    (meas, img_l)
-}
 
 fn goal_polyline(goal: &[[f64; 2]]) -> OverlayPolyline2D {
     OverlayPolyline2D {
@@ -264,22 +129,6 @@ fn run_with_sensor<const IMAGE: bool>(
 /// `true` when every model point projects into the true eye-in-hand image.
 type FovCheck = Box<dyn Fn(&Isometry3<f64>, &Isometry3<f64>) -> bool>;
 
-/// Measurement of one frame: status, quality and the point-set payload.
-type PartObservation = (ObservationStatus, f64, Option<PointSetObservation>);
-
-/// The observation of an image that gave no measurement: a lost frame, never a substitute
-/// measurement.
-///
-/// # Errors
-/// `why`, if the measurement cannot run with this calibration or these settings.
-fn unmeasured(why: PerceptionError) -> Result<PartObservation> {
-    match why {
-        why if why.is_wrong_setup() => Err(why.into()),
-        PerceptionError::OutOfView(_) => Ok((ObservationStatus::OutOfView, 0.0, None)),
-        _ => Ok((ObservationStatus::Lost, 0.0, None)),
-    }
-}
-
 /// The G1 pose-reach loop: measure the part (tier A projection or tier B perception,
 /// mono or stereo), feed the guidance law (optionally through the target pose filter and
 /// the FOV governor), and score the camera pose against the true part.
@@ -295,15 +144,9 @@ struct PoseReachMode<'a, const IMAGE: bool> {
     wrist_caches: Option<(RayCache, RayCache)>,
     ceil_caches: Option<(RayCache, RayCache)>,
     scene: SceneShapeSpec,
-    part_model: PartModel,
     task: PoseReachTask,
-    goal_pixels: Vec<[f64; 2]>,
-    law: Box<dyn GuidanceLaw>,
-    fov_governor: FovReferenceGovernor,
-    filter: Option<TargetPoseFilter>,
-    max_stale_s: f64,
+    host: PoseReachHost,
     in_true_view: FovCheck,
-    channel: ObsChannel<PointSetObservation>,
     last_scored_seq: Option<u64>,
     detections: Vec<PartDetection>,
     total_frames: usize,
@@ -314,7 +157,6 @@ struct PoseReachMode<'a, const IMAGE: bool> {
     desired_true_cam: Isometry3<f64>,
     overlay: Option<OverlaySnapshot2D>,
     step_stereo: StereoStepExt,
-    predicted: Option<ObservationEnvelope<PointSetObservation>>,
 }
 
 fn stereo_rig_caches(rig: &vg_core::StereoRigCalibration) -> Result<(RayCache, RayCache)> {
@@ -365,19 +207,23 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
         };
 
         let task = spec.task();
-        let goal_pixels = task
-            .goal_pixels(assumed)?
-            .context("goal view does not contain all model points")?;
-        let law: Box<dyn GuidanceLaw> = build_guidance_law(
-            spec.law,
-            &task,
-            &GuidanceConfig {
+        let control = PoseReachControl {
+            law: spec.law,
+            laws: GuidanceConfig {
                 look_then_move: spec.look_then_move,
                 pbvs: spec.pbvs,
                 ibvs: spec.ibvs,
                 hybrid: spec.hybrid,
             },
-        );
+            filter: spec.estimator_applied().then_some(spec.filter),
+            fov_governor: spec.fov_governor,
+        };
+        // Without images the run needs no part model and must not contain the image processing.
+        let perceiver = IMAGE
+            .then(|| PoseReachPerceiver::new(assumed.clone(), spec.part.model(), spec.perception))
+            .transpose()?;
+        let (dt_s, q0) = (cfg.dt_s, &draw.initial_q);
+        let host = PoseReachHost::new(cell, dt_s, q0, task.clone(), control, perceiver)?;
         let features = task.feature_points_m.clone();
         let in_true_view: FovCheck = Box::new(move |world_se3_cam, world_se3_part| {
             project_target_points_with_calib(
@@ -402,17 +248,9 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
             wrist_caches,
             ceil_caches,
             scene: SceneShapeSpec::single(spec.part.shape()),
-            part_model: spec.part.model(),
             task,
-            goal_pixels,
-            law,
-            fov_governor: FovReferenceGovernor::new(spec.fov_governor),
-            filter: spec
-                .estimator_applied()
-                .then(|| TargetPoseFilter::new(spec.filter)),
-            max_stale_s: spec.pbvs.safety.max_stale_s,
+            host,
             in_true_view,
-            channel: ObsChannel::new(),
             last_scored_seq: None,
             detections: Vec::new(),
             total_frames: 0,
@@ -422,164 +260,60 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
             desired_true_cam: Isometry3::identity(),
             overlay: None,
             step_stereo: StereoStepExt::default(),
-            predicted: None,
         })
     }
 
-    /// Render the wrist (`ceiling == false`) or ceiling stereo pair and measure the part.
-    fn sample_stereo(
+    /// The image of a camera at the true pose `world_se3_cam`.
+    fn render(
+        &self,
+        cell: &Workcell,
+        s: &StepCtx,
+        render_cfg: &RenderConfig,
+        (cache, world_se3_cam): (&RayCache, &Isometry3<f64>),
+        rng: &mut DeterministicRng,
+    ) -> Image<u8> {
+        render_planar_image(
+            cache,
+            cell.render_context(),
+            world_se3_cam,
+            &s.true_world_se3_object,
+            &self.scene,
+            render_cfg,
+            rng,
+        )
+    }
+
+    /// The images of the left and the right eye of the wrist pair, or of the one above the cell.
+    fn render_pair(
         &self,
         k: &mut LoopKernel<'_>,
         s: &StepCtx,
         render_cfg: &RenderConfig,
         ceiling: bool,
-    ) -> Result<(
-        std::result::Result<StereoPartPoseMeasurement, PerceptionError>,
-        vision_metrology::Image<u8>,
-    )> {
-        let cell = k.cell;
-        let assumed = cell.assumed_calibration().inner();
-        let (caches, rig, assumed_left, true_pair, stereo_cfg) = if ceiling {
-            (
-                self.ceil_caches
-                    .as_ref()
-                    .context("ceiling caches missing")?,
-                assumed.external_stereo()?,
-                cell.assumed_world_se3_cam_ext_stereo(),
-                s.poses.world_se3_cam_ext_stereo,
-                StereoPartPoseConfig {
-                    part_pose: PartPoseConfig {
-                        max_scale_deviation: 0.40,
-                        ..self.spec.perception
-                    },
-                    z_max_m: 1.80,
-                    pixel_sigma_px: assumed.uncertainty.pixel_noise_floor_px,
-                    ..StereoPartPoseConfig::default()
-                },
-            )
+    ) -> Result<[Image<u8>; 2]> {
+        let (caches, true_pair) = if ceiling {
+            (&self.ceil_caches, &s.poses.world_se3_cam_ext_stereo)
         } else {
-            (
-                self.wrist_caches.as_ref().context("wrist caches missing")?,
-                assumed.wrist_stereo()?,
-                cell.assumed_world_se3_cam_eih_stereo(&s.cap_q),
-                s.poses.world_se3_cam_eih_stereo,
-                StereoPartPoseConfig {
-                    part_pose: PartPoseConfig {
-                        max_scale_deviation: 0.35,
-                        ..self.spec.perception
-                    },
-                    pixel_sigma_px: assumed.uncertainty.pixel_noise_floor_px,
-                    ..StereoPartPoseConfig::default()
-                },
-            )
+            (&self.wrist_caches, &s.poses.world_se3_cam_eih_stereo)
         };
         let missing = "the cell has no such stereo pair";
-        let (assumed_left, _) = assumed_left.context(missing)?;
-        let (pose_left, pose_right) = true_pair.context(missing)?;
-        Ok(sample_stereo_rig_pose(
-            caches,
-            rig,
-            &pose_left,
-            &pose_right,
-            &assumed_left,
-            cell.render_context(),
-            &s.true_world_se3_object,
-            &self.scene,
-            render_cfg,
-            &self.part_model,
-            &stereo_cfg,
-            &mut k.rng,
-        ))
+        let caches = caches.as_ref().context(missing)?;
+        let eyes = true_pair.as_ref().context(missing)?;
+        let left = self.render(k.cell, s, render_cfg, (&caches.0, &eyes.0), &mut k.rng);
+        let right = self.render(k.cell, s, render_cfg, (&caches.1, &eyes.1), &mut k.rng);
+        Ok([left, right])
     }
 
-    /// Stereo measurement of the wrist or ceiling pair; sets the step overlay. The pitch of the
-    /// pair is not checked on this path.
-    fn stereo_observation(
-        &mut self,
-        k: &LoopKernel<'_>,
-        s: &StepCtx,
-        meas: std::result::Result<StereoPartPoseMeasurement, PerceptionError>,
-    ) -> Result<PartObservation> {
-        self.step_stereo.stereo_pitch_check = Some(StereoPitchVerdict::NotChecked);
-        match meas {
-            Ok(m) => {
-                let (st, qv, obs, ov) = measure_stereo_observation(
-                    &m,
-                    k.cell.assumed_calibration(),
-                    &s.assumed_cam_cap,
-                    &self.task,
-                    self.resolution,
-                    &self.goal_pixels,
-                    self.spec.perception.max_residual_rms_mm,
-                )?;
-                self.overlay = ov;
-                Ok((st, qv, obs))
-            }
-            Err(why) => unmeasured(why),
-        }
-    }
-
-    /// Tier B mono: render the eye-in-hand image and register the part outline.
-    fn observe_mono(
-        &mut self,
-        k: &mut LoopKernel<'_>,
-        s: &StepCtx,
-        render_cfg: &RenderConfig,
-        sink: Option<&mut dyn EihFrameSink>,
-    ) -> Result<PartObservation> {
-        let cell = k.cell;
-        let cache = self.eih_cache.as_ref().context("mono eih cache missing")?;
-        let image = render_planar_image(
-            cache,
-            cell.render_context(),
-            &s.poses.world_se3_cam_eih,
-            &s.true_world_se3_object,
-            &self.scene,
-            render_cfg,
-            &mut k.rng,
-        );
-        if let Some(sink) = sink {
-            sink.on_eih_frame(s.step_idx, s.t_sim, &image);
-        }
-        match measure_part_pose(
-            &image,
-            &self.part_model,
-            cell.assumed_calibration(),
-            &s.assumed_cam_cap,
-            &self.spec.perception,
-        ) {
-            Ok(m) => {
-                let mut ov = m.overlay;
-                ov.polylines.push(goal_polyline(&self.goal_pixels));
-                self.overlay = Some(ov);
-                let quality = (m.support
-                    * (1.0 - m.residual_rms_mm / self.spec.perception.max_residual_rms_mm))
-                    .clamp(0.0, 1.0);
-                Ok((
-                    ObservationStatus::Valid,
-                    quality,
-                    Some(PointSetObservation {
-                        object_points_m: self.task.feature_points_m.clone(),
-                        observed_pixels: m.feature_pixels,
-                        goal_pixels: self.goal_pixels.clone(),
-                        feature_depths_m: None,
-                        surface_normal_cam: None,
-                    }),
-                ))
-            }
-            Err(why) => unmeasured(why),
-        }
-    }
-
-    /// Tier B: render the configured rig and measure the part pose.
+    /// Tier B: render the cameras of the run and have the part measured. `world_se3_camera` is the pose
+    /// of the wrist camera at the time stamp, as the guide has it.
     fn observe_image(
         &mut self,
         k: &mut LoopKernel<'_>,
         s: &StepCtx,
-        sink: Option<&mut dyn EihFrameSink>,
-    ) -> Result<PartObservation> {
-        let cfg = k.cfg;
-        let t_sim = s.t_sim;
+        world_se3_camera: Isometry3<f64>,
+        mut sink: Option<&mut dyn EihFrameSink>,
+    ) -> Result<PoseReachUpdate> {
+        let (cfg, t_sim) = (k.cfg, s.t_sim);
         let occluded = cfg
             .render_occlusion_window
             .is_some_and(|(s, e)| t_sim >= s && t_sim <= e);
@@ -591,46 +325,103 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
             },
             ..cfg.render.clone()
         };
-        match cfg.stereo_rig {
-            StereoRigMode::Mono => self.observe_mono(k, s, &render_cfg, sink),
-            StereoRigMode::WristStereo => {
-                let (meas, img_l) = self.sample_stereo(k, s, &render_cfg, false)?;
-                if let Some(sink) = sink {
-                    sink.on_eih_frame(s.step_idx, t_sim, &img_l);
-                }
-                self.stereo_observation(k, s, meas)
+        let measure = |images: PartImages<'_>| {
+            let frame = PoseReachFrame {
+                capture_time_s: s.cap_stamp_s,
+                world_se3_camera,
+                images,
+            };
+            let update = self.host.perceive(&frame)?;
+            update.context("the run has no perceiver")
+        };
+        let mut show = |image: &Image<u8>| {
+            if let Some(sink) = sink.as_mut() {
+                sink.on_eih_frame(s.step_idx, t_sim, image);
             }
-            StereoRigMode::CeilingStereo => {
-                let (meas, _) = self.sample_stereo(k, s, &render_cfg, true)?;
-                // The sink still sees the wrist view, which the run itself does not use: render
-                // it only when a sink is attached, with noise from the sink's own stream.
-                if let (Some(sink), Some(sink_cache)) = (sink, self.eih_cache.as_ref()) {
-                    let eih_vis = render_planar_image(
-                        sink_cache,
-                        k.cell.render_context(),
-                        &s.poses.world_se3_cam_eih,
-                        &s.true_world_se3_object,
-                        &self.scene,
-                        &render_cfg,
-                        &mut self.sink_rng,
-                    );
-                    sink.on_eih_frame(s.step_idx, t_sim, &eih_vis);
-                }
-                self.stereo_observation(k, s, meas)
-            }
-            StereoRigMode::DualStereo => {
-                let (w_meas, img_wl) = self.sample_stereo(k, s, &render_cfg, false)?;
-                if let Some(sink) = sink {
-                    sink.on_eih_frame(s.step_idx, t_sim, &img_wl);
-                }
-                if w_meas.as_ref().is_err_and(|why| !why.is_wrong_setup()) {
-                    let (c_meas, _) = self.sample_stereo(k, s, &render_cfg, true)?;
-                    self.stereo_observation(k, s, c_meas)
-                } else {
-                    self.stereo_observation(k, s, w_meas)
-                }
+        };
+        let rig = cfg.stereo_rig;
+        let eih = self.eih_cache.as_ref();
+        let eih = eih.map(|cache| (cache, &s.poses.world_se3_cam_eih));
+        let mut update = None;
+        if rig == StereoRigMode::Mono {
+            let camera = eih.context("the run has no wrist camera")?;
+            let image = self.render(k.cell, s, &render_cfg, camera, &mut k.rng);
+            show(&image);
+            update = Some(measure(PartImages::Wrist(WristImages::One(&image)))?);
+        } else {
+            self.step_stereo.stereo_pitch_check = Some(StereoPitchVerdict::NotChecked);
+        }
+        if rig.has_wrist_stereo() {
+            let [left, right] = self.render_pair(k, s, &render_cfg, false)?;
+            show(&left);
+            update = Some(measure(PartImages::Wrist(WristImages::Pair {
+                left: &left,
+                right: &right,
+                world_se3_eyes: self.host.guide().stereo_poses_at(s.cap_stamp_s)?.value,
+            }))?);
+        }
+        let seen = |update: &PoseReachUpdate| update.observation.status.is_usable();
+        if rig.has_ceiling_stereo() && !update.as_ref().is_some_and(seen) {
+            let [left, right] = self.render_pair(k, s, &render_cfg, true)?;
+            update = Some(measure(PartImages::FixedPair {
+                left: &left,
+                right: &right,
+            })?);
+            // The run does not use the view of the wrist camera: it is rendered only for a sink, with
+            // noise from a stream of its own.
+            if let Some(camera) = eih {
+                let mut rng = self.sink_rng.clone();
+                show(&self.render(k.cell, s, &render_cfg, camera, &mut rng));
+                self.sink_rng = rng;
             }
         }
+        update.context("the run has no camera")
+    }
+
+    /// Tier A: the points of the part in the true wrist camera, with noise.
+    fn observe_points(
+        &self,
+        k: &mut LoopKernel<'_>,
+        s: &StepCtx,
+        world_se3_camera: Isometry3<f64>,
+    ) -> Result<PoseReachUpdate> {
+        let (status, _, points) = observe_point_set_mode_a(
+            k.cell.true_calibration(),
+            &s.poses.world_se3_cam_eih,
+            &s.true_world_se3_object,
+            &self.task.feature_points_m,
+            &[],
+            k.cfg.timing.pixel_noise_std_px,
+            &mut k.rng,
+        )?;
+        let t_s = s.cap_stamp_s;
+        let Some(points) = points else {
+            let why = "a point of the part is outside the image".to_owned();
+            return Ok(PoseReachUpdate::not_measured(
+                t_s,
+                world_se3_camera,
+                status,
+                why,
+            ));
+        };
+        let pixels = points.observed_pixels;
+        let overlay = OverlaySnapshot2D {
+            width: self.resolution[0],
+            height: self.resolution[1],
+            polylines: Vec::new(),
+            points: pixels
+                .iter()
+                .map(|p| OverlayPoint2D {
+                    u: p[0] as f32,
+                    v: p[1] as f32,
+                    valid: true,
+                })
+                .collect(),
+        };
+        let mut update =
+            PoseReachUpdate::measured(t_s, world_se3_camera, points.object_points_m, pixels);
+        update.overlay = Some(overlay);
+        Ok(update)
     }
 }
 
@@ -650,7 +441,8 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
                 .table_se3_object(&self.initial_part_pose, t_sim)
     }
 
-    fn begin_step(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+    fn begin_step(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+        self.host.push_robot_state(s.t_sim, &k.q)?;
         self.desired_true_cam = s.true_world_se3_object * self.task.part_se3_cam_goal;
         self.true_goal_at_start.get_or_insert(self.desired_true_cam);
         Ok(())
@@ -663,38 +455,31 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
         sink: Option<&mut dyn EihFrameSink>,
     ) -> Result<()> {
         self.total_frames += 1;
-        let (status, quality, payload) = if IMAGE {
-            self.observe_image(k, s, sink)?
-        } else {
-            let out = observe_point_set_mode_a(
-                k.cell.true_calibration(),
-                &s.poses.world_se3_cam_eih,
-                &s.true_world_se3_object,
-                &self.task.feature_points_m,
-                &self.goal_pixels,
-                k.cfg.timing.pixel_noise_std_px,
-                &mut k.rng,
-            )?;
-            if let Some(p) = out.2.as_ref() {
-                self.overlay = Some(point_overlay(
-                    self.resolution,
-                    &p.observed_pixels,
-                    &self.goal_pixels,
-                ));
-            }
-            out
+        // Without a pose for its time stamp an image cannot be used.
+        let Ok(pose) = self.host.guide().camera_pose_at(s.cap_stamp_s) else {
+            return Ok(());
         };
-        k.push(&mut self.channel, Capture::eih(s, status, quality, payload));
+        let mut update = if IMAGE {
+            self.observe_image(k, s, pose.value, sink)?
+        } else {
+            self.observe_points(k, s, pose.value)?
+        };
+        self.overlay = update.overlay.take();
+        if let Some(overlay) = &mut self.overlay {
+            let goal = goal_polyline(self.host.guide().goal_pixels());
+            overlay.polylines.push(goal);
+        }
+        self.host.send(s.t_sim, &k.cfg.timing, &mut k.rng, update);
         Ok(())
     }
 
     fn deliver(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
-        self.channel.poll(s.t_sim);
+        self.host.deliver(s.t_sim)?;
 
         // Score each delivered measurement once against the true part pose at its capture
         // time. This never reaches the law.
         let assumed = k.cell.assumed_calibration();
-        if let Some(env) = self.channel.latest()
+        if let Some(env) = self.host.guide().newest_observation()
             && self.last_scored_seq != Some(env.seq)
         {
             self.last_scored_seq = Some(env.seq);
@@ -718,26 +503,8 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
         Ok(())
     }
 
-    fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
-        let assumed = k.cell.assumed_calibration();
-        let robot = k.cell.robot();
-        self.predicted = match self.filter.as_mut() {
-            Some(f) => f.step(s.t_sim, self.channel.latest(), assumed, &s.assumed_cam_now)?,
-            None => None,
-        };
-        let law_input = self.predicted.as_ref().or(self.channel.latest());
-        let raw_command = self.law.step(s.t_sim, robot, &k.q, assumed, law_input)?;
-        let command = self
-            .fov_governor
-            .govern(robot, &k.q, assumed, law_input, raw_command)?;
-        let newest = self.channel.latest();
-        let predicted = self
-            .filter
-            .as_ref()
-            .is_some_and(|f| f.is_predicting(newest));
-        // The governor can make a hold of a motion, and the law has not seen that. Nor can it see
-        // that the filter bridges a lost image.
-        Ok(self.law.judge(s.t_sim, command, predicted))
+    fn control(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
+        self.host.command(s.t_sim)
     }
 
     fn score(
@@ -746,11 +513,7 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
         s: &StepCtx,
         _command: &RobotCommand,
     ) -> Result<StepExtras> {
-        let mut observation = match self.predicted.as_ref() {
-            Some(p) => base_summary(s.t_sim, Some(p), self.max_stale_s),
-            None => self.channel.summary(s.t_sim, self.max_stale_s),
-        };
-        observation.is_predicted = self.predicted.is_some();
+        let observation = self.host.summary(s.t_sim);
 
         // Ground-truth scoring: achieved camera pose relative to the true part.
         let cam_err = self.desired_true_cam.inverse() * s.poses.world_se3_cam_eih;
@@ -810,8 +573,8 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
             true_world_se3_cam_goal: self.true_goal_at_start.unwrap_or_else(Isometry3::identity),
             tolerance: spec.tolerance,
             feature_points_m: self.task.feature_points_m,
-            goal_pixels: self.goal_pixels,
-            part_outline_mm: self.part_model.outline_mm,
+            goal_pixels: self.host.guide().goal_pixels().to_vec(),
+            part_outline_mm: spec.part.outline_mm(),
             draw: self.draw,
             detection: detection_stats(&self.detections),
             metrics,
@@ -826,8 +589,6 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
 
 #[cfg(test)]
 mod tests {
-    use nalgebra::{Translation3, UnitQuaternion};
-
     use super::*;
 
     /// A wrong setting of the measurement must end the run, whichever camera measures: it would
@@ -856,43 +617,5 @@ mod tests {
             };
             assert!(error.to_string().contains("epsilon"), "{rig:?}: {error:#}");
         }
-    }
-
-    /// What the image does not show is a status, and what the calibration lacks is an error.
-    #[test]
-    fn only_what_the_image_does_not_show_is_a_status() {
-        let why = || "test".to_owned();
-        let status = |e| unmeasured(e).map(|(status, ..)| status);
-        assert_eq!(
-            status(PerceptionError::NoValidFeature(why())).unwrap(),
-            ObservationStatus::Lost
-        );
-        assert_eq!(
-            status(PerceptionError::OutOfView(why())).unwrap(),
-            ObservationStatus::OutOfView
-        );
-        let missing = vg_core::MissingRole {
-            role: vg_core::CalibrationRole::Table,
-        };
-        let error = status(missing.into()).unwrap_err();
-        assert_eq!(error.to_string(), "the calibration has no table");
-    }
-
-    /// A face 0.1 m beside the optical axis at 0.4 m depth whose normal points a little away from the
-    /// image plane (n.z = 0.1). The camera sees its front, so the normal is that of the part.
-    #[test]
-    fn the_normal_of_a_face_seen_at_a_flat_angle_points_to_the_camera() {
-        let part = Isometry3::from_parts(
-            Translation3::new(0.1, 0.0, 0.4),
-            UnitQuaternion::from_axis_angle(&Vector3::y_axis(), -0.1_f64.acos()),
-        );
-        let points = [[-0.02, -0.02, 0.0], [0.02, -0.02, 0.0], [0.0, 0.02, 0.0]];
-        let assumed = AssumedCalibration::new(Cell::built_in().assumed_calibration().unwrap());
-        let seen = project_measured_part_into_eih(&assumed, &Isometry3::identity(), &part, &points)
-            .unwrap()
-            .unwrap();
-        let normal = part.rotation * Vector3::z();
-        let agreement = normal.dot(&Vector3::from_row_slice(&seen.normal_cam));
-        assert!((agreement - 1.0).abs() < 1e-9, "{agreement}");
     }
 }
