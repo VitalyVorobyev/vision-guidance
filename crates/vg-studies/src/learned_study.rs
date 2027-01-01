@@ -254,12 +254,12 @@ impl Ctx {
         let cfg = ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation);
         let cell = vg_eval::scenario_workcell(cfg.own_cell()?, &cfg)?;
         let poses = cell.resolve_true_poses(cell.home_q());
-        let ext_true = &cell.true_calibration().inner().external;
+        let ext_true = cell.true_calibration().inner().external_camera()?;
         let cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
         let assumed_ext_cam = cell
             .assumed_calibration()
             .inner()
-            .external
+            .external_camera()?
             .parent_se3_camera;
         Ok(Self {
             world_se3_cam_ext: poses.world_se3_cam_ext,
@@ -272,7 +272,7 @@ impl Ctx {
 
     /// Project a table-plane point (mm) into the **true** external camera (harness only).
     fn project_table_mm(&self, p_table_mm: [f64; 2]) -> Result<Option<[f64; 2]>> {
-        let ext_true = &self.cell.true_calibration().inner().external;
+        let ext_true = self.cell.true_calibration().inner().external_camera()?;
         let cam = CalibrationBridge::to_calib_camera(&ext_true.params)?;
         let cam_se3_table = self.world_se3_cam_ext.inverse() * self.world_se3_table;
         let p = cam_se3_table * Point3::new(mm_to_m(p_table_mm[0]), mm_to_m(p_table_mm[1]), 0.0);
@@ -2007,8 +2007,8 @@ fn find_l1_scene(ctx: &Ctx, opts: L1StudyOptions, scene_id: &str) -> Result<L1Sc
 
 fn project_curve_to_assumed_px(ctx: &Ctx, curve_table_mm: &Curve) -> Result<Vec<[f32; 2]>> {
     let assumed = ctx.cell.assumed_calibration();
-    let cam = CalibrationBridge::to_calib_camera(&assumed.inner().external.params)?;
-    let cam_se3_table = ctx.assumed_ext_cam.inverse() * assumed.inner().world_se3_table;
+    let cam = CalibrationBridge::to_calib_camera(&assumed.external_camera()?.params)?;
+    let cam_se3_table = ctx.assumed_ext_cam.inverse() * assumed.world_se3_table()?;
     let mut out = Vec::with_capacity(curve_table_mm.points().len());
     for p in curve_table_mm.points() {
         let p_cam =

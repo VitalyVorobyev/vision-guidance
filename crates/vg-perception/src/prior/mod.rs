@@ -140,8 +140,8 @@ fn project_table_points_to_overlay_px(
     assumed: &AssumedCalibration,
     assumed_world_se3_cam: &Isometry3<f64>,
 ) -> Result<Vec<[f32; 2]>> {
-    let calib_cam = CalibrationBridge::to_calib_camera(&assumed.inner().external.params)?;
-    let cam_se3_table = assumed_world_se3_cam.inverse() * assumed.inner().world_se3_table;
+    let calib_cam = CalibrationBridge::to_calib_camera(&assumed.external_camera()?.params)?;
+    let cam_se3_table = assumed_world_se3_cam.inverse() * assumed.world_se3_table()?;
     let mut out = Vec::with_capacity(pts_table_mm.len());
     for p in pts_table_mm {
         let p_tbl = Point3::new(mm_to_m(f64::from(p.x)), mm_to_m(f64::from(p.y)), 0.0);
@@ -168,6 +168,9 @@ fn defect_labels(offset: &OffsetCurve) -> Vec<String> {
 }
 
 /// Evaluate the unrefined coarse [`PriorProposal`] directly on the assumed workplane (ablation baseline).
+///
+/// # Errors
+/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
 pub fn lift_coarse_prior_only(
     image: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -175,13 +178,11 @@ pub fn lift_coarse_prior_only(
     prior: &PriorProposal,
     offset_mm: f32,
 ) -> Result<HybridAcquisitionOutcome> {
+    let (ext, world_se3_table) = (assumed.external_camera()?, assumed.world_se3_table()?);
     let prior_px = canonical_curve_from_proposal(prior)?;
-    let ext = &assumed.inner().external;
     let vm_cam = CalibrationBridge::to_vm_camera(&ext.params)?;
-    let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
-        assumed_world_se3_ext_cam,
-        &assumed.inner().world_se3_table,
-    );
+    let vm_pose =
+        CalibrationBridge::world_poses_to_vm_pose3(assumed_world_se3_ext_cam, world_se3_table);
     let plane = Plane3::xy();
 
     let prior_table_mm = prior_px.to_plane(&vm_cam, &vm_pose, &plane)?;
@@ -238,6 +239,9 @@ pub fn lift_coarse_prior_only(
 ///
 /// The provider supplies only coarse pixel vertices; this function locks them onto subpixel
 /// intensity gradients using [`EdgeTracker`] and lifts both coarse and refined curves to the table plane.
+///
+/// # Errors
+/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
 pub fn extract_contour_from_prior(
     image: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -246,6 +250,7 @@ pub fn extract_contour_from_prior(
     offset_mm: f32,
     cfg: &HybridPriorConfig,
 ) -> Result<HybridAcquisitionOutcome> {
+    let (ext, world_se3_table) = (assumed.external_camera()?, assumed.world_se3_table()?);
     let prior_px = canonical_curve_from_proposal(prior)?;
 
     let base_caliper = EdgeCaliper {
@@ -318,12 +323,9 @@ pub fn extract_contour_from_prior(
         .max(1) as f64;
     let mean_refinement_shift_px = shift_sum / hit_cnt;
 
-    let ext = &assumed.inner().external;
     let vm_cam = CalibrationBridge::to_vm_camera(&ext.params)?;
-    let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
-        assumed_world_se3_ext_cam,
-        &assumed.inner().world_se3_table,
-    );
+    let vm_pose =
+        CalibrationBridge::world_poses_to_vm_pose3(assumed_world_se3_ext_cam, world_se3_table);
     let plane = Plane3::xy();
 
     let prior_table_mm = prior_px.to_plane(&vm_cam, &vm_pose, &plane)?;
@@ -543,18 +545,12 @@ mod tests {
             resolution: [320, 240],
             parent_se3_camera: pose,
         };
-        let assumed = AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam.clone(),
-            external: cam,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        });
+        let assumed = AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_wrist_camera(cam.clone())
+                .with_external_camera(cam)
+                .with_table(Isometry3::identity()),
+        );
         // 40 px at 0.5 px/mm: a square of 80 mm.
         let prior = PriorProposal {
             provider: "test".to_owned(),

@@ -28,8 +28,7 @@ fn the_wrist_camera_of_the_irb1200_starts_at_the_same_place_above_the_table() {
     let start = |cell: &Cell| {
         let workcell = Workcell::nominal(cell).expect("runs");
         let poses = workcell.resolve_true_poses(workcell.home_q());
-        let table = workcell.assumed_calibration().inner().world_se3_table;
-        table.inverse() * poses.world_se3_cam_eih
+        workcell.nominal_world_se3_table().inverse() * poses.world_se3_cam_eih
     };
     let error = start(Cell::built_in()).inverse() * start(&irb1200());
     assert!(error.translation.vector.norm() < 1e-6, "{error}");

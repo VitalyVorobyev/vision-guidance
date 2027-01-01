@@ -4,8 +4,8 @@
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use vg_control::{DEFAULT_STANDOFF_M, GuidedPoint};
 use vg_core::{
-    AssumedCalibration, CalibrationSet, CameraCalibration, ControllerStatus, ObservationSummary,
-    RobotCommand, RunSummary, StepRecord, StereoRigMode, m_to_mm, mm_to_m,
+    AssumedCalibration, CalibrationSet, CameraCalibration, ControllerStatus, MissingRole,
+    ObservationSummary, RobotCommand, RunSummary, StepRecord, StereoRigMode, m_to_mm, mm_to_m,
 };
 use vg_perception::LocalTrackerConfig;
 use vg_sim::{Cell, SimError, TipView, ToolSpec, ToolUncertainty, pixel_in_view};
@@ -108,10 +108,10 @@ impl Tip {
         &self,
         world_se3_cam: &Isometry3<f64>,
         assumed: &AssumedCalibration,
-    ) -> Point3<f64> {
-        let cam_se3_link = assumed.inner().eye_in_hand.parent_se3_camera.inverse();
+    ) -> Result<Point3<f64>, MissingRole> {
+        let cam_se3_link = assumed.wrist_camera()?.parent_se3_camera.inverse();
         let tip = self.stated_at(&(world_se3_cam * cam_se3_link));
-        Point3::from(tip.translation.vector)
+        Ok(Point3::from(tip.translation.vector))
     }
 
     /// Pose of the real tip in the tool link.
@@ -238,13 +238,14 @@ impl Goal {
         gap_mm: f64,
     ) -> Result<Self, SimError> {
         let gap_m = mm_to_m(gap_mm);
-        check_direction(tool, set, gap_m).map_err(refusal)?;
+        let wrist = set.wrist_camera()?;
+        check_direction(tool, wrist, gap_m).map_err(refusal)?;
         let laser = runner_kind(cfg) == RunnerKind::Laser;
         let mut laser_ahead_mm = None;
         let (mut ahead_mm, mut margin_px) = (0.0, search_window_px());
         if laser {
             let plane = set.laser_plane.as_ref();
-            let ahead = plane.and_then(|p| tool.laser_ahead_mm(&set.eye_in_hand, p, gap_m));
+            let ahead = plane.and_then(|p| tool.laser_ahead_mm(wrist, p, gap_m));
             match ahead {
                 Some(mm) if mm > 0.0 => (ahead_mm, margin_px) = (mm, 0.0),
                 Some(mm) => {
@@ -267,14 +268,14 @@ impl Goal {
         let on_a_given_path = cfg.planar().is_some_and(|run| {
             run.controller == ControllerMode::OpenLoopBaseline || run.traces_a_line()
         });
-        let cameras: Vec<(&str, &CameraCalibration)> = match &set.stereo_eih {
+        let cameras: Vec<(&str, &CameraCalibration)> = match &set.wrist_stereo {
             // A run on a given path does not look at the edge.
             _ if on_a_given_path => Vec::new(),
             Some(rig) if !laser && pair.contains(&cfg.stereo_rig) => vec![
                 ("roles.wrist_stereo.left", &rig.left),
                 ("roles.wrist_stereo.right", &rig.right),
             ],
-            _ => vec![("roles.wrist_camera", &set.eye_in_hand)],
+            _ => vec![("roles.wrist_camera", wrist)],
         };
         let mut views = Vec::new();
         for (role, camera) in cameras {
@@ -305,8 +306,8 @@ fn search_window_px() -> f64 {
 
 /// A camera below the part means that the tool points the wrong way, and that is nearly always a
 /// rotation with its numbers in the wrong order.
-fn check_direction(tool: &ToolSpec, set: &CalibrationSet, gap_m: f64) -> Result<(), String> {
-    let height_mm = tool.camera_height_mm(&set.eye_in_hand, gap_m);
+fn check_direction(tool: &ToolSpec, wrist: &CameraCalibration, gap_m: f64) -> Result<(), String> {
+    let height_mm = tool.camera_height_mm(wrist, gap_m);
     if height_mm > 0.0 {
         return Ok(());
     }
@@ -533,12 +534,15 @@ pub fn describe_tool(cell: &Cell) -> Vec<String> {
     let Ok(set) = cell.assumed_calibration() else {
         return lines;
     };
+    let Ok(wrist) = set.wrist_camera() else {
+        return lines;
+    };
     let gap_m = mm_to_m(PRESET_TOOL_GAP_MM);
-    if let Err(why) = check_direction(tool, &set, gap_m) {
+    if let Err(why) = check_direction(tool, wrist, gap_m) {
         lines.push(why);
         return lines;
     }
-    lines.push(match tool.seen_by(&set.eye_in_hand, gap_m, 0.0, search_window_px()) {
+    lines.push(match tool.seen_by(wrist, gap_m, 0.0, search_window_px()) {
         Ok(view) => format!(
             "with a gap of {PRESET_TOOL_GAP_MM} mm the wrist camera is {:.1} mm above the part and \
              sees the point under the tip at ({:.1}, {:.1}) px with {:.2} px/mm",
@@ -550,7 +554,7 @@ pub fn describe_tool(cell: &Cell) -> Vec<String> {
         ),
     });
     if let Some(plane) = &set.laser_plane {
-        lines.push(match tool.laser_ahead_mm(&set.eye_in_hand, plane, gap_m) {
+        lines.push(match tool.laser_ahead_mm(wrist, plane, gap_m) {
             Some(mm) if mm > 0.0 => format!("the laser line is {mm:.1} mm ahead of the tip"),
             Some(mm) => format!("the laser line is {:.1} mm behind the tip", -mm),
             None => "the light sheet of the laser does not cross the direction of travel, so no \
@@ -584,7 +588,7 @@ mod tests {
     #[test]
     fn a_loss_says_on_which_side_of_the_border_the_edge_was_expected() {
         let set = Cell::built_in().assumed_calibration().expect("a cell");
-        let camera = [(&set.eye_in_hand, Isometry3::identity())];
+        let camera = [(set.wrist_camera().unwrap(), Isometry3::identity())];
         let mut loss = LossReport::default();
         loss.lost(&Point3::new(0.10, 0.0, 0.35), &camera);
         assert_eq!(reason(&mut loss, Tracking), "lost");

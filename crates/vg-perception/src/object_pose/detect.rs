@@ -20,7 +20,8 @@ use crate::error::Result;
 /// followed by [`refine_and_verify_object_pose`](super::refine_and_verify_object_pose).
 ///
 /// # Errors
-/// Propagates camera-model construction errors.
+/// [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a
+/// wrist camera, and camera-model construction errors.
 pub fn detect_object_pose(
     img: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -31,7 +32,7 @@ pub fn detect_object_pose(
 ) -> Result<ObjectDetectOutcome> {
     detect_object_pose_in(
         img,
-        &assumed.inner().eye_in_hand,
+        assumed.wrist_camera()?,
         model,
         world_se3_camera,
         hint,
@@ -87,7 +88,8 @@ pub fn detect_object_pose_masked_in(
 /// pose by itself: if nothing in it verifies, the outcome has no winner.
 ///
 /// # Errors
-/// Propagates camera-model construction errors.
+/// [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a
+/// wrist camera, and camera-model construction errors.
 pub fn detect_object_pose_in_proposal(
     img: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -97,7 +99,7 @@ pub fn detect_object_pose_in_proposal(
     proposal: &ObjectProposal,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectDetectOutcome> {
-    let camera = &assumed.inner().eye_in_hand;
+    let camera = assumed.wrist_camera()?;
     let search = search_object_hypotheses_in(
         img,
         camera,

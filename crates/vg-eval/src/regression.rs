@@ -641,9 +641,10 @@ mod tests {
         let id = ScenarioId::E2UnknownContourSuite;
         let cell = Cell::built_in();
         let set = cell.assumed_calibration().unwrap();
-        let camera = &set.external;
+        let camera = set.external_camera().unwrap();
         let raised = |factor: f64| {
-            let mut table_se3_camera = set.world_se3_table.inverse() * camera.parent_se3_camera;
+            let mut table_se3_camera =
+                set.world_se3_table().unwrap().inverse() * camera.parent_se3_camera;
             table_se3_camera.translation.z *= factor;
             cell.with_external_camera(&vg_sim::ExternalCameraOverride {
                 params: camera.params.clone(),

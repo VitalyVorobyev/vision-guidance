@@ -1157,8 +1157,8 @@ mod tests {
         let mut rng = DeterministicRng::new(42);
         let img = render_surface_overhead_image(
             &surf,
-            &true_cal.external.parent_se3_camera,
-            &true_cal.external,
+            &true_cal.external_camera().unwrap().parent_se3_camera,
+            true_cal.external_camera().unwrap(),
             Some(&eih_pose),
             true_cal.laser_plane.as_ref(),
             0.0,
@@ -1250,7 +1250,7 @@ mod tests {
             let img = render_laser_stripe_image_with_hazards(
                 surf,
                 &eih_pose,
-                &true_cal.eye_in_hand,
+                true_cal.wrist_camera().unwrap(),
                 &true_cal.laser_plane.unwrap(),
                 2.0,
                 &hazards,
@@ -1264,7 +1264,7 @@ mod tests {
     fn passive_surface_stereo_view_renders_deterministically_with_parallax() {
         let cell = Workcell::nominal(crate::Cell::built_in()).unwrap();
         let poses = cell.resolve_true_poses(cell.home_q());
-        let stereo_eih = cell.true_calibration().inner().stereo_eih.as_ref().unwrap();
+        let wrist_stereo = cell.true_calibration().inner().wrist_stereo().unwrap();
         let origin = cell.table_centre_world_m();
         let surf = Surface3D::TiltedPlaneSeam {
             origin_world_m: [origin[0], origin[1], origin[2] + 0.020],
@@ -1280,14 +1280,14 @@ mod tests {
         let img_l = render_surface_stereo_view(
             &surf,
             &poses.world_se3_cam_eih_stereo.unwrap().0,
-            &stereo_eih.left,
+            &wrist_stereo.left,
             1.5,
             &mut rng_a,
         );
         let img_l_dup = render_surface_stereo_view(
             &surf,
             &poses.world_se3_cam_eih_stereo.unwrap().0,
-            &stereo_eih.left,
+            &wrist_stereo.left,
             1.5,
             &mut rng_b,
         );
@@ -1297,7 +1297,7 @@ mod tests {
         let img_r = render_surface_stereo_view(
             &surf,
             &poses.world_se3_cam_eih_stereo.unwrap().1,
-            &stereo_eih.right,
+            &wrist_stereo.right,
             1.5,
             &mut rng_r,
         );

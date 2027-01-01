@@ -55,8 +55,8 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
 
     let truth = cell.true_calibration().inner();
     let assumed = cell.assumed_calibration().inner();
-    let ext_rig_true = truth.stereo_ext.as_ref().unwrap();
-    let ext_rig_assumed = assumed.stereo_ext.as_ref().unwrap();
+    let ext_rig_true = truth.external_stereo.as_ref().unwrap();
+    let ext_rig_assumed = assumed.external_stereo.as_ref().unwrap();
     let cache_ext_l =
         RayCache::build(&ext_rig_true.left.params, ext_rig_true.left.resolution).unwrap();
     let cache_ext_r =
@@ -132,8 +132,8 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
     }
 
     // Also verify WristStereo recovers the same elevated/tilted pose cleanly.
-    let eih_rig_true = truth.stereo_eih.as_ref().unwrap();
-    let eih_rig_assumed = assumed.stereo_eih.as_ref().unwrap();
+    let eih_rig_true = truth.wrist_stereo.as_ref().unwrap();
+    let eih_rig_assumed = assumed.wrist_stereo.as_ref().unwrap();
     let (assumed_eih_l, _) = cell
         .assumed_world_se3_cam_eih_stereo(cell.home_q())
         .unwrap();
@@ -220,7 +220,7 @@ impl PlateUnderPair {
 
     fn render(&self, glare_spots: Vec<GlareSpot>, seed: u64) -> [Image<u8>; 2] {
         let poses = self.cell.resolve_true_poses(self.cell.home_q());
-        let rig = self.cell.true_calibration().inner().stereo_eih.as_ref();
+        let rig = self.cell.true_calibration().inner().wrist_stereo.as_ref();
         let render_cfg = RenderConfig {
             noise_std_dn: 1.5,
             glare_spots,
@@ -256,9 +256,9 @@ impl PlateUnderPair {
             .track(
                 left,
                 right,
-                assumed.stereo_eih.as_ref().unwrap(),
+                assumed.wrist_stereo.as_ref().unwrap(),
                 &assumed_left,
-                &assumed.world_se3_table,
+                assumed.world_se3_table().unwrap(),
                 &self.prior_curve,
                 0.0,
                 None,

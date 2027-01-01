@@ -136,7 +136,8 @@ fn pixel(img: &Image<u8>, x: usize, y: usize) -> f64 {
 /// Appearance signature of `model` at `camera_se3_object` in `img` (see the module docs).
 ///
 /// # Errors
-/// Camera-model construction errors.
+/// [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a
+/// wrist camera, and camera-model construction errors.
 pub fn appearance_signature(
     img: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -146,7 +147,7 @@ pub fn appearance_signature(
 ) -> Result<AppearanceSignature> {
     appearance_signature_in(
         img,
-        &assumed.inner().eye_in_hand,
+        assumed.wrist_camera()?,
         model,
         camera_se3_object,
         erode_px,

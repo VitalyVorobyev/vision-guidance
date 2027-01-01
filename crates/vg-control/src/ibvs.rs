@@ -112,6 +112,7 @@ impl IbvsController {
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
         let dof = model.dof();
+        let wrist = assumed.wrist_camera()?;
         let unusable = |env: &ObservationEnvelope<PointSetObservation>| {
             let obs = env.payload.as_ref()?;
             let n = obs.observed_pixels.len();
@@ -127,7 +128,7 @@ impl IbvsController {
         let obs = env.payload.as_ref().expect("safety verified payload");
         let n = obs.observed_pixels.len();
 
-        let cam_model = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)?;
+        let cam_model = CalibrationBridge::to_calib_camera(&wrist.params)?;
         let depths_m = obs
             .feature_depths_m
             .as_ref()
@@ -187,7 +188,7 @@ impl IbvsController {
             v_cam_vec[5],
         ];
         let base_se3_tool0 = model.tcp_pose(q);
-        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+        let assumed_tool0_se3_cam = wrist.parent_se3_camera;
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
 
@@ -261,18 +262,11 @@ mod tests {
             resolution: [320, 240],
             parent_se3_camera: Isometry3::translation(0.0, 0.0, 0.04),
         };
-        let assumed = AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        });
+        let assumed = AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_wrist_camera(cam_cal)
+                .with_table(Isometry3::identity()),
+        );
         let obs_pts = vec![
             [170.0, 120.0],
             [170.0, 140.0],

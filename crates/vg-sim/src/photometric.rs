@@ -1272,7 +1272,7 @@ mod tests {
     fn photometric_render_is_deterministic() {
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let poses = cell.resolve_true_poses(cell.home_q());
-        let ext = &cell.true_calibration().inner().external;
+        let ext = cell.true_calibration().inner().external_camera().unwrap();
         let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
 
@@ -1317,7 +1317,7 @@ mod tests {
     fn cross_polarization_suppresses_metallic_glare() {
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let poses = cell.resolve_true_poses(cell.home_q());
-        let eih = &cell.true_calibration().inner().eye_in_hand;
+        let eih = cell.true_calibration().inner().wrist_camera().unwrap();
         let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
 
@@ -1389,7 +1389,7 @@ mod tests {
     fn ur5e_arm_capsules_cast_shadows_and_occlude_external_view() {
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let poses = cell.resolve_true_poses(cell.home_q());
-        let ext = &cell.true_calibration().inner().external;
+        let ext = cell.true_calibration().inner().external_camera().unwrap();
         let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
 
@@ -1461,7 +1461,7 @@ mod tests {
     fn e4_eih_photometric_diagnostics_sanity() {
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let poses = cell.resolve_true_poses(cell.home_q());
-        let eih = &cell.true_calibration().inner().eye_in_hand;
+        let eih = cell.true_calibration().inner().wrist_camera().unwrap();
         let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
         let capsules = arm_capsules(&cell, cell.home_q());

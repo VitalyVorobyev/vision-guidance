@@ -221,25 +221,29 @@ fn check_true_scene(with_laser: &Cell) {
     let (eih_l, eih_r) = poses.world_se3_cam_eih_stereo.unwrap();
     let (ext_l, ext_r) = poses.world_se3_cam_ext_stereo.unwrap();
     let (eih, ext) = (
-        truth.stereo_eih.as_ref().unwrap(),
-        truth.stereo_ext.as_ref().unwrap(),
+        truth.wrist_stereo.as_ref().unwrap(),
+        truth.external_stereo.as_ref().unwrap(),
     );
     for (name, scene, calibration) in [
         (
             "wrist",
             poses.world_se3_cam_eih,
-            tcp * truth.eye_in_hand.parent_se3_camera,
+            tcp * truth.wrist_camera().unwrap().parent_se3_camera,
         ),
         ("wrist left", eih_l, tcp * eih.left.parent_se3_camera),
         ("wrist right", eih_r, tcp * eih.right.parent_se3_camera),
         (
             "external",
             poses.world_se3_cam_ext,
-            truth.external.parent_se3_camera,
+            truth.external_camera().unwrap().parent_se3_camera,
         ),
         ("external left", ext_l, ext.left.parent_se3_camera),
         ("external right", ext_r, ext.right.parent_se3_camera),
-        ("table", poses.world_se3_table, truth.world_se3_table),
+        (
+            "table",
+            poses.world_se3_table,
+            *truth.world_se3_table().unwrap(),
+        ),
     ] {
         let d = scene.inverse() * calibration;
         assert!(d.translation.vector.norm() < 1e-14, "{name}: {d}");
@@ -247,9 +251,10 @@ fn check_true_scene(with_laser: &Cell) {
     }
 
     // The laser lies in the true light sheet and no longer in the assumed one.
-    let scene = true_scene(with_laser.spec(), cell.assumed_calibration().inner(), truth);
+    let scene = true_scene(with_laser.spec(), cell.assumed_calibration().inner(), truth).unwrap();
     let (_, tool_se3_laser) = anchored_pose(&scene, "laser").unwrap();
-    let camera_se3_laser = truth.eye_in_hand.parent_se3_camera.inverse() * tool_se3_laser;
+    let camera_se3_laser =
+        truth.wrist_camera().unwrap().parent_se3_camera.inverse() * tool_se3_laser;
     let distance_mm = |plane: &LaserPlaneCalibration| {
         let normal = Vector3::from(plane.normal_cam);
         [[0.0, 0.0], [0.0, 0.3], [0.1, 0.3]]
@@ -1614,8 +1619,8 @@ fn a_missing_role_is_reported_and_not_filled_in() {
     assert!(poses.world_se3_cam_ext_stereo.is_none());
     assert!(cell.assumed_world_se3_cam_eih_stereo(&Q).is_none());
     assert!(cell.assumed_world_se3_cam_ext_stereo().is_none());
-    assert!(cell.assumed_calibration().inner().stereo_eih.is_none());
-    assert!(cell.true_calibration().inner().stereo_ext.is_none());
+    assert!(cell.assumed_calibration().inner().wrist_stereo.is_none());
+    assert!(cell.true_calibration().inner().external_stereo.is_none());
 }
 
 /// The external camera moves with its deviation. A table or stereo pair that hangs on it would
@@ -2128,10 +2133,10 @@ fn every_value_of_a_cell_reaches_its_place_of_use() {
     let (wrist_l, wrist_r) = poses.world_se3_cam_eih_stereo.unwrap();
     let (ceiling_l, ceiling_r) = poses.world_se3_cam_ext_stereo.unwrap();
     near(&poses.world_se3_table, &table, "table");
-    near(&assumed.world_se3_table, &table, "assumed table");
+    near(assumed.world_se3_table().unwrap(), &table, "assumed table");
     let (wrist_pair, ceiling_pair) = (
-        assumed.stereo_eih.as_ref().unwrap(),
-        assumed.stereo_ext.as_ref().unwrap(),
+        assumed.wrist_stereo.as_ref().unwrap(),
+        assumed.external_stereo.as_ref().unwrap(),
     );
     for (i, world_se3_camera, anchor, chain, assumed, truth) in [
         (
@@ -2139,16 +2144,16 @@ fn every_value_of_a_cell_reaches_its_place_of_use() {
             poses.world_se3_cam_eih,
             tcp,
             head,
-            &assumed.eye_in_hand,
-            &truth.eye_in_hand,
+            assumed.wrist_camera().unwrap(),
+            truth.wrist_camera().unwrap(),
         ),
         (
             1,
             poses.world_se3_cam_ext,
             Isometry3::identity(),
             room,
-            &assumed.external,
-            &truth.external,
+            assumed.external_camera().unwrap(),
+            truth.external_camera().unwrap(),
         ),
         (
             2,
@@ -2156,7 +2161,7 @@ fn every_value_of_a_cell_reaches_its_place_of_use() {
             tcp,
             head,
             &wrist_pair.left,
-            &truth.stereo_eih.as_ref().unwrap().left,
+            &truth.wrist_stereo.as_ref().unwrap().left,
         ),
         (
             3,
@@ -2164,7 +2169,7 @@ fn every_value_of_a_cell_reaches_its_place_of_use() {
             tcp,
             head,
             &wrist_pair.right,
-            &truth.stereo_eih.as_ref().unwrap().right,
+            &truth.wrist_stereo.as_ref().unwrap().right,
         ),
         (
             4,
@@ -2172,7 +2177,7 @@ fn every_value_of_a_cell_reaches_its_place_of_use() {
             Isometry3::identity(),
             gantry,
             &ceiling_pair.left,
-            &truth.stereo_ext.as_ref().unwrap().left,
+            &truth.external_stereo.as_ref().unwrap().left,
         ),
         (
             5,
@@ -2180,7 +2185,7 @@ fn every_value_of_a_cell_reaches_its_place_of_use() {
             Isometry3::identity(),
             gantry,
             &ceiling_pair.right,
-            &truth.stereo_ext.as_ref().unwrap().right,
+            &truth.external_stereo.as_ref().unwrap().right,
         ),
     ] {
         let expected = chain * pose("cameras", i);
@@ -2426,7 +2431,7 @@ fn the_wrist_camera_can_be_scaled_again() {
     let cell = cell.with_eye_in_hand_scale(4.0).unwrap();
     let cell = cell.with_eye_in_hand_scale(0.5).unwrap();
     let cell = cell.with_eye_in_hand_scale(4.0).unwrap();
-    let wrist = &cell.assumed_calibration().inner().eye_in_hand;
+    let wrist = cell.assumed_calibration().inner().wrist_camera().unwrap();
     assert_eq!(wrist.resolution, [2560, 1920]);
     assert!(cell.with_eye_in_hand_scale(2.0).is_err());
 }

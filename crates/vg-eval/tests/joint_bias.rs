@@ -45,7 +45,7 @@ fn the_rendered_arm_uses_the_true_joint_angles() {
     let step = &log.steps[frames[0].step_index];
 
     let cell = vg_eval::scenario_workcell(Cell::built_in(), &cfg).unwrap();
-    let cam = &cell.true_calibration().inner().eye_in_hand;
+    let cam = cell.true_calibration().inner().wrist_camera().unwrap();
     let cache = RayCache::build(&cam.params, cam.resolution).unwrap();
     let mean_diff = |q: &[f64]| {
         let image = render_planar_image_with_occluders(

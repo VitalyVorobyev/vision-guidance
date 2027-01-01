@@ -98,6 +98,7 @@ impl PbvsController {
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
         let dof = model.dof();
+        assumed.wrist_camera()?;
         let unusable = |env: &ObservationEnvelope<PointSetObservation>| {
             let obs = env.payload.as_ref()?;
             let n = obs.object_points_m.len();
@@ -203,10 +204,10 @@ pub fn estimate_world_se3_object(
     }
 
     // Without depths: backproject the observed pixels onto the assumed worktable.
-    let vm_cam = CalibrationBridge::to_vm_camera(&assumed.inner().eye_in_hand.params)?;
+    let vm_cam = CalibrationBridge::to_vm_camera(&assumed.wrist_camera()?.params)?;
     let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
         &env.assumed_world_se3_camera_at_capture,
-        &assumed.inner().world_se3_table,
+        assumed.world_se3_table()?,
     );
     let plane = Plane3::xy();
 
@@ -237,7 +238,7 @@ pub fn estimate_world_se3_object(
         ),
     );
 
-    let world_se3_obj = assumed.inner().world_se3_table * table_se3_obj;
+    let world_se3_obj = assumed.world_se3_table()? * table_se3_obj;
     let agrees = normal_agrees(env, obs, &(world_se3_obj.rotation * Vector3::z()));
     Ok(agrees.then_some(world_se3_obj))
 }
@@ -249,7 +250,7 @@ fn estimate_world_se3_object_3d(
     depths_m: &[f64],
     assumed: &AssumedCalibration,
 ) -> Result<Option<Isometry3<f64>>> {
-    let cam = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)?;
+    let cam = CalibrationBridge::to_calib_camera(&assumed.wrist_camera()?.params)?;
     let n = obs.object_points_m.len();
     let mut src = Vec::with_capacity(n);
     let mut dst = Vec::with_capacity(n);
@@ -326,7 +327,7 @@ pub fn cartesian_pose_error_cam(
     cartesian_pose_error_frame(
         model,
         q,
-        &assumed.inner().eye_in_hand.parent_se3_camera,
+        &assumed.wrist_camera()?.parent_se3_camera,
         desired_world_se3_cam,
     )
 }
@@ -432,18 +433,11 @@ mod tests {
             resolution: [320, 240],
             parent_se3_camera: Isometry3::identity(),
         };
-        let assumed = AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        });
+        let assumed = AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_wrist_camera(cam_cal)
+                .with_table(Isometry3::identity()),
+        );
         let world_se3_cam = Isometry3::from_parts(
             Translation3::new(0.45, 0.0, 0.40),
             UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
@@ -463,7 +457,7 @@ mod tests {
             [-0.04, 0.03, 0.0],
         ];
         let cam_model =
-            CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params).unwrap();
+            CalibrationBridge::to_calib_camera(&assumed.wrist_camera().unwrap().params).unwrap();
         let cam_se3_obj = world_se3_cam.inverse() * true_world_se3_obj;
         let mut pixels = Vec::new();
         let mut depths = Vec::new();
@@ -532,8 +526,9 @@ mod tests {
             let pose = estimate_world_se3_object(&env, &obs, &assumed).unwrap();
             // The distance (mm) between each measured corner and the corner of the returned pose.
             let miss_mm = pose.map(|world_se3_obj| {
-                let cam = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)
-                    .unwrap();
+                let cam =
+                    CalibrationBridge::to_calib_camera(&assumed.wrist_camera().unwrap().params)
+                        .unwrap();
                 let depths = obs.feature_depths_m.as_ref().unwrap();
                 (obs.object_points_m.iter().zip(&obs.observed_pixels))
                     .zip(depths)

@@ -40,11 +40,15 @@ pub struct ExtractedLine {
 /// Extract the dominant straight line segment from an external image using `LsdDetector`
 /// (an LSD-like gradient-region line segment detector) and lift its endpoints onto the
 /// assumed workplane via `CalibrationBridge`.
+///
+/// # Errors
+/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
 pub fn extract_line_lsd(
     image: &Image<u8>,
     assumed: &AssumedCalibration,
     assumed_world_se3_ext_cam: &Isometry3<f64>,
 ) -> Result<ExtractedLine> {
+    let (ext, world_se3_table) = (assumed.external_camera()?, assumed.world_se3_table()?);
     let mut detector = LsdDetector::new();
     let cfg = LsdConfig {
         min_length: 30.0,
@@ -56,12 +60,9 @@ pub fn extract_line_lsd(
         .max_by(|a, b| a.length.total_cmp(&b.length))
         .ok_or_else(|| PerceptionError::NoValidFeature("LSD found no line segment".to_owned()))?;
 
-    let ext = &assumed.inner().external;
     let vm_cam = CalibrationBridge::to_vm_camera(&ext.params)?;
-    let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
-        assumed_world_se3_ext_cam,
-        &assumed.inner().world_se3_table,
-    );
+    let vm_pose =
+        CalibrationBridge::world_poses_to_vm_pose3(assumed_world_se3_ext_cam, world_se3_table);
     let plane = Plane3::xy();
 
     let p1_mm = pixel_to_plane(&vm_cam, &vm_pose, &plane, best.p1)
@@ -69,13 +70,13 @@ pub fn extract_line_lsd(
     let p2_mm = pixel_to_plane(&vm_cam, &vm_pose, &plane, best.p2)
         .ok_or_else(|| PerceptionError::NoValidFeature("p2 does not intersect plane".to_owned()))?;
 
-    let mut start_world_m = assumed.inner().world_se3_table
+    let mut start_world_m = world_se3_table
         * Point3::new(
             mm_to_m(f64::from(p1_mm.x)),
             mm_to_m(f64::from(p1_mm.y)),
             0.0,
         );
-    let mut end_world_m = assumed.inner().world_se3_table
+    let mut end_world_m = world_se3_table
         * Point3::new(
             mm_to_m(f64::from(p2_mm.x)),
             mm_to_m(f64::from(p2_mm.y)),
@@ -204,6 +205,9 @@ pub struct ExtractedContour {
 /// Extract an unknown planar contour from an external camera grayscale image using
 /// Otsu segmentation -> `boundaries_of_mask` -> RDP simplification -> two-pass
 /// `EdgeTracker` -> `Curve::to_plane` -> `Curve::offset`.
+///
+/// # Errors
+/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
 pub fn extract_unknown_contour(
     image: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -212,6 +216,7 @@ pub fn extract_unknown_contour(
     offset_mm: f32,
     cfg: &ContourExtractConfig,
 ) -> Result<ExtractedContour> {
+    let (ext, world_se3_table) = (assumed.external_camera()?, assumed.world_se3_table()?);
     let thresh = cfg
         .threshold_override
         .unwrap_or_else(|| otsu_threshold(image));
@@ -278,12 +283,9 @@ pub fn extract_unknown_contour(
         )));
     }
 
-    let ext = &assumed.inner().external;
     let vm_cam = CalibrationBridge::to_vm_camera(&ext.params)?;
-    let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
-        assumed_world_se3_ext_cam,
-        &assumed.inner().world_se3_table,
-    );
+    let vm_pose =
+        CalibrationBridge::world_poses_to_vm_pose3(assumed_world_se3_ext_cam, world_se3_table);
     let plane = Plane3::xy();
 
     let staircase_table_mm = staircase_px.to_plane(&vm_cam, &vm_pose, &plane)?;
@@ -387,18 +389,11 @@ mod tests {
             ),
         };
         let ext_pose = cam_cal.parent_se3_camera;
-        let assumed = AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        });
+        let assumed = AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_external_camera(cam_cal)
+                .with_table(Isometry3::identity()),
+        );
         let (w, h) = (320usize, 240usize);
         let mut data = vec![30u8; w * h];
         for y in 70..170 {

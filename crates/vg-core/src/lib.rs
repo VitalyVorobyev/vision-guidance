@@ -44,15 +44,15 @@ pub use proposal::{
 };
 pub use rng::DeterministicRng;
 pub use types::{
-    AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
-    ControllerStatus, ExperimentLog, FidelityTier, JointAtLimit, JointLimitsStep,
+    AssumedCalibration, CalibrationRole, CalibrationSet, CalibrationUncertainty, CameraCalibration,
+    CameraId, ControllerStatus, ExperimentLog, FidelityTier, JointAtLimit, JointLimitsStep,
     JointLimitsSummary, LaserJointKind, LaserPlaneCalibration, LaserStepExt, LaserSummaryExt,
-    LocalEdgeObservation, LocalSurfaceSeamObservation, NeesScale, ObjectDetectCandidate,
-    ObjectDetectEvidence, ObjectDetectRefusal, ObjectPoseObservation, ObjectPoseStep,
-    ObjectPoseUpdate, ObjectTrackState, ObservationEnvelope, ObservationStatus, ObservationSummary,
-    ObservationTimings, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, Point2Mm,
-    PointSetObservation, RecoveryEvent, RecoveryEventKind, RobotCommand, RunSummary, StageWallMs,
-    StaticViewStep, StepRecord, StereoDiagnostics, StereoEyeMode, StereoPitchVerdict,
+    LocalEdgeObservation, LocalSurfaceSeamObservation, MissingRole, NeesScale,
+    ObjectDetectCandidate, ObjectDetectEvidence, ObjectDetectRefusal, ObjectPoseObservation,
+    ObjectPoseStep, ObjectPoseUpdate, ObjectTrackState, ObservationEnvelope, ObservationStatus,
+    ObservationSummary, ObservationTimings, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
+    Point2Mm, PointSetObservation, RecoveryEvent, RecoveryEventKind, RobotCommand, RunSummary,
+    StageWallMs, StaticViewStep, StepRecord, StereoDiagnostics, StereoEyeMode, StereoPitchVerdict,
     StereoPlaneEstimate, StereoPoint3D, StereoRigCalibration, StereoRigMode, StereoStepExt,
     StereoSummaryExt, StopCause, TaskCovariance2D, TaskError, TimingStepExt, TimingSummaryExt,
     TrueCalibration,

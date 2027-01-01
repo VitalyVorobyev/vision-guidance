@@ -126,6 +126,54 @@ pub(crate) struct CameraEdgeTrack {
 /// robot program knows it. Without it, that is the point that the camera looks at.
 ///
 /// Uses **only** `assumed` calibration and `assumed_world_se3_cam_at_capture`!
+///
+/// # Errors
+/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a
+/// wrist camera or a table.
+///
+/// # Example
+/// A wrist camera 350 mm over the table sees an edge that runs along the x axis of the table:
+///
+/// ```
+/// use std::f64::consts::PI;
+///
+/// use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
+/// use vg_core::{AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration};
+/// use vg_perception::{LocalTrackerConfig, track_local_edge};
+/// use vision_metrology::{Image, Point2f, curve::Curve};
+/// # use etendue_core::calibration::{
+/// #     CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+/// # };
+///
+/// let camera = CameraCalibration {
+///     params: CameraParams::new(
+///         ProjectionParams::Pinhole,
+///         DistortionParams::None,
+///         SensorParams::Identity,
+///         FxFyCxCy { fx: 1000.0, fy: 1000.0, cx: 160.0, cy: 120.0 }, // px
+///     ),
+///     resolution: [320, 240],
+///     parent_se3_camera: Isometry3::identity(), // in the robot's tool link
+/// };
+/// let calibration = AssumedCalibration::new(
+///     CalibrationSet::new("bench", CalibrationUncertainty::default())
+///         .with_wrist_camera(camera)
+///         .with_table(Isometry3::identity()),
+/// );
+/// let straight_down = UnitQuaternion::from_axis_angle(&Vector3::x_axis(), PI);
+/// let world_se3_camera = Isometry3::from_parts(Translation3::new(0.0, 0.0, 0.35), straight_down);
+/// let gray = (0..320 * 240).map(|i| if i / 320 <= 120 { 190 } else { 40 }).collect();
+/// let image = Image::from_vec(320, 240, gray)?;
+/// // The edge as drawn, in millimetres on the table, and the arc length to look at.
+/// let prior = Curve::open(vec![Point2f::new(-60.0, 0.0), Point2f::new(60.0, 0.0)])?;
+/// let config = LocalTrackerConfig::default();
+///
+/// let track =
+///     track_local_edge(&image, &calibration, &world_se3_camera, &prior, 60.0, None, &config)?;
+/// let edge = track.observation.ok_or("the edge is lost")?;
+/// assert!(edge.edge_point_world_m[1].abs() < 0.35e-3); // less than a pixel, in metres
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn track_local_edge(
     image: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -135,13 +183,12 @@ pub fn track_local_edge(
     near: Option<&Point3<f64>>,
     cfg: &LocalTrackerConfig,
 ) -> Result<LocalTrackOutcome> {
-    let cal = assumed.inner();
     Ok(track_edge_on_plane(
         image,
-        &cal.eye_in_hand,
+        assumed.wrist_camera()?,
         assumed_world_se3_cam_at_capture,
-        &cal.world_se3_table,
-        &cal.uncertainty,
+        assumed.world_se3_table()?,
+        &assumed.inner().uncertainty,
         prior_table_mm,
         hint_s_mm,
         near,
@@ -617,30 +664,29 @@ mod tests {
             resolution: [320, 240],
             parent_se3_camera: Isometry3::identity(),
         };
-        AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty {
-                table_z_sigma_mm,
-                ..CalibrationUncertainty::default()
-            },
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        })
+        AssumedCalibration::new(
+            CalibrationSet::new(
+                "test",
+                CalibrationUncertainty {
+                    table_z_sigma_mm,
+                    ..CalibrationUncertainty::default()
+                },
+            )
+            .with_wrist_camera(cam_cal)
+            .with_table(Isometry3::identity()),
+        )
     }
 
     fn render_step_edge_image(
         cam_pose: &Isometry3<f64>,
         assumed: &AssumedCalibration,
     ) -> Image<u8> {
-        let vm_cam = CalibrationBridge::to_vm_camera(&assumed.inner().eye_in_hand.params).unwrap();
-        let vm_pose =
-            CalibrationBridge::world_poses_to_vm_pose3(cam_pose, &assumed.inner().world_se3_table);
+        let vm_cam =
+            CalibrationBridge::to_vm_camera(&assumed.wrist_camera().unwrap().params).unwrap();
+        let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
+            cam_pose,
+            assumed.world_se3_table().unwrap(),
+        );
         let (w, h) = (320usize, 240usize);
         let mut data = vec![40u8; w * h];
         for v in 0..h {

@@ -368,7 +368,7 @@ const MAX_DRAW_ATTEMPTS: usize = 200;
 pub fn sample_draw(spec: &PoseReachSpec, seed: u64, cell: &Workcell) -> Result<PoseReachDraw> {
     let mut rng = DeterministicRng::new(seed).fork(0xD4A3_0001);
     let true_cal = cell.true_calibration().inner();
-    let eih = &true_cal.eye_in_hand;
+    let eih = true_cal.wrist_camera()?;
     let cam_model = CalibrationBridge::to_calib_camera(&eih.params)?;
     let features = spec.part.feature_points_m();
     let goal = spec.part_se3_cam_goal();
@@ -399,8 +399,8 @@ pub fn sample_draw(spec: &PoseReachSpec, seed: u64, cell: &Workcell) -> Result<P
                 * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), off[4].to_radians())
                 * UnitQuaternion::from_axis_angle(&Vector3::y_axis(), off[5].to_radians()),
         );
-        let world_se3_part =
-            true_cal.world_se3_table * Pose2D::from_mm_deg(part[0], part[1], part[2]).to_isometry();
+        let world_se3_part = true_cal.world_se3_table()?
+            * Pose2D::from_mm_deg(part[0], part[1], part[2]).to_isometry();
         let world_se3_cam = world_se3_part * part_se3_cam_start;
 
         if project_target_points_with_calib(
@@ -636,7 +636,7 @@ fn project_measured_part_into_eih(
     world_se3_part: &Isometry3<f64>,
     object_points_m: &[[f64; 3]],
 ) -> Result<Option<ProjectedPartFeatures>> {
-    let cam = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)?;
+    let cam = CalibrationBridge::to_calib_camera(&assumed.wrist_camera()?.params)?;
     let cam_se3_part = assumed_cam_now.inverse() * world_se3_part;
     let mut pixels = Vec::with_capacity(object_points_m.len());
     let mut depths_m = Vec::with_capacity(object_points_m.len());
@@ -846,11 +846,7 @@ struct PoseReachMode<'a, const IMAGE: bool> {
     predicted: Option<ObservationEnvelope<PointSetObservation>>,
 }
 
-fn stereo_rig_caches(
-    rig: Option<&vg_core::StereoRigCalibration>,
-    what: &'static str,
-) -> Result<(RayCache, RayCache)> {
-    let rig = rig.context(what)?;
+fn stereo_rig_caches(rig: &vg_core::StereoRigCalibration) -> Result<(RayCache, RayCache)> {
     Ok((
         RayCache::build(&rig.left.params, rig.left.resolution)?,
         RayCache::build(&rig.right.params, rig.right.resolution)?,
@@ -867,7 +863,7 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
     ) -> Result<Self> {
         let assumed = cell.assumed_calibration();
         let true_cal = cell.true_calibration().inner();
-        let true_eih = &true_cal.eye_in_hand;
+        let true_eih = true_cal.wrist_camera()?;
         let true_eih_model = CalibrationBridge::to_calib_camera(&true_eih.params)?;
         let resolution = true_eih.resolution;
         let eih_cache = if IMAGE
@@ -883,10 +879,7 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
                 cfg.stereo_rig,
                 StereoRigMode::WristStereo | StereoRigMode::DualStereo
             ) {
-            Some(stereo_rig_caches(
-                true_cal.stereo_eih.as_ref(),
-                "true calibration missing stereo_eih rig",
-            )?)
+            Some(stereo_rig_caches(true_cal.wrist_stereo()?)?)
         } else {
             None
         };
@@ -895,17 +888,14 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
                 cfg.stereo_rig,
                 StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
             ) {
-            Some(stereo_rig_caches(
-                true_cal.stereo_ext.as_ref(),
-                "true calibration missing stereo_ext rig",
-            )?)
+            Some(stereo_rig_caches(true_cal.external_stereo()?)?)
         } else {
             None
         };
 
         let task = spec.task();
         let goal_pixels = task
-            .goal_pixels(assumed)
+            .goal_pixels(assumed)?
             .context("goal view does not contain all model points")?;
         let law: Box<dyn GuidanceLaw> = build_guidance_law(
             spec.law,
@@ -983,10 +973,7 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
                 self.ceil_caches
                     .as_ref()
                     .context("ceiling caches missing")?,
-                assumed
-                    .stereo_ext
-                    .as_ref()
-                    .context("assumed stereo_ext missing")?,
+                assumed.external_stereo()?,
                 cell.assumed_world_se3_cam_ext_stereo(),
                 s.poses.world_se3_cam_ext_stereo,
                 StereoPartPoseConfig {
@@ -1002,10 +989,7 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
         } else {
             (
                 self.wrist_caches.as_ref().context("wrist caches missing")?,
-                assumed
-                    .stereo_eih
-                    .as_ref()
-                    .context("assumed stereo_eih missing")?,
+                assumed.wrist_stereo()?,
                 cell.assumed_world_se3_cam_eih_stereo(&s.cap_q),
                 s.poses.world_se3_cam_eih_stereo,
                 StereoPartPoseConfig {
@@ -1257,7 +1241,7 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
                 && let Some(obs) = env.payload.as_ref()
                 && let Some(world_se3_part) = estimate_world_se3_object(env, obs, assumed)?
             {
-                let detected = assumed.inner().world_se3_table.inverse() * world_se3_part;
+                let detected = assumed.world_se3_table()?.inverse() * world_se3_part;
                 let truth = self.part_plane
                     * k.cfg
                         .object_motion

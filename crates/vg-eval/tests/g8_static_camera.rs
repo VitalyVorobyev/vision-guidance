@@ -34,7 +34,12 @@ fn static_report(r: &ObjectFollowReport) -> &StaticGuideReport {
 fn masked_tracker_drops_samples_behind_an_occluder_and_reports_blindness() {
     let cfg = ScenarioConfig::preset(ScenarioId::G8StaticMeasure);
     let cell = scenario_workcell(cfg.own_cell().unwrap(), &cfg).unwrap();
-    let cal = cell.true_calibration().inner().external.clone();
+    let cal = cell
+        .true_calibration()
+        .inner()
+        .external_camera()
+        .unwrap()
+        .clone();
     let world_se3_cam = cal.parent_se3_camera;
     let cache = RayCache::build(&cal.params, cal.resolution).unwrap();
     let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
@@ -138,9 +143,15 @@ fn predicted_occluders_follow_the_measured_joints() {
     let cam = cell
         .assumed_calibration()
         .inner()
-        .external
+        .external_camera()
+        .unwrap()
         .parent_se3_camera;
-    let true_cam = cell.true_calibration().inner().external.parent_se3_camera;
+    let true_cam = cell
+        .true_calibration()
+        .inner()
+        .external_camera()
+        .unwrap()
+        .parent_se3_camera;
     let q = spec.start_joints(&cell, &cfg.actuator).unwrap();
     let q_true: Vec<f64> = q
         .iter()
@@ -189,7 +200,11 @@ fn predicted_occluders_follow_the_measured_joints() {
     );
 
     // The parked arm does not hide the aim point.
-    let aim = cell.assumed_calibration().inner().world_se3_table
+    let aim = cell
+        .assumed_calibration()
+        .inner()
+        .world_se3_table()
+        .unwrap()
         * nalgebra::Point3::from(spec.search_center_mm.map(|v| v * 1e-3));
     let aim_c = cam.inverse() * aim;
     assert!(!pred.blocks_line_of_sight(&nalgebra::Point3::origin(), &aim_c, 0.005, 0.0, 0.002));
@@ -211,7 +226,12 @@ fn masked_detection_ignores_a_plate_over_the_part() {
         .and_then(|s| s.static_camera.clone())
         .unwrap();
     let cell = scenario_workcell(cfg.own_cell().unwrap(), &cfg).unwrap();
-    let cal = cell.true_calibration().inner().external.clone();
+    let cal = cell
+        .true_calibration()
+        .inner()
+        .external_camera()
+        .unwrap()
+        .clone();
     let world_se3_cam = cal.parent_se3_camera;
     let cache = RayCache::build(&cal.params, cal.resolution).unwrap();
     let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);

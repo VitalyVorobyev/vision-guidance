@@ -285,7 +285,7 @@ impl Default for SafetyConfig {
     }
 }
 
-/// Why `env` cannot be used with the wrist camera's calibration (`eye_in_hand` intrinsics and
+/// Why `env` cannot be used with the wrist camera's calibration (`wrist_camera` intrinsics and
 /// hand-eye pose), when another camera took it. The eyes of a wrist stereo pair are other cameras
 /// too: each has its own mount pose. A stereo measurement is used by re-expressing it in the
 /// wrist camera first.

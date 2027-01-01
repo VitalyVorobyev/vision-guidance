@@ -100,7 +100,7 @@ impl ObjectFollowMode<'_> {
         // the simulator put the part unless the two were configured alike).
         let assumed = k.cell.assumed_calibration().inner();
         let nominal = nominal_station(self.spec);
-        let station = assumed.world_se3_table
+        let station = assumed.world_se3_table()?
             * Translation3::new(nominal.x_m, nominal.y_m, self.motion.base_height_mm * 1e-3);
         let center = self
             .controller
@@ -114,7 +114,7 @@ impl ObjectFollowMode<'_> {
             world_z_m: station.translation.vector.z,
             search_center_m: [center.x, center.y],
             search_half_extent_m: [half, half],
-            axes_yaw_rad: assumed.world_se3_table.rotation.euler_angles().2,
+            axes_yaw_rad: assumed.world_se3_table()?.rotation.euler_angles().2,
         };
         let clock = k.stages.start();
         let det = match &self.stat {
@@ -130,7 +130,7 @@ impl ObjectFollowMode<'_> {
                 // Task knowledge of a static camera: the part lies somewhere in the camera's
                 // working area (not where the simulator put it).
                 let [x, y, _] = st.spec.search_center_mm.map(|v| v * 1e-3);
-                let center = assumed.world_se3_table * nalgebra::Point3::new(x, y, 0.0);
+                let center = assumed.world_se3_table()? * nalgebra::Point3::new(x, y, 0.0);
                 let half = st.spec.search_half_extent_mm * 1e-3;
                 hint.search_center_m = [center.x, center.y];
                 hint.search_half_extent_m = [half, half];
@@ -251,7 +251,11 @@ impl ObjectFollowMode<'_> {
             None => self.detect(k, s, img, mask.as_ref())?,
         };
         let resolution = self.stat.as_ref().map_or(
-            k.cell.assumed_calibration().inner().eye_in_hand.resolution,
+            k.cell
+                .assumed_calibration()
+                .inner()
+                .wrist_camera()?
+                .resolution,
             |st| st.assumed_cal.resolution,
         );
         let blind = capture_blind(outcome.as_ref(), self.search_blind);
@@ -424,7 +428,12 @@ mod tests {
     fn a_search_blind_behind_the_robot_is_a_blind_capture() {
         let cfg = ScenarioConfig::preset(ScenarioId::G8StaticMeasure);
         let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
-        let cal = cell.assumed_calibration().inner().external.clone();
+        let cal = cell
+            .assumed_calibration()
+            .inner()
+            .external_camera()
+            .unwrap()
+            .clone();
         let world_se3_cam = cal.parent_se3_camera;
         let tracker = cfg.object_follow().unwrap().tracker;
         let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);

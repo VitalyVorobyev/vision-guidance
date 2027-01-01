@@ -38,12 +38,15 @@ pub enum GuidedPoint {
 
 impl GuidedPoint {
     /// Pose of the point in the robot's tool link.
-    #[must_use]
-    pub fn tool0_se3_point(&self, assumed: &AssumedCalibration) -> Isometry3<f64> {
-        match self {
-            Self::Camera { .. } => assumed.inner().eye_in_hand.parent_se3_camera,
+    ///
+    /// # Errors
+    /// [`crate::ControlError::MissingRole`] for [`Self::Camera`] without a wrist camera. A tip needs
+    /// none.
+    pub fn tool0_se3_point(&self, assumed: &AssumedCalibration) -> Result<Isometry3<f64>> {
+        Ok(match self {
+            Self::Camera { .. } => assumed.wrist_camera()?.parent_se3_camera,
             Self::Tip { tool0_se3_tip, .. } => *tool0_se3_tip,
-        }
+        })
     }
 
     /// Height of the point above the edge (m).
@@ -197,6 +200,11 @@ impl ContourFollowerController {
     }
 
     /// Compute joint velocity command from the latest [`LocalEdgeObservation`].
+    ///
+    /// # Errors
+    /// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot, and
+    /// [`crate::ControlError::MissingRole`] without a wrist camera if that is the guided point.
+    /// Nothing else of the calibration is read.
     pub fn step(
         &mut self,
         t_sim: f64,
@@ -222,7 +230,7 @@ impl ContourFollowerController {
     ) -> Result<RobotCommand> {
         let dof = model.dof();
         let base_se3_tool0 = model.tcp_pose(q);
-        let tool0_se3_point = self.point.tool0_se3_point(assumed);
+        let tool0_se3_point = self.point.tool0_se3_point(assumed)?;
         let assumed_world_se3_point = base_se3_tool0 * tool0_se3_point;
 
         // A latched stop and a clock fault outrank everything, including the delay filter's
@@ -377,7 +385,9 @@ impl OpenLoopPathController {
     /// Advance open-loop path tracking without consuming live visual observations.
     ///
     /// # Errors
-    /// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot.
+    /// [`crate::ControlError::InvalidInput`] when `q` does not fit the robot, and
+    /// [`crate::ControlError::MissingRole`] without a table, or without a wrist camera if that is
+    /// the guided point.
     pub fn step(
         &mut self,
         model: &RobotModel,
@@ -393,7 +403,8 @@ impl OpenLoopPathController {
         }
 
         let base_se3_tool0 = model.tcp_pose(q);
-        let tool0_se3_point = self.point.tool0_se3_point(assumed);
+        let tool0_se3_point = self.point.tool0_se3_point(assumed)?;
+        let table_z_m = assumed.world_se3_table()?.translation.vector.z;
         let assumed_world_se3_point = base_se3_tool0 * tool0_se3_point;
         let point_w = assumed_world_se3_point.translation.vector;
 
@@ -414,7 +425,6 @@ impl OpenLoopPathController {
         let n_w = Vector3::new(-tan[1], tan[0], 0.0);
         let wp_vec = Vector3::new(wp[0], wp[1], wp[2]);
         let lat_err_m = (point_w - wp_vec).dot(&n_w);
-        let table_z_m = assumed.inner().world_se3_table.translation.vector.z;
         let height_err_m = (point_w.z - table_z_m) - self.point.height_m();
 
         let is_end = self.idx + 1 == self.waypoints_world_m.len()
@@ -479,18 +489,11 @@ mod tests {
             resolution: [640, 480],
             parent_se3_camera: Isometry3::identity(),
         };
-        AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        })
+        AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_wrist_camera(cam_cal)
+                .with_table(Isometry3::identity()),
+        )
     }
 
     #[test]

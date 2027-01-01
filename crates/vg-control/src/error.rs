@@ -10,6 +10,10 @@ pub enum ControlError {
     #[error("core bridge error: {0}")]
     Core(#[from] vg_core::CoreError),
 
+    /// The calibration does not have what the function needs.
+    #[error(transparent)]
+    MissingRole(#[from] vg_core::MissingRole),
+
     /// Metrology operator error (e.g., degenerate rigid fit).
     #[error("metrology error: {0}")]
     Metrology(#[from] vision_metrology::Error),

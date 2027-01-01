@@ -228,7 +228,7 @@ fn an_older_file_with_a_camera_of_its_own_says_how_to_make_its_run() {
         let drawn = stated.in_cell(Cell::built_in()).unwrap();
         let external = |cell: &Cell| {
             let set = cell.assumed_calibration().unwrap();
-            serde_json::to_value(set.external).unwrap()
+            serde_json::to_value(set.external_camera).unwrap()
         };
         assert_eq!(external(&drawn), external(&cell));
         let mut config = logged.config;

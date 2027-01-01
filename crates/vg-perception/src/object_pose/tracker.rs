@@ -54,7 +54,8 @@ fn inverse_information(info: &Matrix6<f64>) -> Option<Matrix6<f64>> {
 /// docs). Uses only the `assumed` eye-in-hand camera calibration.
 ///
 /// # Errors
-/// Propagates camera-model construction errors.
+/// [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a
+/// wrist camera, and camera-model construction errors.
 pub fn track_object_pose(
     img: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -62,13 +63,7 @@ pub fn track_object_pose(
     prior_cam_se3_obj: &Isometry3<f64>,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectTrackOutcome> {
-    track_object_pose_in(
-        img,
-        &assumed.inner().eye_in_hand,
-        model,
-        prior_cam_se3_obj,
-        cfg,
-    )
+    track_object_pose_in(img, assumed.wrist_camera()?, model, prior_cam_se3_obj, cfg)
 }
 
 /// [`track_object_pose`] for an arbitrary camera: `camera` is the *assumed* calibration of

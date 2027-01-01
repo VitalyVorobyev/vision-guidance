@@ -636,7 +636,7 @@ fn the_overhead_camera_of_the_watchdog_preset_sees_the_whole_panel() {
     let cfg = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog);
     assert_eq!(cfg.gate.min_watchdog_evaluated_frac, Some(1.0));
     let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
-    let ext = &cell.true_calibration().inner().external;
+    let ext = cell.true_calibration().inner().external_camera().unwrap();
     let camera = CalibrationBridge::to_calib_camera(&ext.params).unwrap();
     let surface =
         surface_for_scenario(cfg.seam().unwrap(), cell.nominal_world_se3_table()).unwrap();

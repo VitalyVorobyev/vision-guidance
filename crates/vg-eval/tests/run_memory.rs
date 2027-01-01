@@ -11,8 +11,8 @@ use vg_sim::RayCache;
 fn rays_of_all_cameras(cfg: &ScenarioConfig) -> usize {
     let cell = scenario_workcell(cfg.own_cell().unwrap(), cfg).unwrap();
     let set = cell.true_calibration().inner();
-    let pairs = [&set.stereo_eih, &set.stereo_ext].map(|rig| rig.as_ref().unwrap());
-    let cameras = [&set.eye_in_hand, &set.external]
+    let pairs = [&set.wrist_stereo, &set.external_stereo].map(|rig| rig.as_ref().unwrap());
+    let cameras = [set.wrist_camera().unwrap(), set.external_camera().unwrap()]
         .into_iter()
         .chain(pairs.into_iter().flat_map(|rig| [&rig.left, &rig.right]));
     let held = cameras.map(|camera| {

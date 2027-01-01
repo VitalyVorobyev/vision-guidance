@@ -101,17 +101,21 @@ impl TargetPoseFilter {
     }
 
     /// Filtered part pose in the assumed world frame, if initialised.
-    #[must_use]
-    pub fn world_se3_part(&self, assumed: &AssumedCalibration) -> Option<Isometry3<f64>> {
-        self.state_se3.or_else(|| {
-            self.state.map(|[x, y, yaw]| {
-                assumed.inner().world_se3_table
-                    * Isometry3::from_parts(
-                        Translation3::new(x, y, 0.0),
-                        UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw),
-                    )
-            })
-        })
+    ///
+    /// # Errors
+    /// [`crate::ControlError::MissingRole`] without a table, for a pose measured on the table.
+    pub fn world_se3_part(&self, assumed: &AssumedCalibration) -> Result<Option<Isometry3<f64>>> {
+        if self.state_se3.is_some() {
+            return Ok(self.state_se3);
+        }
+        let Some([x, y, yaw]) = self.state else {
+            return Ok(None);
+        };
+        let table_se3_part = Isometry3::from_parts(
+            Translation3::new(x, y, 0.0),
+            UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw),
+        );
+        Ok(Some(assumed.world_se3_table()? * table_se3_part))
     }
 
     /// Incorporate `latest_obs` (when it is a new usable measurement of the wrist camera, whose
@@ -127,6 +131,10 @@ impl TargetPoseFilter {
     /// law's safety monitor — but its pixels and `assumed_world_se3_camera_at_capture` refer
     /// to `assumed_world_se3_cam_now`. Returns `None` before the first usable measurement or
     /// when a model point does not project into the current view.
+    ///
+    /// # Errors
+    /// [`crate::ControlError::MissingRole`] without a wrist camera, or without a table for an
+    /// observation that has no depths.
     pub fn step(
         &mut self,
         t_sim: f64,
@@ -134,6 +142,7 @@ impl TargetPoseFilter {
         assumed: &AssumedCalibration,
         assumed_world_se3_cam_now: &Isometry3<f64>,
     ) -> Result<Option<ObservationEnvelope<PointSetObservation>>> {
+        let wrist = assumed.wrist_camera()?;
         if self.time.advance(t_sim).is_some() {
             *self = Self {
                 time: self.time.clone(),
@@ -152,6 +161,10 @@ impl TargetPoseFilter {
             && self.last_seq != Some(env.seq)
             && self.time.refusal(t_sim, env).is_none()
         {
+            if obs.feature_depths_m.is_none() {
+                // Before the frame counts as used, so that the error stays until it is solved.
+                assumed.world_se3_table()?;
+            }
             self.last_seq = Some(env.seq);
             if let Some(world_se3_part) = estimate_world_se3_object(env, obs, assumed)? {
                 if obs.feature_depths_m.is_some() {
@@ -181,7 +194,7 @@ impl TargetPoseFilter {
                     self.state_se3 = Some(next_se3);
                     self.state = None;
                 } else {
-                    let table_se3_part = assumed.inner().world_se3_table.inverse() * world_se3_part;
+                    let table_se3_part = assumed.world_se3_table()?.inverse() * world_se3_part;
                     let x_axis = table_se3_part.rotation * Vector3::x();
                     let z = [
                         table_se3_part.translation.vector.x,
@@ -214,7 +227,7 @@ impl TargetPoseFilter {
         }
 
         let (Some(template), Some(world_se3_part)) =
-            (self.last_usable.as_ref(), self.world_se3_part(assumed))
+            (self.last_usable.as_ref(), self.world_se3_part(assumed)?)
         else {
             return Ok(None);
         };
@@ -222,7 +235,7 @@ impl TargetPoseFilter {
             return Ok(None);
         };
 
-        let cam = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)?;
+        let cam = CalibrationBridge::to_calib_camera(&wrist.params)?;
         let cam_se3_part = assumed_world_se3_cam_now.inverse() * world_se3_part;
         let is_se3 = self.state_se3.is_some();
         let mut pixels = Vec::with_capacity(payload.object_points_m.len());
@@ -298,18 +311,11 @@ mod tests {
             resolution: [320, 240],
             parent_se3_camera: Isometry3::identity(),
         };
-        AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        })
+        AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_wrist_camera(cam_cal)
+                .with_table(Isometry3::identity()),
+        )
     }
 
     /// What a stereo pair on the wrist measures of the four corners of `world_se3_part` from
@@ -320,7 +326,7 @@ mod tests {
         world_se3_part: &Isometry3<f64>,
     ) -> ObservationEnvelope<PointSetObservation> {
         let cam_model =
-            CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params).unwrap();
+            CalibrationBridge::to_calib_camera(&assumed.wrist_camera().unwrap().params).unwrap();
         let obj_pts = vec![
             [-0.04, -0.03, 0.0],
             [0.04, -0.03, 0.0],
@@ -374,7 +380,7 @@ mod tests {
             .step(0.0, Some(&env), &assumed, &cam_now)
             .unwrap()
             .unwrap();
-        let recovered = filter.world_se3_part(&assumed).unwrap();
+        let recovered = filter.world_se3_part(&assumed).unwrap().unwrap();
         assert!((recovered.translation.vector.z - 0.06).abs() < 1e-4);
         assert!((recovered.translation.vector - true_part.translation.vector).norm() < 1e-4);
         assert!((recovered.rotation.inverse() * true_part.rotation).angle() < 1e-4);
@@ -462,7 +468,7 @@ mod tests {
                             let what = format!(
                                 "{what} {x}, depths {with_depths}, frame {seq} of {bad_seq}"
                             );
-                            let Some(pose) = filter.world_se3_part(&assumed) else {
+                            let Some(pose) = filter.world_se3_part(&assumed).unwrap() else {
                                 assert!(seq == 0 && bad_seq == 0 && out.is_none(), "{what}");
                                 continue;
                             };

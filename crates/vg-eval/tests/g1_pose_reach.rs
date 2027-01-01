@@ -228,12 +228,12 @@ fn g1_same_seed_reproduces_exactly_and_all_laws_share_the_draw() {
 fn g1_tier_b_part_pose_measurement_is_within_tolerance_across_the_pose_box() {
     let spec = PoseReachSpec::default();
     let cell = Workcell::nominal(Cell::built_in()).unwrap();
-    let eih = &cell.true_calibration().inner().eye_in_hand;
+    let eih = cell.true_calibration().inner().wrist_camera().unwrap();
     let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
     let cam_model = CalibrationBridge::to_calib_camera(&eih.params).unwrap();
     let scene = SceneShapeSpec::single(spec.part.shape());
     let model = spec.part.model();
-    let world_se3_table = cell.true_calibration().inner().world_se3_table;
+    let world_se3_table = cell.true_calibration().inner().world_se3_table().unwrap();
 
     let (mut max_pos, mut max_yaw, mut max_px) = (0.0_f64, 0.0_f64, 0.0_f64);
     let (mut min_x, mut max_x, mut min_yaw, mut max_yaw_true) =

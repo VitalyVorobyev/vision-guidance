@@ -424,8 +424,8 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
             .and_then(|o| o.covariance)
             .map(|c| c.var_yaw_deg2.sqrt());
 
-        let assumed_tcp = frame.assumed_world_se3_camera
-            * assumed.inner().eye_in_hand.parent_se3_camera.inverse();
+        let assumed_tcp =
+            frame.assumed_world_se3_camera * assumed.wrist_camera()?.parent_se3_camera.inverse();
         let has_gt_poses = frame.optional_true_world_se3_camera.is_some()
             && frame.optional_true_world_se3_tcp.is_some();
         steps.push(assemble_step_record(
@@ -525,13 +525,13 @@ pub fn write_synthetic_replay_dataset(
 
     let log = crate::run_scenario_with(cell, cfg, crate::RunOptions::default())?;
     let cell = crate::scenario_workcell(cell, cfg)?;
-    let eih = &cell.true_calibration().inner().eye_in_hand;
+    let eih = cell.true_calibration().inner().wrist_camera()?;
     let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
     let scene_shape = scene_shape_for_config(run);
     let mut rng = DeterministicRng::new(cfg.seed ^ 0xBEEF);
 
     let initial_obj = run.initial_object_pose.to_isometry();
-    let true_table = cell.true_calibration().inner().world_se3_table;
+    let true_table = cell.true_calibration().inner().world_se3_table()?;
     let pts_mm = scene_shape.primary.sample_true_boundary_mm(96);
     let initial_prior_table_mm: Vec<[f32; 2]> = pts_mm
         .iter()
@@ -641,17 +641,17 @@ mod tests {
         std::fs::create_dir_all(tmp.join("frames")).unwrap();
 
         let cell = Workcell::nominal(Cell::built_in()).unwrap();
-        let eih = &cell.true_calibration().inner().eye_in_hand;
+        let eih = cell.true_calibration().inner().wrist_camera().unwrap();
         let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
         let poses = cell.resolve_true_poses(cell.home_q());
-        let obj_pose = cell.true_calibration().inner().world_se3_table;
+        let obj_pose = cell.true_calibration().inner().world_se3_table().unwrap();
         let shape = scene_shape_for_preset(ShapePreset::StraightEdge);
         let mut rng = DeterministicRng::new(9);
         let img = render_planar_image(
             &cache,
             cell.render_context(),
             &poses.world_se3_cam_eih,
-            &obj_pose,
+            obj_pose,
             &shape,
             &Default::default(),
             &mut rng,

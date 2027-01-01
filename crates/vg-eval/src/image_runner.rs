@@ -171,7 +171,7 @@ fn evaluate_curve_against_shape_mm(
 pub fn run_e2_contour_suite(cell: &Cell, seed: u64) -> Result<E2SuiteReport> {
     let cell = Workcell::nominal(cell)?;
     let poses = cell.resolve_true_poses(cell.home_q());
-    let ext_true = &cell.true_calibration().inner().external;
+    let ext_true = cell.true_calibration().inner().external_camera()?;
     let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
     let mut rng = DeterministicRng::new(seed);
 
@@ -240,7 +240,7 @@ pub fn run_e2_contour_suite(cell: &Cell, seed: u64) -> Result<E2SuiteReport> {
             &cell
                 .assumed_calibration()
                 .inner()
-                .external
+                .external_camera()?
                 .parent_se3_camera,
             None,
             -3.0,
@@ -367,7 +367,7 @@ fn acquire_path(
     rng: &mut DeterministicRng,
 ) -> Result<PathAcquisition> {
     let run = planar(cfg)?;
-    let ext_true = &cell.true_calibration().inner().external;
+    let ext_true = cell.true_calibration().inner().external_camera()?;
     let true_poses_init = cell.resolve_true_poses(cell.home_q());
     let table_z_m = cell.table_centre_world_m()[2];
     let height_m = guided_point(cell.cell(), cfg).height_m();
@@ -382,8 +382,8 @@ fn acquire_path(
         rng,
     );
     let assumed = cell.assumed_calibration();
-    let assumed_ext_cam = assumed.inner().external.parent_se3_camera;
-    let assumed_table = assumed.inner().world_se3_table;
+    let assumed_ext_cam = assumed.external_camera()?.parent_se3_camera;
+    let assumed_table = *assumed.world_se3_table()?;
 
     if run.traces_a_line() {
         let line = extract_line_lsd(&ext_img, assumed, &assumed_ext_cam)?;
@@ -411,11 +411,7 @@ fn acquire_path(
 
     let offset_path = run.contour.desired_lateral_offset_mm.abs() > 1e-6;
     if let Some((ref cache_l, ref cache_r)) = caches.ext_stereo {
-        let rig = assumed
-            .inner()
-            .stereo_ext
-            .as_ref()
-            .context("assumed calibration missing stereo_ext rig")?;
+        let rig = assumed.external_stereo()?;
         let (assumed_ext_left, _) = cell
             .assumed_world_se3_cam_ext_stereo()
             .context("the cell has no external stereo pair")?;
@@ -529,27 +525,26 @@ struct ImageCaches {
 impl ImageCaches {
     fn build(cfg: &ScenarioConfig, cell: &Workcell) -> Result<Self> {
         let true_cal = cell.true_calibration().inner();
-        let pair = |rig: Option<&vg_core::StereoRigCalibration>, what: &'static str| {
-            let rig = rig.context(what)?;
+        let pair = |rig: &vg_core::StereoRigCalibration| {
             anyhow::Ok((
                 RayCache::build(&rig.left.params, rig.left.resolution)?,
                 RayCache::build(&rig.right.params, rig.right.resolution)?,
             ))
         };
         Ok(Self {
-            ext: RayCache::build(&true_cal.external.params, true_cal.external.resolution)?,
+            ext: RayCache::build(
+                &true_cal.external_camera()?.params,
+                true_cal.external_camera()?.resolution,
+            )?,
             eih: RayCache::build(
-                &true_cal.eye_in_hand.params,
-                true_cal.eye_in_hand.resolution,
+                &true_cal.wrist_camera()?.params,
+                true_cal.wrist_camera()?.resolution,
             )?,
             ext_stereo: if matches!(
                 cfg.stereo_rig,
                 StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
             ) {
-                Some(pair(
-                    true_cal.stereo_ext.as_ref(),
-                    "true calibration missing stereo_ext rig",
-                )?)
+                Some(pair(true_cal.external_stereo()?)?)
             } else {
                 None
             },
@@ -557,10 +552,7 @@ impl ImageCaches {
                 cfg.stereo_rig,
                 StereoRigMode::WristStereo | StereoRigMode::DualStereo
             ) {
-                Some(pair(
-                    true_cal.stereo_eih.as_ref(),
-                    "true calibration missing stereo_eih rig",
-                )?)
+                Some(pair(true_cal.wrist_stereo()?)?)
             } else {
                 None
             },
@@ -737,12 +729,12 @@ impl ImageMode {
         let q0 = solve_camera_ik(
             cell,
             &start_pose,
-            &point.tool0_se3_point(assumed),
+            &point.tool0_se3_point(assumed)?,
             cell.home_q(),
             "IK failed for start contour pose",
         )?;
 
-        let assumed_ext_cam = assumed.inner().external.parent_se3_camera;
+        let assumed_ext_cam = assumed.external_camera()?.parent_se3_camera;
         let global_model = if run.global_reloc_fps > 0.0
             && let Some(ref c) = acq.prior_curve
         {
@@ -788,7 +780,7 @@ impl ImageMode {
             caches,
             world_se3_cam_ext_true: true_poses_init.world_se3_cam_ext,
             assumed_ext_cam,
-            assumed_table: assumed.inner().world_se3_table,
+            assumed_table: *assumed.world_se3_table()?,
             active_world_se3_plane: acq.world_se3_plane,
             tip: Tip::of(cell.cell(), cfg),
             loss: LossReport::default(),
@@ -978,15 +970,11 @@ impl ImageMode {
         ) else {
             return Ok(());
         };
-        let rig = cell
-            .assumed_calibration()
-            .inner()
-            .stereo_eih
-            .as_ref()
-            .context("assumed calibration missing stereo_eih rig")?;
+        let rig = cell.assumed_calibration().wrist_stereo()?;
         let near = self
             .tip
-            .map(|tip| tip.seen_from(&s.assumed_cam_cap, cell.assumed_calibration()));
+            .map(|tip| tip.seen_from(&s.assumed_cam_cap, cell.assumed_calibration()))
+            .transpose()?;
         let (assumed_left_now, assumed_right_now) = cell
             .assumed_world_se3_cam_eih_stereo(&s.cap_q)
             .context("the cell has no wrist stereo pair")?;
@@ -1118,7 +1106,8 @@ impl ImageMode {
         };
         let near = self
             .tip
-            .map(|tip| tip.seen_from(&s.assumed_cam_cap, cell.assumed_calibration()));
+            .map(|tip| tip.seen_from(&s.assumed_cam_cap, cell.assumed_calibration()))
+            .transpose()?;
         let outcome = if self.run.global_reloc_fps > 0.0 || self.prev_eih_img.is_some() {
             let hier = track_hierarchical_edge(
                 &eih_img,
@@ -1158,7 +1147,7 @@ impl ImageMode {
         self.hint_s_mm = outcome.updated_s_mm;
         self.last_eih_usable = outcome.status.is_usable();
         self.step_overlay = Some(outcome.overlay);
-        let camera = &cell.assumed_calibration().inner().eye_in_hand;
+        let camera = cell.assumed_calibration().inner().wrist_camera()?;
         let table = self.assumed_table;
         let cameras = [(camera, s.assumed_cam_cap)];
         self.note_loss(self.last_eih_usable, near.as_ref(), &table, &cameras)?;
@@ -1204,7 +1193,10 @@ impl ImageMode {
         let cur_cam_pose = frame.assumed_world_se3_cam;
         let (eih_cap_s, eih_stamp_s) = (frame.capture_time_s, frame.stamp_s);
         let assumed = k.cell.assumed_calibration();
-        let near = self.tip.map(|tip| tip.seen_from(&cur_cam_pose, assumed));
+        let near = self
+            .tip
+            .map(|tip| tip.seen_from(&cur_cam_pose, assumed))
+            .transpose()?;
         match verify_global_proposal(
             &frame.image,
             assumed,
@@ -1497,7 +1489,7 @@ impl LoopMode for ImageMode {
     ) -> Result<()> {
         let cfg = k.cfg;
         let cell = k.cell;
-        let eih_res = cell.true_calibration().inner().eye_in_hand.resolution;
+        let eih_res = cell.true_calibration().inner().wrist_camera()?.resolution;
         let occluded = cfg
             .render_occlusion_window
             .is_some_and(|(a, b)| s.t_sim >= a && s.t_sim <= b);

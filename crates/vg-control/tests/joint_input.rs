@@ -43,18 +43,11 @@ fn assumed() -> AssumedCalibration {
         resolution: [320, 240],
         parent_se3_camera: Isometry3::identity(),
     };
-    AssumedCalibration::new(CalibrationSet {
-        eye_in_hand: camera.clone(),
-        external: camera,
-        stereo_eih: None,
-        stereo_ext: None,
-        world_se3_table: Isometry3::identity(),
-        uncertainty: CalibrationUncertainty::default(),
-        calibration_covariance: None,
-        robot_uncertainty: None,
-        laser_plane: None,
-        version: "test".to_owned(),
-    })
+    AssumedCalibration::new(
+        CalibrationSet::new("test", CalibrationUncertainty::default())
+            .with_wrist_camera(camera)
+            .with_table(Isometry3::identity()),
+    )
 }
 
 /// Call every entry point with the joint angles `q`, and name each with what it returned.

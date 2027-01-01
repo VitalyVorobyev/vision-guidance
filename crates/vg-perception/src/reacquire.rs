@@ -93,15 +93,18 @@ pub struct HierarchicalTrackOutcome {
 }
 
 /// Build a `ShapeModel` on the reference external camera image around `prior_table_mm`.
+///
+/// # Errors
+/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
 pub fn build_global_contour_model(
     ext_image: &Image<u8>,
     prior_table_mm: &Curve,
     assumed: &AssumedCalibration,
     assumed_world_se3_ext_cam: &Isometry3<f64>,
 ) -> Result<GlobalContourModel> {
-    let ext_spec = &assumed.inner().external;
+    let ext_spec = assumed.external_camera()?;
     let calib_cam = CalibrationBridge::to_calib_camera(&ext_spec.params)?;
-    let cam_se3_table = assumed_world_se3_ext_cam.inverse() * assumed.inner().world_se3_table;
+    let cam_se3_table = assumed_world_se3_ext_cam.inverse() * assumed.world_se3_table()?;
 
     let mut min_u = f32::INFINITY;
     let mut min_v = f32::INFINITY;
@@ -159,6 +162,9 @@ pub fn build_global_contour_model(
 }
 
 /// Run slow Tier-3 global relocalization on `ext_image` via `ShapeMatcher`.
+///
+/// # Errors
+/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
 pub fn find_global_proposal(
     ext_image: &Image<u8>,
     model: &GlobalContourModel,
@@ -166,11 +172,11 @@ pub fn find_global_proposal(
     assumed_world_se3_ext_cam: &Isometry3<f64>,
     cfg: &ReacquireConfig,
 ) -> Result<Option<GlobalPoseProposal>> {
-    let ext_spec = &assumed.inner().external;
+    let ext_spec = assumed.external_camera()?;
     let vm_cam = CalibrationBridge::to_vm_camera(&ext_spec.params)?;
     let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
         assumed_world_se3_ext_cam,
-        &assumed.inner().world_se3_table,
+        assumed.world_se3_table()?,
     );
 
     let search_cfg = ShapeSearchConfig {
@@ -240,6 +246,9 @@ pub fn shift_curve_table_mm(curve: &Curve, delta_mm: [f32; 2]) -> Result<Curve> 
 
 /// Hierarchical Tier 1 (`track_local_edge`) -> Tier 2 (`corr::displacement` + wide search).
 /// `near` as in [`track_local_edge`].
+///
+/// # Errors
+/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a wrist camera or a table.
 #[allow(clippy::too_many_arguments)]
 pub fn track_hierarchical_edge(
     curr_image: &Image<u8>,
@@ -288,7 +297,7 @@ pub fn track_hierarchical_edge(
             && disp.status == DisplacementStatus::Accepted
             && let Some(shift) = disp.shift
         {
-            let eih_spec = &assumed.inner().eye_in_hand;
+            let eih_spec = assumed.wrist_camera()?;
             if let (Ok(vm_cam), cx, cy) = (
                 CalibrationBridge::to_vm_camera(&eih_spec.params),
                 w * 0.5,
@@ -296,7 +305,7 @@ pub fn track_hierarchical_edge(
             ) {
                 let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
                     assumed_world_se3_cam_at_capture,
-                    &assumed.inner().world_se3_table,
+                    assumed.world_se3_table()?,
                 );
                 if let (Some(p0), Some(p1)) = (
                     pixel_to_plane(&vm_cam, &vm_pose, &Plane3::xy(), Point2f::new(cx, cy)),
@@ -354,6 +363,9 @@ pub fn track_hierarchical_edge(
 /// against the live eye-in-hand camera image before updating tracker state. `near` is the point
 /// (world, m) that has to be close to the proposed contour, as in [`track_local_edge`]; without it,
 /// that is the camera.
+///
+/// # Errors
+/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a wrist camera or a table.
 pub fn verify_global_proposal(
     eih_image: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -362,6 +374,8 @@ pub fn verify_global_proposal(
     near: Option<&Point3<f64>>,
     cfg: &ReacquireConfig,
 ) -> Result<GlobalVerifyOutcome> {
+    assumed.wrist_camera()?;
+    let world_se3_table = assumed.world_se3_table()?;
     if proposal.score < cfg.min_shape_score {
         return Ok(GlobalVerifyOutcome::Rejected {
             reason: format!(
@@ -373,7 +387,7 @@ pub fn verify_global_proposal(
 
     let camera = Point3::from(assumed_world_se3_cam_at_capture.translation.vector);
     let (what, from) = near.map_or(("camera", &camera), |tip| ("tip", tip));
-    let in_table = assumed.inner().world_se3_table.inverse() * from;
+    let in_table = world_se3_table.inverse() * from;
     let from_mm = Point2f::new(m_to_mm(in_table.x) as f32, m_to_mm(in_table.y) as f32);
     let nearest = proposal.proposed_contour_table_mm.nearest(from_mm, 2.0)?;
     let jump_mm = f64::from((from_mm - nearest.point).norm());

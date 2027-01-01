@@ -213,9 +213,8 @@ impl StaticCameraSpec {
     /// # Errors
     /// The camera does not see that point.
     pub fn view(&self, assumed: &AssumedCalibration) -> Result<StaticView, ConfigError> {
-        let set = assumed.inner();
-        let camera = &set.external;
-        let table_se3_camera = set.world_se3_table.inverse() * camera.parent_se3_camera;
+        let camera = assumed.external_camera()?;
+        let table_se3_camera = assumed.world_se3_table()?.inverse() * camera.parent_se3_camera;
         let center = Point3::from(self.search_center_mm.map(|v| v * 1e-3));
         let in_camera = table_se3_camera.inverse() * center;
         let seen = CameraProjection::new(camera).ok().filter(|camera| {
@@ -388,7 +387,10 @@ impl StaticCameraError {
     /// stated error other than zero.
     pub fn stated(assumed: &CalibrationSet) -> Result<Self, Vec<String>> {
         let camera = Observer::ExternalCamera;
-        let parameters = camera_parameters(camera, &assumed.external.params)
+        let external = assumed
+            .external_camera()
+            .map_err(|missing| vec![missing.to_string()])?;
+        let parameters = camera_parameters(camera, &external.params)
             .map_err(|e| vec![format!("external_camera: {e}")])?;
         let stated = assumed.calibration_covariance.as_ref();
         let variance = |name: &String| {
@@ -1065,8 +1067,8 @@ mod tests {
         let cell = fixed_camera();
         let stated = cell.spec().uncertainty.external_camera.flatten().unwrap();
         let set = cell.assumed_calibration().unwrap();
-        let assumed_cam = set.external.parent_se3_camera;
-        let aim = set.world_se3_table * Point3::new(0.0, 0.0, 0.04);
+        let assumed_cam = set.external_camera().unwrap().parent_se3_camera;
+        let aim = set.world_se3_table().unwrap() * Point3::new(0.0, 0.0, 0.04);
         let obj = Isometry3::from_parts(Translation3::from(aim.coords), UnitQuaternion::identity());
         let mut rng = vg_core::DeterministicRng::new(7);
         let n = 600;
@@ -1082,7 +1084,12 @@ mod tests {
                 ..CellDeviations::default()
             };
             let cell = Workcell::from_cell(cell, &deviations).unwrap();
-            let t = cell.true_calibration().inner().external.parent_se3_camera;
+            let t = cell
+                .true_calibration()
+                .inner()
+                .external_camera()
+                .unwrap()
+                .parent_se3_camera;
             // The camera measures the true object exactly; perception maps it with the assumed pose.
             let est = assumed_cam * (t.inverse() * obj);
             let dp = obj.translation.vector - est.translation.vector;
@@ -1113,8 +1120,8 @@ mod tests {
         use nalgebra::{Const, Dyn};
         use vg_core::{Jacobian, Source, pose_effect};
         let set = fixed_camera().assumed_calibration().unwrap();
-        let camera = set.external.parent_se3_camera;
-        let object = set.world_se3_table * Point3::new(0.0, 0.0, 0.04);
+        let camera = set.external_camera().unwrap().parent_se3_camera;
+        let object = set.world_se3_table().unwrap() * Point3::new(0.0, 0.0, 0.04);
 
         let seen = set
             .covariance_seen_by(Observer::ExternalCamera, |source| match source {

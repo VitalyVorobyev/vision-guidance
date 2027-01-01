@@ -596,11 +596,11 @@ pub(crate) fn true_scene(
     spec: &CellSpec,
     assumed: &CalibrationSet,
     truth: &CalibrationSet,
-) -> SceneSpec {
+) -> Result<SceneSpec> {
     let roles = &spec.roles;
     let (true_head, assumed_head) = (
-        truth.eye_in_hand.parent_se3_camera,
-        assumed.eye_in_hand.parent_se3_camera,
+        truth.wrist_camera()?.parent_se3_camera,
+        assumed.wrist_camera()?.parent_se3_camera,
     );
     // Items that move, with their true pose in the world or the tool link.
     let mut moved: Vec<(&str, Isometry3<f64>)> = Vec::new();
@@ -623,17 +623,17 @@ pub(crate) fn true_scene(
     }
 
     let mono = [
-        (&roles.wrist_camera, &truth.eye_in_hand),
-        (&roles.external_camera, &truth.external),
+        (&roles.wrist_camera, &truth.wrist_camera),
+        (&roles.external_camera, &truth.external_camera),
     ];
     for (role, camera) in mono {
-        if let Some(id) = role {
+        if let (Some(id), Some(camera)) = (role, camera) {
             moved.push((id, camera.parent_se3_camera));
         }
     }
     let pairs = [
-        (&roles.wrist_stereo, &truth.stereo_eih),
-        (&roles.external_stereo, &truth.stereo_ext),
+        (&roles.wrist_stereo, &truth.wrist_stereo),
+        (&roles.external_stereo, &truth.external_stereo),
     ];
     for (role, rig) in pairs {
         if let (Some(role), Some(rig)) = (role, rig) {
@@ -658,7 +658,7 @@ pub(crate) fn true_scene(
     for (id, pose) in &moved {
         place(&mut scene, id, pose);
     }
-    scene
+    Ok(scene)
 }
 
 /// The smallest rigid motion, in the camera frame, that carries the light sheet `from` onto
@@ -908,8 +908,8 @@ impl Cell {
     ///
     /// # Errors
     /// [`SimError::UnsupportedCell`] with every reason why the simulator cannot run this cell:
-    /// - the cell has no wrist camera or no external camera, which [`CalibrationSet`] always
-    ///   holds;
+    /// - the cell has no wrist camera or no external camera, which the simulator renders in every
+    ///   run;
     /// - an uncertainty that perception needs is `null`, or the two cameras differ in the
     ///   uncertainty of their lenses, for which there is one value;
     /// - the uncertainty of the robot or of the laser plane is stated: nothing reads these fields
@@ -921,8 +921,8 @@ impl Cell {
         let u = &spec.uncertainty;
         let camera = |role: &Option<String>| role.as_deref().and_then(|id| spec.camera(id));
         let (
-            Some(eye_in_hand),
-            Some(external),
+            Some(wrist_camera),
+            Some(external_camera),
             Some((_, world_se3_table)),
             Some(table),
             Some(Some(wrist)),
@@ -939,11 +939,11 @@ impl Cell {
         let errors = spec.camera_errors()?.into_iter();
         let stated = errors.filter_map(|(name, sigma)| Some((name, sigma?)));
         let mut set = CalibrationSet {
-            eye_in_hand,
-            external,
-            stereo_eih: spec.stereo(spec.roles.wrist_stereo.as_ref(), u.wrist_stereo),
-            stereo_ext: spec.stereo(spec.roles.external_stereo.as_ref(), u.external_stereo),
-            world_se3_table,
+            wrist_camera: Some(wrist_camera),
+            external_camera: Some(external_camera),
+            wrist_stereo: spec.stereo(spec.roles.wrist_stereo.as_ref(), u.wrist_stereo),
+            external_stereo: spec.stereo(spec.roles.external_stereo.as_ref(), u.external_stereo),
+            world_se3_table: Some(world_se3_table),
             uncertainty: CalibrationUncertainty {
                 pixel_noise_floor_px: u.pixel_noise_floor_px,
                 eih_pos_sigma_mm: wrist.position_sigma_mm,

@@ -45,22 +45,22 @@ pub(crate) fn stripe_disagreement_px(
     let (Some(true_sheet), Some(assumed_sheet)) = (&truth.laser_plane, &assumed.laser_plane) else {
         return Ok(None);
     };
-    let wrist = CalibrationBridge::to_calib_camera(&assumed.eye_in_hand.params)?;
+    let wrist = CalibrationBridge::to_calib_camera(&assumed.wrist_camera()?.params)?;
     let sheet_normal = Vector3::from(assumed_sheet.normal_cam);
     let assumed_world_se3_cam = true_world_se3_cam
-        * truth.eye_in_hand.parent_se3_camera.inverse()
-        * assumed.eye_in_hand.parent_se3_camera;
+        * truth.wrist_camera()?.parent_se3_camera.inverse()
+        * assumed.wrist_camera()?.parent_se3_camera;
 
     let drawn_se3_cam = world_se3_drawn.inverse() * true_world_se3_cam;
     let (mut seen, mut predicted) = (Vec::new(), Vec::new());
     for p in surface.intersect_laser_sheet(&drawn_se3_cam, true_sheet, 200) {
         let p = world_se3_drawn * p;
-        let Some(px) = project(&truth.eye_in_hand, true_world_se3_cam, &p) else {
+        let Some(px) = project(truth.wrist_camera()?, true_world_se3_cam, &p) else {
             continue;
         };
         seen.extend(project(
-            &truth.external,
-            &truth.external.parent_se3_camera,
+            truth.external_camera()?,
+            &truth.external_camera()?.parent_se3_camera,
             &p,
         ));
         let ray = wrist.backproject_pixel(&px).direction;
@@ -68,8 +68,8 @@ pub(crate) fn stripe_disagreement_px(
         if depth > 0.0 {
             let p = assumed_world_se3_cam * Point3::from(ray * depth);
             predicted.extend(project(
-                &assumed.external,
-                &assumed.external.parent_se3_camera,
+                assumed.external_camera()?,
+                &assumed.external_camera()?.parent_se3_camera,
                 &p,
             ));
         }
@@ -102,7 +102,7 @@ pub(crate) fn right_eye_shift_across_px(
     assumed: &CalibrationSet,
     points_left_m: impl Iterator<Item = Point3<f64>>,
 ) -> Option<f64> {
-    let (true_rig, assumed_rig) = (truth.stereo_eih.as_ref()?, assumed.stereo_eih.as_ref()?);
+    let (true_rig, assumed_rig) = (truth.wrist_stereo.as_ref()?, assumed.wrist_stereo.as_ref()?);
     let origin = Isometry3::identity();
     points_left_m
         .filter(|p| project(&true_rig.left, &origin, p).is_some())
@@ -207,7 +207,7 @@ mod tests {
                 ..Default::default()
             },
         ] {
-            let px = stripe_px(|base| error.apply_to_true(base));
+            let px = stripe_px(|base| error.apply_to_true(base).unwrap());
             assert!(px > 0.5, "{error:?}: {px}");
         }
     }
@@ -269,7 +269,7 @@ mod tests {
         let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
         let base = cell.assumed_calibration().inner();
         let mut truth = base.clone();
-        let rig = truth.stereo_eih.as_mut().unwrap();
+        let rig = truth.wrist_stereo.as_mut().unwrap();
         rig.left_se3_right.rotation *= UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 3.0);
         let point = std::iter::once(Point3::new(0.0, 0.0, 0.35));
         let px = right_eye_shift_across_px(&truth, base, point);

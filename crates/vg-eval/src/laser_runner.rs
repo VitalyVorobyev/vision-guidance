@@ -279,7 +279,7 @@ impl LaserMode {
             &cell
                 .assumed_calibration()
                 .inner()
-                .eye_in_hand
+                .wrist_camera()?
                 .parent_se3_camera,
             cell.home_q(),
             "IK failed for E5 initial 3D surface pose",
@@ -345,18 +345,8 @@ impl LaserMode {
             StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
         );
         let localized: Option<OverheadSeam> = if ceiling_pair {
-            let true_stereo_ext = cell
-                .true_calibration()
-                .inner()
-                .stereo_ext
-                .as_ref()
-                .context("true calibration missing stereo_ext rig")?;
-            let assumed_stereo_ext = cell
-                .assumed_calibration()
-                .inner()
-                .stereo_ext
-                .as_ref()
-                .context("assumed calibration missing stereo_ext rig")?;
+            let true_stereo_ext = cell.true_calibration().inner().external_stereo()?;
+            let assumed_stereo_ext = cell.assumed_calibration().external_stereo()?;
             let (assumed_ext_left, _) = cell
                 .assumed_world_se3_cam_ext_stereo()
                 .context("the cell has no external stereo pair")?;
@@ -404,7 +394,7 @@ impl LaserMode {
                 )
             })
         } else {
-            let true_ext = &cell.true_calibration().inner().external;
+            let true_ext = cell.true_calibration().inner().external_camera()?;
             let true_laser = cell.true_calibration().inner().laser_plane.as_ref();
             let ov_img = render_surface_overhead_image(
                 &self.surface,
@@ -464,7 +454,7 @@ impl LaserMode {
         profile_points_world_m: &[[f64; 3]],
     ) -> Result<()> {
         let cell = k.cell;
-        let true_ext = &cell.true_calibration().inner().external;
+        let true_ext = cell.true_calibration().inner().external_camera()?;
         let true_laser = cell.true_calibration().inner().laser_plane.as_ref();
         let ov_img = render_surface_overhead_image(
             &self.surface,
@@ -684,13 +674,8 @@ impl LoopMode for LaserMode {
         let cfg = k.cfg;
         let cell = k.cell;
         let t_sim = s.t_sim;
-        let true_eih = &cell.true_calibration().inner().eye_in_hand;
-        let true_laser = cell
-            .true_calibration()
-            .inner()
-            .laser_plane
-            .as_ref()
-            .context("the cell has no laser plane")?;
+        let true_eih = cell.true_calibration().inner().wrist_camera()?;
+        let true_laser = cell.true_calibration().inner().laser_plane()?;
         let occluded = cfg
             .render_occlusion_window
             .is_some_and(|(s, e)| t_sim >= s && t_sim <= e);
@@ -816,7 +801,7 @@ impl LoopMode for LaserMode {
             .cell
             .assumed_calibration()
             .inner()
-            .eye_in_hand
+            .wrist_camera()?
             .parent_se3_camera;
         let (error, normal_err_deg) = self.truth_error(tool_se3_cam, &k.cfg.object_motion, s);
         Ok(StepExtras {

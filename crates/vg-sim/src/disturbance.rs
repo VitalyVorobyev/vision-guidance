@@ -3,7 +3,10 @@
 use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::mm_to_m;
-use vg_core::{CalibrationSet, ObservationTimings, Pose2D, StereoRigCalibration};
+use vg_core::{
+    CalibrationSet, CameraCalibration, MissingRole, ObservationTimings, Pose2D,
+    StereoRigCalibration,
+};
 
 /// Independent motion / disturbance of the workpiece in the table plane (`z = 0`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -581,8 +584,10 @@ impl CalibrationMismatch {
 
     /// Apply this physical mismatch to produce the simulator's `TrueCalibration`
     /// while leaving `AssumedCalibration` untouched.
-    #[must_use]
-    pub fn apply_to_true(&self, assumed: &CalibrationSet) -> CalibrationSet {
+    ///
+    /// # Errors
+    /// [`MissingRole`] without a wrist camera, or without an external camera that has an error here.
+    pub fn apply_to_true(&self, assumed: &CalibrationSet) -> Result<CalibrationSet, MissingRole> {
         let mut out = assumed.clone();
         let mut delta = Isometry3::from_parts(
             Translation3::new(
@@ -596,19 +601,28 @@ impl CalibrationMismatch {
             let [x, y] = self.eih_dtilt_deg.map(f64::to_radians);
             delta.rotation *= UnitQuaternion::from_scaled_axis(Vector3::new(x, y, 0.0));
         }
-        out.eye_in_hand.parent_se3_camera *= delta;
-        if let Some(ref mut rig) = out.stereo_eih {
+        let assumed_wrist = assumed.wrist_camera()?;
+        let true_wrist_pose = assumed_wrist.parent_se3_camera * delta;
+        out.wrist_camera = Some(CameraCalibration {
+            parent_se3_camera: true_wrist_pose,
+            ..assumed_wrist.clone()
+        });
+        if let Some(ref mut rig) = out.wrist_stereo {
             let rig_se3_left =
-                assumed.eye_in_hand.parent_se3_camera.inverse() * rig.left.parent_se3_camera;
-            rig.left.parent_se3_camera = out.eye_in_hand.parent_se3_camera * rig_se3_left;
+                assumed_wrist.parent_se3_camera.inverse() * rig.left.parent_se3_camera;
+            rig.left.parent_se3_camera = true_wrist_pose * rig_se3_left;
             rig.right.parent_se3_camera = rig.left.parent_se3_camera * rig.left_se3_right;
         }
         if self.has_external() {
             // Only the monocular external camera moves; the ceiling stereo rig keeps its pose.
-            out.external.parent_se3_camera *= self.external_delta();
+            let camera = assumed.external_camera()?;
+            out.external_camera = Some(CameraCalibration {
+                parent_se3_camera: camera.parent_se3_camera * self.external_delta(),
+                ..camera.clone()
+            });
         }
         out.version = format!("{}+true-mismatch", assumed.version);
-        out
+        Ok(out)
     }
 }
 
@@ -675,7 +689,7 @@ impl StereoCalibrationMismatch {
     #[must_use]
     pub fn apply_to_true(&self, base: &CalibrationSet) -> CalibrationSet {
         let mut out = base.clone();
-        if let Some(ref mut rig) = out.stereo_eih {
+        if let Some(ref mut rig) = out.wrist_stereo {
             perturb_stereo_rig(
                 rig,
                 self.eih_baseline_mm,
@@ -684,7 +698,7 @@ impl StereoCalibrationMismatch {
                 self.eih_roll_deg,
             );
         }
-        if let Some(ref mut rig) = out.stereo_ext {
+        if let Some(ref mut rig) = out.external_stereo {
             perturb_stereo_rig(
                 rig,
                 self.ext_baseline_mm,

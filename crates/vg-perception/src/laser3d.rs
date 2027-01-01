@@ -621,6 +621,10 @@ impl LaserSeamTracker {
     /// Extract 2D subpixel laser stripe, lift via `laser_line_to_profile`, reject spatter outliers,
     /// detect joint seam, and estimate camera-facing Darboux frame `(t, n, b)` using **only**
     /// `AssumedCalibration`.
+    ///
+    /// # Errors
+    /// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without a
+    /// wrist camera or a laser plane.
     pub fn extract(
         &mut self,
         image: &Image<u8>,
@@ -630,11 +634,9 @@ impl LaserSeamTracker {
     ) -> Result<LaserTrackOutcome> {
         let w = image.width() as u32;
         let h = image.height();
-        let eih = &assumed.inner().eye_in_hand;
+        let eih = assumed.wrist_camera()?;
         let vm_cam = CalibrationBridge::to_vm_camera(&eih.params)?;
-        let laser_plane = assumed.inner().laser_plane.as_ref().ok_or_else(|| {
-            vg_core::CoreError::Calibration("the cell has no calibrated laser plane".to_owned())
-        })?;
+        let laser_plane = assumed.laser_plane()?;
         let vm_plane = CalibrationBridge::to_vm_laser_plane(laser_plane)?;
         let cam_se3_world_mm =
             CalibrationBridge::iso_m_to_vm_pose3_mm(&assumed_world_se3_cam_at_capture.inverse());
@@ -928,20 +930,23 @@ impl LaserSeamTracker {
 
 /// Truth-free overhead localization of a 3D panel workpiece from a single external grayscale
 /// image using Otsu segmentation + PCA major axis in the assumed workplane.
+///
+/// # Errors
+/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
 pub fn localize_surface_from_overhead(
     image: &Image<u8>,
     assumed: &AssumedCalibration,
     nominal_panel_z_offset_m: f64,
 ) -> Result<Option<OverheadSeamPrior>> {
+    let (ext, world_se3_table) = (assumed.external_camera()?, assumed.world_se3_table()?);
     let loops = otsu_boundary_loops(image, 70);
     let Some(best_loop) = largest_unclipped_outer(&loops, 200.0) else {
         return Ok(None);
     };
 
-    let ext = &assumed.inner().external;
     let vm_cam = CalibrationBridge::to_vm_camera(&ext.params)?;
-    let world_se3_panel = assumed.inner().world_se3_table
-        * Isometry3::translation(0.0, 0.0, nominal_panel_z_offset_m);
+    let world_se3_panel =
+        world_se3_table * Isometry3::translation(0.0, 0.0, nominal_panel_z_offset_m);
     let vm_pose =
         CalibrationBridge::world_poses_to_vm_pose3(&ext.parent_se3_camera, &world_se3_panel);
     let plane = Plane3::xy();
@@ -1071,7 +1076,7 @@ const STRIPE_MAX_WIDTH_PX: i64 = 8;
 const STRIPE_MIN_POINTS: usize = 8;
 
 /// Truth-free cross-sensor consistency check comparing wrist-triangulated 3D stripe points
-/// (projected through `assumed.external`) against the laser stripe observed by the overhead
+/// (projected through `assumed.external_camera`) against the laser stripe observed by the overhead
 /// external camera.
 ///
 /// The image is searched across the projected profile, and the nearest bright section must be
@@ -1082,13 +1087,16 @@ const STRIPE_MIN_POINTS: usize = 8;
 /// that runs along the profile, such as a highlight on an edge, for the stripe, and then misses a
 /// calibration error or reports one that does not exist. An error along the stripe is invisible
 /// as well, as long as half of the profile still lies beside it.
+///
+/// # Errors
+/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera.
 pub fn check_overhead_stripe_consistency(
     overhead_image: &Image<u8>,
     assumed: &AssumedCalibration,
     assumed_profile_world_m: &[[f64; 3]],
     threshold_px: f64,
 ) -> Result<CrossSensorWatchdogReading> {
-    let ext = &assumed.inner().external;
+    let ext = assumed.external_camera()?;
     let calib_cam = CalibrationBridge::to_calib_camera(&ext.params)?;
     let cam_se3_world = ext.parent_se3_camera.inverse();
     let w = overhead_image.width();
@@ -1220,18 +1228,17 @@ mod tests {
             Translation3::new(0.45, 0.0, 0.72),
             UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
         );
-        AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: make_cam(520.0, eih_res, Isometry3::translation(0.0, 0.0, 0.04)),
-            external: make_cam(950.0, ext_res, ext_pose),
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::translation(0.45, 0.0, 0.0),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: Some(LaserPlaneCalibration::default()),
-            version: "test-v1".to_owned(),
-        })
+        AssumedCalibration::new(
+            CalibrationSet::new("test-v1", CalibrationUncertainty::default())
+                .with_wrist_camera(make_cam(
+                    520.0,
+                    eih_res,
+                    Isometry3::translation(0.0, 0.0, 0.04),
+                ))
+                .with_external_camera(make_cam(950.0, ext_res, ext_pose))
+                .with_laser_plane(LaserPlaneCalibration::default())
+                .with_table(Isometry3::translation(0.45, 0.0, 0.0)),
+        )
     }
 
     fn render_synthetic_profile_image(
@@ -1240,7 +1247,7 @@ mod tests {
         height_fn: impl Fn(f64) -> f64,
         spatter: &[(usize, usize)],
     ) -> Image<u8> {
-        let eih = &assumed.inner().eye_in_hand;
+        let eih = assumed.wrist_camera().unwrap();
         let w = eih.resolution[0] as usize;
         let h = eih.resolution[1] as usize;
         let mut data = vec![20u8; w * h];
@@ -1394,8 +1401,8 @@ mod tests {
         // The fits here do not use the samples; only the library builds one.
         use vision_metrology::laser::{LaserLine, LaserSample, LaserStripe};
         let assumed = test_calibration();
-        let cam_vm =
-            CalibrationBridge::to_vm_camera(&assumed.inner().eye_in_hand.params).expect("a camera");
+        let cam_vm = CalibrationBridge::to_vm_camera(&assumed.wrist_camera().unwrap().params)
+            .expect("a camera");
         let sheet_vm = CalibrationBridge::to_vm_laser_plane(&sheet).expect("a plane");
         let stripe = LaserStripe::new(160.0, 158.5, 161.5, 1.0);
         let line = LaserLine::new(ScanAxis::Rows, vec![LaserSample::new(120, Some(stripe))]);
@@ -1506,7 +1513,7 @@ mod tests {
     #[test]
     fn overhead_localization_and_watchdog_detect_shift_and_stripe_residual() {
         let assumed = test_calibration();
-        let ext = &assumed.inner().external;
+        let ext = assumed.external_camera().unwrap();
         let w = ext.resolution[0] as usize;
         let h = ext.resolution[1] as usize;
         let mut fb = vec![42u8; w * h];
@@ -1578,7 +1585,7 @@ mod tests {
         stripe: bool,
         error_x_m: f64,
     ) -> (Image<u8>, Vec<[f64; 3]>) {
-        let ext = &assumed.inner().external;
+        let ext = assumed.external_camera().unwrap();
         let [w, h] = ext.resolution.map(|n| n as usize);
         let cam = CalibrationBridge::to_calib_camera(&ext.params).unwrap();
         let mut fb = vec![42u8; w * h];
@@ -1652,7 +1659,8 @@ mod tests {
             )
             .expect_err("no plane, no measurement");
         assert!(
-            err.to_string().contains("no calibrated laser plane"),
+            err.to_string()
+                .contains("the calibration has no laser plane"),
             "{err}"
         );
     }

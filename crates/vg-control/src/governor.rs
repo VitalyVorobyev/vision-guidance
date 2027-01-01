@@ -213,7 +213,8 @@ impl FovReferenceGovernor {
     ///
     /// # Errors
     /// [`crate::ControlError::InvalidInput`] when `q` or the joint velocities of `cmd_in` do not fit
-    /// the robot, also when the governor is off or has nothing to do.
+    /// the robot, also when the governor is off or has nothing to do, and
+    /// [`crate::ControlError::MissingRole`] when it acts without a wrist camera.
     pub fn govern(
         &self,
         model: &RobotModel,
@@ -268,17 +269,17 @@ impl FovReferenceGovernor {
         if observed_pixels.is_empty() {
             return Ok(cmd_in);
         }
-        let Ok(cam_model) = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)
-        else {
+        let wrist = assumed.wrist_camera()?;
+        let Ok(cam_model) = CalibrationBridge::to_calib_camera(&wrist.params) else {
             return Ok(cmd_in);
         };
 
-        let [w_px, h_px] = assumed.inner().eye_in_hand.resolution;
+        let [w_px, h_px] = wrist.resolution;
         let w = f64::from(w_px);
         let h = f64::from(h_px);
 
         let base_se3_tool0 = model.tcp_pose(q);
-        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+        let assumed_tool0_se3_cam = wrist.parent_se3_camera;
         let r_b_t = base_se3_tool0.rotation;
         let r_b_c = r_b_t * assumed_tool0_se3_cam.rotation;
         let r_tcp_to_cam_b = r_b_t * assumed_tool0_se3_cam.translation.vector;
@@ -461,25 +462,18 @@ mod tests {
             resolution: [320, 240],
             parent_se3_camera: Isometry3::translation(0.0, 0.0, 0.04),
         };
-        let assumed = AssumedCalibration::new(CalibrationSet {
-            eye_in_hand: cam_cal.clone(),
-            external: cam_cal,
-            stereo_eih: None,
-            stereo_ext: None,
-            world_se3_table: Isometry3::identity(),
-            uncertainty: CalibrationUncertainty::default(),
-            calibration_covariance: None,
-            robot_uncertainty: None,
-            laser_plane: None,
-            version: "test".to_owned(),
-        });
+        let assumed = AssumedCalibration::new(
+            CalibrationSet::new("test", CalibrationUncertainty::default())
+                .with_wrist_camera(cam_cal)
+                .with_table(Isometry3::identity()),
+        );
 
         // Feature near right edge (u=310 out of 320), nominal twist pushing it further right.
         let resolver = DlsVelocityResolver::new(DlsConfig::default());
         let base_se3_tool0 = robot.tcp_pose(&q);
         let tcp_twist = camera_twist_to_tcp_base_twist(
             &base_se3_tool0,
-            &assumed.inner().eye_in_hand.parent_se3_camera,
+            &assumed.wrist_camera().unwrap().parent_se3_camera,
             &[-0.12, 0.0, 0.0, 0.0, 0.0, 0.0],
         );
         let cmd_in = resolver
