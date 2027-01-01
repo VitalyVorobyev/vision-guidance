@@ -376,7 +376,8 @@ fn a_robot_state_that_was_overtaken_is_no_fault_of_the_clock() {
         guide.push_robot_state(state(1.0)).unwrap();
         guide.push_update(1.0, seen(1, 1.0)).unwrap();
         let error = guide.push_robot_state(state(1.0 - back_s)).unwrap_err();
-        assert!(matches!(error, RuntimeError::RobotState(_)), "{error}");
+        let harmless = matches!(error, RuntimeError::Overtaken(_));
+        assert_eq!(harmless, status == ControllerStatus::Tracking, "{error}");
         assert_eq!(guide.command(1.0).unwrap().command.status, status);
     }
 }
@@ -477,6 +478,33 @@ fn an_image_from_before_the_newest_one_is_refused() {
 
     // A proposal is accepted in the image that was measured last, with the same time stamp.
     with.push_update(1.01, seen(1, 1.0)).unwrap();
+}
+
+/// The image of 1.10 s arrives at 1.02 s, which is refused. It must not open the way for the image of
+/// 0.90 s, which is older than the good one of 1.00 s.
+#[test]
+fn a_stamp_from_the_future_does_not_hide_the_newest_good_one() {
+    let mut guide = guide();
+    guide.push_update(1.0, seen(1, 1.0)).unwrap();
+    guide.push_update(1.02, seen(2, 1.1)).unwrap();
+    assert!(guide.push_update(1.03, seen(3, 0.9)).is_err());
+    guide.push_update(1.04, seen(4, 1.04)).unwrap();
+}
+
+/// The same update comes at 1.00 s, 50 ms before its time stamp, and again at 1.05 s.
+#[test]
+fn an_observation_from_the_future_stays_refused_when_it_comes_again() {
+    let mut guide = guide();
+    for t_s in [1.0, 1.05] {
+        guide.push_robot_state(state(t_s)).unwrap();
+        guide.push_update(t_s, seen(1, 1.05)).unwrap();
+        let command = guide.command(t_s).unwrap();
+        assert_eq!(command.command.status, ControllerStatus::Hold, "{t_s} s");
+        assert_eq!(
+            guide.observation_status(t_s),
+            Some(ObservationStatus::Stale)
+        );
+    }
 }
 
 /// The part was moved by 12 mm. The filter takes such a step for a wrong measurement, unless the

@@ -344,7 +344,7 @@ pub(crate) struct LoopKernel<'a> {
 pub(crate) const REST_BEFORE_START_S: f64 = 2.0;
 
 /// Times at which the arm at rest reports its angles before it starts at `start_s` (s): every 50 ms,
-/// half of the longest gap that the runtime accepts.
+/// less than half of the longest gap that the runtime accepts.
 pub(crate) fn times_at_rest(start_s: f64) -> impl Iterator<Item = f64> {
     const PERIOD_S: f64 = 0.05;
     let n = (REST_BEFORE_START_S / PERIOD_S).round() as u32;

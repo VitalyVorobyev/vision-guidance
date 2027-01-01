@@ -17,9 +17,10 @@ pub const MAX_EXTRAPOLATION_S: f64 = 0.15;
 /// Longest time between two robot states that the joint angles are interpolated across (s). Nobody
 /// knows what the arm did in between.
 ///
-/// An arm that stops in the middle of such a gap from the usual feed of 45 mm/s is 1.1 mm beside the
-/// line between the states. An interface with 10 states per second is the slowest that fits.
-pub const MAX_STATE_GAP_S: f64 = 0.1;
+/// An arm that stops in the middle of such a gap from the usual feed of 45 mm/s is 1.35 mm beside the
+/// line between the states. An interface with 10 states per second is the slowest that fits. Its time
+/// stamps may be wrong by up to 10 ms.
+pub const MAX_STATE_GAP_S: f64 = 0.12;
 
 /// Shortest time over which the speed of the joints is taken (s). Two states whose time stamps are
 /// too close, because one waited on its way, would give any speed. Over 20 ms, a stamp that is wrong
@@ -29,13 +30,18 @@ const MIN_SPEED_BASELINE_S: f64 = 0.02;
 
 /// By how much a robot state may be older than the newest one without a fault of the clock (s): one
 /// that was overtaken on its way, at 100 states per second or more. It is refused all the same.
-pub(crate) const MAX_STATE_DISORDER_S: f64 = 0.01;
+const MAX_STATE_DISORDER_S: f64 = 0.01;
 
 /// Tolerance of the comparisons of times (s), far above the rounding of a sum of control steps.
 pub(crate) const TIME_EPS_S: f64 = 1e-9;
 
 /// How long the robot states are kept (s): several times the age at which every task refuses a frame.
 const HISTORY_S: f64 = 2.5;
+
+/// Whether a state of `t_s` may come after that of `newest_s` without a fault of the clock.
+fn is_overtaken(t_s: f64, newest_s: f64) -> bool {
+    newest_s - t_s <= MAX_STATE_DISORDER_S + TIME_EPS_S
+}
 
 /// Joint angles that the robot reported.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,7 +100,8 @@ impl JointHistory {
     ///
     /// # Errors
     /// [`RuntimeError::RobotState`] for a wrong number of joints, a value or time that is not finite,
-    /// and a time before that of the newest state. The history stays as it was.
+    /// and a time before that of the newest state; [`RuntimeError::Overtaken`] if that is at most 10 ms.
+    /// The history stays as it was.
     pub fn push(&mut self, state: RobotState) -> Result<()> {
         let refuse = |why: String| Err(RuntimeError::RobotState(why));
         if state.q.len() != self.dof {
@@ -113,7 +120,12 @@ impl JointHistory {
         if let Some(newest) = self.states.back() {
             if state.t_s < newest.t_s {
                 let back_ms = (newest.t_s - state.t_s) * 1000.0;
-                return refuse(format!("its time is {back_ms:.1} ms before the newest one"));
+                let why = format!("its time is {back_ms:.1} ms before the newest one");
+                return Err(if is_overtaken(state.t_s, newest.t_s) {
+                    RuntimeError::Overtaken(why)
+                } else {
+                    RuntimeError::RobotState(why)
+                });
             }
             if state.t_s == newest.t_s {
                 self.states.pop_back();
@@ -321,6 +333,22 @@ mod tests {
         }
         for t_s in [1.0, 1.3, 1.305] {
             assert!(history.at(t_s).is_ok(), "{t_s}");
+        }
+    }
+
+    /// Ten states per second, whose stamps are wrong by up to 1 ms to either side.
+    #[test]
+    fn a_slow_robot_with_some_jitter_has_a_pose_at_every_time() {
+        let states: Vec<_> = (0..20)
+            .map(|i| {
+                let jitter_s = if i % 2 == 0 { 0.001 } else { -0.001 };
+                (f64::from(i) * 0.1 + jitter_s, 0.0)
+            })
+            .collect();
+        let history = history(&states);
+        for i in 1..190 {
+            let t_s = f64::from(i) * 0.01;
+            assert!(history.at(t_s).is_ok(), "{t_s} s");
         }
     }
 
