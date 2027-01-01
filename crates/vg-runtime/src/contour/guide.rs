@@ -52,6 +52,10 @@ pub struct ContourGuide {
     /// The clock of the robot states went back or gave no finite time.
     state_clock_fault: Option<String>,
     newest: NewestObservation<LocalEdgeObservation>,
+    /// The number that `newest` came with.
+    newest_number: u64,
+    /// How many observations have arrived, also before a restart.
+    arrived: u64,
     loss: LossReport,
 }
 
@@ -86,6 +90,8 @@ impl ContourGuide {
             command_validity_s,
             state_clock_fault: None,
             newest: NewestObservation::default(),
+            newest_number: 0,
+            arrived: 0,
             loss: LossReport::default(),
         })
     }
@@ -140,17 +146,27 @@ impl ContourGuide {
     /// it is refused, and why.
     ///
     /// # Errors
-    /// [`RuntimeError::Frame`] for an arrival time that is not finite, and for an observation whose
-    /// number is not above that of the one before. Nothing changes.
+    /// [`RuntimeError::Frame`] for an arrival time that is not finite, and for an observation that is
+    /// not newer than the one before: neither its number nor its time stamp is above. Nothing changes.
     pub fn push_update(&mut self, t_now_s: f64, mut update: ContourUpdate) -> Result<()> {
         if !t_now_s.is_finite() {
             return Err(RuntimeError::Frame(format!("it arrives at {t_now_s} s")));
         }
-        let seq = update.observation.seq;
-        if let Some(newest) = self.newest.latest().filter(|newest| seq <= newest.seq) {
-            let newest = newest.seq;
+        let ObservationEnvelope {
+            seq,
+            capture_time_s,
+            ..
+        } = update.observation;
+        let is_newer = |newest: &ObservationEnvelope<_>| {
+            seq > self.newest_number || capture_time_s > newest.capture_time_s
+        };
+        if let Some(newest) = self.newest.latest()
+            && !self.newest.came_from_future()
+            && !is_newer(newest)
+        {
             return Err(RuntimeError::Frame(format!(
-                "observation {seq} arrives after observation {newest}"
+                "observation {seq} of {capture_time_s} s arrives after observation {} of {} s",
+                self.newest_number, newest.capture_time_s
             )));
         }
         for notice in &update.notices {
@@ -165,6 +181,10 @@ impl ContourGuide {
         }
         self.loss.latest = update.loss;
         update.observation.arrival_time_s = t_now_s;
+        // The controller tells observations apart by their number, and a new perceiver counts from 1.
+        self.newest_number = seq;
+        self.arrived += 1;
+        update.observation.seq = self.arrived;
         self.controller.note_arrival(t_now_s, &update.observation);
         self.newest.put(t_now_s, update.observation);
         Ok(())

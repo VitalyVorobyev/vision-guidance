@@ -86,6 +86,15 @@
 //! }
 //! ```
 //!
+//! This host runs in one thread to stay short. A host with slow images puts the perceiver on a thread
+//! of its own and passes the pose in and the update out: it calls [`ContourGuide::camera_pose_at`]
+//! before it hands the image over, and [`ContourGuide::push_update`] when the update comes back.
+//!
+//! An error of [`ContourGuide::command`] is not a command and does not extend the last one. The `?`
+//! ends this loop, and the machine must then stop by itself when `valid_until_s` has passed. A host may
+//! also go on and ask again in the next period. If the errors last for `max_dropout_s`, the next
+//! command is a stop.
+//!
 //! # Limits
 //!
 //! A command is a velocity of the joints without limits on position, acceleration and jerk, so the host

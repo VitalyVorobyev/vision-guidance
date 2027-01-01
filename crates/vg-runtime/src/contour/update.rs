@@ -59,6 +59,13 @@ pub struct ContourUpdate {
 
 impl ContourUpdate {
     /// An update with nothing but an observation, for a host with a perception of its own.
+    ///
+    /// Such a host gives the numbers (`seq`): one more for each observation. The guide needs them only
+    /// to refuse an observation that comes late or twice, and it compares the time stamps too. A count
+    /// that begins again is therefore no fault if the images are newer. The guide numbers what it
+    /// accepts anew, so [`ContourGuide::newest_observation`] has another number.
+    ///
+    /// [`ContourGuide::newest_observation`]: crate::ContourGuide::newest_observation
     #[must_use]
     pub const fn new(observation: ObservationEnvelope<LocalEdgeObservation>) -> Self {
         Self {

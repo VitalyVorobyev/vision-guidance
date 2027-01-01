@@ -404,7 +404,45 @@ fn observations_must_come_in_order() {
         assert!(matches!(error, RuntimeError::Frame(_)), "{error}");
     }
     assert!(guide.push_update(f64::NAN, seen(3, 1.0)).is_err());
-    assert_eq!(guide.newest_observation().unwrap().seq, 2);
+    assert_eq!(guide.newest_observation().unwrap().capture_time_s, 1.0);
+}
+
+/// The old perceiver has measured 1000 images when a new one takes its place and counts from 1.
+#[test]
+fn a_new_perceiver_goes_on_behind_a_running_guide() {
+    for (stamp_s, what) in [
+        (1.0, "a good one"),
+        (3600.0, "one with a time stamp of 1 h"),
+    ] {
+        let mut guide = guide();
+        guide.push_robot_state(state(1.0)).unwrap();
+        guide.push_update(1.0, seen(1000, stamp_s)).unwrap();
+        // An older image of the old perceiver that comes late is refused all the same.
+        if stamp_s < 2.0 {
+            assert!(guide.push_update(1.0, seen(999, 0.96)).is_err());
+        }
+        guide.push_robot_state(state(1.04)).unwrap();
+        guide.push_update(1.04, seen(1, 1.04)).expect(what);
+        let command = guide.command(1.04).unwrap();
+        assert_eq!(command.command.status, ControllerStatus::Tracking, "{what}");
+    }
+}
+
+/// The time stamp of an image is 41 ms ahead, which is refused. A later image has the same number,
+/// because its perceiver is a new one.
+#[test]
+fn a_number_that_comes_again_is_another_observation() {
+    let mut guide = guide();
+    guide.push_robot_state(state(1.0)).unwrap();
+    guide.push_update(1.0, seen(1, 1.041)).unwrap();
+    assert_eq!(
+        guide.command(1.0).unwrap().command.status,
+        ControllerStatus::Hold
+    );
+    guide.push_robot_state(state(1.08)).unwrap();
+    guide.push_update(1.08, seen(1, 1.08)).unwrap();
+    let command = guide.command(1.08).unwrap();
+    assert_eq!(command.command.status, ControllerStatus::Tracking);
 }
 
 #[test]
@@ -577,4 +615,86 @@ fn a_search_that_cannot_run_is_an_error_and_an_empty_image_is_none() {
     // A score is at most 1.
     let error = search(2.0).find(&image).unwrap_err();
     assert!(error.to_string().contains("min_score"), "{error}");
+}
+
+/// An open contour that leaves the image of the camera to the right: only its first point is in view.
+fn first_point_in_view() -> (Curve, Isometry3<f64>) {
+    let contour = Curve::open(vec![
+        Point2f::new(0.0, HALF_MM as f32),
+        Point2f::new(HALF_MM as f32, HALF_MM as f32),
+    ])
+    .unwrap();
+    // The point is half a pixel inside the margin of the tracker.
+    let margin_px = LocalTrackerConfig::default().margin_px;
+    let u_px = 320.0 - margin_px - 0.5;
+    let aside = Translation3::new(-(u_px - 160.0) / 520.0 * 0.35, 0.0, 0.0);
+    (contour, robot().tcp_pose(&Q) * aside)
+}
+
+#[test]
+fn a_tracker_that_cannot_run_is_an_error_and_an_unusable_image_is_a_loss() {
+    let camera = robot().tcp_pose(&Q);
+    let image = view(&camera, [0.0, 0.0]);
+    let mut cfg = perception(false);
+    cfg.tracker.min_support = 2.0; // a share, at most 1
+    let mut wrong = ContourPerceiver::new(assumed(), contour(), cfg).unwrap();
+    let error = wrong.perceive(&frame(1.0, &image)).unwrap_err();
+    assert!(matches!(error, RuntimeError::Perception(_)), "{error}");
+    assert!(error.to_string().contains("min_support"), "{error}");
+
+    let grey = perceiver().perceive(&frame(1.0, &grey())).unwrap();
+    assert_eq!(grey.observation.status, ObservationStatus::Lost);
+
+    // The tracker itself fails here, because one point has no direction.
+    let (contour, beside) = first_point_in_view();
+    let mut perceiver = ContourPerceiver::new(assumed(), contour, perception(false)).unwrap();
+    let image = view(&beside, [0.0, 0.0]);
+    let at_the_end = ContourFrame {
+        world_se3_camera: beside,
+        ..frame(1.0, &image)
+    };
+    let update = perceiver.perceive(&at_the_end).unwrap();
+    assert_eq!(update.observation.status, ObservationStatus::Lost);
+    assert!(update.observation.payload.is_none());
+    assert!(update.loss.is_some());
+}
+
+#[test]
+fn a_check_that_cannot_run_is_an_error_and_an_unusable_image_rejects_the_proposal() {
+    let check = |gate: ReacquireConfig, contour: Curve, pose: Isometry3<f64>, image: &Image<u8>| {
+        let mut cfg = perception(true);
+        cfg.proposals.as_mut().unwrap().gate = gate;
+        let mut perceiver = ContourPerceiver::new(assumed(), self::contour(), cfg).unwrap();
+        let taken = ContourFrame {
+            world_se3_camera: pose,
+            ..frame(1.0, image)
+        };
+        perceiver.perceive(&taken).unwrap();
+        let proposal = GlobalPoseProposal {
+            score: 0.9,
+            proposed_contour_table_mm: contour,
+            shift_table_mm: [0.0, 0.0],
+        };
+        perceiver.check_proposal(1.0, 1.0, &proposal)
+    };
+    let (camera, gate) = (robot().tcp_pose(&Q), ReacquireConfig::default());
+    let image = view(&camera, [0.0, 0.0]);
+    let wrong = ReacquireConfig {
+        gate_min_support: 2.0, // a share, at most 1
+        ..gate
+    };
+    let error = check(wrong, contour(), camera, &image).unwrap_err();
+    assert!(matches!(error, RuntimeError::Perception(_)), "{error}");
+
+    let rejected = |outcome: vg_runtime::Result<ProposalOutcome>| {
+        assert!(matches!(outcome, Ok(ProposalOutcome::Rejected { .. })));
+    };
+    rejected(check(gate, contour(), camera, &grey()));
+    // The check itself fails here, because one point has no direction.
+    let far = ReacquireConfig {
+        gate_max_jump_mm: 200.0,
+        ..gate
+    };
+    let (contour, beside) = first_point_in_view();
+    rejected(check(far, contour, beside, &view(&beside, [0.0, 0.0])));
 }
