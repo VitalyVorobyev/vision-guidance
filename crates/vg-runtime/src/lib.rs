@@ -130,6 +130,7 @@
 
 mod contour;
 mod error;
+mod guide_core;
 mod newest;
 mod robot;
 
