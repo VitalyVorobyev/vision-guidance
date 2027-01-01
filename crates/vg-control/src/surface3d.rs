@@ -88,9 +88,10 @@ pub struct Surface3dControlConfig {
     pub max_linear_m_s: f64,
     /// Maximum commanded angular velocity magnitude (rad/s).
     pub max_angular_rad_s: f64,
-    /// Has no effect: a laser run uses `safety` of `contour`.
+    /// When the arm holds and when it stops: limits on the age of an observation and on the time without
+    /// one.
     pub safety: SafetyConfig,
-    /// Has no effect: a laser run uses `dls` of `contour`.
+    /// From a camera velocity to joint velocities.
     pub dls: DlsConfig,
     /// Distance by which the tool trails the optical axis of the wrist camera along the seam (m).
     /// Absent: 0.

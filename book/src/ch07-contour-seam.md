@@ -641,7 +641,8 @@ error is 0.07° on a still panel, 9.0° at 5 mm/s and 6.9° to the other side at
   axis of the camera, or one that trails this axis along the seam.
 - **The seam detector must be told the kind of joint**, and expects the seam near the middle
   of the stripe. A butt joint without a gap leaves no mark in the profile and is not found.
-- **The end of the seam is not detected.**
+- **The end of the seam is not detected.** To the follower it is a lost seam: the arm holds and
+  then stops, with the tool still behind the stripe by the look-ahead.
 - **Most runs start on the seam.** Except in the two search scenarios the start pose comes from
   the true seam, and the stripe image has at most 2 grey levels of noise.
 - **The surface frame needs motion.** For the first 14 mm the tangent is a guess. A

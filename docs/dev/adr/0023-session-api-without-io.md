@@ -38,7 +38,8 @@ The users of this library own their devices. They receive frames in a callback o
 - The world frame is the base of the robot, as in a cell file.
 - Commands are joint velocities and the twist they stand for. Joint positions for servo interfaces, and the limits on position, acceleration and jerk, come with a motion layer in `vg-control`. Until then the host must limit what it sends.
 - A command is computed for the newest joint angles as if they were those of its time. Their age is not made up for.
-- The guide of a contour does not know where the path ends. The host decides when to stop asking. The guide of pose reach says when it takes the goal as reached (`goal_reached`). That is a judgement from images and the assumed calibration, not a measurement of the true pose.
+- The guides of a contour and of a seam do not know where the path ends. The host decides when to stop asking. Past the end of a seam the laser line shows no joint. That is a loss like every other: the arm holds and stops. The guide of pose reach says when it takes the goal as reached (`goal_reached`). That is a judgement from images and the assumed calibration, not a measurement of the true pose.
+- A laser profile sensor that delivers points has no role in the calibration. Its frame takes the place of the wrist camera's, which also demands a lens that nothing reads. A role of its own would need only a pose on the flange and, for a fillet, the plane of the light.
 - A host that leaves out images because they have no pose must report that error. The guide only sees that no observation comes, and stops because of that.
 - This is not a safety function. Rated limits belong in the robot's controller.
 
