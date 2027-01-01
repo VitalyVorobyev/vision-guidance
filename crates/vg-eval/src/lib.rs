@@ -2,6 +2,7 @@
 //! and parameter sweeps for `vision-guidance`.
 
 mod calibration_fault;
+mod contour_host;
 mod contour_travel;
 pub mod frame_sink;
 #[cfg(test)]

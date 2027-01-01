@@ -211,6 +211,28 @@ impl ContourFollowerController {
         self.safety.explain_ambiguity(why);
     }
 
+    /// Judge the time stamp of a frame when it arrives at `t_s`. One that is too far ahead stays
+    /// refused, also if the next step comes so late that its lead is within the limit by then.
+    pub fn note_arrival(&mut self, t_s: f64, obs: &ObservationEnvelope<LocalEdgeObservation>) {
+        self.safety.has_refused(t_s, obs);
+    }
+
+    /// A step for a robot with `dof` joints whose present angles the caller does not know. `reason`
+    /// says why, and `cause` is its kind, if it has one. The time counts as a hold, so the robot stops
+    /// if it lasts. A latched stop and a fault of the control clock come first, as in [`Self::step`].
+    pub fn hold(
+        &mut self,
+        t_sim: f64,
+        dof: usize,
+        latest_obs: Option<&ObservationEnvelope<LocalEdgeObservation>>,
+        cause: Option<StopCause>,
+        reason: String,
+    ) -> RobotCommand {
+        self.last_is_predicted = false;
+        let halt = self.safety.hold_for(t_sim, latest_obs, cause, reason);
+        self.safety.judge(t_sim, halt.into_command(dof))
+    }
+
     /// Reset estimator state after an externally verified Tier-3 global recovery.
     pub fn reset_after_recovery(&mut self) {
         self.filter.reinitialize();
