@@ -1,13 +1,12 @@
 //! The rules a cell file must satisfy. Each problem is reported with the path of its field.
 
-use etendue_core::calibration::CameraParams;
 use etendue_scene::{
     CameraSpec, FrameGraph, FrameRef, Issue, LaserSpec, ParsedFrameRef, SceneSpec,
     UNIT_QUATERNION_TOLERANCE, ValidationError,
 };
 use nalgebra::{Isometry3, Point3, Vector3};
 use serde_json::Value;
-use vg_core::CalibrationBridge;
+use vg_core::{CalibrationBridge, pixel_in_view};
 
 use crate::raster::{MAX_CELL_PIXELS, pixels};
 
@@ -594,39 +593,6 @@ fn check_views(
             check_view(spec, &path, camera, anchor, issues);
         }
     }
-}
-
-/// The pixel at which a camera sees `point`, given in its own frame. The pixel must be at least
-/// `margin_px` from the edge of the image.
-///
-/// # Errors
-/// Why the camera does not see the point there.
-pub fn pixel_in_view(
-    params: &CameraParams,
-    [w, h]: [u32; 2],
-    point: &Point3<f64>,
-    margin_px: f64,
-) -> Result<[f64; 2], String> {
-    let model = params.build().map_err(|e| e.to_string())?;
-    let px = model
-        .project_point(point)
-        .ok_or_else(|| "it is behind the camera".to_owned())?;
-    let inside = |at: f64, size: u32| (margin_px..=f64::from(size - 1) - margin_px).contains(&at);
-    if !inside(px.x, w) || !inside(px.y, h) {
-        let mut text = format!("it is at ({:.0}, {:.0}) px, outside {w} x {h}", px.x, px.y);
-        if margin_px > 0.0 {
-            text += &format!(" less {margin_px:.0} px on each side");
-        }
-        return Err(text);
-    }
-    if model.backproject_pixel(&px).direction.angle(&point.coords) > 1e-3 {
-        // Strong distortion folds points from outside the view into the image.
-        let angle = point.coords.angle(&Vector3::z()).to_degrees();
-        return Err(format!(
-            "it is {angle:.0} deg off its axis, where the distortion model no longer holds"
-        ));
-    }
-    Ok([px.x, px.y])
 }
 
 /// `camera` must see the centre of the table: in front of it and inside the image. `anchor` is

@@ -415,6 +415,8 @@ struct AnalyticalMode {
     law: Option<Box<dyn GuidanceLaw>>,
     /// The tool that a contour run brings to the edge.
     tip: Option<Tip>,
+    /// What a contour run brings over the edge.
+    point: GuidedPoint,
     /// A point of the edge where the program expects it (world, m), and its direction.
     expected_edge: (Point3<f64>, Vector3<f64>),
     loss: LossReport,
@@ -504,6 +506,7 @@ impl AnalyticalMode {
             goal_pixels,
             law,
             tip: Tip::of(cell.cell(), cfg),
+            point,
             expected_edge: (
                 Point3::from(assumed_world_se3_obj_init.translation.vector),
                 assumed_world_se3_obj_init.rotation * Vector3::x(),
@@ -698,10 +701,7 @@ impl LoopMode for AnalyticalMode {
             let (link, assumed) = (&s.poses.world_se3_tcp, cell.assumed_calibration());
             // The edge that is seen must not depend on where the tip really is.
             let above_edge = self.tip.map_or(*link, |tip| tip.stated_at(link));
-            let near = self
-                .tip
-                .map(|tip| tip.seen_from(&s.assumed_cam_cap, assumed))
-                .transpose()?;
+            let near = self.point.tip_seen_from(&s.assumed_cam_cap, assumed)?;
             let (status, quality, payload) = observe_local_edge_mode_a(
                 cell.true_calibration(),
                 assumed,

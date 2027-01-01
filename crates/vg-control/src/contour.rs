@@ -1,7 +1,7 @@
 //! Planar contour-following feedback controller and open-loop baseline.
 
 use etendue_kinematics::RobotModel;
-use nalgebra::{Isometry3, Matrix3, Rotation3, UnitQuaternion, Vector3};
+use nalgebra::{Isometry3, Matrix3, Point3, Rotation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::mm_to_m;
 use vg_core::{
@@ -47,6 +47,24 @@ impl GuidedPoint {
             Self::Camera { .. } => assumed.wrist_camera()?.parent_se3_camera,
             Self::Tip { tool0_se3_tip, .. } => *tool0_se3_tip,
         })
+    }
+
+    /// Where the robot program has the tip (world, m), if it has the wrist camera at
+    /// `world_se3_cam`. `None` for [`Self::Camera`]: the camera measures the point under itself.
+    ///
+    /// # Errors
+    /// [`crate::ControlError::MissingRole`] for a tip without a wrist camera.
+    pub fn tip_seen_from(
+        &self,
+        world_se3_cam: &Isometry3<f64>,
+        assumed: &AssumedCalibration,
+    ) -> Result<Option<Point3<f64>>> {
+        let Self::Tip { tool0_se3_tip, .. } = self else {
+            return Ok(None);
+        };
+        let cam_se3_link = assumed.wrist_camera()?.parent_se3_camera.inverse();
+        let tip = (world_se3_cam * cam_se3_link) * tool0_se3_tip;
+        Ok(Some(Point3::from(tip.translation.vector)))
     }
 
     /// Height of the point above the edge (m).

@@ -21,7 +21,7 @@ pub use appearance::{AreaLight, CellAppearance, PartMaterial, TableMaterial};
 pub use cell::{
     BUILT_IN_CELL_JSON, BUILT_IN_ROBOT_JSON, CELL_FORMAT, CameraUncertainty, CapsuleSpec, Cell,
     CellFolder, CellRoles, CellSpec, CellUncertainty, FIXED_CAMERA_CELL, GRAZING_LASER_CELL,
-    StereoRole, StereoUncertainty, TipView, ToolSpec, ToolUncertainty, pixel_in_view,
+    StereoRole, StereoUncertainty, TipView, ToolSpec, ToolUncertainty,
 };
 pub use disturbance::{
     BurstDropModel, CalibrationMismatch, LaserCalibrationMismatch, Motion6Dof,

@@ -37,7 +37,7 @@ pub use object_model::{
     RenderMesh, WorkpieceAssetId,
 };
 pub use occluder::{LINE_OF_SIGHT_END_CLEARANCE_M, OccluderBox, OccluderCapsule, Occluders};
-pub use projection::CameraProjection;
+pub use projection::{CameraProjection, pixel_in_view};
 pub use proposal::{
     AppearanceRecord, AppearanceScores, ObjectProposal, ProposalRecord, ProposalVerdict,
     SceneUnderstandingRecord, UnderstandOutcome,

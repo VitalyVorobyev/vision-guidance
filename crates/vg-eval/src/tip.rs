@@ -4,11 +4,11 @@
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use vg_control::{DEFAULT_STANDOFF_M, GuidedPoint};
 use vg_core::{
-    AssumedCalibration, CalibrationSet, CameraCalibration, ControllerStatus, MissingRole,
-    ObservationSummary, RobotCommand, RunSummary, StepRecord, StereoRigMode, m_to_mm, mm_to_m,
+    CalibrationSet, CameraCalibration, ControllerStatus, ObservationSummary, RobotCommand,
+    RunSummary, StepRecord, StereoRigMode, m_to_mm, mm_to_m, pixel_in_view,
 };
 use vg_perception::LocalTrackerConfig;
-use vg_sim::{Cell, SimError, TipView, ToolSpec, ToolUncertainty, pixel_in_view};
+use vg_sim::{Cell, SimError, TipView, ToolSpec, ToolUncertainty};
 
 use crate::calibration_fault::fail_on;
 use crate::runner::{RunnerKind, runner_kind};
@@ -100,18 +100,6 @@ impl Tip {
     /// Pose of the stated tip in the world, if the tool link is at `world_se3_link`.
     pub(crate) fn stated_at(&self, world_se3_link: &Isometry3<f64>) -> Isometry3<f64> {
         world_se3_link * self.stated
-    }
-
-    /// Where the robot program has the tip (world, m), if it has the wrist camera at
-    /// `world_se3_cam`.
-    pub(crate) fn seen_from(
-        &self,
-        world_se3_cam: &Isometry3<f64>,
-        assumed: &AssumedCalibration,
-    ) -> Result<Point3<f64>, MissingRole> {
-        let cam_se3_link = assumed.wrist_camera()?.parent_se3_camera.inverse();
-        let tip = self.stated_at(&(world_se3_cam * cam_se3_link));
-        Ok(Point3::from(tip.translation.vector))
     }
 
     /// Pose of the real tip in the tool link.
