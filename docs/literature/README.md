@@ -6,7 +6,7 @@
 
 - [`INDEX.md`](INDEX.md) — Compact registry (`< 150` lines) read during agent onboarding (`AGENTS.md`). Maps every `LIT-NNN` entry to its status, topic, and project track (`G1`–`G6`, `L1`–`L5`, `R2`, `T1`–`T9`, `SIM`).
 - `papers/<year>-<slug>.md` — Individual paper cards with YAML frontmatter and structured critical summaries.
-- `topics/` — Optional cross-paper syntheses (e.g., photometric rendering, variant correspondence, constrained MPC) updated as multiple cards accumulate.
+- `topics/` — Syntheses by method: the question, the candidate methods with their equations, the choice for this library and its reason, and what was not verified. Read the one for a method before you implement it.
 
 ## Paper Card Schema
 
