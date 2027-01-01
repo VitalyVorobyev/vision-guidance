@@ -152,7 +152,7 @@ Know these limits first:
 
 - **You connect the hardware**: images with their capture time and joint angles go in, joint velocities come out.
 - **Versions must match.** The robot model is a type of `etendue` and the image a type of `vision-metrology`. Copy the git revision of `etendue` and the version of `vision-metrology` from the `Cargo.toml` of the same tag.
-- **The calibration needs** a wrist camera, an external camera and the plane of the table, even if you use only one camera. Cameras are pinhole models with five distortion coefficients.
+- **A calibration holds the sensors that you have,** each under its role. A function that needs a missing one returns an error that names it. Contour following needs a wrist camera and the plane of the table. Version 0.2.0 still demands an external camera as well. Cameras are pinhole models with five distortion coefficients.
 - **Contours must lie on a known plane.**
 - **Little tried.** Only two six-axis arms have been run, both simulated, and we know of no other program that uses the crates.
 

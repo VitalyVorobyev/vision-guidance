@@ -20,6 +20,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking: a calibration holds only the sensors that are there.** In `vg_core::CalibrationSet` every camera, stereo pair, the laser plane and the table is optional, with the names of the cell file:
+  - `eye_in_hand` is now `wrist_camera`, `external` is `external_camera`, `stereo_eih` is `wrist_stereo` and `stereo_ext` is `external_stereo`. `world_se3_table` is an `Option`.
+  - `CalibrationSet::new` and `with_wrist_camera`, `with_table` and so on build one. Accessors of the same names as the fields return the part or the new error `MissingRole`, for example "the calibration has no external camera".
+  - Functions of `vg-perception` and `vg-control` return `MissingRole` when the calibration lacks what they need. Both error enums, `CoreError` and `SimError` have a variant for it. These return a `Result` now: `GuidedPoint::tool0_se3_point`, `PoseReachTask::goal_pixels`, `TargetPoseFilter::world_se3_part` and `CalibrationMismatch::apply_to_true`.
+  - **Files with a calibration, such as the manifest of a replay dataset, need the new names.** An old name is refused and not converted. Cell files, scenarios and saved logs stay as they are.
 - **Breaking: joint angles that do not fit the robot, or are not finite, are `ControlError::InvalidInput`.** A wrong number of them was a panic, and a value that is not finite gave a hold. These now return a `Result`: `DlsVelocityResolver::resolve`, `FovReferenceGovernor::govern` and `govern_pixels`, `cartesian_pose_error_cam`, `cartesian_pose_error_frame`, `cartesian_pose_twist`, `OpenLoopPathController::step`, `ObjectFollowController::step`.
 - **The time of every step that ends in an error counts as a hold,** in all guidance laws and followers except the open-loop path, which has no clock. After `max_dropout_s` of it the next good step finds a latched stop. Before, four pixels in one place or a lens model that cannot be built gave errors without end, and the next good image moved the arm.
 - **Breaking: the covariance of a part pose is optional.** A pose that the image does not fix is `Lost` and has none. It used to claim near-certainty in five directions.

@@ -376,8 +376,8 @@ yields one 3D point; one image yields a whole *profile*, a cross-section of the 
 along the stripe.
 
 The pair $(\mathbf{n}, d)$ is the **laser plane calibration**. It is part of the
-calibration set (`LaserPlaneCalibration` in `crates/vg-core/src/types.rs`), with a true
-and an assumed copy like every other calibration quantity. The default is
+calibration set (`LaserPlaneCalibration` in `crates/vg-core/src/types/calibration.rs`), with
+a true and an assumed copy like every other calibration quantity. The default is
 $\mathbf{n} = (-\cos 35°,\ 0,\ -\sin 35°)$ and $d = 0.2155$ m: the sheet makes an angle
 of 35° with the optical axis and meets a surface at 0.35 m depth 18 mm ahead of the
 optical axis, along the camera's $x$ axis, which is the direction of travel. The laser

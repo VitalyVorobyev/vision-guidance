@@ -132,7 +132,7 @@ controller is told about the loss instead of silently reusing the previous frame
 ## Exposure-time pose association
 
 Every observation travels in an envelope (`ObservationEnvelope` in
-`crates/vg-core/src/types.rs`; most field comments are left out):
+`crates/vg-core/src/types/observation.rs`; most field comments are left out):
 
 ```rust
 pub struct ObservationEnvelope<T> {
