@@ -57,12 +57,19 @@ pub enum StripeSensor {
     ///
     /// # Calibration
     ///
-    /// The calibration has no role for such a sensor. What stands in for it is the role `wrist_camera`.
-    /// Its pose on the flange has to be that of the frame in which the points are given. That frame is
-    /// guided like a camera: +z looks at the work, +x is the direction of travel, and the line lies
-    /// along y. The seam comes to y = 0, and the stand-off of the control settings is measured along z
+    /// The calibration has no role for such a sensor. The role `wrist_camera` stands in for it, and needs:
+    ///
+    /// - `parent_se3_camera`: the pose on the flange of the frame in which the points are given. An error
+    ///   here moves the tool off the seam;
+    /// - `params` and `resolution`: the type demands them, but the lens is **not used** for a profile. Any
+    ///   values do.
+    ///
+    /// The uncertainties `eih_pos_sigma_mm` and `eih_rot_sigma_deg` of the calibration are those of this
+    /// pose.
+    ///
+    /// The frame is guided like a camera: +z looks at the work, +x is the direction of travel, and the line
+    /// lies along y. The seam comes to y = 0, and the stand-off of the control settings is measured along z
     /// from the origin. Most sensors name their axes differently, so turn the points and the pose alike.
-    /// The role also demands the data of a lens and a resolution, which nothing reads for a profile.
     ///
     /// A fillet needs the role `laser_plane` too, for the plane of the light in the same frame.
     ///

@@ -344,6 +344,56 @@ fn one_exposure_does_not_lock_the_seam() {
     }
 }
 
+/// What the documentation of [`SeamGuide`] says of the time until the lock, with the default settings: the
+/// camera stands over the seam, each exposure arrives in the first control period after it, and a period
+/// is 10 ms.
+#[test]
+fn the_lock_takes_two_exposure_periods() {
+    for (rate_hz, lock_s) in [(60.0, 0.04), (25.0, 0.08), (10.0, 0.20)] {
+        let mut guide = guide(searching());
+        let mut exposures = (0..).map(|i| f64::from(i) / rate_hz).peekable();
+        let locked_s = (0..100).map(|i| f64::from(i) * DT_S).find(|&t_s| {
+            guide.push_robot_state(state(t_s)).unwrap();
+            while let Some(exposed_s) = exposures.next_if(|&exposed_s| exposed_s <= t_s + 1e-9) {
+                guide.push_update(t_s, seen(exposed_s)).unwrap();
+            }
+            guide.command(t_s).unwrap();
+            guide.phase() == LaserGuidancePhase::Tracking
+        });
+        let locked_s = locked_s.expect("a lock within a second");
+        assert!(
+            (locked_s - lock_s).abs() < 1e-9,
+            "{rate_hz} Hz: {locked_s} s"
+        );
+    }
+}
+
+/// The documentation of [`StripeSensor::Profile`] says that the lens and the resolution of the camera that
+/// stands in for the sensor are not used.
+#[test]
+fn a_profile_needs_no_true_lens() {
+    let pose = robot().tcp_pose(&Q);
+    let run = |lens: CameraCalibration| {
+        let assumed = AssumedCalibration::new(calibration().with_wrist_camera(lens));
+        let mut perceiver = SeamPerceiver::new(assumed.clone(), perception(PROFILE)).unwrap();
+        let control = Surface3dControlConfig::default();
+        let mut guide = SeamGuide::new(robot(), assumed, control, 0.03).unwrap();
+        guide.push_robot_state(state(0.0)).unwrap();
+        let update = perceiver.perceive(&frame(0.0, pose, &profile(&pose)));
+        let update = update.unwrap();
+        let text = format!("{update:?}");
+        guide.push_update(0.0, update).unwrap();
+        let command = guide.command(0.0).unwrap();
+        assert_eq!(command.command.status, ControllerStatus::Tracking);
+        format!("{text} {command:?}")
+    };
+    let on_flange = Isometry3::identity();
+    assert_eq!(
+        run(camera(520.0, [320, 240], on_flange)),
+        run(camera(1.0, [1, 1], on_flange))
+    );
+}
+
 /// The arm starts 30 mm beside the seam, where the line does not show it well enough to lock.
 #[test]
 fn a_search_finds_the_seam_and_follows_it() {
