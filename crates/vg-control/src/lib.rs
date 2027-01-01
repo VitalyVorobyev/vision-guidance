@@ -49,4 +49,4 @@ pub use surface3d::{
     LaserGuidancePhase, Surface3dControlConfig, Surface3dController,
     desired_surface_camera_rotation,
 };
-pub use target_estimator::{TargetFilterConfig, TargetPoseFilter};
+pub use target_estimator::{TargetFilterConfig, TargetPoseFilter, face_normal_cam};

@@ -24,6 +24,24 @@ use crate::error::Result;
 use crate::pbvs::estimate_world_se3_object;
 use crate::safety::{TimeGuard, not_the_wrist_camera};
 
+/// Unit normal of the face of a part (its local `+Z`) in the camera frame, on the side that the
+/// camera sees: against the ray to the face. The sign of its `z` does not tell the side, because
+/// beside the optical axis the camera also sees faces whose normal points away from the image plane.
+/// The ray goes to the centre of `object_points_m`, points of the face in the frame of the part (m);
+/// without points it goes to the origin of the part.
+#[must_use]
+pub fn face_normal_cam(cam_se3_part: &Isometry3<f64>, object_points_m: &[[f64; 3]]) -> [f64; 3] {
+    let sum: Vector3<f64> = object_points_m.iter().map(|p| Vector3::from(*p)).sum();
+    let center = Point3::from(sum / object_points_m.len().max(1) as f64);
+    let normal = (cam_se3_part.rotation * Vector3::z()).normalize();
+    let ray = (cam_se3_part * center).coords;
+    if normal.dot(&ray) > 0.0 {
+        (-normal).into()
+    } else {
+        normal.into()
+    }
+}
+
 /// Tuning parameters for [`TargetPoseFilter`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -226,15 +244,8 @@ impl TargetPoseFilter {
                 depths.push(p.z);
             }
         }
-        let surface_normal_cam = if is_se3 {
-            let mut n = (cam_se3_part.rotation * Vector3::z()).normalize();
-            if n.z > 0.0 {
-                n = -n;
-            }
-            Some([n.x, n.y, n.z])
-        } else {
-            None
-        };
+        let surface_normal_cam =
+            is_se3.then(|| face_normal_cam(&cam_se3_part, &payload.object_points_m));
 
         Ok(Some(ObservationEnvelope {
             seq: template.seq,
@@ -271,8 +282,7 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn target_pose_filter_preserves_6dof_elevation_and_tilt_with_stereo_depths() {
+    fn assumed() -> AssumedCalibration {
         let cam_cal = CameraCalibration {
             params: CameraParams::new(
                 ProjectionParams::Pinhole,
@@ -288,7 +298,7 @@ mod tests {
             resolution: [320, 240],
             parent_se3_camera: Isometry3::identity(),
         };
-        let assumed = AssumedCalibration::new(CalibrationSet {
+        AssumedCalibration::new(CalibrationSet {
             eye_in_hand: cam_cal.clone(),
             external: cam_cal,
             stereo_eih: None,
@@ -299,24 +309,25 @@ mod tests {
             robot_uncertainty: None,
             laser_plane: None,
             version: "test".to_owned(),
-        });
+        })
+    }
+
+    /// What a stereo pair on the wrist measures of the four corners of `world_se3_part` from
+    /// `cam_cap`: pixels and depths (m), no normal.
+    fn seen(
+        assumed: &AssumedCalibration,
+        cam_cap: &Isometry3<f64>,
+        world_se3_part: &Isometry3<f64>,
+    ) -> ObservationEnvelope<PointSetObservation> {
         let cam_model =
             CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params).unwrap();
-        let cam_cap = Isometry3::from_parts(
-            Translation3::new(0.0, 0.0, 0.45),
-            Rotation3::from_euler_angles(std::f64::consts::PI, 0.0, 0.0).into(),
-        );
         let obj_pts = vec![
             [-0.04, -0.03, 0.0],
             [0.04, -0.03, 0.0],
             [0.04, 0.03, 0.0],
             [-0.04, 0.03, 0.0],
         ];
-        let true_part = Isometry3::from_parts(
-            Translation3::new(0.02, -0.01, 0.06),
-            Rotation3::from_euler_angles(7.0_f64.to_radians(), -5.0_f64.to_radians(), 0.25).into(),
-        );
-        let cam_se3_part = cam_cap.inverse() * true_part;
+        let cam_se3_part = cam_cap.inverse() * world_se3_part;
         let mut pixels = Vec::new();
         let mut depths = Vec::new();
         for &[x, y, z] in &obj_pts {
@@ -325,13 +336,13 @@ mod tests {
             pixels.push([px.x, px.y]);
             depths.push(p.z);
         }
-        let env = ObservationEnvelope {
+        ObservationEnvelope {
             seq: 1,
             camera_id: CameraId::EyeInHand,
             capture_time_s: 0.0,
             arrival_time_s: 0.0,
             frame_id: "eih_left".to_owned(),
-            assumed_world_se3_camera_at_capture: cam_cap,
+            assumed_world_se3_camera_at_capture: *cam_cap,
             quality: 1.0,
             status: ObservationStatus::Valid,
             timings: vg_core::ObservationTimings::default(),
@@ -342,8 +353,21 @@ mod tests {
                 feature_depths_m: Some(depths),
                 surface_normal_cam: None,
             }),
-        };
+        }
+    }
 
+    #[test]
+    fn target_pose_filter_preserves_6dof_elevation_and_tilt_with_stereo_depths() {
+        let assumed = assumed();
+        let cam_cap = Isometry3::from_parts(
+            Translation3::new(0.0, 0.0, 0.45),
+            Rotation3::from_euler_angles(std::f64::consts::PI, 0.0, 0.0).into(),
+        );
+        let true_part = Isometry3::from_parts(
+            Translation3::new(0.02, -0.01, 0.06),
+            Rotation3::from_euler_angles(7.0_f64.to_radians(), -5.0_f64.to_radians(), 0.25).into(),
+        );
+        let env = seen(&assumed, &cam_cap, &true_part);
         let mut filter = TargetPoseFilter::new(TargetFilterConfig::default());
         let cam_now = Isometry3::from_parts(Translation3::new(0.01, 0.0, 0.42), cam_cap.rotation);
         let pred = filter
@@ -358,5 +382,33 @@ mod tests {
         assert!(pred_payload.feature_depths_m.is_some());
         let n = pred_payload.surface_normal_cam.unwrap();
         assert!(n[2] < -0.95);
+    }
+
+    /// A face 0.1 m beside the optical axis at 0.4 m depth, seen almost along the face. Its normal
+    /// points a little away from the image plane (n.z > 0), and the camera still sees its front, up
+    /// to n.z = 0.24. So the filtered observation has to give the pose of the part again.
+    #[test]
+    fn a_face_seen_at_a_flat_angle_beside_the_axis_keeps_its_pose() {
+        let assumed = assumed();
+        for n_z in [0.017_f64, 0.1, 0.17] {
+            // The camera is the world frame. The normal is (-sqrt(1 - n_z^2), 0, n_z).
+            let part = Isometry3::from_parts(
+                Translation3::new(0.1, 0.0, 0.4),
+                UnitQuaternion::from_axis_angle(&Vector3::y_axis(), -n_z.acos()),
+            );
+            let cam = Isometry3::identity();
+            let normal = part.rotation * Vector3::z();
+            assert!((normal.z - n_z).abs() < 1e-12 && normal.dot(&part.translation.vector) < 0.0);
+            let mut filter = TargetPoseFilter::new(TargetFilterConfig::default());
+            let env = seen(&assumed, &cam, &part);
+            let out = filter
+                .step(0.0, Some(&env), &assumed, &cam)
+                .unwrap()
+                .unwrap();
+            let pose =
+                estimate_world_se3_object(&out, out.payload.as_ref().unwrap(), &assumed).unwrap();
+            let miss = pose.map(|pose| (pose.inverse() * part).translation.vector.norm());
+            assert!(miss.is_some_and(|m| m < 1e-6), "n.z = {n_z}: {miss:?} m");
+        }
     }
 }
