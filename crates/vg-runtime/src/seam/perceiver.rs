@@ -14,6 +14,7 @@ use super::update::SeamUpdate;
 use crate::error::{Result, RuntimeError};
 use crate::frame::{check_images, check_stamp};
 use crate::robot::TIME_EPS_S;
+use crate::settings::check_seam_tracker;
 
 /// Longest time between the exposures of the wrist and of the overhead camera that
 /// [`SeamPerceiver::check_overhead`] compares (s). The line moves with the arm: at 55 mm/s, the highest
@@ -342,10 +343,7 @@ impl SeamPerceptionConfig {
                 "a point of a profile cannot have an uncertainty of {point_sigma_mm} mm"
             ));
         }
-        let alpha = self.tracker.normal_ema_alpha;
-        if !positive(alpha) || alpha > 1.0 {
-            return refuse(format!("normal_ema_alpha is {alpha}, outside (0, 1]"));
-        }
+        check_seam_tracker(&self.tracker)?;
         if let Some(limits) = self.overhead_check
             && (!positive(limits.max_residual_px) || limits.fault_images == 0)
         {

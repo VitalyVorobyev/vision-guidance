@@ -1007,3 +1007,74 @@ fn the_overhead_view_gives_the_start_of_the_seam() {
     let no_pair = find_seam_in_pair(&image, &image, &assumed());
     assert!(matches!(no_pair, Err(RuntimeError::MissingRole(_))));
 }
+
+/// Values that no time, speed or limit can have.
+const BAD: [f64; 3] = [f64::NAN, f64::INFINITY, -1.0];
+
+fn is_refused<T>(made: &Result<T, RuntimeError>, setting: &str) {
+    match made {
+        Err(RuntimeError::InvalidSetting(why)) => assert!(why.contains(setting), "{why}"),
+        Err(other) => panic!("{setting}: {other}"),
+        Ok(_) => panic!("{setting} is accepted"),
+    }
+}
+
+/// With a limit that is not a number, the arm moves on an old exposure, never stops, or sees a seam in a
+/// flat line.
+#[test]
+fn a_setting_that_switches_a_guard_off_is_refused() {
+    type Change = fn(&mut Surface3dControlConfig, f64);
+    let settings: [(&str, Change); 7] = [
+        ("max_stale_s", |c, v| c.safety.max_stale_s = v),
+        ("max_dropout_s", |c, v| c.safety.max_dropout_s = v),
+        ("max_linear_speed_m_s", |c, v| {
+            c.dls.max_linear_speed_m_s = v;
+        }),
+        ("max_linear_m_s", |c, v| c.max_linear_m_s = v),
+        ("max_pos_sigma_mm", |c, v| c.max_pos_sigma_mm = v),
+        ("search_timeout_s", |c, v| c.search_timeout_s = v),
+        ("gain_pos", |c, v| c.gain_pos = v),
+    ];
+    let made = |control, valid_s| SeamGuide::new(robot(), assumed(), control, valid_s);
+    for (name, change) in settings {
+        for value in BAD {
+            let mut control = Surface3dControlConfig::default();
+            change(&mut control, value);
+            is_refused(&made(control, 0.05), name);
+        }
+    }
+    let control = Surface3dControlConfig {
+        lock_frames_required: 0,
+        ..Surface3dControlConfig::default()
+    };
+    is_refused(&made(control, 0.05), "lock_frames_required");
+    for valid_s in [f64::NAN, f64::INFINITY, 0.0, 1.01] {
+        let made = made(Surface3dControlConfig::default(), valid_s);
+        is_refused(&made, "valid");
+    }
+
+    type TrackerChange = fn(&mut LaserSeamTrackerConfig, f64);
+    let of_tracker: [(&str, TrackerChange); 6] = [
+        ("min_seam_prominence_m", |c, v| c.min_seam_prominence_m = v),
+        ("max_profile_jump_m", |c, v| c.max_profile_jump_m = v),
+        ("max_grazing_fraction", |c, v| c.max_grazing_fraction = v),
+        ("min_incidence_deg", |c, v| c.min_incidence_deg = v as f32),
+        ("pixel_sigma_px", |c, v| c.pixel_sigma_px = v),
+        ("min_score", |c, v| c.min_score = v as f32),
+    ];
+    let made = |change: &dyn Fn(&mut LaserSeamTrackerConfig)| {
+        let mut cfg = perception(PROFILE);
+        change(&mut cfg.tracker);
+        SeamPerceiver::new(assumed(), cfg)
+    };
+    for (name, change) in of_tracker {
+        for value in BAD {
+            is_refused(&made(&|c| change(c, value)), name);
+        }
+    }
+    is_refused(
+        &made(&|c| c.min_seam_prominence_m = 0.0),
+        "min_seam_prominence_m",
+    );
+    is_refused(&made(&|c| c.min_valid_points = 0), "min_valid_points");
+}

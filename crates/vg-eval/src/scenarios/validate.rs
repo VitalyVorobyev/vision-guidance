@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 /// smallest `dt_s`.
 pub const MAX_RUN_STEPS: usize = 30_000;
 
+/// Rule of `max_dropout_s`. Without a wait, the robot of a run stops before the first image.
+const NO_WAIT: &str = "must be finite and > 0 s";
+
 /// Why a [`ScenarioConfig`] cannot be run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigError {
@@ -369,40 +372,33 @@ impl ScenarioConfig {
         let laws = set_point
             .map(|run| (&run.pbvs, &run.ibvs))
             .or(pose_reach.map(|run| (&run.pbvs, &run.ibvs)));
-        for (path, max_dropout_s) in [
+        for (at, safety) in [
+            ("task.contour", planar.map(|p| &p.contour.safety)),
             (
-                "task.contour.safety.max_dropout_s",
-                planar.map(|p| p.contour.safety.max_dropout_s),
+                "task.laser.control",
+                self.seam().map(|s| &s.laser.control.safety),
             ),
+            ("task.pbvs", laws.map(|(pbvs, _)| &pbvs.safety)),
+            ("task.ibvs", laws.map(|(_, ibvs)| &ibvs.safety)),
+            ("task.hybrid", pose_reach.map(|p| &p.hybrid.safety)),
             (
-                "task.laser.control.safety.max_dropout_s",
-                self.seam().map(|s| s.laser.control.safety.max_dropout_s),
-            ),
-            (
-                "task.pbvs.safety.max_dropout_s",
-                laws.map(|(pbvs, _)| pbvs.safety.max_dropout_s),
-            ),
-            (
-                "task.ibvs.safety.max_dropout_s",
-                laws.map(|(_, ibvs)| ibvs.safety.max_dropout_s),
-            ),
-            (
-                "task.hybrid.safety.max_dropout_s",
-                pose_reach.map(|p| p.hybrid.safety.max_dropout_s),
-            ),
-            (
-                "task.look_then_move.safety.max_dropout_s",
-                pose_reach.map(|p| p.look_then_move.safety.max_dropout_s),
-            ),
-            (
-                "task.follow.max_dropout_s",
-                self.object_follow().map(|o| o.follow.max_dropout_s),
+                "task.look_then_move",
+                pose_reach.map(|p| &p.look_then_move.safety),
             ),
         ] {
-            // Without a wait the robot stops before the first image, and with NaN it never stops.
-            if max_dropout_s.is_some_and(|s| !s.is_finite() || s <= 0.0) {
-                errors.push(ConfigError::at(path, "must be finite and > 0 s"));
+            let Some(safety) = safety else { continue };
+            if let Err((name, range)) = safety.check() {
+                errors.push(ConfigError::at(format!("{at}.safety.{name}"), range));
+            } else if safety.max_dropout_s == 0.0 {
+                errors.push(ConfigError::at(
+                    format!("{at}.safety.max_dropout_s"),
+                    NO_WAIT,
+                ));
             }
+        }
+        let follow = self.object_follow().map(|o| o.follow.max_dropout_s);
+        if follow.is_some_and(|s| !s.is_finite() || s <= 0.0) {
+            errors.push(ConfigError::at("task.follow.max_dropout_s", NO_WAIT));
         }
         if !self.timing.pixel_noise_std_px.is_finite() || self.timing.pixel_noise_std_px < 0.0 {
             errors.push(ConfigError::at(

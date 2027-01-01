@@ -46,7 +46,11 @@ task | task seam needs seam_kind or surface_3d, and both are missing
 task.contour.delay_filter.max_part_speed_m_s | task.contour.delay_filter.max_part_speed_m_s must be at least 0 m/s
 task.contour.delay_filter.max_part_turn_rate_rad_s | task.contour.delay_filter.max_part_turn_rate_rad_s must be at least 0 rad/s
 task.contour.desired_standoff_m | task.contour.desired_standoff_m must be within [0.10, 1.0] m
+task.contour.safety.max_dropout_s | task.contour.safety.max_dropout_s must be at least 0 s and at most 5 s
 task.contour.safety.max_dropout_s | task.contour.safety.max_dropout_s must be finite and > 0 s
+task.contour.safety.max_stale_s | task.contour.safety.max_stale_s must be above 0 s and at most 1 s
+task.contour.safety.min_hold_s | task.contour.safety.min_hold_s must be at least 0 s and at most 5 s
+task.contour.safety.stale_clear_margin_s | task.contour.safety.stale_clear_margin_s must be at least 0 s and at most max_stale_s
 task.controller | task.controller must be contour_closed_loop or open_loop_baseline in a planar_contour run without images; pbvs and ibvs are controllers of the task set_point
 task.detect_half_extent_mm | task.detect_half_extent_mm must be at most 500 mm
 task.eih_scale | task.eih_scale must be within [0.5, 4]
@@ -56,20 +60,40 @@ task.gates.max_lost_frame_frac | task.gates.max_lost_frame_frac must be within [
 task.gates.min_coverage_95_pct | task.gates.min_coverage_95_pct must be within [0, 100]
 task.goal | task.goal: standoff_m within [0.15, 0.6], elevation_deg within [30, 90]
 task.height_m | task.height_m must be within [0.10, 1.0] m
+task.hybrid.safety.max_dropout_s | task.hybrid.safety.max_dropout_s must be at least 0 s and at most 5 s
 task.hybrid.safety.max_dropout_s | task.hybrid.safety.max_dropout_s must be finite and > 0 s
+task.hybrid.safety.max_stale_s | task.hybrid.safety.max_stale_s must be above 0 s and at most 1 s
+task.hybrid.safety.min_hold_s | task.hybrid.safety.min_hold_s must be at least 0 s and at most 5 s
+task.hybrid.safety.stale_clear_margin_s | task.hybrid.safety.stale_clear_margin_s must be at least 0 s and at most max_stale_s
+task.ibvs.safety.max_dropout_s | task.ibvs.safety.max_dropout_s must be at least 0 s and at most 5 s
 task.ibvs.safety.max_dropout_s | task.ibvs.safety.max_dropout_s must be finite and > 0 s
+task.ibvs.safety.max_stale_s | task.ibvs.safety.max_stale_s must be above 0 s and at most 1 s
+task.ibvs.safety.min_hold_s | task.ibvs.safety.min_hold_s must be at least 0 s and at most 5 s
+task.ibvs.safety.stale_clear_margin_s | task.ibvs.safety.stale_clear_margin_s must be at least 0 s and at most max_stale_s
 task.laser.control.max_speed_m_s | task.laser.control.max_speed_m_s must be >= min_speed_m_s with adaptive_speed_enabled
+task.laser.control.safety.max_dropout_s | task.laser.control.safety.max_dropout_s must be at least 0 s and at most 5 s
 task.laser.control.safety.max_dropout_s | task.laser.control.safety.max_dropout_s must be finite and > 0 s
+task.laser.control.safety.max_stale_s | task.laser.control.safety.max_stale_s must be above 0 s and at most 1 s
+task.laser.control.safety.min_hold_s | task.laser.control.safety.min_hold_s must be at least 0 s and at most 5 s
+task.laser.control.safety.stale_clear_margin_s | task.laser.control.safety.stale_clear_margin_s must be at least 0 s and at most max_stale_s
 task.laser.control.tool_lookahead_m | task.laser.control.tool_lookahead_m must be in [0.0, 0.08] m
 task.laser.hazards.ghost_reflection_strength | task.laser.hazards.ghost_reflection_strength must be in [0.0, 1.0]
+task.look_then_move.safety.max_dropout_s | task.look_then_move.safety.max_dropout_s must be at least 0 s and at most 5 s
 task.look_then_move.safety.max_dropout_s | task.look_then_move.safety.max_dropout_s must be finite and > 0 s
+task.look_then_move.safety.max_stale_s | task.look_then_move.safety.max_stale_s must be above 0 s and at most 1 s
+task.look_then_move.safety.min_hold_s | task.look_then_move.safety.min_hold_s must be at least 0 s and at most 5 s
+task.look_then_move.safety.stale_clear_margin_s | task.look_then_move.safety.stale_clear_margin_s must be at least 0 s and at most max_stale_s
 task.occluder | task.occluder: start_s <= end_s
 task.occluder | task.static_camera has no pixel occluder (the robot occludes)
 task.part_elevation_mm | part_elevation_mm and part_tilt_deg have no effect in an analytical run, whose part lies flat on the table: contour runs with fidelity synthetic_image and pose reach use them
 task.part_elevation_mm | task.part_elevation_mm must be finite and within [-150, 150] mm
 task.part_tilt_deg | part_elevation_mm and part_tilt_deg have no effect in an analytical run, whose part lies flat on the table: contour runs with fidelity synthetic_image and pose reach use them
 task.part_tilt_deg | task.part_tilt_deg angles must be finite and within [-35, 35] deg
+task.pbvs.safety.max_dropout_s | task.pbvs.safety.max_dropout_s must be at least 0 s and at most 5 s
 task.pbvs.safety.max_dropout_s | task.pbvs.safety.max_dropout_s must be finite and > 0 s
+task.pbvs.safety.max_stale_s | task.pbvs.safety.max_stale_s must be above 0 s and at most 1 s
+task.pbvs.safety.min_hold_s | task.pbvs.safety.min_hold_s must be at least 0 s and at most 5 s
+task.pbvs.safety.stale_clear_margin_s | task.pbvs.safety.stale_clear_margin_s must be at least 0 s and at most max_stale_s
 task.platform.half_x_mm | task.platform.half_x_mm must be > 0 mm
 task.platform.half_y_mm | task.platform.half_y_mm must be > 0 mm
 task.platform.thickness_mm | task.platform.thickness_mm must be >= 0 mm

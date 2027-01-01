@@ -12,9 +12,10 @@ use vg_core::{
 
 use super::start::SeamStart;
 use super::update::SeamUpdate;
-use crate::error::{Result, RuntimeError};
+use crate::error::Result;
 use crate::guide_core::GuideCore;
 use crate::robot::{AtTime, GuideCommand, RobotState};
+use crate::settings::check_seam_control;
 
 /// Brings a tool along a seam in space, at a stand-off and at a right angle to the surface. It owns what
 /// has to be known between two control steps: the recent robot states, the newest observation, the
@@ -74,8 +75,9 @@ impl SeamGuide {
     /// # Errors
     /// [`RuntimeError::MissingRole`] without a wrist camera, whose place the frame of a profile sensor
     /// takes ([`StripeSensor::Profile`](crate::StripeSensor::Profile)). [`RuntimeError::InvalidSetting`]
-    /// for a validity that is not a positive time, and for a length, a speed, a gain or a limit of
-    /// `control` that is not a number or is negative.
+    /// for a validity above 1 s or not above 0, for a time limit that
+    /// [`SafetyConfig::check`](vg_control::SafetyConfig::check) refuses, for a search of more than 60 s,
+    /// and for a length, a speed, a gain or a limit of `control` that is not a number or is negative.
     pub fn new(
         robot: RobotModel,
         assumed: AssumedCalibration,
@@ -83,9 +85,15 @@ impl SeamGuide {
         command_validity_s: f64,
     ) -> Result<Self> {
         assumed.wrist_camera()?;
-        check_control(&control)?;
+        check_seam_control(&control)?;
         Ok(Self {
-            core: GuideCore::new(robot, assumed, command_validity_s)?,
+            core: GuideCore::new(
+                robot,
+                assumed,
+                &control.safety,
+                &control.dls,
+                command_validity_s,
+            )?,
             controller: Surface3dController::new(control),
             control,
         })
@@ -237,40 +245,4 @@ impl SeamGuide {
         self.controller.reset_safety();
         self.core.restart();
     }
-}
-
-/// Refuse settings with which a speed would not be a number or have no limit.
-fn check_control(control: &Surface3dControlConfig) -> Result<()> {
-    let refuse = |why: String| Err(RuntimeError::InvalidSetting(why));
-    for (name, value) in [
-        ("desired_standoff_m", control.camera_standoff_m()),
-        ("max_linear_m_s", control.max_linear_m_s),
-        ("max_angular_rad_s", control.max_angular_rad_s),
-        ("max_pos_sigma_mm", control.max_pos_sigma_mm),
-    ] {
-        if !(value.is_finite() && value > 0.0) {
-            return refuse(format!("{name} is {value}, not a positive number"));
-        }
-    }
-    for (name, value) in [
-        ("nominal_speed_m_s", control.nominal_speed_m_s),
-        ("gain_pos", control.gain_pos),
-        ("gain_ori", control.gain_ori),
-        ("tool_lookahead_m", control.lookahead_m()),
-        ("nominal_groove_area_mm2", control.nominal_groove_area_mm2),
-        ("min_speed_m_s", control.min_speed_m_s),
-        ("max_speed_m_s", control.max_speed_m_s),
-        ("search_sweep_amp_m", control.search_sweep_amp_m),
-        ("search_sweep_speed_m_s", control.search_sweep_speed_m_s),
-        ("search_timeout_s", control.search_timeout_s),
-    ] {
-        if !(value.is_finite() && value >= 0.0) {
-            return refuse(format!("{name} is {value}, not a size"));
-        }
-    }
-    // `clamp` panics then.
-    if control.adaptive_speed_enabled && control.min_speed_m_s > control.max_speed_m_s {
-        return refuse("min_speed_m_s is above max_speed_m_s".to_owned());
-    }
-    Ok(())
 }

@@ -2,7 +2,7 @@
 
 use etendue_kinematics::RobotModel;
 use nalgebra::Isometry3;
-use vg_control::{ControlError, MAX_CAPTURE_LEAD_S};
+use vg_control::{ControlError, DlsConfig, MAX_CAPTURE_LEAD_S, SafetyConfig};
 use vg_core::{
     AssumedCalibration, ControllerStatus, ObservationEnvelope, ObservationStatus, RobotCommand,
     StopCause,
@@ -13,6 +13,7 @@ use crate::newest::NewestObservation;
 use crate::robot::{
     AtTime, GuideCommand, JointHistory, MAX_EXTRAPOLATION_S, RobotState, TIME_EPS_S,
 };
+use crate::settings::check_motion;
 
 /// What is known of a loss, for the reason of a hold or a stop.
 #[derive(Clone, Debug, Default)]
@@ -109,18 +110,18 @@ pub(crate) fn error_until_stop(
 }
 
 impl<T> GuideCore<T> {
+    /// `safety` and `dls` are those of the controller, which every guide has. They are only checked here.
+    ///
     /// # Errors
-    /// [`RuntimeError::InvalidSetting`] for a validity that is not a positive time.
+    /// [`RuntimeError::InvalidSetting`] as [`check_motion`] has it.
     pub fn new(
         robot: RobotModel,
         assumed: AssumedCalibration,
+        safety: &SafetyConfig,
+        dls: &DlsConfig,
         command_validity_s: f64,
     ) -> Result<Self> {
-        if !(command_validity_s.is_finite() && command_validity_s > 0.0) {
-            return Err(RuntimeError::InvalidSetting(format!(
-                "a command cannot be valid for {command_validity_s} s"
-            )));
-        }
+        check_motion(safety, dls, command_validity_s)?;
         Ok(Self {
             joints: JointHistory::new(robot.dof()),
             robot,

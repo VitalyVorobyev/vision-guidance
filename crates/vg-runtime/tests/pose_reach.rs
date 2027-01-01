@@ -9,7 +9,8 @@ use etendue_core::calibration::{
 use etendue_kinematics::RobotModel;
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use vg_control::{
-    FovGovernorConfig, GuidanceConfig, GuidanceLawKind, PoseReachTask, TargetFilterConfig,
+    FovGovernorConfig, GuidanceConfig, GuidanceLawKind, PoseReachTask, SafetyConfig,
+    TargetFilterConfig,
 };
 use vg_core::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration,
@@ -712,12 +713,19 @@ fn grey() -> Image<u8> {
 }
 
 fn perceiver(set: CalibrationSet, cfg: PartPoseConfig) -> PoseReachPerceiver {
+    perceiver_with(set, cfg).unwrap()
+}
+
+fn perceiver_with(
+    set: CalibrationSet,
+    cfg: PartPoseConfig,
+) -> vg_runtime::Result<PoseReachPerceiver> {
     let [x, y] = HALF_M.map(|half| half * 1e3);
     let model = PartModel {
         outline_mm: vec![[-x, -y], [x, -y], [x, y], [-x, y]],
         feature_points_m: corners_m(),
     };
-    PoseReachPerceiver::new(AssumedCalibration::new(set), model, cfg).unwrap()
+    PoseReachPerceiver::new(AssumedCalibration::new(set), model, cfg)
 }
 
 fn frame(images: PartImages<'_>) -> PoseReachFrame<'_> {
@@ -802,17 +810,6 @@ fn only_what_the_image_does_not_show_is_a_status() {
         let error = plain.perceive(&bad).unwrap_err();
         assert!(matches!(error, RuntimeError::Frame(_)), "{error}");
     }
-
-    let wrong = PartPoseConfig {
-        rdp_eps_px: f32::NAN,
-        ..PartPoseConfig::default()
-    };
-    let image = view(&robot().tcp_pose(&Q), [160.0, 120.0]);
-    let images = PartImages::Wrist(WristImages::One(&image));
-    let error = perceiver(calibration(), wrong)
-        .perceive(&frame(images))
-        .unwrap_err();
-    assert!(matches!(error, RuntimeError::Perception(_)), "{error}");
 }
 
 /// Both pairs measure the same part, 30 mm above the table of the calibration. They give the points as
@@ -867,5 +864,80 @@ fn a_pair_measures_the_part_in_the_view_of_the_wrist_camera() {
         let error_mm = 1e3 * (mean(&measured) - mean(&depths_m));
         assert!(error_mm.abs() < 1.0, "{name}: {error_mm} mm");
         assert!(points.surface_normal_cam.unwrap()[2] < -0.99, "{name}");
+    }
+}
+
+/// Values that no time, speed or limit can have.
+const BAD: [f64; 3] = [f64::NAN, f64::INFINITY, -1.0];
+
+fn is_refused<T>(made: &Result<T, RuntimeError>, setting: &str) {
+    match made {
+        Err(RuntimeError::InvalidSetting(why)) => assert!(why.contains(setting), "{why}"),
+        Err(other) => panic!("{setting}: {other}"),
+        Ok(_) => panic!("{setting} is accepted"),
+    }
+}
+
+/// With a limit that is not a number, the arm moves on an old image or never stops.
+#[test]
+fn a_setting_that_switches_a_guard_off_is_refused() {
+    for law in GuidanceLawKind::ALL {
+        type Change = fn(&mut SafetyConfig, f64);
+        let settings: [(&str, Change); 2] = [
+            ("max_stale_s", |c, v| c.max_stale_s = v),
+            ("max_dropout_s", |c, v| c.max_dropout_s = v),
+        ];
+        for (name, change) in settings {
+            for value in BAD {
+                let mut control = control(law, false);
+                let laws = &mut control.laws;
+                change(
+                    match law {
+                        GuidanceLawKind::LookThenMove => &mut laws.look_then_move.safety,
+                        GuidanceLawKind::Pbvs => &mut laws.pbvs.safety,
+                        GuidanceLawKind::Ibvs => &mut laws.ibvs.safety,
+                        GuidanceLawKind::Hybrid25d => &mut laws.hybrid.safety,
+                    },
+                    value,
+                );
+                is_refused(&guide_with(calibration(), control), name);
+            }
+        }
+    }
+    type Change = fn(&mut PoseReachControl, f64);
+    let settings: [(&str, Change); 5] = [
+        ("gain_pos", |c, v| c.laws.pbvs.gain_pos = v),
+        ("max_linear_speed_m_s", |c, v| {
+            c.laws.pbvs.dls.max_linear_speed_m_s = v;
+        }),
+        ("converge_pos_mm", |c, v| c.laws.pbvs.converge_pos_mm = v),
+        ("reset_pos_mm", |c, v| {
+            c.filter.as_mut().unwrap().reset_pos_mm = v;
+        }),
+        ("margin_px", |c, v| {
+            c.fov_governor.enabled = true;
+            c.fov_governor.margin_px = v;
+        }),
+    ];
+    for (name, change) in settings {
+        for value in BAD {
+            let mut control = control(GuidanceLawKind::Pbvs, true);
+            change(&mut control, value);
+            is_refused(&guide_with(calibration(), control), name);
+        }
+    }
+    type PartChange = fn(&mut PartPoseConfig, f64);
+    let of_part: [(&str, PartChange); 4] = [
+        ("min_support", |c, v| c.min_support = v as f32),
+        ("max_residual_rms_mm", |c, v| c.max_residual_rms_mm = v),
+        ("max_scale_deviation", |c, v| c.max_scale_deviation = v),
+        ("rdp_eps_px", |c, v| c.rdp_eps_px = v as f32),
+    ];
+    for (name, change) in of_part {
+        for value in BAD {
+            let mut cfg = PartPoseConfig::default();
+            change(&mut cfg, value);
+            is_refused(&perceiver_with(calibration(), cfg), name);
+        }
     }
 }

@@ -3,9 +3,9 @@
 use etendue_kinematics::RobotModel;
 use nalgebra::Isometry3;
 use vg_control::{
-    FovGovernorConfig, FovReferenceGovernor, GuidanceConfig, GuidanceLaw, GuidanceLawKind,
-    PoseReachTask, TargetFilterConfig, TargetPoseFilter, build_guidance_law,
-    cartesian_pose_error_cam, estimate_world_se3_object, part_pose_from_pixels,
+    DlsConfig, FovGovernorConfig, FovReferenceGovernor, GuidanceConfig, GuidanceLaw,
+    GuidanceLawKind, PoseReachTask, SafetyConfig, TargetFilterConfig, TargetPoseFilter,
+    build_guidance_law, cartesian_pose_error_cam, estimate_world_se3_object, part_pose_from_pixels,
 };
 use vg_core::{
     AssumedCalibration, ControllerStatus, ObservationEnvelope, ObservationStatus,
@@ -16,6 +16,7 @@ use super::update::PoseReachUpdate;
 use crate::error::{Result, RuntimeError};
 use crate::guide_core::{GuideCore, Tick, error_until_stop};
 use crate::robot::{AtTime, GuideCommand, RobotState};
+use crate::settings::check_pose_reach_control;
 
 /// Number of exposures in succession that have to agree before the goal counts as reached.
 ///
@@ -54,12 +55,19 @@ impl PoseReachControl {
     /// Age above which the law does not use an observation (s), from its own settings.
     #[must_use]
     pub const fn max_age_s(&self) -> f64 {
+        self.motion().0.max_stale_s
+    }
+
+    /// The stop rules and the limits of the joint velocities of the law.
+    const fn motion(&self) -> (&SafetyConfig, &DlsConfig) {
         let laws = &self.laws;
         match self.law {
-            GuidanceLawKind::LookThenMove => laws.look_then_move.safety.max_stale_s,
-            GuidanceLawKind::Pbvs => laws.pbvs.safety.max_stale_s,
-            GuidanceLawKind::Ibvs => laws.ibvs.safety.max_stale_s,
-            GuidanceLawKind::Hybrid25d => laws.hybrid.safety.max_stale_s,
+            GuidanceLawKind::LookThenMove => {
+                (&laws.look_then_move.safety, &laws.look_then_move.dls)
+            }
+            GuidanceLawKind::Pbvs => (&laws.pbvs.safety, &laws.pbvs.dls),
+            GuidanceLawKind::Ibvs => (&laws.ibvs.safety, &laws.ibvs.dls),
+            GuidanceLawKind::Hybrid25d => (&laws.hybrid.safety, &laws.hybrid.dls),
         }
     }
 }
@@ -138,7 +146,9 @@ impl PoseReachGuide {
     ///
     /// # Errors
     /// [`RuntimeError::MissingRole`] without a wrist camera. [`RuntimeError::InvalidSetting`] for a
-    /// validity that is not a positive time, for a goal from which the camera does not see the points of
+    /// validity above 1 s or not above 0, for a time limit of the chosen law that
+    /// [`SafetyConfig::check`] refuses, for a gain or a limit with which a check would not work, such as
+    /// one that is not a number, for a goal from which the camera does not see the points of
     /// the part, for a point off the plane `z = 0` of the part with the hybrid law, and for a filter with
     /// look-then-move. [`RuntimeError::Control`] for a lens that cannot be used.
     pub fn new(
@@ -149,6 +159,8 @@ impl PoseReachGuide {
         command_validity_s: f64,
     ) -> Result<Self> {
         assumed.wrist_camera()?;
+        check_pose_reach_control(&control)?;
+        let (safety, dls) = control.motion();
         if control.filter.is_some() && !control.law.supports_estimator() {
             return Err(RuntimeError::InvalidSetting(
                 "look-then-move measures once, so it has no use for a filter".to_owned(),
@@ -173,14 +185,14 @@ impl PoseReachGuide {
             return Err(out_of_view(&why));
         }
         Ok(Self {
-            core: GuideCore::new(robot, assumed, command_validity_s)?,
+            core: GuideCore::new(robot, assumed, safety, dls, command_validity_s)?,
             law: build_guidance_law(control.law, &task, &control.laws),
             task,
             goal_pixels,
             filter: control.filter.map(TargetPoseFilter::new),
             filter_cfg: control.filter,
             governor: FovReferenceGovernor::new(control.fov_governor),
-            max_age_s: control.max_age_s(),
+            max_age_s: safety.max_stale_s,
             filtered: None,
             exposures: 0,
             settling: Settling::default(),
