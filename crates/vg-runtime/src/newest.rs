@@ -60,6 +60,11 @@ impl<T> NewestObservation<T> {
         self.latest.as_ref()
     }
 
+    /// Whether the time stamp of the newest observation was too far ahead when it arrived.
+    pub(crate) const fn came_from_future(&self) -> bool {
+        self.from_future
+    }
+
     /// [`status_at`] of the newest observation; `None` before the first. One that arrived with a stamp
     /// from the future stays [`ObservationStatus::Stale`].
     #[must_use]

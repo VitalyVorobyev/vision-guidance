@@ -188,6 +188,11 @@ impl ContourSearch {
 /// stored contour and the place on it, the last image with the edge, and the state of the stereo pair.
 ///
 /// It can run on another thread than the guide. One image takes a few milliseconds, more with a pair.
+///
+/// It numbers its observations from 1. Keep it when the guide is restarted. A new one can take its
+/// place at any time, also behind a running guide, which accepts the new numbers because the images are
+/// newer. The new one begins at the first point of the contour that it gets, so the camera has to see
+/// that point.
 #[derive(Clone, Debug)]
 pub struct ContourPerceiver {
     cfg: ContourPerceptionConfig,
