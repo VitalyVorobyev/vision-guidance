@@ -224,7 +224,8 @@ pub struct LocalSurfaceSeamObservation {
     pub normal_world: [f64; 3],
     /// Surface binormal (`tangent × normal`) in world frame.
     pub binormal_world: [f64; 3],
-    /// Mean analytic `|dP/dc|` conditioning factor along the valid profile (mm/px).
+    /// Mean analytic `|dP/dc|` conditioning factor along the valid profile (mm/px). 0 for the points of
+    /// a profile sensor, which have no pixels.
     pub mean_mm_per_px: f64,
     /// Count of valid triangulated 3D profile points.
     pub valid_points: usize,

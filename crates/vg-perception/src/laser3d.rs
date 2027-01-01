@@ -98,14 +98,14 @@ pub struct LaserTrackOutcome {
     pub quality: f64,
     /// 3D surface seam observation when valid.
     pub observation: Option<LocalSurfaceSeamObservation>,
-    /// Pixel-space 2D overlay (`"laser_stripe"` + seam marker).
-    pub overlay: OverlaySnapshot2D,
+    /// Pixel-space 2D overlay (`"laser_stripe"` + seam marker); `None` for a profile sensor.
+    pub overlay: Option<OverlaySnapshot2D>,
     /// Number of scan samples rejected due to grazing incidence.
     pub grazing_rejected: usize,
 }
 
 impl LaserTrackOutcome {
-    fn lost(overlay: OverlaySnapshot2D, grazing_rejected: usize) -> Self {
+    fn lost(overlay: Option<OverlaySnapshot2D>, grazing_rejected: usize) -> Self {
         Self {
             status: ObservationStatus::Lost,
             quality: 0.0,
@@ -157,6 +157,13 @@ pub struct CrossSensorWatchdogReading {
     /// evidence", not "healthy": the caller must not clear a pending fault on it.
     pub evaluated: bool,
 }
+
+/// The line of a profile sensor is interrupted where two neighbours are further apart than this many of
+/// its usual steps. In an image it is the same number of rows.
+const MAX_GAP_STEPS: f64 = 3.5;
+/// Smallest distance of two neighbours that counts as an interruption (m). In a dense profile the noise
+/// alone takes neighbours several steps apart.
+const MIN_GAP_M: f64 = 5e-4;
 
 /// Fewest points of a run that is not taken for spatter beside the line.
 const MIN_RUN_POINTS: usize = 16;
@@ -711,7 +718,7 @@ impl LaserSeamTracker {
         if valid_samples.len() < self.cfg.min_valid_points
             || grazing_frac > self.cfg.max_grazing_fraction
         {
-            return Ok(LaserTrackOutcome::lost(overlay, grazing_rejected));
+            return Ok(LaserTrackOutcome::lost(Some(overlay), grazing_rejected));
         }
 
         let pts_w: Vec<Vector3<f64>> = valid_samples
@@ -751,7 +758,7 @@ impl LaserSeamTracker {
             uncertainty: &assumed.inner().uncertainty,
         };
         let Some((mut seam, nearest)) = self.locate(&pts_w, breaks, point_error, &frame) else {
-            return Ok(LaserTrackOutcome::lost(overlay, grazing_rejected));
+            return Ok(LaserTrackOutcome::lost(Some(overlay), grazing_rejected));
         };
         seam.grazing_rejected = grazing_rejected;
         let seam_px = valid_samples[nearest].pixel;
@@ -764,14 +771,64 @@ impl LaserSeamTracker {
             status: ObservationStatus::Valid,
             quality: (seam.valid_points as f64 / (h as f64 * 0.65)).clamp(0.0, 1.0),
             observation: Some(seam),
-            overlay,
+            overlay: Some(overlay),
             grazing_rejected,
+        })
+    }
+
+    /// As [`Self::extract`] from the points of a profile sensor: `points_cam_m` in the frame of the wrist
+    /// camera (m), one after the other along the line, each with the uncertainty `point_sigma_mm` (1σ).
+    /// No image, lens or threshold for the stripe enters. The quality is the share of the points that
+    /// are no spatter.
+    ///
+    /// # Errors
+    /// [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) for a fillet without a laser
+    /// plane, whose normal says how the line leans.
+    pub fn extract_from_profile(
+        &mut self,
+        points_cam_m: &[[f64; 3]],
+        point_sigma_mm: f64,
+        assumed: &AssumedCalibration,
+        assumed_world_se3_cam_at_capture: &Isometry3<f64>,
+        travel_hint_world: [f64; 3],
+    ) -> Result<LaserTrackOutcome> {
+        let sheet_normal_cam = match self.cfg.joint_kind {
+            LaserJointKind::FilletCorner => Some(assumed.laser_plane()?.normal_cam),
+            LaserJointKind::VGroove | LaserJointKind::LapStep => None,
+        };
+        if points_cam_m.len() < self.cfg.min_valid_points.max(2) {
+            return Ok(LaserTrackOutcome::lost(None, 0));
+        }
+        let pts_w: Vec<Vector3<f64>> = points_cam_m
+            .iter()
+            .map(|p| (assumed_world_se3_cam_at_capture * Point3::from(*p)).coords)
+            .collect();
+        let step_m = |i: usize| (pts_w[i] - pts_w[i - 1]).norm();
+        let mut steps_m: Vec<f64> = (1..pts_w.len()).map(step_m).collect();
+        let max_step_m = (MAX_GAP_STEPS * upper_median_in_place(&mut steps_m)).max(MIN_GAP_M);
+        let frame = LineFrame {
+            world_se3_cam: assumed_world_se3_cam_at_capture,
+            sheet_normal_cam,
+            travel_hint_world,
+            uncertainty: &assumed.inner().uncertainty,
+        };
+        let breaks = |i: usize| step_m(i) > max_step_m;
+        let found = self.locate(&pts_w, breaks, |_| (0.0, point_sigma_mm), &frame);
+        let Some((seam, _)) = found else {
+            return Ok(LaserTrackOutcome::lost(None, 0));
+        };
+        Ok(LaserTrackOutcome {
+            status: ObservationStatus::Valid,
+            quality: seam.valid_points as f64 / pts_w.len() as f64,
+            observation: Some(seam),
+            overlay: None,
+            grazing_rejected: 0,
         })
     }
 
     /// The seam in the points `line_w` of a laser line (world, m), and the index of the point nearest to
     /// it. `breaks` is that of [`without_spatter`]. `point_error` gives, for the points that are kept, the
-    /// millimetres per pixel and the uncertainty of one of them (1σ, mm).
+    /// millimetres per pixel (0 without pixels) and the uncertainty of one of them (1σ, mm).
     ///
     /// `None` if the line does not show the joint. Nothing is remembered then.
     fn locate(
@@ -1483,6 +1540,71 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "moves to the side:\n{wrong}");
+    }
+
+    /// 1201 points of a profile sensor, 0.05 mm apart, in the frame of the camera (m).
+    fn sensor_profile(cam: &Isometry3<f64>, height_m: fn(f64) -> f64) -> Vec<[f64; 3]> {
+        let sheet = LaserPlaneCalibration::default();
+        let normal = cam.rotation * Vector3::from(sheet.normal_cam);
+        (-600..=600)
+            .map(|i| {
+                let y_m = 0.000_05 * f64::from(i);
+                let p = Vector3::new(0.0, y_m, height_m(y_m));
+                let gap_m = normal.dot(&(p - cam.translation.vector)) + sheet.offset_m;
+                let p = Point3::from(p - Vector3::x() * (gap_m / normal.x));
+                cam.inverse_transform_point(&p).coords.into()
+            })
+            .collect()
+    }
+
+    /// The points of a sensor give the seam of every joint, also with a blob of 15 points that lie 8 mm
+    /// too high, and in the other order along the line. The uncertainty is that of the stated point and of
+    /// the hand-eye calibration at the distance of the seam, and nothing of an image.
+    #[test]
+    fn the_points_of_a_profile_sensor_give_the_seam() {
+        const GROOVE: fn(f64) -> f64 = |v| -0.0035 * (1.0 - v.abs() / 0.0055).max(0.0);
+        let assumed = test_calibration();
+        // The fit of the groove takes the tool as not turned against the seam.
+        for (joint_kind, height_m, turn_deg) in [
+            (LaserJointKind::VGroove, GROOVE, 0.0),
+            (LaserJointKind::LapStep, LAP, 6.0),
+            (LaserJointKind::FilletCorner, FILLET, 6.0),
+        ] {
+            let cam = camera_over_the_seam(turn_deg);
+            let clean = sensor_profile(&cam, height_m);
+            let mut with_blob = clean.clone();
+            for p in &mut with_blob[250..265] {
+                p[2] -= 0.008;
+            }
+            let mut reversed = clean.clone();
+            reversed.reverse();
+            for (points_m, rejected) in [(clean, 0), (with_blob, 15), (reversed, 0)] {
+                let mut tracker = LaserSeamTracker::new(LaserSeamTrackerConfig {
+                    joint_kind,
+                    ..LaserSeamTrackerConfig::default()
+                });
+                let hint = [1.0, 0.0, 0.0];
+                let found = tracker.extract_from_profile(&points_m, 0.03, &assumed, &cam, hint);
+                let seam = found.unwrap().observation.expect("a seam");
+                let [_, y, z] = seam.seam_point_world_m;
+                let off_mm = m_to_mm(y.hypot(z));
+                assert!(
+                    off_mm < 0.05,
+                    "{joint_kind:?}: {off_mm:.3} mm from the seam"
+                );
+                assert!(seam.normal_world[2] > 0.99, "{joint_kind:?}");
+                assert_eq!(seam.spatter_rejected, rejected, "{joint_kind:?}");
+                assert_eq!(seam.valid_points, 1201 - rejected);
+                let unc = assumed.inner().uncertainty;
+                let lever_mm = m_to_mm(
+                    (Vector3::from(seam.seam_point_world_m) - cam.translation.vector).norm(),
+                );
+                let sigma_mm = 0.03_f64
+                    .hypot(unc.eih_pos_sigma_mm)
+                    .hypot(lever_mm * unc.eih_rot_sigma_deg.to_radians());
+                assert!((seam.pos_sigma_mm[1] - sigma_mm).abs() < 1e-12);
+            }
+        }
     }
 
     #[test]
