@@ -170,7 +170,7 @@ fn defect_labels(offset: &OffsetCurve) -> Vec<String> {
 /// Evaluate the unrefined coarse [`PriorProposal`] directly on the assumed workplane (ablation baseline).
 ///
 /// # Errors
-/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
+/// Among others [`PerceptionError::MissingRole`] without an external camera or a table.
 pub fn lift_coarse_prior_only(
     image: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -241,7 +241,7 @@ pub fn lift_coarse_prior_only(
 /// intensity gradients using [`EdgeTracker`] and lifts both coarse and refined curves to the table plane.
 ///
 /// # Errors
-/// Among others [`PerceptionError::MissingRole`](crate::PerceptionError::MissingRole) without an external camera or a table.
+/// Among others [`PerceptionError::MissingRole`] without an external camera or a table.
 pub fn extract_contour_from_prior(
     image: &Image<u8>,
     assumed: &AssumedCalibration,
