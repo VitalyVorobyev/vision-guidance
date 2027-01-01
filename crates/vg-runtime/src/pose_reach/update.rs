@@ -6,6 +6,8 @@ use vg_core::{
     PointSetObservation, StereoDiagnostics,
 };
 
+use crate::error::{Result, RuntimeError};
+
 /// The result of one image or image pair, to be handed to [`PoseReachGuide::push_update`].
 ///
 /// A [`PoseReachPerceiver`] makes it. So does a host with a perception of its own, for example one that
@@ -40,6 +42,21 @@ impl PoseReachUpdate {
     /// needed, and four for the hybrid law. From pixels alone the pose of the part follows only if the
     /// points lie in its plane `z = 0` and that lies on the plane of the work. If the distances are
     /// measured too, set `feature_depths_m` of the payload, and the part may be anywhere.
+    ///
+    /// # What the host has to check
+    ///
+    /// The guide compares no point with the others. These faults look like a good measurement to it, and
+    /// it can take a wrong pose as the goal:
+    ///
+    /// - **Which pixel belongs to which point.** With the corners of a square shifted by one the camera
+    ///   ends turned by 90 degrees. Take points that can be told apart, such as the corners of a marker
+    ///   with a number.
+    /// - **The scale of `points_m`.** With points given 1.25 times too far apart, 350 mm of distance
+    ///   become 280 mm: 70 mm of error, and the pixels fit exactly. Measure the printed marker.
+    /// - **The distances.** They are taken as they are. Compare them with the size of the part in the
+    ///   image.
+    ///
+    /// A detector should also give nothing rather than a bad guess: one wrong point moves the whole pose.
     #[must_use]
     pub fn measured(
         capture_time_s: f64,
@@ -76,6 +93,46 @@ impl PoseReachUpdate {
             loss: Some(why),
             ..Self::of(capture_time_s, world_se3_camera, (status, 0.0), None)
         }
+    }
+
+    /// Whether the numbers belong together and are numbers. A law would drop a point without a pixel, and
+    /// move.
+    ///
+    /// # Errors
+    /// [`RuntimeError::Frame`] if not.
+    pub(super) fn check(&self) -> Result<()> {
+        let refuse = |why: String| Err(RuntimeError::Frame(why));
+        let camera = &self.observation.assumed_world_se3_camera_at_capture;
+        let mut pose = camera
+            .translation
+            .vector
+            .iter()
+            .chain(camera.rotation.coords.iter());
+        if !pose.all(|v| v.is_finite()) {
+            return refuse("the pose of the camera is not finite".to_owned());
+        }
+        let Some(points) = &self.observation.payload else {
+            return Ok(());
+        };
+        let (n, pixels) = (points.object_points_m.len(), &points.observed_pixels);
+        if pixels.len() != n {
+            return refuse(format!("it has {} pixels for {n} points", pixels.len()));
+        }
+        if !pixels.iter().flatten().all(|v| v.is_finite()) {
+            return refuse("a pixel is not finite".to_owned());
+        }
+        if let Some(depths_m) = &points.feature_depths_m {
+            if depths_m.len() != n {
+                return refuse(format!(
+                    "it has {} distances for {n} points",
+                    depths_m.len()
+                ));
+            }
+            if !depths_m.iter().all(|z| z.is_finite()) {
+                return refuse("a distance is not finite".to_owned());
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn of(

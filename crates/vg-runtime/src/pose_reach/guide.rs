@@ -1,10 +1,11 @@
 //! Robot states and points of a part in, commands out.
 
 use etendue_kinematics::RobotModel;
-use nalgebra::{Isometry3, Vector3};
+use nalgebra::Isometry3;
 use vg_control::{
     FovGovernorConfig, FovReferenceGovernor, GuidanceConfig, GuidanceLaw, GuidanceLawKind,
     PoseReachTask, TargetFilterConfig, TargetPoseFilter, build_guidance_law,
+    cartesian_pose_error_cam, estimate_world_se3_object, part_pose_from_pixels,
 };
 use vg_core::{
     AssumedCalibration, ControllerStatus, ObservationEnvelope, ObservationStatus,
@@ -13,21 +14,20 @@ use vg_core::{
 
 use super::update::PoseReachUpdate;
 use crate::error::{Result, RuntimeError};
-use crate::guide_core::{GuideCore, Tick};
+use crate::guide_core::{GuideCore, Tick, error_until_stop};
 use crate::robot::{AtTime, GuideCommand, RobotState};
 
-/// Number of images in succession that have to agree before the goal counts as reached.
+/// Number of exposures in succession that have to agree before the goal counts as reached.
 ///
-/// One image is not enough: its noise alone can put the error below the limit for one period, and with
-/// the delay of the camera the arm can pass through the goal before the image of it arrives.
+/// One is not enough: its noise alone can put the error below the limit, and with the delay of the camera
+/// the arm can pass through the goal before the image of it arrives.
 const REACHED_IMAGES: u32 = 3;
 
-/// Largest speeds of the tool (m/s, rad/s) at which the goal counts as reached: 1 mm/s and 0.5 deg/s.
-///
-/// The limits of IBVS and of the hybrid law are in pixels, and there a shift and a tilt of the camera can
-/// partly cancel out: the points within 0.5 px, and the camera 3 mm beside the goal and still on its
-/// way. With a gain of 3 per second, 1 mm/s is what a law asks for when 0.33 mm are left.
-const REACHED_SPEED: (f64, f64) = (1e-3, 0.5 * std::f64::consts::PI / 180.0);
+/// Largest distance (m) and turn (rad) between the camera and its goal at which the goal counts as
+/// reached: 0.5 mm and 0.2 degrees. PBVS ends within 0.2 mm and 0.2 degrees of the pose that it aims at.
+/// The pose from pixels alone is less certain, and a limit for the other laws below its noise would never
+/// be met.
+const REACHED_WITHIN: (f64, f64) = (5e-4, 0.2 * std::f64::consts::PI / 180.0);
 
 /// Largest distance of a point from the plane `z = 0` of the part where a flat part is assumed (m). Seen
 /// at 45 degrees, a point that is higher by this much seems to lie beside its place by as much. 0.05 mm
@@ -67,8 +67,7 @@ impl PoseReachControl {
 /// By what a [`PoseReachGuide`] judges that the goal is reached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reached {
-    /// The last three images or more, one after the other, show the camera within the limits of the law,
-    /// and the arm is almost at rest.
+    /// The last three exposures or more, one after the other, show the camera at the goal.
     /// The judgement uses the assumed calibration, so an error of it stays in the result unseen.
     ByImages,
     /// The joint angles put the camera at the goal that look-then-move computed from its one image. No
@@ -92,45 +91,44 @@ pub struct PoseReachGuide {
     max_age_s: f64,
     /// What the filter gave the law for the last command.
     filtered: Option<ObservationEnvelope<PointSetObservation>>,
+    /// How many exposures have arrived.
+    exposures: u64,
     settling: Settling,
 }
 
 /// How long the law has had the camera within its limits.
 #[derive(Clone, Copy, Debug, Default)]
 struct Settling {
-    /// Images in succession that say so.
-    images: u32,
+    /// Exposures in succession that say so.
+    exposures: u32,
     /// Number of the last one.
-    seq: Option<u64>,
+    last: Option<u64>,
     /// The joint angles say so, after a look.
     by_joints: bool,
 }
 
-impl Settling {
-    /// Take note of a command, `None` if there was none. `newest` is the number of the observation that it
-    /// follows; `None` if that is a prediction of the filter.
-    fn note(&mut self, law: GuidanceLawKind, command: Option<&RobotCommand>, newest: Option<u64>) {
-        let done = command.filter(|command| command.status == ControllerStatus::Converged);
-        let Some(command) = done else {
-            *self = Self::default();
-            return;
-        };
-        if law == GuidanceLawKind::LookThenMove {
-            self.by_joints = true;
-        } else if newest.is_none() || !is_almost_at_rest(command) {
-            *self = Self::default();
-        } else if newest != self.seq {
-            self.images += 1;
-            self.seq = newest;
-        }
-    }
+/// What the last command says of the goal.
+#[derive(Clone, Copy, Debug)]
+enum Verdict {
+    NotThere,
+    /// The exposure with this number shows the camera at the goal.
+    Seen(u64),
+    /// Look-then-move has gone where it wanted.
+    ByJoints,
 }
 
-/// Whether the tool is told to go no faster than [`REACHED_SPEED`].
-fn is_almost_at_rest(command: &RobotCommand) -> bool {
-    let [x, y, z, rx, ry, rz] = command.tcp_twist_base;
-    Vector3::new(x, y, z).norm() <= REACHED_SPEED.0
-        && Vector3::new(rx, ry, rz).norm() <= REACHED_SPEED.1
+impl Settling {
+    fn note(&mut self, verdict: Verdict) {
+        match verdict {
+            Verdict::NotThere => *self = Self::default(),
+            Verdict::ByJoints => self.by_joints = true,
+            Verdict::Seen(number) if self.last != Some(number) => {
+                self.exposures += 1;
+                self.last = Some(number);
+            }
+            Verdict::Seen(_) => {}
+        }
+    }
 }
 
 impl PoseReachGuide {
@@ -161,11 +159,19 @@ impl PoseReachGuide {
         {
             return Err(RuntimeError::InvalidSetting(why));
         }
-        let goal_pixels = task.goal_pixels(&assumed)?.ok_or_else(|| {
-            RuntimeError::InvalidSetting(
-                "the camera does not see the part from the goal".to_owned(),
-            )
-        })?;
+        let out_of_view = |why: &str| {
+            let text = format!("the camera does not see the part from the goal{why}");
+            RuntimeError::InvalidSetting(text)
+        };
+        let goal_pixels = task.goal_pixels(&assumed)?.ok_or_else(|| out_of_view(""))?;
+        let [w, h] = assumed.wrist_camera()?.resolution;
+        let is_inside = |&[u, v]: &[f64; 2]| {
+            (0.0..=f64::from(w) - 1.0).contains(&u) && (0.0..=f64::from(h) - 1.0).contains(&v)
+        };
+        if let Some([u, v]) = goal_pixels.iter().find(|pixel| !is_inside(pixel)) {
+            let why = format!(": a point is at ({u:.0}, {v:.0}) px, outside {w} x {h}");
+            return Err(out_of_view(&why));
+        }
         Ok(Self {
             core: GuideCore::new(robot, assumed, command_validity_s)?,
             law: build_guidance_law(control.law, &task, &control.laws),
@@ -176,6 +182,7 @@ impl PoseReachGuide {
             governor: FovReferenceGovernor::new(control.fov_governor),
             max_age_s: control.max_age_s(),
             filtered: None,
+            exposures: 0,
             settling: Settling::default(),
         })
     }
@@ -216,11 +223,13 @@ impl PoseReachGuide {
     ///
     /// # Errors
     /// [`RuntimeError::Frame`] for an arrival time that is not finite, for an observation that was exposed
-    /// before the newest one whose time stamp was good, for a point that the camera does not see from the
-    /// goal, and for points off the plane `z = 0` of the part where the guide has to take the part as
+    /// before the newest one whose time stamp was good, for different numbers of points, pixels and
+    /// distances, for a pixel, a distance or a pose of the camera that is not finite, for a point that is
+    /// behind the camera at the goal, and for points off the plane `z = 0` of the part where the guide has to take the part as
     /// flat: with the hybrid law, and without measured distances with every law but IBVS without a filter.
     /// Nothing changes.
     pub fn push_update(&mut self, t_now_s: f64, update: PoseReachUpdate) -> Result<()> {
+        update.check()?;
         let mut observation = update.observation;
         if let Some(points) = &mut observation.payload {
             let law = self.law.kind();
@@ -236,6 +245,7 @@ impl PoseReachGuide {
         }
         // Every image is measured on its own, so there is no track to take up anew.
         let arrival = self.core.take(t_now_s, observation, 0, update.loss)?;
+        self.exposures += u64::from(arrival.is_new_exposure);
         if let Some(observation) = self.core.newest_observation() {
             self.law.note_arrival(arrival.judged_s, observation);
         }
@@ -251,9 +261,7 @@ impl PoseReachGuide {
             ..self.task
         };
         goal.goal_pixels(self.core.assumed())?.ok_or_else(|| {
-            RuntimeError::Frame(
-                "the camera does not see one of its points from the goal".to_owned(),
-            )
+            RuntimeError::Frame("one of its points is behind the camera at the goal".to_owned())
         })
     }
 
@@ -277,6 +285,7 @@ impl PoseReachGuide {
     /// hold. [`RuntimeError::ControlTime`] for a time that is not finite: that is a fault of the clock,
     /// and the following commands hold and then stop.
     pub fn command(&mut self, t_now_s: f64) -> Result<GuideCommand> {
+        let (number, goal) = (self.exposures, self.task.part_se3_cam_goal);
         let Self {
             core,
             law,
@@ -287,55 +296,78 @@ impl PoseReachGuide {
             ..
         } = self;
         *filtered = None;
-        let mut follows = None;
+        let mut verdict = Verdict::NotThere;
         let answer = core.command(t_now_s, |now| {
+            let dof = now.robot.dof();
             let q = match &now.joints {
                 Ok(q) => *q,
                 Err(none) => {
-                    let (dof, cause) = (now.robot.dof(), Some(none.cause));
-                    return Ok(law.hold(now.t_s, dof, now.newest, cause, none.reason.clone()));
+                    let (cause, why) = (Some(none.cause), none.reason.clone());
+                    return Ok(law.hold(now.t_s, dof, now.newest, cause, why));
                 }
             };
             let steered = steer(law.as_mut(), filter.as_mut(), governor, filtered, &now, q);
-            match steered {
-                Ok((command, predicted)) => {
-                    follows = now.newest.filter(|_| !predicted).map(|env| env.seq);
-                    Ok(command)
-                }
+            let (command, predicted) = match steered {
+                Ok(steered) => steered,
                 Err(why) => {
-                    // No command goes out, and the law may not know: the time counts as a hold.
-                    let _ = law.hold(now.t_s, now.robot.dof(), now.newest, None, why.to_string());
-                    Err(why)
+                    // The filter or the governor may have failed, and the law does not know of it.
+                    let held = law.hold(now.t_s, dof, now.newest, None, why.to_string());
+                    return error_until_stop(held, why);
+                }
+            };
+            if command.status == ControllerStatus::Converged {
+                let seen = filtered.as_ref().or(now.newest);
+                if law.kind() == GuidanceLawKind::LookThenMove {
+                    verdict = Verdict::ByJoints;
+                } else if !predicted && is_at_goal(law.kind(), &goal, &now, q, seen)? {
+                    verdict = Verdict::Seen(number);
                 }
             }
+            Ok(command)
         });
-        let command = answer.as_ref().ok().map(|answer| &answer.command);
-        settling.note(law.kind(), command, follows);
+        settling.note(verdict);
         answer
     }
 
     /// Whether the camera is at the goal, by the guide's own judgement at the last command; `None` while
     /// it is not, and always during a hold and after a stop.
     ///
-    /// With a law that looks at every image, each of the last three images has to show an error within the
-    /// limits of the law, with no command between them that says otherwise: 0.2 mm and 0.2 degrees for
-    /// PBVS, 0.5 px for IBVS, 0.5 px and 0.2 degrees for the hybrid law, if the settings are not changed
-    /// (pixels as the root mean square of the coordinates of all points).
-    /// And the commands must ask for at most 1 mm/s and 0.5 degrees per second, because a camera beside the
-    /// goal can show an error of less than 0.5 px. An image that was lost and bridged by the filter starts
-    /// the count again. IBVS and the hybrid law without a filter pass the noise of the image on to the arm;
-    /// with much of it they never come to rest, and the goal is never reached.
+    /// With a law that looks at every image, the last three exposures have to show it, with no command
+    /// between them that says otherwise. Each time the last command has the status `Converged`, and the
+    /// camera is within 0.5 mm and 0.2 degrees of the goal, computed from the measured points for the joint
+    /// angles of the command. PBVS takes the part to lie on the plane of the work for that, or at the
+    /// measured distances. IBVS and the hybrid law take nothing but the pixels, if there are no distances.
+    /// An exposure that comes again counts once, and an image that was lost and bridged by the filter
+    /// starts the count again.
+    ///
+    /// The pixels of a small part hardly tell a shift of the camera from a tilt. Then the goal counts as
+    /// reached late or never, because the guide does not know it. In the runs below IBVS took 6 s with
+    /// points 120 mm apart, 20 s or more with 80 mm, and with 30 mm it was not there after 20 s. Without the
+    /// filter, a noise of 0.1 px was enough that the hybrid law never got the answer, and IBVS hardly ever.
+    ///
+    /// The largest errors that were left in the runs of the test `what_is_left_when_the_goal_is_reached`.
+    /// It starts up to 36 mm and 10 degrees from the goal, 350 mm above points that are 120, 80 and 30 mm
+    /// apart, with a noise of 0, 0.1 and 0.3 px and a calibration without error:
+    ///
+    /// | Law | Distance | Turn |
+    /// |---|---|---|
+    /// | Look-then-move | 0.29 mm | 0.59 degrees |
+    /// | PBVS | 0.17 mm | 0.15 degrees |
+    /// | IBVS | 0.56 mm | 0.09 degrees |
+    /// | Hybrid | 0.44 mm | 0.16 degrees |
     ///
     /// This is no measurement of the true pose. What the guide cannot see stays: errors of the
-    /// calibration and of the robot, the wrong height of a part that only one camera sees, and, with
-    /// look-then-move, the error of its one image. IBVS looks at the points only. If they fill a small part
-    /// of the image, a shift of the camera and a tilt cancel out there: with four points 80 mm apart, seen
-    /// from 350 mm, 1.8 mm and 0.26 degrees can be left.
+    /// calibration and of the robot, the wrong height of a part that PBVS or the filter takes to lie on the
+    /// plane of the work, faults of a detector that [`PoseReachUpdate::measured`] names, and, with
+    /// look-then-move, the error of its one image.
+    ///
+    /// The answer holds as long as the commands follow the newest image. Without a new one it ends when
+    /// that is older than the law accepts, 0.25 s if the settings are not changed.
     #[must_use]
     pub const fn goal_reached(&self) -> Option<Reached> {
         if self.settling.by_joints {
             Some(Reached::ByJointAngles)
-        } else if self.settling.images >= REACHED_IMAGES {
+        } else if self.settling.exposures >= REACHED_IMAGES {
             Some(Reached::ByImages)
         } else {
             None
@@ -403,6 +435,38 @@ fn steer(
     // The governor can make a hold of a motion, and the law has not seen that. Nor can it see that the
     // filter bridges a lost image.
     Ok((law.judge(t_s, command, predicted), predicted))
+}
+
+/// Whether the camera at the joint angles `q` (rad) is within [`REACHED_WITHIN`] of the goal, for the pose
+/// of the part that `seen` gives. That pose comes from what the law takes as known: measured distances if
+/// there are any, the plane of the work for PBVS, and only the pixels for the laws that control them.
+///
+/// The law cannot say this itself. IBVS and the hybrid law judge pixels, and a shift of the camera and a
+/// tilt can cancel out there. The speed does not tell it either, because the damping makes the law slow
+/// just in the directions that the pixels hardly show.
+fn is_at_goal(
+    law: GuidanceLawKind,
+    part_se3_cam_goal: &Isometry3<f64>,
+    now: &Tick<'_, PointSetObservation>,
+    q: &[f64],
+    seen: Option<&ObservationEnvelope<PointSetObservation>>,
+) -> vg_control::Result<bool> {
+    let Some((env, points)) = seen.and_then(|env| Some((env, env.payload.as_ref()?))) else {
+        return Ok(false);
+    };
+    let world_se3_part = if law == GuidanceLawKind::Pbvs || points.feature_depths_m.is_some() {
+        estimate_world_se3_object(env, points, now.assumed)?
+    } else {
+        let start = part_se3_cam_goal.inverse();
+        part_pose_from_pixels(points, now.assumed, &start)?
+            .map(|cam_se3_part| env.assumed_world_se3_camera_at_capture * cam_se3_part)
+    };
+    let Some(world_se3_part) = world_se3_part else {
+        return Ok(false);
+    };
+    let goal = world_se3_part * part_se3_cam_goal;
+    let error = cartesian_pose_error_cam(now.robot, q, now.assumed, &goal)?;
+    Ok(error.p_err.norm() <= REACHED_WITHIN.0 && error.r_err.norm() <= REACHED_WITHIN.1)
 }
 
 /// Why `points_m` are not those of a flat part; `None` if they are.
