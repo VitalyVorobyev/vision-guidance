@@ -242,8 +242,10 @@ pub struct Surface3dController {
     /// When the current acquisition phase (`Approaching` or `Searching`) began.
     acquisition_started_s: Option<f64>,
     consecutive_lock_frames: usize,
-    last_lock_seq: Option<u64>,
-    last_seq: Option<u64>,
+    /// Time stamps of the last exposure that was judged for the lock, and of the last one in
+    /// `history` (s). The result of an exposure may come more than once, and under another number.
+    last_lock_s: Option<f64>,
+    last_sample_s: Option<f64>,
     last_commanded_speed_m_s: f64,
     history: VecDeque<SeamSample3D>,
 }
@@ -266,9 +268,9 @@ impl Surface3dController {
             search_started_s: None,
             acquisition_started_s: None,
             consecutive_lock_frames: 0,
-            last_lock_seq: None,
-            last_seq: None,
-            last_commanded_speed_m_s: cfg.nominal_speed_m_s,
+            last_lock_s: None,
+            last_sample_s: None,
+            last_commanded_speed_m_s: 0.0,
             history: VecDeque::with_capacity(120),
             cfg,
         }
@@ -278,12 +280,10 @@ impl Surface3dController {
     pub fn set_approach_target(&mut self, target_cam_pose: Isometry3<f64>) {
         self.approach_target = Some(target_cam_pose);
         self.phase = LaserGuidancePhase::Approaching;
-        self.consecutive_lock_frames = 0;
-        self.last_lock_seq = None;
         self.search_origin_cam = None;
         self.search_started_s = None;
         self.acquisition_started_s = None;
-        self.history.clear();
+        self.reset_track();
     }
 
     /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state). An
@@ -291,12 +291,46 @@ impl Surface3dController {
     /// The seam samples from before the stop are dropped, since the part may have moved.
     pub fn reset_safety(&mut self) {
         self.safety.reset();
-        self.consecutive_lock_frames = 0;
         self.acquisition_started_s = None;
         self.search_started_s = None;
         self.search_origin_cam = None;
+        self.last_commanded_speed_m_s = 0.0;
+        self.reset_track();
+    }
+
+    /// Forget the samples of the seam and the count of the lock: the next observation has nothing to do
+    /// with those before. The phase and the timers go on.
+    pub fn reset_track(&mut self) {
+        self.consecutive_lock_frames = 0;
+        self.last_lock_s = None;
+        self.last_sample_s = None;
         self.history.clear();
-        self.last_seq = None;
+    }
+
+    /// Judge the time stamp of an observation when it arrives at `t_s`. One that is too far ahead stays
+    /// refused, also if the next step comes so late that its lead is within the limit by then.
+    pub fn note_arrival(
+        &mut self,
+        t_s: f64,
+        obs: &ObservationEnvelope<LocalSurfaceSeamObservation>,
+    ) {
+        self.safety.has_refused(t_s, obs);
+    }
+
+    /// A step for a robot with `dof` joints whose present angles the caller does not know. `reason`
+    /// says why, and `cause` is its kind, if it has one. The time counts as a hold, so the robot stops
+    /// if it lasts. A latched stop and a fault of the control clock come first, as in [`Self::step`].
+    pub fn hold(
+        &mut self,
+        t_sim: f64,
+        dof: usize,
+        latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
+        cause: Option<StopCause>,
+        reason: String,
+    ) -> RobotCommand {
+        self.last_commanded_speed_m_s = 0.0;
+        let halt = self.safety.hold_for(t_sim, latest_obs, cause, reason);
+        self.safety.judge(t_sim, halt.into_command(dof))
     }
 
     /// Latch a non-recoverable stop when the cross-sensor calibration watchdog flags a fault.
@@ -394,16 +428,16 @@ impl Surface3dController {
                     let raw_err = lock_goal - assumed_world_se3_cam_now.translation.vector;
                     // Strip longitudinal component along `obs_t` because the laser sheet sits ~18 mm ahead of optical center.
                     let align_err = (raw_err - obs_t * raw_err.dot(&obs_t)).norm();
-                    if self.last_lock_seq != Some(env.seq) {
-                        self.last_lock_seq = Some(env.seq);
+                    if self.last_lock_s != Some(env.capture_time_s) {
+                        self.last_lock_s = Some(env.capture_time_s);
                         if align_err <= 0.005 {
                             self.consecutive_lock_frames += 1;
                         } else {
                             self.consecutive_lock_frames = 0;
                         }
                     }
-                } else if self.last_lock_seq != Some(env.seq) {
-                    self.last_lock_seq = Some(env.seq);
+                } else if self.last_lock_s != Some(env.capture_time_s) {
+                    self.last_lock_s = Some(env.capture_time_s);
                     self.consecutive_lock_frames = 0;
                 }
             }
@@ -411,7 +445,7 @@ impl Surface3dController {
                 self.phase = LaserGuidancePhase::Tracking;
                 self.safety.clear_loss_timer();
                 self.history.clear();
-                self.last_seq = None;
+                self.last_sample_s = None;
             }
         }
 
@@ -611,14 +645,13 @@ impl Surface3dController {
         if let Err(halt) = self.safety.check_with(t_sim, latest_obs, |_| too_uncertain) {
             return Ok(halt.into_command(dof));
         }
-        let env = latest_obs.expect("safety verified payload exists");
-        let obs = env
-            .payload
-            .as_ref()
-            .expect("safety verified payload exists");
+        let seen = latest_obs.and_then(|env| Some((env.capture_time_s, env.payload.as_ref()?)));
+        let Some((capture_time_s, obs)) = seen else {
+            return Ok(Halt::hold("observation without a seam".to_owned()).into_command(dof));
+        };
 
-        if self.last_seq != Some(env.seq) {
-            self.last_seq = Some(env.seq);
+        if self.last_sample_s != Some(capture_time_s) {
+            self.last_sample_s = Some(capture_time_s);
             let sample = SeamSample3D {
                 pt: Vector3::new(
                     obs.seam_point_world_m[0],
@@ -945,7 +978,7 @@ mod tests {
         let before = ctrl.phase();
         let frames = cfg.lock_frames_required as u64;
         for seq in 1..=frames + 1 {
-            env.seq = seq;
+            (env.seq, env.capture_time_s) = (seq, 1e-3 * seq as f64);
             let result = ctrl.step(0.01, &robot, &Q, &blind, &pose, Some(&env));
             assert!(
                 matches!(result, Err(ControlError::MissingRole(_))),
@@ -955,7 +988,7 @@ mod tests {
         }
         // With the camera the same frames do end it.
         for seq in frames + 2..=2 * frames + 2 {
-            env.seq = seq;
+            (env.seq, env.capture_time_s) = (seq, 1e-3 * seq as f64);
             ctrl.step(0.01, &robot, &Q, &assumed, &pose, Some(&env))
                 .unwrap();
         }
@@ -1428,6 +1461,40 @@ mod tests {
             for sigma_mm in [4.5, f64::NAN] {
                 assert_eq!(run(Some(sigma_mm)), run(None), "{what}: {sigma_mm} mm");
             }
+        }
+    }
+
+    /// The camera is at the lock goal. One exposure that a host hands over three times, each time with a
+    /// new number, is one measurement: the lock needs three. Three exposures do lock.
+    #[test]
+    fn an_exposure_that_comes_again_counts_once() {
+        let (robot, assumed, env) = seam_setup();
+        let obs = env.payload.as_ref().unwrap();
+        let on_goal = Isometry3::from_parts(
+            Vector3::from(obs.seam_point_world_m).into(),
+            desired_surface_camera_rotation(Vector3::x(), Vector3::z()),
+        ) * Isometry3::translation(0.0, 0.0, -0.35);
+        for (period_s, phase, samples) in [
+            (0.0, LaserGuidancePhase::Searching, 1),
+            (0.01, LaserGuidancePhase::Tracking, 3),
+        ] {
+            let mut search = searching(10.0);
+            let mut track = Surface3dController::new(Surface3dControlConfig::default());
+            for i in 0..3_u32 {
+                let t = f64::from(i) * 0.01;
+                let mut env = env.clone();
+                (env.seq, env.capture_time_s) = (u64::from(i), f64::from(i) * period_s);
+                for ctrl in [&mut search, &mut track] {
+                    ctrl.step(t, &robot, &Q, &assumed, &on_goal, Some(&env))
+                        .unwrap();
+                }
+            }
+            assert_eq!(search.phase(), phase, "an exposure every {period_s} s");
+            assert_eq!(
+                track.history.len(),
+                samples,
+                "an exposure every {period_s} s"
+            );
         }
     }
 
