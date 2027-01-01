@@ -1176,20 +1176,20 @@ impl LoopMode for ImageMode {
         // A program at a robot knows the time stamp and the robot states, not the exposure. Without a
         // pose at the time of the stamp it cannot use the image.
         let guide = host.guide();
-        let Ok(world_se3_camera) = guide.camera_pose_at(s.cap_stamp_s) else {
+        let Ok(pose) = guide.camera_pose_at(s.cap_stamp_s) else {
             return Ok(());
         };
         let images = match &right {
             Some(right) => WristImages::Pair {
                 left: &left,
                 right,
-                world_se3_eyes: guide.stereo_poses_at(s.cap_stamp_s)?,
+                world_se3_eyes: guide.stereo_poses_at(s.cap_stamp_s)?.value,
             },
             None => WristImages::One(&left),
         };
         let frame = ContourFrame {
             capture_time_s: s.cap_stamp_s,
-            world_se3_camera,
+            world_se3_camera: pose.value,
             images,
         };
         let Some(mut update) = host.perceive(&frame)? else {

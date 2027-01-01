@@ -13,7 +13,10 @@ use vg_core::{
 use super::update::{ContourNotice, ContourUpdate};
 use crate::error::{Result, RuntimeError};
 use crate::newest::NewestObservation;
-use crate::robot::{GuideCommand, JointHistory, MAX_EXTRAPOLATION_S, RobotState, TIME_EPS_S};
+use crate::robot::{
+    AtTime, GuideCommand, JointHistory, MAX_EXTRAPOLATION_S, MAX_STATE_DISORDER_S, RobotState,
+    TIME_EPS_S,
+};
 
 /// What is known of a loss, for the reason of a hold or a stop.
 #[derive(Clone, Debug, Default)]
@@ -52,8 +55,8 @@ pub struct ContourGuide {
     /// The clock of the robot states went back or gave no finite time.
     state_clock_fault: Option<String>,
     newest: NewestObservation<LocalEdgeObservation>,
-    /// The number that `newest` came with.
-    newest_number: u64,
+    /// [`ContourUpdate::track`] of the last update.
+    track: Option<u64>,
     /// How many observations have arrived, also before a restart.
     arrived: u64,
     loss: LossReport,
@@ -90,7 +93,7 @@ impl ContourGuide {
             command_validity_s,
             state_clock_fault: None,
             newest: NewestObservation::default(),
-            newest_number: 0,
+            track: None,
             arrived: 0,
             loss: LossReport::default(),
         })
@@ -100,14 +103,16 @@ impl ContourGuide {
     ///
     /// # Errors
     /// [`RuntimeError::RobotState`] for a state that cannot be used; it is not stored. A wrong number of
-    /// joints or an angle that is not finite changes nothing else. A time that goes back or is not
-    /// finite is a fault of the clock: the following commands hold and then stop the arm, until
+    /// joints, an angle that is not finite, and a state that is up to 10 ms older than the newest one,
+    /// because another overtook it, change nothing else. A time that goes back further or is not finite
+    /// is a fault of the clock: the following commands hold and then stop the arm, until
     /// [`Self::restart`].
     pub fn push_robot_state(&mut self, state: RobotState) -> Result<()> {
         let (t_s, newest_s) = (state.t_s, self.joints.newest().map(|s| s.t_s));
         let joints_are_good =
             state.q.len() == self.robot.dof() && state.q.iter().all(|q| q.is_finite());
-        let clock_is_good = t_s.is_finite() && newest_s.is_none_or(|newest_s| t_s >= newest_s);
+        let oldest_s = newest_s.map(|s| s - MAX_STATE_DISORDER_S - TIME_EPS_S);
+        let clock_is_good = t_s.is_finite() && oldest_s.is_none_or(|oldest_s| t_s >= oldest_s);
         let result = self.joints.push(state);
         if joints_are_good
             && !clock_is_good
@@ -122,52 +127,67 @@ impl ContourGuide {
     /// Pose of the wrist camera in the world at `t_s`, the time stamp of an exposure, for
     /// [`ContourFrame`](crate::ContourFrame).
     ///
+    /// If [`AtTime::extrapolated_s`] is above 0, the arm was not yet heard of after the exposure. Where
+    /// it can, a host waits for the next robot state and asks again. Both time stamps have to be made
+    /// where the image and the angles are measured: one that is made on arrival has the delay of the way
+    /// in it, and at 45 mm/s each 10 ms of it is an error of 0.45 mm that nothing here can see.
+    ///
     /// # Errors
-    /// [`RuntimeError::MissingRole`] without a wrist camera, and [`RuntimeError::RobotState`] for a time
-    /// that the robot states do not cover. Without a pose the image cannot be used.
-    pub fn camera_pose_at(&self, t_s: f64) -> Result<Isometry3<f64>> {
+    /// [`RuntimeError::MissingRole`] without a wrist camera, and [`RuntimeError::RobotState`] as
+    /// [`JointHistory::at`] has it. Without a pose the image cannot be used. A host that leaves such
+    /// images out has to report it: if all are left out, for example because the clock of the camera is
+    /// far ahead, the guide only knows that no observation comes, and stops because of that.
+    pub fn camera_pose_at(&self, t_s: f64) -> Result<AtTime<Isometry3<f64>>> {
         let camera = self.assumed.wrist_camera()?;
-        Ok(self.robot.tcp_pose(&self.joints.at(t_s)?) * camera.parent_se3_camera)
+        let joints = self.joints.at(t_s)?;
+        Ok(joints.map(|q| self.robot.tcp_pose(&q) * camera.parent_se3_camera))
     }
 
     /// Poses of the left and the right eye of the wrist stereo pair, as [`Self::camera_pose_at`].
     ///
     /// # Errors
     /// As [`Self::camera_pose_at`], for the stereo pair.
-    pub fn stereo_poses_at(&self, t_s: f64) -> Result<[Isometry3<f64>; 2]> {
+    pub fn stereo_poses_at(&self, t_s: f64) -> Result<AtTime<[Isometry3<f64>; 2]>> {
         let rig = self.assumed.wrist_stereo()?;
-        let world_se3_tool0 = self.robot.tcp_pose(&self.joints.at(t_s)?);
-        Ok([&rig.left, &rig.right].map(|eye| world_se3_tool0 * eye.parent_se3_camera))
+        let joints = self.joints.at(t_s)?;
+        Ok(joints.map(|q| {
+            let world_se3_tool0 = self.robot.tcp_pose(&q);
+            [&rig.left, &rig.right].map(|eye| world_se3_tool0 * eye.parent_se3_camera)
+        }))
     }
 
-    /// Take the result of an image. It arrives at `t_now_s` and takes the place of the one before.
+    /// Take the result of an image. It arrives at `t_now_s` and takes the place of the one before, so a
+    /// host may leave out all but the newest.
     ///
     /// An observation from the future, or one that is too old, is taken as well: the commands say that
-    /// it is refused, and why.
+    /// it is refused, and why. The guide gives the observation its number, the count of those that it
+    /// has taken. A new [`ContourUpdate::track`] starts the filter of the controller afresh.
     ///
     /// # Errors
-    /// [`RuntimeError::Frame`] for an arrival time that is not finite, and for an observation that is
-    /// not newer than the one before: neither its number nor its time stamp is above. Nothing changes.
+    /// [`RuntimeError::Frame`] for an arrival time that is not finite, and for an observation that was
+    /// exposed before the one that the guide has. Nothing changes.
     pub fn push_update(&mut self, t_now_s: f64, mut update: ContourUpdate) -> Result<()> {
         if !t_now_s.is_finite() {
             return Err(RuntimeError::Frame(format!("it arrives at {t_now_s} s")));
         }
-        let ObservationEnvelope {
-            seq,
-            capture_time_s,
-            ..
-        } = update.observation;
-        let is_newer = |newest: &ObservationEnvelope<_>| {
-            seq > self.newest_number || capture_time_s > newest.capture_time_s
-        };
-        if let Some(newest) = self.newest.latest()
-            && !self.newest.came_from_future()
-            && !is_newer(newest)
+        // A time stamp from the future orders nothing: every later image would be refused.
+        if let Some(newest) = self
+            .newest
+            .latest()
+            .filter(|_| !self.newest.came_from_future())
+            && update.observation.capture_time_s < newest.capture_time_s
         {
             return Err(RuntimeError::Frame(format!(
-                "observation {seq} of {capture_time_s} s arrives after observation {} of {} s",
-                self.newest_number, newest.capture_time_s
+                "its observation is {:.1} ms older than the newest one",
+                (newest.capture_time_s - update.observation.capture_time_s) * 1000.0
             )));
+        }
+        if self
+            .track
+            .replace(update.track)
+            .is_some_and(|track| track != update.track)
+        {
+            self.controller.reset_after_recovery();
         }
         for notice in &update.notices {
             match notice {
@@ -175,14 +195,12 @@ impl ContourGuide {
                 ContourNotice::CalibrationFault { detail, .. } => self
                     .controller
                     .latch_stop(StopCause::CalibrationFault, detail.clone()),
-                ContourNotice::Relocalized { .. } => self.controller.reset_after_recovery(),
-                ContourNotice::FoundAgain => {}
+                ContourNotice::Relocalized { .. } | ContourNotice::FoundAgain => {}
             }
         }
         self.loss.latest = update.loss;
         update.observation.arrival_time_s = t_now_s;
         // The controller tells observations apart by their number, and a new perceiver counts from 1.
-        self.newest_number = seq;
         self.arrived += 1;
         update.observation.seq = self.arrived;
         self.controller.note_arrival(t_now_s, &update.observation);
@@ -192,6 +210,9 @@ impl ContourGuide {
 
     /// The command for `t_now_s`, from the newest robot state and the newest observation.
     ///
+    /// The joint angles count as those of `t_now_s`. Their age is not made up for, so push the state
+    /// of a period before asking for its command: at 45 mm/s, each 10 ms of age is 0.45 mm.
+    ///
     /// A command always comes with a status. Without a usable observation, without a robot state that is
     /// at most [`MAX_EXTRAPOLATION_S`] old, and after a fault of a clock it is a hold, and a stop when
     /// that lasts for `max_dropout_s` of the control settings. The stop stays until [`Self::restart`].
@@ -199,9 +220,17 @@ impl ContourGuide {
     /// # Errors
     /// [`RuntimeError::Control`] if the controller finds no joint velocities. There is no command then,
     /// and the last one is not extended: the host stops the arm when its validity ends. The time counts
-    /// as a hold.
+    /// as a hold. [`RuntimeError::ControlTime`] for a time that is not finite, because no validity could
+    /// be given: that is a fault of the clock, and the following commands hold and then stop.
     pub fn command(&mut self, t_now_s: f64) -> Result<GuideCommand> {
         let newest = self.newest.latest();
+        if !t_now_s.is_finite() {
+            // The controller remembers the fault of the clock for the commands that follow.
+            let (cause, why) = (Some(StopCause::ClockFault), String::new());
+            self.controller
+                .hold(t_now_s, self.robot.dof(), newest, cause, why);
+            return Err(RuntimeError::ControlTime(format!("it is {t_now_s} s")));
+        }
         let mut command = match joints_for(&self.joints, self.state_clock_fault.as_ref(), t_now_s) {
             Ok(q) => self
                 .controller
@@ -246,6 +275,7 @@ impl ContourGuide {
         self.joints.clear();
         self.state_clock_fault = None;
         self.newest = NewestObservation::default();
+        self.track = None;
         self.loss = LossReport::default();
     }
 }
@@ -265,7 +295,6 @@ fn joints_for<'a>(
     let Some(newest) = joints.newest() else {
         return Err((lost, "no robot state has arrived yet".to_owned()));
     };
-    // The controller judges a control time that is not finite: with it, no comparison holds.
     let age_s = t_now_s - newest.t_s;
     let [age_ms, lead_ms] = [age_s, -age_s].map(|s| s * 1000.0);
     if -age_s > MAX_CAPTURE_LEAD_S + TIME_EPS_S {

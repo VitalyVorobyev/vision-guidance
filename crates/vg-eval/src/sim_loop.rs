@@ -343,6 +343,14 @@ pub(crate) struct LoopKernel<'a> {
 /// behind by less than that gives the first images a pose.
 pub(crate) const REST_BEFORE_START_S: f64 = 2.0;
 
+/// Times at which the arm at rest reports its angles before it starts at `start_s` (s): every 50 ms,
+/// half of the longest gap that the runtime accepts.
+pub(crate) fn times_at_rest(start_s: f64) -> impl Iterator<Item = f64> {
+    const PERIOD_S: f64 = 0.05;
+    let n = (REST_BEFORE_START_S / PERIOD_S).round() as u32;
+    (0..n).map(move |i| start_s - REST_BEFORE_START_S + f64::from(i) * PERIOD_S)
+}
+
 /// Time between two images of the wrist camera (s).
 pub(crate) fn camera_period_s(cfg: &ScenarioConfig) -> f64 {
     1.0 / cfg.timing.camera_fps.max(1.0)
@@ -393,7 +401,9 @@ impl<'a> LoopKernel<'a> {
             q: self.q.clone(),
         };
         if self.joints.newest().is_none() {
-            self.joints.push(state(t_sim - REST_BEFORE_START_S))?;
+            for t_s in times_at_rest(t_sim) {
+                self.joints.push(state(t_s))?;
+            }
         }
         self.joints.push(state(t_sim))?;
         let t = &self.cfg.timing;
@@ -402,7 +412,7 @@ impl<'a> LoopKernel<'a> {
         let q = self
             .joints
             .at(stamp_s.clamp(*known.start(), *known.end()))?;
-        Ok((stamp_s, q))
+        Ok((stamp_s, q.value))
     }
 
     /// The eye-in-hand camera timer has elapsed at `t_sim`.

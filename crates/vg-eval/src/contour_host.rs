@@ -12,7 +12,7 @@ use vg_runtime::{
 };
 use vg_sim::{ObservationQueue, TimingPerturbations, Workcell};
 
-use crate::sim_loop::{REST_BEFORE_START_S, base_summary};
+use crate::sim_loop::{base_summary, times_at_rest};
 
 #[cfg(test)]
 mod tape;
@@ -57,7 +57,9 @@ impl ContourHost {
             queue: ObservationQueue::new(),
             on_the_way: VecDeque::new(),
         };
-        host.push_robot_state(-REST_BEFORE_START_S, q0)?;
+        for t_s in times_at_rest(0.0) {
+            host.push_robot_state(t_s, q0)?;
+        }
         Ok(host)
     }
 
@@ -73,8 +75,11 @@ impl ContourHost {
     pub(crate) fn push_robot_state(&mut self, t_s: f64, q: &[f64]) -> Result<()> {
         let state = RobotState { t_s, q: q.to_vec() };
         #[cfg(test)]
-        tape::record(|| tape::Call::State(state.clone()));
-        Ok(self.guide.push_robot_state(state)?)
+        let call = tape::prepare(|| tape::Call::State(state.clone()));
+        let answer = self.guide.push_robot_state(state);
+        #[cfg(test)]
+        tape::record(call, &answer);
+        Ok(answer?)
     }
 
     /// See [`ContourPerceiver::perceive`]; `None` without a perceiver.
@@ -82,10 +87,10 @@ impl ContourHost {
         let Some(perceiver) = &mut self.perceiver else {
             return Ok(None);
         };
-        let update = perceiver.perceive(frame)?;
+        let answer = perceiver.perceive(frame);
         #[cfg(test)]
-        tape::record(|| tape::Call::perceive(frame, &update));
-        Ok(Some(update))
+        tape::record(tape::prepare(|| tape::Call::perceive(frame)), &answer);
+        Ok(Some(answer?))
     }
 
     /// See [`ContourPerceiver::check_proposal`].
@@ -98,10 +103,13 @@ impl ContourHost {
         let Some(perceiver) = &mut self.perceiver else {
             return Ok(ProposalOutcome::NotChecked);
         };
-        let outcome = perceiver.check_proposal(t_now_s, proposed_at_s, proposal)?;
+        let answer = perceiver.check_proposal(t_now_s, proposed_at_s, proposal);
         #[cfg(test)]
-        tape::record(|| tape::Call::check(t_now_s, proposed_at_s, proposal, &outcome));
-        Ok(outcome)
+        {
+            let call = || tape::Call::Check(t_now_s, proposed_at_s, Box::new(proposal.clone()));
+            tape::record(tape::prepare(call), &answer);
+        }
+        Ok(answer?)
     }
 
     /// Send the result of an image that was really exposed at `exposed_at_s` on its way to the guide.
@@ -135,18 +143,21 @@ impl ContourHost {
             };
             update.observation = observation;
             #[cfg(test)]
-            tape::record(|| tape::Call::Update(t_sim, Box::new(update.clone())));
-            self.guide.push_update(t_sim, update)?;
+            let call = tape::prepare(|| tape::Call::Update(t_sim, Box::new(update.clone())));
+            let answer = self.guide.push_update(t_sim, update);
+            #[cfg(test)]
+            tape::record(call, &answer);
+            answer?;
         }
         Ok(())
     }
 
     /// The command for `t_sim`.
     pub(crate) fn command(&mut self, t_sim: f64) -> Result<RobotCommand> {
-        let command = self.guide.command(t_sim)?;
+        let answer = self.guide.command(t_sim);
         #[cfg(test)]
-        tape::record(|| tape::Call::Command(t_sim, command.clone()));
-        Ok(command.command)
+        tape::record(tape::prepare(|| tape::Call::Command(t_sim)), &answer);
+        Ok(answer?.command)
     }
 
     /// The newest observation that the guide has, for the log.

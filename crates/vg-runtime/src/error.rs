@@ -18,6 +18,10 @@ pub enum RuntimeError {
     #[error("robot state: {0}")]
     RobotState(String),
 
+    /// The time of a command is not a time.
+    #[error("control time: {0}")]
+    ControlTime(String),
+
     /// An image, its time stamp or its camera pose cannot be used.
     #[error("camera frame: {0}")]
     Frame(String),

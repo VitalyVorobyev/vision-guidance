@@ -215,7 +215,7 @@ fn a_host_gets_from_an_image_to_a_command() {
     guide.push_robot_state(state(1.0)).unwrap();
     let live = ContourFrame {
         capture_time_s: 1.0,
-        world_se3_camera: guide.camera_pose_at(1.0).unwrap(),
+        world_se3_camera: guide.camera_pose_at(1.0).unwrap().value,
         images: WristImages::One(&image),
     };
     let update = perceiver.perceive(&live).unwrap();
@@ -365,6 +365,66 @@ fn a_fault_of_a_clock_stops_the_arm_until_a_restart() {
     }
 }
 
+/// One state came 0.1 ms too late, another one 10.1 ms.
+#[test]
+fn a_robot_state_that_was_overtaken_is_no_fault_of_the_clock() {
+    for (back_s, status) in [
+        (0.0001, ControllerStatus::Tracking),
+        (0.0101, ControllerStatus::Hold),
+    ] {
+        let mut guide = guide();
+        guide.push_robot_state(state(1.0)).unwrap();
+        guide.push_update(1.0, seen(1, 1.0)).unwrap();
+        let error = guide.push_robot_state(state(1.0 - back_s)).unwrap_err();
+        assert!(matches!(error, RuntimeError::RobotState(_)), "{error}");
+        assert_eq!(guide.command(1.0).unwrap().command.status, status);
+    }
+}
+
+#[test]
+fn a_control_time_that_is_not_finite_gives_no_command() {
+    for t_s in [f64::NAN, f64::INFINITY] {
+        let mut guide = guide();
+        guide.push_robot_state(state(1.0)).unwrap();
+        guide.push_update(1.0, seen(1, 1.0)).unwrap();
+        let error = guide.command(t_s).unwrap_err();
+        assert!(matches!(error, RuntimeError::ControlTime(_)), "{error}");
+        let (at_s, stop) = until_stop(&mut guide, 1.0, true);
+        assert!((at_s - 1.5).abs() < 1e-9, "{at_s}");
+        assert_eq!(stop.command.stop_cause, Some(StopCause::ClockFault));
+    }
+}
+
+/// The images come at 25 Hz until 1.0 s, and then no update comes at all, not even a `Lost`. The
+/// limits are the default ones: a hold when the newest image is older than 0.25 s, and a stop after
+/// 0.5 s on hold.
+#[test]
+fn without_any_update_the_arm_goes_on_until_the_newest_image_is_too_old() {
+    let mut guide = guide();
+    let mut first_hold_s = None;
+    for i in 0..200 {
+        let t_s = 0.8 + f64::from(i) * DT_S;
+        guide.push_robot_state(state(t_s)).unwrap();
+        if i % 4 == 0 && i <= 20 {
+            guide.push_update(t_s, seen(1, t_s)).unwrap();
+        }
+        let command = guide.command(t_s).unwrap();
+        match command.command.status {
+            ControllerStatus::Hold => {
+                first_hold_s.get_or_insert(t_s);
+            }
+            ControllerStatus::Stopped => {
+                assert!((first_hold_s.unwrap() - 1.26).abs() < 1e-9);
+                assert!((t_s - 1.76).abs() < 1e-9, "{t_s}");
+                assert_eq!(command.command.stop_cause, Some(StopCause::ObservationLost));
+                return;
+            }
+            _ => assert!(first_hold_s.is_none()),
+        }
+    }
+    panic!("no stop");
+}
+
 #[test]
 fn an_observation_from_the_future_or_too_old_does_not_move_the_arm() {
     // 41 ms ahead of a limit of 40 ms; 260 ms old with a limit of 250 ms.
@@ -395,16 +455,57 @@ fn the_time_stamp_is_judged_when_the_observation_arrives() {
     assert_eq!(command.command.status, ControllerStatus::Hold);
 }
 
+/// The result of the image of 0.8 s comes after that of 1.0 s, with the higher number.
 #[test]
-fn observations_must_come_in_order() {
-    let mut guide = guide();
-    guide.push_update(1.0, seen(2, 1.0)).unwrap();
-    for seq in [1, 2] {
-        let error = guide.push_update(1.01, seen(seq, 0.9)).unwrap_err();
-        assert!(matches!(error, RuntimeError::Frame(_)), "{error}");
+fn an_image_from_before_the_newest_one_is_refused() {
+    let (mut with, mut without) = (guide(), guide());
+    for guide in [&mut with, &mut without] {
+        guide.push_robot_state(state(1.0)).unwrap();
+        guide.push_update(1.0, seen(1, 1.0)).unwrap();
     }
-    assert!(guide.push_update(f64::NAN, seen(3, 1.0)).is_err());
-    assert_eq!(guide.newest_observation().unwrap().capture_time_s, 1.0);
+    let mut older = seen(2, 0.8);
+    older.observation.payload.as_mut().unwrap().lateral_error_mm = 5.0;
+    older.track = 7;
+    older.notices.push(ContourNotice::CalibrationFault {
+        detail: String::new(),
+        limit_px: 0.4,
+    });
+    let error = with.push_update(1.01, older).unwrap_err();
+    assert!(matches!(error, RuntimeError::Frame(_)), "{error}");
+    assert!(with.push_update(f64::NAN, seen(3, 1.0)).is_err());
+    assert_eq!(format!("{with:?}"), format!("{without:?}"));
+
+    // A proposal is accepted in the image that was measured last, with the same time stamp.
+    with.push_update(1.01, seen(1, 1.0)).unwrap();
+}
+
+/// The part was moved by 12 mm. The filter takes such a step for a wrong measurement, unless the
+/// perceiver says that it took up the edge anew. That holds also if the update with the notice is lost.
+#[test]
+fn a_new_start_of_the_track_reaches_the_filter_when_updates_are_lost() {
+    for (new_track, predicted) in [(1, true), (2, false)] {
+        let control = ContourControlConfig {
+            use_delay_filter: true,
+            ..ContourControlConfig::default()
+        };
+        let mut guide = ContourGuide::new(robot(), assumed(), POINT, control, 0.05).unwrap();
+        for i in 0..=10 {
+            let t_s = 1.0 + f64::from(i) * 0.04;
+            let mut update = seen(1 + i as u64, t_s);
+            update.track = 1;
+            if i == 10 {
+                update.track = new_track;
+                let edge = update.observation.payload.as_mut().unwrap();
+                for (at, normal) in edge.edge_point_world_m.iter_mut().zip(edge.normal_world) {
+                    *at += mm(12.0) * normal;
+                }
+            }
+            guide.push_robot_state(state(t_s)).unwrap();
+            guide.push_update(t_s, update).unwrap();
+            guide.command(t_s).unwrap();
+        }
+        assert_eq!(guide.last_command_was_predicted(), predicted, "{new_track}");
+    }
 }
 
 /// The old perceiver has measured 1000 images when a new one takes its place and counts from 1.
@@ -417,10 +518,6 @@ fn a_new_perceiver_goes_on_behind_a_running_guide() {
         let mut guide = guide();
         guide.push_robot_state(state(1.0)).unwrap();
         guide.push_update(1.0, seen(1000, stamp_s)).unwrap();
-        // An older image of the old perceiver that comes late is refused all the same.
-        if stamp_s < 2.0 {
-            assert!(guide.push_update(1.0, seen(999, 0.96)).is_err());
-        }
         guide.push_robot_state(state(1.04)).unwrap();
         guide.push_update(1.04, seen(1, 1.04)).expect(what);
         let command = guide.command(1.04).unwrap();
@@ -566,7 +663,10 @@ fn a_proposal_counts_only_if_a_recent_wrist_image_agrees() {
     assert!(matches!(none, Ok(ProposalOutcome::NotChecked)));
 
     let image = view(&robot().tcp_pose(&Q), moved);
-    perceiver.perceive(&frame(1.0, &image)).unwrap();
+    let before = perceiver.perceive(&frame(1.0, &image)).unwrap();
+    let mut another = ContourPerceiver::new(assumed(), contour(), perception(true)).unwrap();
+    let elsewhere = another.perceive(&frame(0.96, &image)).unwrap();
+    assert_ne!(elsewhere.track, before.track);
     // A wrist image that is older than the proposal, too old now, or from the future.
     for (t_now_s, proposed_at_s) in [(1.1, 1.05), (1.26, 1.0), (0.95, 0.95)] {
         let outcome = perceiver.check_proposal(t_now_s, proposed_at_s, &proposal(moved));
@@ -584,6 +684,10 @@ fn a_proposal_counts_only_if_a_recent_wrist_image_agrees() {
     };
     assert!((shift_mm - 12.0).abs() < 1e-3, "{shift_mm}");
     assert_eq!(update.observation.capture_time_s, 1.0);
+    let next = perceiver.perceive(&frame(1.04, &image)).unwrap();
+    assert!(next.notices.is_empty());
+    assert_eq!(next.track, update.track);
+    assert_ne!(next.track, before.track);
     let again = perceiver.check_proposal(1.02, 1.0, &proposal(moved));
     assert!(matches!(again, Ok(ProposalOutcome::Known)));
 }
