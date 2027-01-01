@@ -13,7 +13,7 @@ use vg_core::{
 };
 
 use crate::contour::DEFAULT_STANDOFF_M;
-use crate::error::Result;
+use crate::error::{Result, check_joints};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::safety::{Halt, SafetyConfig, SafetyMonitor};
 
@@ -328,26 +328,29 @@ impl Surface3dController {
         assumed_world_se3_cam_now: &Isometry3<f64>,
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
-        if let Err(error) = self.safety.check_joints(t_sim, robot, q, latest_obs) {
+        let result = check_joints(robot, q).and_then(|()| {
+            self.command(
+                t_sim,
+                robot,
+                q,
+                assumed,
+                assumed_world_se3_cam_now,
+                latest_obs,
+            )
+        });
+        let result = self
+            .safety
+            .finish_step(t_sim, robot.dof(), latest_obs, result);
+        let moves = |command: &RobotCommand| {
+            !matches!(
+                command.status,
+                ControllerStatus::Hold | ControllerStatus::Stopped
+            )
+        };
+        if !result.as_ref().is_ok_and(moves) {
             self.last_commanded_speed_m_s = 0.0;
-            return Err(error);
         }
-        let command = self.command(
-            t_sim,
-            robot,
-            q,
-            assumed,
-            assumed_world_se3_cam_now,
-            latest_obs,
-        )?;
-        let command = self.safety.judge(t_sim, command);
-        if matches!(
-            command.status,
-            ControllerStatus::Hold | ControllerStatus::Stopped
-        ) {
-            self.last_commanded_speed_m_s = 0.0;
-        }
-        Ok(command)
+        result
     }
 
     fn command(

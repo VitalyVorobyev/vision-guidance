@@ -206,9 +206,10 @@ impl ContourFollowerController {
         latest_obs: Option<&ObservationEnvelope<LocalEdgeObservation>>,
     ) -> Result<RobotCommand> {
         self.last_is_predicted = false;
-        self.safety.check_joints(t_sim, model, q, latest_obs)?;
-        let command = self.command(t_sim, model, q, assumed, latest_obs)?;
-        Ok(self.safety.judge(t_sim, command))
+        let result = check_joints(model, q)
+            .and_then(|()| self.command(t_sim, model, q, assumed, latest_obs));
+        self.safety
+            .finish_step(t_sim, model.dof(), latest_obs, result)
     }
 
     fn command(
@@ -1021,5 +1022,21 @@ mod tests {
             assert!(!named[10], "{what}: still slow");
             assert_eq!(named[79], limited, "{what}: {named:?}");
         }
+    }
+
+    /// The filter bridges a lost frame, and then the joint angles of a step do not fit the robot. That
+    /// step moved on nothing, so it did not move on a prediction either.
+    #[test]
+    fn a_step_that_failed_was_not_predicted() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        let mut ctrl = follower(true, false);
+        let seen = edge_envelope(1, 0.0);
+        ctrl.step(0.0, &robot, &Q, &assumed, Some(&seen)).unwrap();
+        let lost = lost_envelope(2, 0.01);
+        ctrl.step(0.01, &robot, &Q, &assumed, Some(&lost)).unwrap();
+        assert!(ctrl.last_step_was_predicted());
+        let result = ctrl.step(0.02, &robot, &Q[..5], &assumed, Some(&lost));
+        assert!(result.is_err());
+        assert!(!ctrl.last_step_was_predicted());
     }
 }

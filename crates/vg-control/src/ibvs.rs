@@ -9,7 +9,7 @@ use vg_core::{
     PointSetObservation, RobotCommand,
 };
 
-use crate::error::Result;
+use crate::error::{Result, check_joints};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::safety::{SafetyConfig, SafetyMonitor, not_the_wrist_camera};
 
@@ -97,9 +97,10 @@ impl IbvsController {
         assumed: &AssumedCalibration,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
-        self.safety.check_joints(t_sim, model, q, latest_obs)?;
-        let command = self.command(t_sim, model, q, assumed, latest_obs)?;
-        Ok(self.safety.judge(t_sim, command))
+        let result = check_joints(model, q)
+            .and_then(|()| self.command(t_sim, model, q, assumed, latest_obs));
+        self.safety
+            .finish_step(t_sim, model.dof(), latest_obs, result)
     }
 
     fn command(
