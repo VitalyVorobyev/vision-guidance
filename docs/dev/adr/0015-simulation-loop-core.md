@@ -29,17 +29,19 @@ is quoted with its seed.
      (auxiliary sensors on their own timers), `capture_due` (default: the camera timer),
      `capture`, `deliver`, `control`, `score` (returns `StepExtras`) and `finish`
      (builds the outcome). `run_loop(kernel, mode, sink)` drives it.
-   - `ObsChannel<T>` wraps an `ObservationQueue<T>` and the latest delivered envelope for
-     any payload type. Modes own their channels, so a new mode brings its own observation
-     type. `base_summary` / `lost_summary` / `effective_obs_status` build the observation
-     summary; `solve_camera_ik` the start configuration.
+   - `ObsChannel<T>` wraps an `ObservationQueue<T>`, which simulates the delay, and the
+     `vg_runtime::NewestObservation<T>` that it fills, for any payload type. Modes own their
+     channels, so a new mode brings its own observation type. `base_summary` / `lost_summary`
+     build the observation summary; `solve_camera_ik` the start configuration.
    - `assemble_step_record(StepCommon, StepExtras)` is the only place a `StepRecord` is
      put together; `build_experiment_log` / `scenario_log` the only place an
      `ExperimentLog` is.
 2. **Modes.** `AnalyticalMode`, `ImageMode` (acquisition, global relocalisation, false-proposal
    injection, stereo and mono tracking, truth scoring as named stages; it keeps its
    Tier-3 relocalisation channel and gate inside its hooks), `LaserMode` and
-   `PoseReachMode`. The public `run_*` functions and their signatures are unchanged.
+   `PoseReachMode`. The modes that follow a contour are hosts of `vg-runtime`
+   ([ADR 0023](0023-session-api-without-io.md)): they render, delay and score, and the crate
+   measures and commands. The public `run_*` functions and their signatures are unchanged.
 3. **RNG-order contract.** Per step, `run_loop` calls: resolve poses and the true object
    pose → `begin_step` → (if due) advance the timer, `capture` → `deliver` → `control` →
    `score` → actuator step → `StepRecord`. A mode draws from the kernel's RNG only where
@@ -70,5 +72,6 @@ is quoted with its seed.
 - Per-step state that crosses hooks (overlay, recovery event, laser profile) lives in the
   mode and is taken in `score`; a mode that forgets to take it would leak it into the next
   step, which the golden guard would catch for the presets.
-- The replay runner (`replay_dataset.rs`) is not a closed loop and stays separate; it uses
-  the shared `ExperimentLog` builder.
+- The replay runner (`replay_dataset.rs`) is not a closed loop and has no `LoopMode`. It calls
+  the same perceiver and guide of `vg-runtime` as the image runner, and uses the shared
+  `ExperimentLog` builder.

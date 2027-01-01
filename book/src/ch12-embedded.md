@@ -63,10 +63,12 @@ The per-frame fields are those that chapter 8 identified as necessary: the captu
 time, the arrival time, and the camera pose and joint angles **at capture**. A
 recording that lacks them cannot be replayed correctly, whatever the image quality.
 
-`run_replay_dataset` processes the frames in order. For each one it loads the PNG,
-runs `track_local_edge` (chapter 6) with the frame's camera pose and the manifest's
-prior outline, wraps the result in an `ObservationEnvelope`, and calls
-`ContourFollowerController::step` (chapter 7) with the recorded joint angles. The
+`run_replay_dataset` processes the frames in order. For each one it loads the PNG and
+gives it, with the frame's time and camera pose, to a `ContourPerceiver`, which tracks the
+edge of the manifest's prior outline (chapter 6). A `ContourGuide` gets the recorded joint
+angles and the observation and returns the command of the contour follower (chapter 7).
+Both come from the crate `vg-runtime`, and the simulated runs on images use them too. A
+frame without good joint angles ends the replay with an error that names the frame. The
 output is an `ExperimentLog` like that of any simulated run.
 
 What replay is and is not:
@@ -186,8 +188,9 @@ No literature is cited for this chapter. Project documents (listed in
 
 ## Exercises
 
-1. A recording has images and capture times but no joint angles. Which step of
-   `run_replay_dataset` fails to be meaningful, and what error does equation (8.4)
+1. A recording has images and capture times but no joint angles. Which of its
+   results would be wrong if `run_replay_dataset` took the home position of the arm instead
+   of refusing it, and what error does equation (8.4)
    predict for a camera travelling at 40 mm/s if the pose is taken 50 ms late?
 2. Replay is open-loop for the robot. Give an example of a controller defect that
    replay would reveal, and one that it cannot reveal.
