@@ -15,12 +15,14 @@
 //! | [`GuidanceLawKind::Ibvs`] | image-based visual servoing on point features | same |
 //! | [`GuidanceLawKind::Hybrid25d`] | 2-1/2-D visual servoing | Malis, Chaumette & Boudet, "2 1/2 D visual servoing", IEEE Trans. Robotics and Automation 15(2), 1999 |
 
+use std::fmt::Debug;
+
 use etendue_kinematics::RobotModel;
 use nalgebra::{Isometry3, Point3};
 use serde::{Deserialize, Serialize};
 use vg_core::{
     AssumedCalibration, CalibrationBridge, ControllerStatus, ObservationEnvelope,
-    PointSetObservation, RobotCommand,
+    PointSetObservation, RobotCommand, StopCause,
 };
 
 use crate::error::{Result, check_joints};
@@ -303,7 +305,7 @@ pub struct GuidanceConfig {
 /// camera, or without a table where the pose of the part follows from pixels alone, is
 /// [`crate::ControlError::MissingRole`]. The time of steps that return an
 /// error, whichever it is, counts as a hold, so it ends in a latched stop.
-pub trait GuidanceLaw: Send {
+pub trait GuidanceLaw: Debug + Send {
     /// Which law this is.
     fn kind(&self) -> GuidanceLawKind;
 
@@ -325,10 +327,39 @@ pub trait GuidanceLaw: Send {
     /// show the target ([`crate::TargetPoseFilter::is_predicting`]); motion on it takes no bad time
     /// away.
     fn judge(&mut self, t_sim: f64, command: RobotCommand, predicted: bool) -> RobotCommand;
+
+    /// A step for a robot with `dof` joints in which [`Self::step`] cannot be asked, or the command
+    /// cannot be used. `reason` says why, and `cause` is its kind, if it has one. The time counts as a
+    /// hold, so the robot stops if it lasts. A latched stop and a fault of the control clock come first.
+    fn hold(
+        &mut self,
+        t_sim: f64,
+        dof: usize,
+        latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
+        cause: Option<StopCause>,
+        reason: String,
+    ) -> RobotCommand;
+
+    /// Judge the time stamp of an observation when it arrives at `t_s`. One that is too far ahead stays
+    /// refused, also if the next step comes so late that its lead is within the limit by then.
+    fn note_arrival(&mut self, t_s: f64, obs: &ObservationEnvelope<PointSetObservation>);
+
+    /// End a stop and start afresh, in a new time base. Look-then-move looks again.
+    fn restart(&mut self);
+
+    /// The same law in the same state.
+    fn boxed_clone(&self) -> Box<dyn GuidanceLaw>;
+}
+
+impl Clone for Box<dyn GuidanceLaw> {
+    fn clone(&self) -> Self {
+        (**self).boxed_clone()
+    }
 }
 
 macro_rules! impl_guidance_law {
-    ($ty:ty, $kind:expr) => {
+    // `$forget` drops what the law remembers beside its safety monitor.
+    ($ty:ty, $kind:expr, $forget:expr) => {
         impl GuidanceLaw for $ty {
             fn kind(&self) -> GuidanceLawKind {
                 $kind
@@ -356,14 +387,44 @@ macro_rules! impl_guidance_law {
                 }
                 self.safety.judge(t_sim, command)
             }
+
+            fn hold(
+                &mut self,
+                t_sim: f64,
+                dof: usize,
+                latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
+                cause: Option<StopCause>,
+                reason: String,
+            ) -> RobotCommand {
+                let halt = self.safety.hold_for(t_sim, latest_obs, cause, reason);
+                self.safety.judge(t_sim, halt.into_command(dof))
+            }
+
+            fn note_arrival(&mut self, t_s: f64, obs: &ObservationEnvelope<PointSetObservation>) {
+                self.safety.has_refused(t_s, obs);
+            }
+
+            fn restart(&mut self) {
+                let forget: fn(&mut $ty) = $forget;
+                forget(self);
+                self.safety.reset();
+            }
+
+            fn boxed_clone(&self) -> Box<dyn GuidanceLaw> {
+                Box::new(self.clone())
+            }
         }
     };
 }
 
-impl_guidance_law!(LookThenMoveController, GuidanceLawKind::LookThenMove);
-impl_guidance_law!(PbvsController, GuidanceLawKind::Pbvs);
-impl_guidance_law!(IbvsController, GuidanceLawKind::Ibvs);
-impl_guidance_law!(Hybrid25dController, GuidanceLawKind::Hybrid25d);
+impl_guidance_law!(
+    LookThenMoveController,
+    GuidanceLawKind::LookThenMove,
+    |law| law.goal_world_se3_cam = None
+);
+impl_guidance_law!(PbvsController, GuidanceLawKind::Pbvs, |_| ());
+impl_guidance_law!(IbvsController, GuidanceLawKind::Ibvs, |_| ());
+impl_guidance_law!(Hybrid25dController, GuidanceLawKind::Hybrid25d, |_| ());
 
 /// Construct the law `kind` for `task`.
 #[must_use]
@@ -394,7 +455,6 @@ mod tests {
     use nalgebra::{Translation3, UnitQuaternion, Vector3};
     use vg_core::{
         CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId, ObservationStatus,
-        StopCause,
     };
 
     use super::*;
@@ -711,6 +771,38 @@ mod tests {
                 let cause = stopped.then_some(StopCause::ClockFault);
                 assert_eq!(cmd.stop_cause, cause, "{what}");
             }
+        }
+    }
+
+    /// The part lies 0.1 m further along x after the restart.
+    #[test]
+    fn a_restarted_law_moves_by_the_images_after_it() {
+        let (robot, assumed, task, good) = off_goal_setup();
+        let mut moved = good.clone();
+        let shift = Isometry3::translation(0.1, 0.0, 0.0);
+        let pose = &mut moved.assumed_world_se3_camera_at_capture;
+        *pose = shift * *pose;
+        for kind in GuidanceLawKind::ALL {
+            let new_law = || build_guidance_law(kind, &task, &GuidanceConfig::default());
+            let mut law = new_law();
+            let _ = law.step(5.0, &robot, &Q, &assumed, Some(&good));
+            for t in [5.1, 5.7] {
+                let reason = "the guard is open".to_owned();
+                let _ = law.hold(t, 6, None, Some(StopCause::RobotStateLost), reason);
+            }
+            let stopped = law.step(5.8, &robot, &Q, &assumed, Some(&good)).unwrap();
+            assert_eq!(stopped.status, ControllerStatus::Stopped, "{kind:?}");
+            assert_eq!(stopped.stop_cause, Some(StopCause::RobotStateLost));
+            assert!(stopped.reason.unwrap().contains("the guard is open"));
+
+            law.restart();
+            let again = law.step(0.01, &robot, &Q, &assumed, Some(&moved)).unwrap();
+            let fresh = new_law().step(0.01, &robot, &Q, &assumed, Some(&moved));
+            assert_eq!(
+                again.joint_vel_rad_s,
+                fresh.unwrap().joint_vel_rad_s,
+                "{kind:?}"
+            );
         }
     }
 
