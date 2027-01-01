@@ -218,8 +218,12 @@ impl ObjectFollowController {
         if refused {
             return Some(Se3UpdateOutcome::FutureStamp);
         }
+        // A pose whose error nobody knows cannot be weighed against the track.
+        let Some(covariance) = &obs.covariance else {
+            return Some(Se3UpdateOutcome::Rejected { nis: f64::INFINITY });
+        };
         let world_se3_cam = env.assumed_world_se3_camera_at_capture;
-        let mut cov = covariance_camera_to_world(&obs.covariance, &world_se3_cam.rotation);
+        let mut cov = covariance_camera_to_world(covariance, &world_se3_cam.rotation);
         if obs.track_state == ObjectTrackState::Degraded {
             cov *= self.cfg.degraded_cov_inflation;
         }
@@ -564,7 +568,7 @@ mod tests {
                     payload: Some(ObjectPoseObservation {
                         object_id: WorkpieceAssetId::DomeFixture.into(),
                         camera_se3_object: cam.inverse() * object_motion(t, &start),
-                        covariance: cov,
+                        covariance: Some(cov),
                         inlier_ratio: 1.0,
                         residual_px: 0.1,
                         n_samples: 200,
@@ -630,7 +634,7 @@ mod tests {
             payload: Some(ObjectPoseObservation {
                 object_id: WorkpieceAssetId::DomeFixture.into(),
                 camera_se3_object: goal().inverse(),
-                covariance: nalgebra::Matrix6::zeros(),
+                covariance: Some(nalgebra::Matrix6::zeros()),
                 inlier_ratio: 1.0,
                 residual_px: 0.1,
                 n_samples: 200,
@@ -651,6 +655,49 @@ mod tests {
             ctl.step(1.2, &robot, &q, &assumed, Some(&env)).status,
             ControllerStatus::Stopped
         );
+    }
+
+    /// Whatever the track state says, a pose with an unknown covariance starts no track.
+    #[test]
+    fn a_pose_with_an_unknown_covariance_is_not_fused() {
+        let (robot, assumed) = (robot(), assumed());
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let mut ctl = ObjectFollowController::new(
+            ObjectFollowConfig::default(),
+            ObjectFollowTask {
+                object_se3_cam_goal: goal(),
+                symmetry: Vec::new(),
+                fov_points_obj_m: Vec::new(),
+                tool0_se3_controlled: None,
+            },
+        );
+        let env = ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: 0.0,
+            arrival_time_s: 0.0,
+            frame_id: "cam_eih".to_owned(),
+            assumed_world_se3_camera_at_capture: cam,
+            quality: 1.0,
+            status: ObservationStatus::Valid,
+            timings: ObservationTimings::default(),
+            payload: Some(ObjectPoseObservation {
+                object_id: WorkpieceAssetId::DomeFixture.into(),
+                camera_se3_object: goal().inverse(),
+                covariance: None,
+                inlier_ratio: 1.0,
+                residual_px: 0.1,
+                n_samples: 200,
+                symmetry_index: 0,
+                track_state: ObjectTrackState::Tracked,
+            }),
+        };
+        let cmd = ctl.step(0.0, &robot, &q, &assumed, Some(&env));
+        assert_eq!(cmd.status, ControllerStatus::Hold);
+        assert!(ctl.filter().last_update_s().is_none());
+        let rejected = Se3UpdateOutcome::Rejected { nis: f64::INFINITY };
+        assert_eq!(ctl.last_info().update, Some(rejected));
     }
 
     #[test]
@@ -685,7 +732,7 @@ mod tests {
             payload: Some(ObjectPoseObservation {
                 object_id: WorkpieceAssetId::DomeFixture.into(),
                 camera_se3_object: goal().inverse(),
-                covariance: nalgebra::Matrix6::zeros(),
+                covariance: Some(nalgebra::Matrix6::zeros()),
                 inlier_ratio: 1.0,
                 residual_px: 0.1,
                 n_samples: 200,
@@ -758,7 +805,7 @@ mod tests {
             payload: Some(ObjectPoseObservation {
                 object_id: WorkpieceAssetId::DomeFixture.into(),
                 camera_se3_object: static_cam.inverse() * world_se3_obj,
-                covariance: nalgebra::Matrix6::zeros(),
+                covariance: Some(nalgebra::Matrix6::zeros()),
                 inlier_ratio: 1.0,
                 residual_px: 0.1,
                 n_samples: 200,
@@ -803,7 +850,7 @@ mod tests {
             payload: Some(ObjectPoseObservation {
                 object_id: WorkpieceAssetId::DomeFixture.into(),
                 camera_se3_object: goal().inverse(),
-                covariance: nalgebra::Matrix6::zeros(),
+                covariance: Some(nalgebra::Matrix6::zeros()),
                 inlier_ratio: 1.0,
                 residual_px: 0.1,
                 n_samples: 200,

@@ -249,8 +249,10 @@ pub struct ObjectPoseOverlay {
 pub struct ObjectTrackOutcome {
     /// Solved `camera_se3_object`.
     pub camera_se3_object: Isometry3<f64>,
-    /// 6×6 covariance `[δp; δθ]` (camera frame, left perturbation).
-    pub covariance: Matrix6<f64>,
+    /// 6×6 covariance `[δp; δθ]` (camera frame, left perturbation about the camera origin; m and
+    /// rad). `None`: unknown, because the matched edges leave a direction of the pose open. The
+    /// state is then `Lost`.
+    pub covariance: Option<Matrix6<f64>>,
     /// Inliers over visible samples inside the image.
     pub inlier_ratio: f64,
     /// Weighted RMS of inlier residuals (px).

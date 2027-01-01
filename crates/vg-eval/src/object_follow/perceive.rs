@@ -338,7 +338,8 @@ impl ObjectFollowMode<'_> {
             // G8 converts the tracker's camera-origin covariance to the observation contract
             // (object-origin position); G7 keeps it as it was (ADR 0018).
             covariance: if self.stat.is_some() {
-                covariance_about_object_origin(&out.camera_se3_object, &out.covariance)
+                out.covariance
+                    .map(|cov| covariance_about_object_origin(&out.camera_se3_object, &cov))
             } else {
                 out.covariance
             },

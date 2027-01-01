@@ -41,7 +41,8 @@ that say what was simulated.
 
 3. **Observation contract.** `vg_core::ObjectPoseObservation` carries `camera_se3_object`, a
    6×6 covariance of `[δp; δθ]` as a **left perturbation in the camera frame**
-   (`p = p̂ + δp`, `R = Exp(δθ)·R̂`), inlier ratio, residual, sample count, the resolved
+   (`p = p̂ + δp`, `R = Exp(δθ)·R̂`; `None` when it is unknown, and then no filter takes the
+   pose), inlier ratio, residual, sample count, the resolved
    symmetry index and an `ObjectTrackState` (`Detecting`, `Tracked`, `Degraded`, `Lost`). It
    travels in the usual `ObservationEnvelope` with capture time and the assumed camera pose at
    capture.
@@ -56,7 +57,9 @@ that say what was simulated.
      - covariance `κ·σ̂²·(JᵀWJ)⁻¹` (`κ = 4`, calibrated by Monte Carlo NEES, not by hand),
        plus an object-centred accuracy floor (0.25 mm, 0.1°) for the remaining shadow bias;
      - `Degraded` below a 0.6 inlier ratio, above a 0.5 px residual or with less than 0.75 of the
-       model's visible edges in the image; `Lost` below 0.35 or with less than 0.5 of them.
+       model's visible edges in the image; `Lost` below 0.35 or with less than 0.5 of them, or
+       when the matched edges leave a direction of the pose open (for example one straight edge).
+       The covariance is then `None`.
    - an oriented-chamfer cold-start detector on the task-known support plane:
      - the top hypotheses are refined by the tracker;
      - a near-cyclic model (the snowflake) also has every near-symmetric copy of the best
