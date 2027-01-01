@@ -447,8 +447,10 @@ described above.
 
 - **Plane assumption.** Back-projection to a plane is exact only for points on that
   plane. A part of height $t$ seen at normalised radius $r$ from stand-off $h$ is
-  displaced by about $t\,r$ on the table. The simulator has flat parts, so this error
-  never appears here; on a real part it is often the largest one.
+  displaced by about $t\,r$ on the table. The scenarios of this
+  chapter have a flat part on the table, so this error does not appear in them. The option
+  `--elevation-mm` of `vg-cli run` raises the part in tier B pose-reach and contour runs. On
+  a real part this error is often the largest one.
 - **Intrinsics are assumed exact.** No scenario perturbs focal length, principal point
   or distortion.
 - **Grazing views.** The ray–plane intersection becomes ill-conditioned as the ray
