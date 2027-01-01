@@ -285,6 +285,43 @@ impl Default for SafetyConfig {
     }
 }
 
+impl SafetyConfig {
+    /// Largest `max_stale_s` of a guide (s). An arm at 100 mm/s goes 100 mm in this time on one image.
+    pub const LONGEST_STALE_S: f64 = 1.0;
+    /// Largest `max_dropout_s` of a guide (s). Somebody who sees the arm stand still for longer takes
+    /// it for stopped, and it must not start again by itself then.
+    pub const LONGEST_DROPOUT_S: f64 = 5.0;
+
+    /// Refuse times with which the monitor would not hold or not stop. A comparison with a time that is
+    /// not a number is always false, so such a limit is none.
+    ///
+    /// # Errors
+    /// The name of the setting, and the range that it has to be in.
+    pub fn check(&self) -> std::result::Result<(), (&'static str, String)> {
+        let stale_s = self.max_stale_s;
+        let longest_s = Self::LONGEST_STALE_S;
+        if !(stale_s > 0.0 && stale_s <= longest_s) {
+            let range = format!("must be above 0 s and at most {longest_s} s");
+            return Err(("max_stale_s", range));
+        }
+        if !(0.0..=stale_s).contains(&self.stale_clear_margin_s) {
+            let range = "must be at least 0 s and at most max_stale_s".to_owned();
+            return Err(("stale_clear_margin_s", range));
+        }
+        for (name, value_s) in [
+            ("max_dropout_s", self.max_dropout_s),
+            ("min_hold_s", self.min_hold_s),
+        ] {
+            let longest_s = Self::LONGEST_DROPOUT_S;
+            if !(0.0..=longest_s).contains(&value_s) {
+                let range = format!("must be at least 0 s and at most {longest_s} s");
+                return Err((name, range));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Why `env` cannot be used with the wrist camera's calibration (`wrist_camera` intrinsics and
 /// hand-eye pose), when another camera took it. The eyes of a wrist stereo pair are other cameras
 /// too: each has its own mount pose. A stereo measurement is used by re-expressing it in the

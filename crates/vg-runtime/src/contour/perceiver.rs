@@ -20,6 +20,7 @@ use super::update::{ContourNotice, ContourUpdate};
 use crate::error::{Result, RuntimeError};
 use crate::frame::{WristImages, check_images, check_stamp};
 use crate::robot::TIME_EPS_S;
+use crate::settings::{check_edge_tracker, check_proposals};
 
 /// Share of a measured offset by which the stored contour follows a part that moves.
 const ANCHOR_GAIN: f32 = 0.6;
@@ -203,12 +204,18 @@ impl ContourPerceiver {
     /// # Errors
     /// [`RuntimeError::MissingRole`] without the camera or the pair that `cfg` names, without the plane
     /// of the work, and without the wrist camera, whose pose goes with every frame.
+    /// [`RuntimeError::InvalidSetting`] for a limit of the tracker or of the check of the proposals that
+    /// is not a number or outside its range.
     pub fn new(
         assumed: AssumedCalibration,
         contour_mm: Curve,
         cfg: ContourPerceptionConfig,
     ) -> Result<Self> {
         assumed.wrist_camera()?;
+        check_edge_tracker(&cfg.tracker)?;
+        if let Some(check) = &cfg.proposals {
+            check_proposals(check.frame_period_s, check.max_frame_age_s, &check.gate)?;
+        }
         let world_se3_table = *assumed.world_se3_table()?;
         let (stereo, world_se3_plane, check_calibration) = match cfg.eyes {
             WristEyes::One => (None, world_se3_table, assumed.clone()),

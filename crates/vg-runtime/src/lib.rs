@@ -194,6 +194,7 @@ mod newest;
 mod pose_reach;
 mod robot;
 mod seam;
+mod settings;
 
 pub use contour::{
     ContourFrame, ContourGuide, ContourNotice, ContourPerceiver, ContourPerceptionConfig,

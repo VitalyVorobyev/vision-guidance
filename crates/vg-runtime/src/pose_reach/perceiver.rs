@@ -15,6 +15,7 @@ use vision_metrology::Image;
 use super::update::PoseReachUpdate;
 use crate::error::{Result, RuntimeError};
 use crate::frame::{WristImages, check_images, check_stamp};
+use crate::settings::check_part_search;
 
 /// Accepted difference of the apparent size of the part with a wrist pair, as a fraction. The pair
 /// measures the height of the part, so a part that lies higher and looks larger is not refused for it.
@@ -72,8 +73,10 @@ impl PoseReachPerceiver {
     ///
     /// # Errors
     /// [`RuntimeError::MissingRole`] without a wrist camera, whose view the guide works with.
+    /// [`RuntimeError::InvalidSetting`] for a limit of `cfg` that is not a number or outside its range.
     pub fn new(assumed: AssumedCalibration, part: PartModel, cfg: PartPoseConfig) -> Result<Self> {
         assumed.wrist_camera()?;
+        check_part_search(&cfg)?;
         Ok(Self { assumed, part, cfg })
     }
 

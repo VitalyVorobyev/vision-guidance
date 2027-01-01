@@ -764,15 +764,11 @@ fn first_point_in_view() -> (Curve, Isometry3<f64>) {
 }
 
 #[test]
-fn a_tracker_that_cannot_run_is_an_error_and_an_unusable_image_is_a_loss() {
-    let camera = robot().tcp_pose(&Q);
-    let image = view(&camera, [0.0, 0.0]);
+fn a_tracker_that_cannot_run_is_refused_and_an_unusable_image_is_a_loss() {
     let mut cfg = perception(false);
     cfg.tracker.min_support = 2.0; // a share, at most 1
-    let mut wrong = ContourPerceiver::new(assumed(), contour(), cfg).unwrap();
-    let error = wrong.perceive(&frame(1.0, &image)).unwrap_err();
-    assert!(matches!(error, RuntimeError::Perception(_)), "{error}");
-    assert!(error.to_string().contains("min_support"), "{error}");
+    let wrong = ContourPerceiver::new(assumed(), contour(), cfg);
+    is_refused(&wrong, "min_support");
 
     let grey = perceiver().perceive(&frame(1.0, &grey())).unwrap();
     assert_eq!(grey.observation.status, ObservationStatus::Lost);
@@ -792,7 +788,7 @@ fn a_tracker_that_cannot_run_is_an_error_and_an_unusable_image_is_a_loss() {
 }
 
 #[test]
-fn a_check_that_cannot_run_is_an_error_and_an_unusable_image_rejects_the_proposal() {
+fn a_check_that_cannot_run_is_refused_and_an_unusable_image_rejects_the_proposal() {
     let check = |gate: ReacquireConfig, contour: Curve, pose: Isometry3<f64>, image: &Image<u8>| {
         let mut cfg = perception(true);
         cfg.proposals.as_mut().unwrap().gate = gate;
@@ -810,13 +806,10 @@ fn a_check_that_cannot_run_is_an_error_and_an_unusable_image_rejects_the_proposa
         perceiver.check_proposal(1.0, 1.0, &proposal)
     };
     let (camera, gate) = (robot().tcp_pose(&Q), ReacquireConfig::default());
-    let image = view(&camera, [0.0, 0.0]);
-    let wrong = ReacquireConfig {
-        gate_min_support: 2.0, // a share, at most 1
-        ..gate
-    };
-    let error = check(wrong, contour(), camera, &image).unwrap_err();
-    assert!(matches!(error, RuntimeError::Perception(_)), "{error}");
+    let mut wrong = perception(true);
+    wrong.proposals.as_mut().unwrap().gate.gate_min_support = 2.0; // a share, at most 1
+    let wrong = ContourPerceiver::new(assumed(), contour(), wrong);
+    is_refused(&wrong, "gate_min_support");
 
     let rejected = |outcome: vg_runtime::Result<ProposalOutcome>| {
         assert!(matches!(outcome, Ok(ProposalOutcome::Rejected { .. })));
@@ -829,4 +822,93 @@ fn a_check_that_cannot_run_is_an_error_and_an_unusable_image_rejects_the_proposa
     };
     let (contour, beside) = first_point_in_view();
     rejected(check(far, contour, beside, &view(&beside, [0.0, 0.0])));
+}
+
+/// Values that no time, speed or limit can have.
+const BAD: [f64; 3] = [f64::NAN, f64::INFINITY, -1.0];
+
+fn is_refused<T>(made: &Result<T, RuntimeError>, setting: &str) {
+    match made {
+        Err(RuntimeError::InvalidSetting(why)) => assert!(why.contains(setting), "{why}"),
+        Err(other) => panic!("{setting}: {other}"),
+        Ok(_) => panic!("{setting} is accepted"),
+    }
+}
+
+/// With a limit that is not a number, the arm moves on an old image or never stops.
+#[test]
+fn a_setting_that_switches_a_guard_off_is_refused() {
+    type Change = fn(&mut ContourControlConfig, f64);
+    let settings: [(&str, Change); 12] = [
+        ("max_stale_s", |c, v| c.safety.max_stale_s = v),
+        ("max_dropout_s", |c, v| c.safety.max_dropout_s = v),
+        ("stale_clear_margin_s", |c, v| {
+            c.safety.stale_clear_margin_s = v;
+        }),
+        ("min_hold_s", |c, v| c.safety.min_hold_s = v),
+        ("velocity_scale", |c, v| c.dls.velocity_scale = v),
+        ("max_linear_speed_m_s", |c, v| {
+            c.dls.max_linear_speed_m_s = v;
+        }),
+        ("max_angular_speed_rad_s", |c, v| {
+            c.dls.max_angular_speed_rad_s = v;
+        }),
+        ("manipulability_threshold", |c, v| {
+            c.dls.manipulability_threshold = v;
+        }),
+        ("gain_lateral", |c, v| c.gain_lateral = v),
+        ("max_predict_s", |c, v| c.delay_filter.max_predict_s = v),
+        ("chi2_gate", |c, v| c.delay_filter.chi2_gate = v),
+        ("integral_clamp_mm", |c, v| {
+            c.bound_mpc.integral_clamp_mm = v;
+        }),
+    ];
+    let made = |control| ContourGuide::new(robot(), assumed(), POINT, control, 0.05);
+    for (name, change) in settings {
+        for value in BAD {
+            let mut control = ContourControlConfig::default();
+            (control.use_delay_filter, control.bound_mpc.enabled) = (true, true);
+            assert!(made(control).is_ok());
+            change(&mut control, value);
+            is_refused(&made(control), name);
+        }
+    }
+    // The longest times that are accepted, and a little more.
+    for (stale_s, dropout_s, name) in [
+        (1.0, 5.0, None),
+        (1.01, 5.0, Some("max_stale_s")),
+        (1.0, 5.01, Some("max_dropout_s")),
+        (0.0, 0.5, Some("max_stale_s")),
+    ] {
+        let mut control = ContourControlConfig::default();
+        (control.safety.max_stale_s, control.safety.max_dropout_s) = (stale_s, dropout_s);
+        match name {
+            None => assert!(made(control).is_ok()),
+            Some(name) => is_refused(&made(control), name),
+        }
+    }
+
+    type TrackerChange = fn(&mut ContourPerceptionConfig, f64);
+    let of_tracker: [(&str, TrackerChange); 5] = [
+        ("min_support", |c, v| c.tracker.min_support = v as f32),
+        ("max_residual_rms_px", |c, v| {
+            c.tracker.max_residual_rms_px = v as f32;
+        }),
+        ("max_frame_age_s", |c, v| {
+            c.proposals.as_mut().unwrap().max_frame_age_s = v;
+        }),
+        ("gate_max_jump_mm", |c, v| {
+            c.proposals.as_mut().unwrap().gate.gate_max_jump_mm = v;
+        }),
+        ("gate_min_support", |c, v| {
+            c.proposals.as_mut().unwrap().gate.gate_min_support = v as f32;
+        }),
+    ];
+    for (name, change) in of_tracker {
+        for value in BAD {
+            let mut cfg = perception(true);
+            change(&mut cfg, value);
+            is_refused(&ContourPerceiver::new(assumed(), contour(), cfg), name);
+        }
+    }
 }
