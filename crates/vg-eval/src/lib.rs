@@ -4,6 +4,7 @@
 mod calibration_fault;
 mod contour_host;
 mod contour_travel;
+mod delivery;
 pub mod frame_sink;
 #[cfg(test)]
 mod gate_tests;
