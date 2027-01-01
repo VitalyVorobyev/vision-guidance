@@ -562,8 +562,6 @@ impl ImageCaches {
 
 /// Latest live eye-in-hand capture: time, image, assumed camera pose (H16).
 struct EihFrame {
-    /// True exposure time (s).
-    capture_time_s: f64,
     /// Exposure time as stamped (s).
     stamp_s: f64,
     image: Image<u8>,
@@ -574,7 +572,6 @@ struct EihFrame {
 impl EihFrame {
     fn new(s: &StepCtx, image: &Image<u8>) -> Self {
         Self {
-            capture_time_s: s.t_sim,
             stamp_s: s.cap_stamp_s,
             image: image.clone(),
             assumed_world_se3_cam: s.assumed_cam_cap,
@@ -657,6 +654,7 @@ struct ImageMode {
     global_period_s: f64,
     next_global_capture_s: f64,
     next_false_inject_idx: usize,
+    /// The last wrist image in which the edge was measured.
     prev_eih_img: Option<Image<u8>>,
     latest_eih_frame: Option<EihFrame>,
     last_eih_usable: bool,
@@ -1007,9 +1005,6 @@ impl ImageMode {
         if let Some(updated_plane) = st_tracker.last_plane_world() {
             self.active_world_se3_plane = *updated_plane;
         }
-        if !render.occluded {
-            self.prev_eih_img = Some(eih_l);
-        }
         self.hint_s_mm = st_outcome.updated_s_mm;
         self.step_overlay = Some(st_outcome.overlay_left);
         if let Some(why) = st_outcome.ambiguity {
@@ -1146,7 +1141,8 @@ impl ImageMode {
             )?
         };
 
-        if !render.occluded {
+        // The part may have moved since the last image with the edge, which no later one can show.
+        if outcome.status.is_usable() {
             self.prev_eih_img = Some(eih_img);
         }
         self.hint_s_mm = outcome.updated_s_mm;
@@ -1191,12 +1187,12 @@ impl ImageMode {
         };
         if !(frame.stamp_s >= g_env.capture_time_s - k.cam_period_s
             && (t_sim - frame.stamp_s) <= self.run.contour.safety.max_stale_s + 1e-9
-            && !is_from_future(frame.capture_time_s, frame.stamp_s))
+            && !is_from_future(t_sim, frame.stamp_s))
         {
             return Ok(());
         }
         let cur_cam_pose = frame.assumed_world_se3_cam;
-        let (eih_cap_s, eih_stamp_s) = (frame.capture_time_s, frame.stamp_s);
+        let eih_stamp_s = frame.stamp_s;
         let assumed = k.cell.assumed_calibration();
         let near = self
             .tip
@@ -1227,18 +1223,15 @@ impl ImageMode {
                         || prop.shift_table_mm[0].hypot(prop.shift_table_mm[1]),
                         |(a, b)| f64::from((b.x - a.x).hypot(b.y - a.y)),
                     );
-                if is_synthetic_false {
-                    self.recovery_event = Some(RecoveryEvent {
-                        kind: RecoveryEventKind::Tier3GlobalProposalAccepted,
-                        detail: "FALSE_PROPOSAL_ACCEPTED unexpectedly".to_owned(),
-                    });
-                } else if !self.last_eih_usable || shift_mag > 2.5 {
+                if !self.last_eih_usable || shift_mag > 2.5 {
                     self.active_prior_curve = Some(updated_prior_table_mm);
                     self.hint_s_mm = track.updated_s_mm;
                     self.last_eih_usable = true;
                     self.contour_ctrl.reset_after_recovery();
+                    // The queue counts from the exposure, of which only the stamp is known.
+                    let delay_s = (t_sim - eih_stamp_s).max(0.0);
                     let instant_timing = TimingPerturbations {
-                        delay_s: (t_sim - eih_cap_s).max(0.0),
+                        delay_s,
                         jitter_s: 0.0,
                         ..TimingPerturbations::default()
                     };
@@ -1247,7 +1240,7 @@ impl ImageMode {
                         &mut k.rng,
                         Capture {
                             camera: CameraId::EyeInHand,
-                            capture_time_s: eih_cap_s,
+                            capture_time_s: t_sim - delay_s,
                             stamp_s: eih_stamp_s,
                             assumed_world_se3_camera: cur_cam_pose,
                             status: track.status,
@@ -1262,6 +1255,12 @@ impl ImageMode {
                             "Tier-3 ShapeMatcher relocalized (score={:.2}, shift={:.1}mm)",
                             prop.score, shift_mag
                         ),
+                    });
+                }
+                if is_synthetic_false {
+                    self.recovery_event = Some(RecoveryEvent {
+                        kind: RecoveryEventKind::Tier3GlobalProposalAccepted,
+                        detail: "FALSE_PROPOSAL_ACCEPTED unexpectedly".to_owned(),
                     });
                 }
             }
@@ -1424,7 +1423,6 @@ struct EihRender<'r> {
     cam_vel_world: [f64; 3],
     exposure_s: f64,
     arm_capsules: Vec<ArmCapsule>,
-    occluded: bool,
 }
 
 impl EihRender<'_> {
@@ -1524,7 +1522,6 @@ impl LoopMode for ImageMode {
             cam_vel_world: self.cam_vel_world,
             exposure_s,
             arm_capsules,
-            occluded,
         };
         if self.stereo_edge_tracker.is_some() && self.caches.eih_stereo.is_some() {
             self.track_stereo(k, s, &render, sink)
