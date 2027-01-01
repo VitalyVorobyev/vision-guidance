@@ -16,6 +16,7 @@
 //! |---|---|---|
 //! | Follow the edge of a flat part | [`ContourPerceiver`] | [`ContourGuide`] |
 //! | Bring the wrist camera to a pose over a part | [`PoseReachPerceiver`] | [`PoseReachGuide`] |
+//! | Follow a seam in space with a laser line | [`SeamPerceiver`] | [`SeamGuide`] |
 //!
 //! All times are seconds on one clock, the one of the robot states. The host maps the clock of the
 //! camera to it.
@@ -150,6 +151,34 @@
 //! }
 //! ```
 //!
+//! # Seam
+//!
+//! The loop is the same with [`SeamPerceiver`] and [`SeamGuide`]. [`find_seam`] gives the start from an
+//! image of a fixed camera; a drawing can give it too. A sensor that delivers finished profiles takes the
+//! place of the camera ([`StripeSensor::Profile`] says in which frame its points have to be):
+//!
+//! ```no_run
+//! # use vg_runtime::{GuideCommand, SeamFrame, SeamGuide, SeamPerceiver, Stripe};
+//! /// `points_m` is the newest profile, taken at `stamp_s`, in the frame of the sensor (m).
+//! fn period(
+//!     perceiver: &mut SeamPerceiver,
+//!     guide: &mut SeamGuide,
+//!     now_s: f64,
+//!     stamp_s: f64,
+//!     points_m: &[[f64; 3]],
+//! ) -> vg_runtime::Result<GuideCommand> {
+//!     let frame = SeamFrame {
+//!         capture_time_s: stamp_s,
+//!         world_se3_camera: guide.camera_pose_at(stamp_s)?.value,
+//!         stripe: Stripe::Points(points_m),
+//!     };
+//!     guide.push_update(now_s, perceiver.perceive(&frame)?)?;
+//!     guide.command(now_s)
+//! }
+//! ```
+//!
+//! Push every exposure once. The guide does not know where the seam ends: see [`SeamGuide`].
+//!
 //! # Limits
 //!
 //! A command is a velocity of the joints without limits on position, acceleration and jerk, so the host
@@ -164,6 +193,7 @@ mod guide_core;
 mod newest;
 mod pose_reach;
 mod robot;
+mod seam;
 
 pub use contour::{
     ContourFrame, ContourGuide, ContourNotice, ContourPerceiver, ContourPerceptionConfig,
@@ -179,4 +209,9 @@ pub use pose_reach::{
 };
 pub use robot::{
     AtTime, GuideCommand, JointHistory, MAX_EXTRAPOLATION_S, MAX_STATE_GAP_S, RobotState,
+};
+pub use seam::{
+    FoundSeam, MAX_OVERHEAD_GAP_S, OverheadCheck, SeamFrame, SeamGuide, SeamPerceiver,
+    SeamPerceptionConfig, SeamStart, SeamUpdate, Stripe, StripeSensor, find_seam,
+    find_seam_in_pair,
 };
