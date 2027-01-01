@@ -236,6 +236,7 @@ impl ContourFollowerController {
 
         let mut obj_ff_vel_world = Vector3::zeros();
         let mut obj_omega_z = 0.0_f64;
+        let mut reason = None;
 
         let active_obs: LocalEdgeObservation = if self.cfg.use_delay_filter {
             // The filter does not see the frames of a stop, so the monitor tells it which to skip.
@@ -269,6 +270,9 @@ impl ContourFollowerController {
                 0.0,
             );
             obj_omega_z = est.object_omega_rad_s;
+            reason = est
+                .velocity_limited
+                .then(|| "speed of the part above the limit of the delay filter".to_owned());
             est.observation
         } else {
             if let Err(halt) = self.safety.check(t_sim, latest_obs) {
@@ -334,7 +338,7 @@ impl ContourFollowerController {
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &tool0_se3_point, &twist_point);
 
         self.resolver
-            .resolve(model, q, tcp_twist, ControllerStatus::Tracking, None)
+            .resolve(model, q, tcp_twist, ControllerStatus::Tracking, reason)
     }
 }
 
@@ -978,6 +982,44 @@ mod tests {
                 let predicted = !on_hold && (jump..50).contains(&i);
                 assert_eq!(ctrl.last_step_was_predicted(), predicted, "{what}");
             }
+        }
+    }
+
+    /// The part speeds up to 0.12 m/s across its edge, or to 1.5 rad/s, in 0.8 s. The delay filter
+    /// believes at most 0.08 m/s and 0.35 rad/s, so the arm falls behind, and the command says why.
+    /// Below these speeds there is nothing to say.
+    #[test]
+    fn a_limited_part_speed_is_named_in_the_command() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        for (v_m_s, turn_rad_s, limited) in [
+            (0.12, 0.0, true),
+            (-0.12, 0.0, true),
+            (0.0, 1.5, true),
+            (0.06, 0.0, false),
+            (0.0, 0.3, false),
+        ] {
+            let mut ctrl = follower(true, false);
+            let mut named = Vec::new();
+            for i in 0..80_u32 {
+                let t = f64::from(i) * 0.01;
+                let frame = i / 2;
+                let seen_s = f64::from(frame) * 0.02;
+                // Constant acceleration up to the speed at 0.8 s.
+                let path = 0.5 * seen_s * seen_s / 0.8;
+                let mut env = edge_envelope(u64::from(frame), seen_s);
+                let obs = env.payload.as_mut().unwrap();
+                obs.edge_point_world_m[1] = v_m_s * path;
+                let (sin, cos) = (turn_rad_s * path).sin_cos();
+                (obs.tangent_world, obs.normal_world) = ([cos, sin], [-sin, cos]);
+                let cmd = ctrl.step(t, &robot, &Q, &assumed, Some(&env)).unwrap();
+                named.push(
+                    cmd.reason
+                        .is_some_and(|why| why.contains("speed of the part")),
+                );
+            }
+            let what = format!("{v_m_s} m/s, {turn_rad_s} rad/s");
+            assert!(!named[10], "{what}: still slow");
+            assert_eq!(named[79], limited, "{what}: {named:?}");
         }
     }
 }

@@ -224,6 +224,8 @@ export default {
     "EdgeFilterConfig": {
       "properties": {
         "chi2_gate": {"format":"double","type":"number"},
+        "max_part_speed_m_s": {"default":0.08,"format":"double","title":"Max part speed","type":"number","x-unit":"m/s"},
+        "max_part_turn_rate_rad_s": {"default":0.35,"format":"double","title":"Max part turn rate","type":"number","x-unit":"rad/s"},
         "max_predict_s": {"default":0.25,"format":"double","title":"Max predict","type":"number","x-unit":"s"},
         "sigma_accel_mm_s2": {"format":"double","title":"Sigma accel","type":"number","x-unit":"mm/s²"},
         "sigma_alpha_deg_s2": {"format":"double","title":"Sigma alpha","type":"number","x-unit":"°/s²"}

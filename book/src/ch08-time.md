@@ -413,6 +413,11 @@ $v_n\,\mathbf{n}$ and rotation rate $\omega$, which are added to the command as
 feedforward (the terms `obj_ff_vel_world` and `obj_omega_z` of the excerpt in chapter
 7). The feedforward is what removes the lag of equation (7.7).
 
+Both estimates are limited, to `max_part_speed_m_s` (default 0.08 m/s) and
+`max_part_turn_rate_rad_s` (default 0.35 rad/s), so that one wrong measurement cannot drive the
+arm away. Behind a faster part the arm falls back, and the reason of the command then says that the
+part is above the limit.
+
 Prediction is allowed for at most `max_predict_s` beyond the last capture. The default is
 0.25 s, and the controller never uses less than `max_stale_s`. Within that horizon the
 estimator also bridges lost frames: the output is flagged `is_predicted`, and the

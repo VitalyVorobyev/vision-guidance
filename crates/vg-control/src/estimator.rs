@@ -14,6 +14,25 @@ fn default_max_predict_s() -> f64 {
     0.25
 }
 
+const fn default_max_part_speed_m_s() -> f64 {
+    0.08
+}
+
+const fn default_max_part_turn_rate_rad_s() -> f64 {
+    0.35
+}
+
+// A limit at its default is not written, so a configuration file without it stays as it is.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_default_part_speed(v: &f64) -> bool {
+    v.to_bits() == default_max_part_speed_m_s().to_bits()
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_default_part_turn_rate(v: &f64) -> bool {
+    v.to_bits() == default_max_part_turn_rate_rad_s().to_bits()
+}
+
 /// Tuning parameters for [`EdgeStateEstimator`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -29,6 +48,22 @@ pub struct EdgeFilterConfig {
     /// Largest squared Mahalanobis distance at which a measured displacement is still accepted (no
     /// unit, 2 degrees of freedom).
     pub chi2_gate: f64,
+    /// Largest speed of the part across its edge that the filter believes (m/s). It bounds the
+    /// feedforward and the prediction after a wrong measurement. Behind a faster part the arm falls
+    /// back, and the command says that the limit is active.
+    #[serde(
+        default = "default_max_part_speed_m_s",
+        skip_serializing_if = "is_default_part_speed"
+    )]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = default_max_part_speed_m_s())))]
+    pub max_part_speed_m_s: f64,
+    /// Largest turning speed of the part that the filter believes (rad/s), as above.
+    #[serde(
+        default = "default_max_part_turn_rate_rad_s",
+        skip_serializing_if = "is_default_part_turn_rate"
+    )]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = default_max_part_turn_rate_rad_s())))]
+    pub max_part_turn_rate_rad_s: f64,
 }
 
 impl Default for EdgeFilterConfig {
@@ -38,6 +73,8 @@ impl Default for EdgeFilterConfig {
             sigma_accel_mm_s2: 180.0,
             sigma_alpha_deg_s2: 90.0,
             chi2_gate: 36.0,
+            max_part_speed_m_s: default_max_part_speed_m_s(),
+            max_part_turn_rate_rad_s: default_max_part_turn_rate_rad_s(),
         }
     }
 }
@@ -54,6 +91,16 @@ pub struct EstimatedEdgeState {
     /// Whether the newest observation does not show the edge, or was rejected as a jump, so that
     /// this output is a prediction from an older one.
     pub is_predicted: bool,
+    /// Whether the last accepted measurement gave a faster part than [`EdgeFilterConfig`] allows, so
+    /// that the two velocities above are limited and too small.
+    pub velocity_limited: bool,
+}
+
+/// `v` within `±limit`, and whether the limit changed it. A limit that is negative or not a number
+/// allows no motion.
+fn limited(v: f64, limit: f64) -> (f64, bool) {
+    let limit = limit.max(0.0);
+    (v.clamp(-limit, limit), v.abs() > limit)
 }
 
 /// Linear 2-state `[v_n_m_s, omega_rad_s]` constant-velocity workpiece Kalman filter
@@ -75,6 +122,7 @@ pub struct EdgeStateEstimator {
     last_residual_rms_px: f64,
     last_cov: Option<TaskCovariance2D>,
     last_rejected: bool,
+    velocity_limited: bool,
     time: TimeGuard,
     // State: [normal_vel_m_s, omega_rad_s]
     x: SVector<f64, 2>,
@@ -98,6 +146,7 @@ impl EdgeStateEstimator {
             last_residual_rms_px: 0.0,
             last_cov: None,
             last_rejected: false,
+            velocity_limited: false,
             time: TimeGuard::new(),
             x: SVector::zeros(),
             p: SMatrix::from_diagonal(&SVector::from([1e-4, 1e-3])),
@@ -111,6 +160,7 @@ impl EdgeStateEstimator {
         self.last_support = 1.0;
         self.last_residual_rms_px = 0.0;
         self.last_rejected = false;
+        self.velocity_limited = false;
         self.time.restart();
         self.x = SVector::zeros();
         self.p = SMatrix::from_diagonal(&SVector::from([1e-4, 1e-3]));
@@ -214,6 +264,7 @@ impl EdgeStateEstimator {
             ],
             object_omega_rad_s: self.x[1],
             is_predicted,
+            velocity_limited: self.velocity_limited,
         })
     }
 
@@ -290,8 +341,10 @@ impl EdgeStateEstimator {
                 if dm_sq <= self.cfg.chi2_gate {
                     let k_mat = p_pred * h_mat.transpose() * s_inv;
                     let mut x_upd = x_pred + k_mat * y_innov;
-                    x_upd[0] = x_upd[0].clamp(-0.08, 0.08);
-                    x_upd[1] = x_upd[1].clamp(-0.35, 0.35);
+                    let (speed_limited, turn_limited);
+                    (x_upd[0], speed_limited) = limited(x_upd[0], self.cfg.max_part_speed_m_s);
+                    (x_upd[1], turn_limited) = limited(x_upd[1], self.cfg.max_part_turn_rate_rad_s);
+                    self.velocity_limited = speed_limited || turn_limited;
 
                     let eye = SMatrix::<f64, 2, 2>::identity();
                     let ikh = eye - k_mat * h_mat;
@@ -572,6 +625,35 @@ mod tests {
             cov_after[0] > cov_before[0] && cov_after[1] > cov_before[1],
             "covariance must inflate on rejection: before={cov_before:?} after={cov_after:?}"
         );
+    }
+
+    /// An edge that moves at 0.03 m/s, with limits below and above that. A limit that is no number
+    /// allows no motion and is reported, and does not panic.
+    #[test]
+    fn the_largest_speed_of_the_part_is_a_setting() {
+        for (limit_m_s, seen_m_s, limited) in [
+            (0.01, 0.01, true),
+            (0.2, 0.03, false),
+            (-1.0, 0.0, true),
+            (f64::NAN, 0.0, true),
+        ] {
+            let mut filter = EdgeStateEstimator::new(EdgeFilterConfig {
+                max_part_speed_m_s: limit_m_s,
+                chi2_gate: 1e9,
+                ..EdgeFilterConfig::default()
+            });
+            let cam = Isometry3::identity();
+            let mut last = None;
+            for i in 0..30_u32 {
+                let t = f64::from(i) * 0.05;
+                let env = make_env(u64::from(i), t, [0.0, 0.03 * t, 0.0], 0.0);
+                last = filter.step(t, Some(&env), &cam);
+            }
+            let est = last.unwrap();
+            let v = est.object_normal_vel_world_m_s[1];
+            assert!((v - seen_m_s).abs() < 1e-3, "limit {limit_m_s}: {v} m/s");
+            assert_eq!(est.velocity_limited, limited, "limit {limit_m_s}");
+        }
     }
 
     #[test]
