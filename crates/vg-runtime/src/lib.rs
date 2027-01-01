@@ -130,6 +130,7 @@
 
 mod contour;
 mod error;
+mod frame;
 mod guide_core;
 mod newest;
 mod robot;
@@ -137,9 +138,10 @@ mod robot;
 pub use contour::{
     ContourFrame, ContourGuide, ContourNotice, ContourPerceiver, ContourPerceptionConfig,
     ContourSearch, ContourUpdate, FoundContour, LINE_PATH_SHARE, PlannedPath, ProposalCheck,
-    ProposalOutcome, WristEyes, WristImages, find_contour, find_contour_in_pair,
+    ProposalOutcome, WristEyes, find_contour, find_contour_in_pair,
 };
 pub use error::{Result, RuntimeError};
+pub use frame::WristImages;
 pub use newest::{NewestObservation, status_at};
 pub use robot::{
     AtTime, GuideCommand, JointHistory, MAX_EXTRAPOLATION_S, MAX_STATE_GAP_S, RobotState,
