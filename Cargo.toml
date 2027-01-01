@@ -4,6 +4,7 @@ members = [
     "crates/vg-sim",
     "crates/vg-perception",
     "crates/vg-control",
+    "crates/vg-runtime",
     "crates/vg-eval",
     "crates/vg-studies",
     "crates/vg-program",
@@ -27,6 +28,7 @@ vg-core = { path = "crates/vg-core" }
 vg-sim = { path = "crates/vg-sim" }
 vg-perception = { path = "crates/vg-perception" }
 vg-control = { path = "crates/vg-control" }
+vg-runtime = { path = "crates/vg-runtime" }
 vg-eval = { path = "crates/vg-eval" }
 vg-studies = { path = "crates/vg-studies" }
 vg-program = { path = "crates/vg-program" }

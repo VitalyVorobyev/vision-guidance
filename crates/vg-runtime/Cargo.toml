@@ -1,0 +1,25 @@
+[package]
+name = "vg-runtime"
+description = "Guidance sessions without input or output: images, time stamps and robot states go in, commands come out"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+etendue-kinematics = { workspace = true }
+nalgebra = { workspace = true }
+thiserror = { workspace = true }
+vg-control = { workspace = true }
+vg-core = { workspace = true }
+vg-perception = { workspace = true }
+vision-metrology = { workspace = true }
+
+[dev-dependencies]
+etendue-core = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

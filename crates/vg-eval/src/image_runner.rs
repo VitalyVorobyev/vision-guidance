@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use nalgebra::{Isometry3, Point3, Translation3, Vector2, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_control::{
-    ContourFollowerController, GuidedPoint, OpenLoopPathController,
+    ContourFollowerController, GuidedPoint, MAX_CAPTURE_LEAD_S, OpenLoopPathController,
     desired_downward_camera_rotation,
 };
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
@@ -19,11 +19,11 @@ use vg_core::{
 };
 use vg_perception::{
     ContourDiagnostics, ContourExtractConfig, GlobalContourModel, GlobalPoseProposal,
-    GlobalVerifyOutcome, LocalTrackerConfig, PartPoseConfig, ReacquireConfig, StereoEdgeConfig,
-    StereoEdgeTracker, StereoPartPoseConfig, acquire_stereo_contour, build_global_contour_model,
-    extract_line_lsd, extract_unknown_contour, find_global_proposal, shift_curve_table_mm,
-    track_hierarchical_edge, track_local_edge, verify_global_proposal,
+    GlobalVerifyOutcome, LocalTrackerConfig, ReacquireConfig, StereoEdgeConfig, StereoEdgeTracker,
+    build_global_contour_model, extract_unknown_contour, find_global_proposal,
+    shift_curve_table_mm, track_hierarchical_edge, track_local_edge, verify_global_proposal,
 };
+use vg_runtime::{FoundContour, PlannedPath, find_contour_in_pair};
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
     ArmCapsule, Cell, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, TimingPerturbations,
@@ -42,8 +42,8 @@ use crate::scenarios::{
     ControllerMode, ExternalPriorMode, PlanarContourSpec, ScenarioConfig, ShapePreset,
 };
 use crate::sim_loop::{
-    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, is_from_future, lost_summary,
-    run_loop, solve_camera_ik,
+    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, lost_summary, run_loop,
+    solve_camera_ik,
 };
 use crate::tip::{LossReport, Tip, guided_point};
 use crate::wall_clock::WallClock;
@@ -101,12 +101,6 @@ pub(crate) const fn overhead_uses_render(run: &PlanarContourSpec) -> bool {
 
 /// Half length of [`ShapePreset::StraightEdge`] (mm).
 pub(crate) const STRAIGHT_EDGE_HALF_LENGTH_MM: f64 = 110.0;
-
-/// Part of a measured line that the path along a straight line covers: from this fraction of its
-/// length, over [`LINE_PATH_SHARE`].
-const LINE_PATH_START: f64 = 0.12;
-/// Length of the path along a straight line, as a share of the measured line.
-pub(crate) const LINE_PATH_SHARE: f64 = 0.76;
 
 /// Convert [`ShapePreset`] into a concrete [`SceneShapeSpec`].
 #[must_use]
@@ -310,44 +304,15 @@ pub(crate) fn run_image_scenario(
     )
 }
 
-/// Planned path from the pre-loop external acquisition (assumed calibration).
+/// What the external view gave before the loop (assumed calibration).
 struct PathAcquisition {
     /// External image the path was acquired from (also the global relocalisation model).
     ext_img: Image<u8>,
-    /// Acquired contour prior on the work plane (mm); `None` for the E1 line.
-    prior_curve: Option<Curve>,
-    /// Waypoints (world, m) of the point that the run guides, at its height above the edge.
-    waypoints_world_m: Vec<[f64; 3]>,
-    /// Unit path tangents (world XY).
-    tangents_world: Vec<[f64; 2]>,
+    /// The contour; `None` for the E1 line.
+    contour: Option<FoundContour>,
+    path: PlannedPath,
     /// Provenance of a learned/frozen prior.
     provenance: Option<String>,
-    /// Work plane the path lies on (ceiling stereo may re-estimate it).
-    world_se3_plane: Isometry3<f64>,
-}
-
-/// Waypoints (world, m) and unit XY tangents of a planned path.
-type PathWaypoints = (Vec<[f64; 3]>, Vec<[f64; 2]>);
-
-/// Waypoints and tangents at `height_m` above `curve_mm` on `world_se3_plane`.
-fn plane_path_waypoints(
-    curve_mm: &Curve,
-    world_se3_plane: &Isometry3<f64>,
-    height_m: f64,
-) -> Result<PathWaypoints> {
-    let resampled = curve_mm.resample(2.5)?;
-    let frames = resampled.frames(6.0)?;
-    let mut wps = Vec::with_capacity(resampled.points().len());
-    let mut tans = Vec::with_capacity(resampled.points().len());
-    for (p, t) in resampled.points().iter().zip(&frames.tangents) {
-        let p_w = world_se3_plane
-            * Point3::new(mm_to_m(f64::from(p.x)), mm_to_m(f64::from(p.y)), height_m);
-        let t_w = world_se3_plane.rotation * Vector3::new(f64::from(t.x), f64::from(t.y), 0.0);
-        let tn = t_w.x.hypot(t_w.y).max(1e-12);
-        wps.push([p_w.x, p_w.y, p_w.z]);
-        tans.push([t_w.x / tn, t_w.y / tn]);
-    }
-    Ok((wps, tans))
 }
 
 /// The settings of the contour run `cfg`.
@@ -368,150 +333,64 @@ fn acquire_path(
     rng: &mut DeterministicRng,
 ) -> Result<PathAcquisition> {
     let run = planar(cfg)?;
-    let ext_true = cell.true_calibration().inner().external_camera()?;
+    let assumed = cell.assumed_calibration();
     let true_poses_init = cell.resolve_true_poses(cell.home_q());
-    let table_z_m = cell.table_centre_world_m()[2];
     let height_m = guided_point(cell.cell(), cfg).height_m();
     let ext_render_cfg = external_render_config(cfg);
-    let ext_img = render_planar_image(
-        &caches.ext,
-        cell.render_context(),
-        &true_poses_init.world_se3_cam_ext,
-        initial_world_se3_obj,
-        scene_shape,
-        &ext_render_cfg,
-        rng,
-    );
-    let assumed = cell.assumed_calibration();
-    let assumed_ext_cam = assumed.external_camera()?.parent_se3_camera;
-    let assumed_table = *assumed.world_se3_table()?;
-
+    let mut render = |cache: &RayCache, world_se3_cam: &Isometry3<f64>| {
+        render_planar_image(
+            cache,
+            cell.render_context(),
+            world_se3_cam,
+            initial_world_se3_obj,
+            scene_shape,
+            &ext_render_cfg,
+            rng,
+        )
+    };
+    let ext_img = render(&caches.ext, &true_poses_init.world_se3_cam_ext);
     if run.traces_a_line() {
-        let line = extract_line_lsd(&ext_img, assumed, &assumed_ext_cam)?;
-        let n_wp = 50usize;
-        let mut wps = Vec::with_capacity(n_wp + 1);
-        let mut tans = Vec::with_capacity(n_wp + 1);
-        for i in 0..=n_wp {
-            let u = LINE_PATH_START + LINE_PATH_SHARE * (i as f64 / n_wp as f64);
-            wps.push([
-                line.start_world_m[0] + u * (line.end_world_m[0] - line.start_world_m[0]),
-                line.start_world_m[1] + u * (line.end_world_m[1] - line.start_world_m[1]),
-                table_z_m + height_m,
-            ]);
-            tans.push(line.tangent_world);
-        }
+        let path = PlannedPath::along_line(&ext_img, assumed, height_m)?;
         return Ok(PathAcquisition {
             ext_img,
-            prior_curve: None,
-            waypoints_world_m: wps,
-            tangents_world: tans,
+            contour: None,
+            path,
             provenance: None,
-            world_se3_plane: assumed_table,
         });
     }
-
-    let offset_path = run.contour.desired_lateral_offset_mm.abs() > 1e-6;
-    if let Some((ref cache_l, ref cache_r)) = caches.ext_stereo {
-        let rig = assumed.external_stereo()?;
-        let (assumed_ext_left, _) = cell
-            .assumed_world_se3_cam_ext_stereo()
-            .context("the cell has no external stereo pair")?;
+    let (found, provenance) = if let Some((cache_l, cache_r)) = &caches.ext_stereo {
         let (true_left, true_right) = true_poses_init
             .world_se3_cam_ext_stereo
             .context("the cell has no external stereo pair")?;
-        let img_l = render_planar_image(
-            cache_l,
-            cell.render_context(),
-            &true_left,
+        let left = render(cache_l, &true_left);
+        let right = render(cache_r, &true_right);
+        let found = find_contour_in_pair(&left, &right, assumed, run.contour_offset_mm)?;
+        (found, None)
+    } else {
+        acquire_external_contour_for_mode(
+            &run.external_prior_mode,
+            files,
+            &ext_img,
+            assumed,
+            cell.true_calibration().inner().external_camera()?,
+            &true_poses_init.world_se3_cam_ext,
             initial_world_se3_obj,
-            scene_shape,
-            &ext_render_cfg,
-            rng,
-        );
-        let img_r = render_planar_image(
-            cache_r,
-            cell.render_context(),
-            &true_right,
-            initial_world_se3_obj,
-            scene_shape,
-            &ext_render_cfg,
-            rng,
-        );
-        let stereo_cfg = StereoPartPoseConfig {
-            part_pose: PartPoseConfig {
-                max_scale_deviation: 0.40,
-                ..PartPoseConfig::default()
-            },
-            z_max_m: 1.80,
-            pixel_sigma_px: cell
-                .assumed_calibration()
-                .inner()
-                .uncertainty
-                .pixel_noise_floor_px,
-            ..StereoPartPoseConfig::default()
-        };
-        let acq = acquire_stereo_contour(
-            &img_l,
-            &img_r,
-            rig,
-            &assumed_ext_left,
+            &scene_shape.primary,
             run.contour_offset_mm,
-            &stereo_cfg,
-        )?;
-        let world_se3_plane = acq.world_se3_plane;
-        let n_dir = if (world_se3_plane.rotation * Vector3::z()).z >= 0.0 {
-            1.0
-        } else {
-            -1.0
-        };
-        let (wps, tans) = plane_path_waypoints(
-            if offset_path {
-                &acq.offset_plane_mm
-            } else {
-                &acq.prior_plane_mm
-            },
-            &world_se3_plane,
-            n_dir * height_m,
-        )?;
-        return Ok(PathAcquisition {
-            ext_img,
-            prior_curve: Some(acq.prior_plane_mm),
-            waypoints_world_m: wps,
-            tangents_world: tans,
-            provenance: None,
-            world_se3_plane,
-        });
-    }
-
-    let acq = acquire_external_contour_for_mode(
-        &run.external_prior_mode,
-        files,
-        &ext_img,
-        assumed,
-        &assumed_ext_cam,
-        ext_true,
-        &true_poses_init.world_se3_cam_ext,
-        initial_world_se3_obj,
-        &scene_shape.primary,
-        run.contour_offset_mm,
-        cfg.seed,
-    )?;
-    let (wps, tans) = plane_path_waypoints(
-        if offset_path {
-            &acq.offset_table_mm
-        } else {
-            &acq.prior_table_mm
-        },
-        &assumed_table,
-        height_m,
-    )?;
+            cfg.seed,
+        )?
+    };
+    let curve = if run.contour.desired_lateral_offset_mm.abs() > 1e-6 {
+        &found.offset_mm
+    } else {
+        &found.outline_mm
+    };
+    let path = PlannedPath::along_contour(curve, &found.world_se3_plane, height_m)?;
     Ok(PathAcquisition {
         ext_img,
-        prior_curve: Some(acq.prior_table_mm),
-        waypoints_world_m: wps,
-        tangents_world: tans,
-        provenance: acq.provenance,
-        world_se3_plane: assumed_table,
+        contour: Some(found),
+        path,
+        provenance,
     })
 }
 
@@ -713,20 +592,27 @@ impl ImageMode {
             rng,
         )?;
 
+        let assumed = cell.assumed_calibration();
+        let (waypoints_world_m, tangents_world) =
+            (acq.path.waypoints_world_m, acq.path.tangents_world);
+        let world_se3_plane = match &acq.contour {
+            Some(found) => found.world_se3_plane,
+            None => *assumed.world_se3_table()?,
+        };
+        let prior_curve = acq.contour.map(|found| found.outline_mm);
+
         // The planned path on the work plane, for display: the waypoints without their height.
-        let planned_path_world_m: Vec<[f64; 3]> = acq
-            .waypoints_world_m
+        let planned_path_world_m: Vec<[f64; 3]> = waypoints_world_m
             .iter()
             .map(|w| [w[0], w[1], w[2] - point.height_m()])
             .collect();
 
         // Place the camera or the tip at the start of the extracted path via IK.
-        let start_pos = acq.waypoints_world_m[0];
+        let start_pos = waypoints_world_m[0];
         let start_pose = Isometry3::from_parts(
             Translation3::new(start_pos[0], start_pos[1], start_pos[2]),
-            desired_downward_camera_rotation(acq.tangents_world[0]),
+            desired_downward_camera_rotation(tangents_world[0]),
         );
-        let assumed = cell.assumed_calibration();
         let q0 = solve_camera_ik(
             cell,
             &start_pose,
@@ -737,7 +623,7 @@ impl ImageMode {
 
         let assumed_ext_cam = assumed.external_camera()?.parent_se3_camera;
         let global_model = if run.global_reloc_fps > 0.0
-            && let Some(ref c) = acq.prior_curve
+            && let Some(ref c) = prior_curve
         {
             Some(build_global_contour_model(
                 &acq.ext_img,
@@ -762,17 +648,16 @@ impl ImageMode {
                         .pixel_noise_floor_px,
                     ..StereoEdgeConfig::default()
                 },
-                Some(acq.world_se3_plane),
+                Some(world_se3_plane),
             )
         });
-        let open_path_len_mm =
-            (!acq.prior_curve.as_ref().is_some_and(Curve::is_closed)).then(|| {
-                acq.waypoints_world_m
-                    .windows(2)
-                    .map(|w| m_to_mm((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])))
-                    .sum()
-            });
-        let path_start_tangent = acq.tangents_world[0];
+        let open_path_len_mm = (!prior_curve.as_ref().is_some_and(Curve::is_closed)).then(|| {
+            waypoints_world_m
+                .windows(2)
+                .map(|w| m_to_mm((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])))
+                .sum()
+        });
+        let path_start_tangent = tangents_world[0];
 
         let mode = Self {
             run: run.clone(),
@@ -782,7 +667,7 @@ impl ImageMode {
             world_se3_cam_ext_true: true_poses_init.world_se3_cam_ext,
             assumed_ext_cam,
             assumed_table: *assumed.world_se3_table()?,
-            active_world_se3_plane: acq.world_se3_plane,
+            active_world_se3_plane: world_se3_plane,
             tip: Tip::of(cell.cell(), cfg),
             point,
             loss: LossReport::default(),
@@ -790,11 +675,11 @@ impl ImageMode {
             open_loop_ctrl: OpenLoopPathController::new(
                 run.contour,
                 point,
-                acq.waypoints_world_m,
-                acq.tangents_world,
+                waypoints_world_m,
+                tangents_world,
             ),
             edge: ObsChannel::new(),
-            active_prior_curve: acq.prior_curve,
+            active_prior_curve: prior_curve,
             global_model,
             global: ObsChannel::new(),
             global_timing: TimingPerturbations {
@@ -1189,7 +1074,7 @@ impl ImageMode {
         };
         if !(frame.stamp_s >= g_env.capture_time_s - k.cam_period_s
             && (t_sim - frame.stamp_s) <= self.run.contour.safety.max_stale_s + 1e-9
-            && !is_from_future(t_sim, frame.stamp_s))
+            && (frame.stamp_s - t_sim) <= MAX_CAPTURE_LEAD_S + 1e-9)
         {
             return Ok(());
         }
