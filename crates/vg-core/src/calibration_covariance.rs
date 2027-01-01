@@ -691,17 +691,20 @@ impl CalibrationSet {
         Ok(Some(c))
     }
 
-    /// Whether `label` is a parameter of a camera this cell has.
+    /// Whether `label` is a parameter of its camera.
+    ///
+    /// # Errors
+    /// [`CoreError::MissingRole`] if this calibration does not have the camera.
     fn has_parameter(&self, label: &str) -> Result<bool> {
-        for observer in CAMERA_OBSERVERS {
-            if let (true, Ok(camera)) = (
-                label.starts_with(observer.camera_label()),
-                self.camera_of(observer),
-            ) {
-                return Ok(camera_parameters(observer, &camera.params)?.contains(&label.to_owned()));
-            }
-        }
-        Ok(false)
+        let is_of = |observer: &Observer| {
+            let parameter = label.strip_prefix(observer.camera_label());
+            parameter.is_some_and(|p| p.starts_with('.'))
+        };
+        let Some(observer) = CAMERA_OBSERVERS.into_iter().find(is_of) else {
+            return Ok(false);
+        };
+        let camera = self.camera_of(observer)?;
+        Ok(camera_parameters(observer, &camera.params)?.contains(&label.to_owned()))
     }
 
     /// Take single parameters as exact although their uncertainty is not known, for example
@@ -1186,6 +1189,20 @@ mod tests {
         let from_file: CalibrationSet = serde_json::from_value(json).unwrap();
         assert!(error(seen(&from_file)).contains("not a parameter"));
         assert!(cell(None).assume_exact(&["external_camera.cy"]).is_err());
+
+        // A camera that the calibration does not have is another mistake than a wrong name.
+        for (camera, missing) in [
+            ("wrist_camera", "wrist camera"),
+            ("external_camera", "external camera"),
+            ("wrist_stereo.left", "wrist stereo pair"),
+            ("wrist_stereo.right", "wrist stereo pair"),
+        ] {
+            let mut set = CalibrationSet::new("test", CalibrationUncertainty::default());
+            let why = error(set.assume_exact(&[&format!("{camera}.cy")]));
+            assert_eq!(why, format!("the calibration has no {missing}"));
+            let why = error(set.assume_exact(&[&format!("{camera}2.cy")]));
+            assert!(why.contains("not a parameter"), "{why}");
+        }
     }
 
     fn external(set: &mut CalibrationSet) -> &mut CameraCalibration {
@@ -1351,7 +1368,8 @@ mod tests {
         let mut no_stereo = with("wrist_stereo.left.fx");
         check(&no_stereo).unwrap();
         no_stereo.wrist_stereo = None;
-        assert!(error(check(&no_stereo)).contains("not a parameter"));
+        let why = error(check(&no_stereo));
+        assert_eq!(why, "the calibration has no wrist stereo pair");
     }
 
     #[test]
