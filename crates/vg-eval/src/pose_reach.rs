@@ -9,7 +9,9 @@
 //! - **Observation.** Tier A: exact projections of the part's model points with pixel noise.
 //!   Tier B: a rendered image processed by `vg_perception::measure_part_pose`. Either way
 //!   the law receives a `PointSetObservation` and the assumed calibration only.
-//! - **Law.** `vg_control::GuidanceLaw`, optionally fed through `vg_control::TargetPoseFilter`.
+//! - **Loop.** `vg_runtime::PoseReachPerceiver` and `vg_runtime::PoseReachGuide`, as in a program with a
+//!   real robot, with the law and the optional filter of `vg_control`. This module is their host: it
+//!   renders, delays the results and passes them on.
 //! - **Scoring.** Ground truth is used here and only here: the achieved camera pose relative
 //!   to the true part pose, path length, speed, field-of-view exits and saturation.
 //!

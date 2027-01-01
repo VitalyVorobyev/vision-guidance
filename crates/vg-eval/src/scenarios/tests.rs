@@ -631,6 +631,14 @@ fn a_changed_setting_that_the_run_does_not_read_has_a_note() {
             None,
         ),
         (
+            Id::G1PoseReachNominal,
+            |c| {
+                let task = c.pose_reach_mut().unwrap();
+                (task.law, task.pbvs.safety.max_stale_s) = (vg_control::GuidanceLawKind::Ibvs, 0.1);
+            },
+            Some("task.pbvs.safety.max_stale_s has no effect: ibvs guides the arm"),
+        ),
+        (
             Id::E0IbvsConverge,
             |c| c.set_point_mut().unwrap().ibvs.converge_pixel_rms = 1.0,
             None,
