@@ -238,9 +238,10 @@ pub struct ObjectPoseObservation {
     pub object_id: crate::workpiece::WorkpieceRef,
     /// Estimated `camera_se3_object`.
     pub camera_se3_object: Isometry3<f64>,
-    /// 6×6 covariance of `[δp; δθ]` in the camera frame (m², rad²). Serialized as six rows.
+    /// 6×6 covariance of `[δp; δθ]` in the camera frame (m², rad²), or `None` if it is unknown: the
+    /// image does not fix the pose, and no filter may use it. Serialized as six rows, or `null`.
     #[serde(with = "matrix6_rows")]
-    pub covariance: Matrix6<f64>,
+    pub covariance: Option<Matrix6<f64>>,
     /// Share of sampled model edge points with an accepted image match.
     pub inlier_ratio: f64,
     /// Robust RMS of inlier residuals along the edge normals (px).
@@ -253,20 +254,28 @@ pub struct ObjectPoseObservation {
     pub track_state: ObjectTrackState,
 }
 
-/// Serde form of a [`Matrix6`] as six rows of six values (`[[f64; 6]; 6]`, row-major), the
+/// Serde form of a [`Matrix6`] as six rows of six values (`[[f64; 6]; 6]`, row-major) or `null`, the
 /// JSON shape of [`ObjectPoseObservation::covariance`].
 mod matrix6_rows {
     use nalgebra::Matrix6;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    pub(super) fn serialize<S: Serializer>(m: &Matrix6<f64>, s: S) -> Result<S::Ok, S::Error> {
-        let rows: [[f64; 6]; 6] = std::array::from_fn(|r| std::array::from_fn(|c| m[(r, c)]));
+    type Rows = [[f64; 6]; 6];
+
+    pub(super) fn serialize<S: Serializer>(
+        m: &Option<Matrix6<f64>>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let rows: Option<Rows> =
+            m.map(|m| std::array::from_fn(|r| std::array::from_fn(|c| m[(r, c)])));
         rows.serialize(s)
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Matrix6<f64>, D::Error> {
-        let rows = <[[f64; 6]; 6]>::deserialize(d)?;
-        Ok(Matrix6::from_fn(|r, c| rows[r][c]))
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<Matrix6<f64>>, D::Error> {
+        let rows = Option::<Rows>::deserialize(d)?;
+        Ok(rows.map(|rows| Matrix6::from_fn(|r, c| rows[r][c])))
     }
 }
 
@@ -1984,10 +1993,10 @@ mod tests {
     #[test]
     fn object_pose_covariance_serializes_as_six_rows() {
         let cov = Matrix6::from_fn(|r, c| (10 * r + c) as f64);
-        let obs = ObjectPoseObservation {
+        let mut obs = ObjectPoseObservation {
             object_id: crate::object_model::WorkpieceAssetId::DomeFixture.into(),
             camera_se3_object: Isometry3::identity(),
-            covariance: cov,
+            covariance: Some(cov),
             inlier_ratio: 0.5,
             residual_px: 0.25,
             n_samples: 10,
@@ -1999,7 +2008,12 @@ mod tests {
         assert_eq!(json["covariance"], serde_json::to_value(rows).unwrap());
         assert_eq!(json["covariance"][1][2], 12.0);
         let back: ObjectPoseObservation = serde_json::from_value(json).unwrap();
-        assert_eq!(back.covariance, cov);
+        assert_eq!(back.covariance, Some(cov));
+        obs.covariance = None;
+        let json = serde_json::to_value(&obs).unwrap();
+        assert!(json["covariance"].is_null());
+        let back: ObjectPoseObservation = serde_json::from_value(json).unwrap();
+        assert_eq!(back.covariance, None);
     }
 
     #[test]

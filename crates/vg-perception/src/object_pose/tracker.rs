@@ -34,6 +34,22 @@ fn apply_left(t: &Isometry3<f64>, d: &Vector6<f64>) -> Isometry3<f64> {
     Isometry3::from_parts(Translation3::from(trans), rot * t.rotation)
 }
 
+/// Least share of the largest eigenvalue of the information matrix that the smallest one must have
+/// (no unit). Below it the matrix counts as singular. Rounding leaves about 1e-16 where the image
+/// says nothing, and the inverse then has variances of any size and sign; 1e-12 keeps four digits.
+/// For a part less than half a metre away it stands for a standard deviation of tens of metres or
+/// radians, so a pose that the image fixes, however weakly, is far above it.
+const LEAST_INFORMATION_SHARE: f64 = 1e-12;
+
+/// The inverse of the information matrix `info` of the pose, or `None` if the matched edges leave a
+/// direction of the pose open, so that nothing is known about its error.
+fn inverse_information(info: &Matrix6<f64>) -> Option<Matrix6<f64>> {
+    let eigenvalues = info.symmetric_eigenvalues();
+    (eigenvalues.min() > LEAST_INFORMATION_SHARE * eigenvalues.max())
+        .then(|| info.try_inverse())
+        .flatten()
+}
+
 /// Refine `prior_cam_se3_obj` against edges in the eye-in-hand image `img` (see the module
 /// docs). Uses only the `assumed` eye-in-hand camera calibration.
 ///
@@ -282,10 +298,8 @@ pub(super) fn track_with_cam_masked(
             widen(cfg.floor_pos_m, tol.pos_m),
             widen(cfg.floor_rot_rad, tol.rot_rad),
         );
-        let cov = info.try_inverse().map_or_else(
-            || Matrix6::repeat(1.0),
-            |inv| inv * (cfg.covariance_scale * sigma2) + floor,
-        );
+        let cov =
+            inverse_information(&info).map(|inv| inv * (cfg.covariance_scale * sigma2) + floor);
         let inlier_ratio = if in_image > 0 {
             n_in as f64 / in_image as f64
         } else {
@@ -310,6 +324,7 @@ pub(super) fn track_with_cam_masked(
             n_masked > 0 && (visible_fraction < m.min_visible_fraction || n_model < cfg.min_samples)
         });
         let state = if occluded
+            || cov.is_none()
             || in_image < cfg.min_samples
             || inlier_ratio < cfg.lost_inlier_ratio
             || in_view_ratio < cfg.lost_in_view_ratio
@@ -375,14 +390,16 @@ fn model_segments(model: &ObjectModel, cam: &Cam, pose: &Isometry3<f64>) -> Vec<
 
 #[cfg(test)]
 mod tests {
+    use etendue_core::calibration::{
+        CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+    };
+    use vg_core::{EdgeChain, EdgeKind};
+
     use super::*;
 
-    #[test]
-    fn zero_search_passes_do_not_panic() {
-        use etendue_core::calibration::{
-            CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
-        };
-        let camera = vg_core::CameraCalibration {
+    /// A camera with 320 x 240 pixels and a focal length of 400 pixels.
+    fn camera() -> CameraCalibration {
+        CameraCalibration {
             params: CameraParams::new(
                 ProjectionParams::Pinhole,
                 DistortionParams::None,
@@ -396,8 +413,12 @@ mod tests {
             ),
             resolution: [320, 240],
             parent_se3_camera: Isometry3::identity(),
-        };
-        let image = vision_metrology::Image::from_vec(320, 240, vec![90_u8; 320 * 240]).unwrap();
+        }
+    }
+
+    #[test]
+    fn zero_search_passes_do_not_panic() {
+        let image = Image::from_vec(320, 240, vec![90_u8; 320 * 240]).unwrap();
         let cfg = ObjectTrackerConfig {
             passes: 0,
             ..ObjectTrackerConfig::default()
@@ -405,7 +426,51 @@ mod tests {
         let model = ObjectModel::builtin(vg_core::WorkpieceAssetId::DomeFixture);
         let prior = Isometry3::translation(0.0, 0.0, 0.45);
         // Nothing to see in a grey image.
-        let out = track_object_pose_in(&image, &camera, model, &prior, &cfg).unwrap();
+        let out = track_object_pose_in(&image, &camera(), model, &prior, &cfg).unwrap();
         assert_eq!(out.state, ObjectTrackState::Lost);
+    }
+
+    /// The image of a part that has one straight edge, 0.2 m long, 0.45 m in front of the camera and
+    /// turned by `angle_rad` in the image. Every sample fits, but the part can slide along the edge
+    /// and turn about it unseen: the image fixes two of the six degrees of freedom.
+    #[test]
+    fn a_part_with_one_straight_edge_has_no_known_covariance() {
+        for angle_rad in [0.0_f64, 0.1, 0.3, 0.7, 1.2] {
+            let (s, c) = angle_rad.sin_cos();
+            let end = Vector3::new(-s, c, 0.0) * 0.1;
+            let model = ObjectModel {
+                positions_obj_m: Vec::new(),
+                triangles: Vec::new(),
+                face_material: Vec::new(),
+                edges: vec![EdgeChain {
+                    kind: EdgeKind::Crease,
+                    closed: false,
+                    bright_side: None,
+                    points_obj_m: vec![-end, end],
+                }],
+                primitives: Vec::new(),
+                occluding_contours: None,
+                render_mesh: None,
+                ..ObjectModel::builtin(vg_core::WorkpieceAssetId::DomeFixture).clone()
+            };
+            let image = Image::from_fn(320, 240, |x, y| {
+                let across_px = (x as f64 - 160.0) * c + (y as f64 - 120.0) * s;
+                (115.0 + 75.0 * across_px.clamp(-1.0, 1.0)).round() as u8
+            });
+            let cfg = ObjectTrackerConfig {
+                sample_spacing_px: 3.0,
+                ..ObjectTrackerConfig::default()
+            };
+            let prior = Isometry3::translation(0.0, 0.0, 0.45);
+            let out = track_object_pose_in(&image, &camera(), &model, &prior, &cfg).unwrap();
+            assert!(out.inlier_ratio > 0.9 && out.residual_px < 0.5, "{out:?}");
+            assert_eq!(
+                out.state,
+                ObjectTrackState::Lost,
+                "{angle_rad} rad, covariance {:?}",
+                out.covariance
+            );
+            assert_eq!(out.covariance, None, "{angle_rad} rad");
+        }
     }
 }

@@ -243,7 +243,7 @@ fn tracker_covariance_is_calibrated_over_noise_seeds() {
                 .copy_from(&(truth.translation.vector - d.translation.vector));
             e.fixed_rows_mut::<3>(3)
                 .copy_from(&(truth.rotation * d.rotation.inverse()).scaled_axis());
-            nees.push((e.transpose() * out.covariance.try_inverse().unwrap() * e)[(0, 0)]);
+            nees.push((e.transpose() * out.covariance.unwrap().try_inverse().unwrap() * e)[(0, 0)]);
             errs.push((
                 e.fixed_rows::<3>(0).norm() * 1e3,
                 e.fixed_rows::<3>(3).norm().to_degrees(),
