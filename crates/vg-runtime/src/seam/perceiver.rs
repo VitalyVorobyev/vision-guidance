@@ -74,6 +74,25 @@ pub enum StripeSensor {
     ///
     /// A fillet needs the role `laser_plane` too, for the plane of the light in the same frame.
     ///
+    /// # Before the first motion
+    ///
+    /// Nothing here can see that one of these is wrong:
+    ///
+    /// - **The frame has to be right-handed.** Many profile sensors are easily read with y mirrored. The
+    ///   arm then moves away from the seam: in a test from 0.5 mm beside it to 26 mm in 2.4 s, where the
+    ///   profile did not show the seam any more and the arm held.
+    /// - **The origin of z has to be that of the calibrated pose.** Many sensors give z from the middle of
+    ///   their range, and not from the housing.
+    /// - **The stand-off has to lie within the range of the sensor.** The default of 0.35 m is made for a
+    ///   camera and is often outside it. Set `desired_standoff_m`.
+    ///
+    /// So compute the commands first without sending them, and compare them with a seam whose place you
+    /// know: beside it, the arm has to go towards it. Then send them at a low speed.
+    ///
+    /// The motion of the seam in the first exposures could show a mirrored frame: while the arm moves
+    /// sideways over a part at rest, the seam keeps its place in the world, and in a mirrored frame it
+    /// moves by twice the way of the arm. No such check exists.
+    ///
     /// # Settings of the tracker
     ///
     /// `min_score`, `min_width`, `max_width`, `min_incidence_deg`, `max_grazing_fraction` and
