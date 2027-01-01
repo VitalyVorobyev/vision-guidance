@@ -183,7 +183,10 @@ impl SeamPerceiver {
             (Stripe::Points(_), StripeSensor::Camera) => return Err(wrong_sensor()),
         };
         let (found, loss) = match found {
-            Ok(found) => (Some(found), None),
+            Ok(mut found) => {
+                let loss = found.loss.take();
+                (Some(found), loss)
+            }
             Err(why) if why.is_wrong_setup() => return Err(why.into()),
             Err(why) => (None, Some(why.to_string())),
         };
