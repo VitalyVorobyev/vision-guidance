@@ -7,10 +7,15 @@
 //!
 //! A task has two objects that share nothing, so the host can run them on two threads:
 //!
-//! - the perceiver, here [`ContourPerceiver`], turns an image and the pose of its camera into an
-//!   observation. Call it once for each image;
-//! - the guide, here [`ContourGuide`], turns robot states and observations into commands. Call it at the
-//!   rate of the robot. It never waits for an image.
+//! - the perceiver turns an image and the pose of its camera into an observation. Call it once for each
+//!   image;
+//! - the guide turns robot states and observations into commands. Call it at the rate of the robot. It
+//!   never waits for an image.
+//!
+//! | Task | Perceiver | Guide |
+//! |---|---|---|
+//! | Follow the edge of a flat part | [`ContourPerceiver`] | [`ContourGuide`] |
+//! | Bring the wrist camera to a pose over a part | [`PoseReachPerceiver`] | [`PoseReachGuide`] |
 //!
 //! All times are seconds on one clock, the one of the robot states. The host maps the clock of the
 //! camera to it.
@@ -120,6 +125,30 @@
 //! The loop has no end. A guide follows the edge as long as it is asked and does not know where the
 //! path ends, so the host decides when to stop asking. It can compare [`ContourPerceiver::place_mm`]
 //! with the length of an open contour, or the camera's pose with the last point of the [`PlannedPath`].
+//!
+//! # Pose reach
+//!
+//! The loop is the same with [`PoseReachGuide`], and it has an end: [`PoseReachGuide::goal_reached`] says
+//! when the guide itself takes the goal as reached. That is another thing than a hold, in which the
+//! guide does not know. A program that finds the points of the part itself, for example the corners of
+//! printed markers, needs no perceiver:
+//!
+//! ```no_run
+//! # use vg_runtime::{GuideCommand, PoseReachGuide, PoseReachUpdate, Reached};
+//! /// `corners` are points of the part (m, in its frame) with their pixels in the image of `stamp_s`.
+//! fn period(
+//!     guide: &mut PoseReachGuide,
+//!     now_s: f64,
+//!     stamp_s: f64,
+//!     corners: (Vec<[f64; 3]>, Vec<[f64; 2]>),
+//! ) -> vg_runtime::Result<(GuideCommand, Option<Reached>)> {
+//!     let camera = guide.camera_pose_at(stamp_s)?.value;
+//!     let (points_m, pixels) = corners;
+//!     let update = PoseReachUpdate::measured(stamp_s, camera, points_m, pixels);
+//!     guide.push_update(now_s, update)?;
+//!     Ok((guide.command(now_s)?, guide.goal_reached()))
+//! }
+//! ```
 //!
 //! # Limits
 //!
