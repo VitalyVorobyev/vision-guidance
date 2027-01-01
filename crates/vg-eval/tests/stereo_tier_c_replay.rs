@@ -95,8 +95,7 @@ fn tier_c_calibrated_stereo_recovers_elevated_tilted_part_where_mono_fails() {
     let world_se3_table = m.world_se3_table.to_iso();
     let assumed = AssumedCalibration::new(
         CalibrationSet::new("q9-tier-c", CalibrationUncertainty::default())
-            .with_wrist_camera(left_cam.clone())
-            .with_external_camera(left_cam)
+            .with_wrist_camera(left_cam)
             .with_wrist_stereo(rig.clone())
             .with_table(world_se3_table),
     );
