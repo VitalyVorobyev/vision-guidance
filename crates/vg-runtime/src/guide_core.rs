@@ -139,6 +139,15 @@ impl<T> GuideCore<T> {
         &self.assumed
     }
 
+    pub const fn robot(&self) -> &RobotModel {
+        &self.robot
+    }
+
+    /// The joint angles of the newest robot state (rad), whatever its age.
+    pub fn newest_joints(&self) -> Option<&[f64]> {
+        self.joints.newest().map(|state| state.q.as_slice())
+    }
+
     /// Take a new robot state, and remember a fault of its clock.
     ///
     /// # Errors

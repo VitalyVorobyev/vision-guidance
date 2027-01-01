@@ -87,12 +87,17 @@ fn groove(y_m: f64) -> f64 {
     -0.0035 * (1.0 - y_m.abs() / 0.0055).max(0.0)
 }
 
-/// What a profile sensor at `world_se3_camera` measures of the surface: 161 points, 0.5 mm apart, on the
+/// What a profile sensor at `world_se3_camera` measures of the surface: nothing with the light nearly
+/// along the seam, and otherwise 161 points, 0.5 mm apart, on the
 /// light sheet of the calibration, in the frame of the camera (m).
 fn profile(world_se3_camera: &Isometry3<f64>) -> Vec<[f64; 3]> {
     let sheet = LaserPlaneCalibration::default();
     let normal = Vector3::from(sheet.normal_cam);
     let camera_se3_surface = world_se3_camera.inverse() * world_se3_surface();
+    // A sheet along the seam does not cut it.
+    if normal.dot(&(camera_se3_surface * Vector3::x())).abs() < 0.3 {
+        return Vec::new();
+    }
     let side_m = -(world_se3_surface().inverse() * world_se3_camera)
         .translation
         .vector
@@ -459,6 +464,95 @@ fn an_approach_goes_to_the_start_that_the_host_gives() {
     }
     assert_eq!(cell.guide.phase(), LaserGuidancePhase::Tracking);
     assert!(cell.error_mm() < 0.1, "{} mm", cell.error_mm());
+}
+
+/// A start at `x_m` on the seam, with the direction of travel turned by `turn_deg` from its x axis.
+fn start(x_m: f64, turn_deg: f64) -> SeamStart {
+    let turn = turn_deg.to_radians();
+    let tangent = Vector3::new(turn.cos(), turn.sin(), 0.0);
+    SeamStart {
+        point_world_m: (world_se3_surface() * Point3::new(x_m, 0.0, 0.0))
+            .coords
+            .into(),
+        tangent_world: (world_se3_surface() * tangent).into(),
+        normal_world: (world_se3_surface() * Vector3::z()).into(),
+    }
+}
+
+/// Starts that lead the camera or the tool into the part, or out of reach.
+fn wrong_starts() -> [(&'static str, Isometry3<f64>, SeamStart); 3] {
+    let good = start(0.02, 0.0);
+    let inverted = SeamStart {
+        normal_world: good.normal_world.map(|v| -v),
+        ..good
+    };
+    let in_millimetres = SeamStart {
+        point_world_m: good.point_world_m.map(|v| v * 1e3),
+        ..good
+    };
+    // 250 mm above the surface and tilted by 50 degrees: the tip is 25 mm above it. On the way of 350 mm
+    // the camera turns upright long before it is up at the stand-off.
+    let tilt = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), 50_f64.to_radians());
+    let tilted = Isometry3::from_parts(Translation3::new(0.0, 0.0, 0.1), tilt);
+    [
+        ("normal", Isometry3::identity(), inverted),
+        ("m away", Isometry3::identity(), in_millimetres),
+        ("under the surface", tilted, start(0.35, 0.0)),
+    ]
+}
+
+#[test]
+fn a_start_that_leads_into_the_part_is_refused() {
+    for (why, from, wrong) in wrong_starts() {
+        let mut cell = Cell::new(searching(), from);
+        let (t_s, q) = (0.0, cell.q.clone());
+        cell.guide.push_robot_state(RobotState { t_s, q }).unwrap();
+        match cell.guide.approach(&wrong) {
+            Err(RuntimeError::InvalidSetting(text)) => assert!(text.contains(why), "{text}"),
+            other => panic!("{why}: {other:?}"),
+        }
+        assert_eq!(cell.guide.phase(), LaserGuidancePhase::Searching);
+    }
+}
+
+/// Without a robot state the guide cannot judge the start yet. It does so before the first motion.
+#[test]
+fn a_start_is_judged_before_the_arm_moves() {
+    for (why, from, wrong) in wrong_starts() {
+        let mut cell = Cell::new(searching(), from);
+        cell.guide.approach(&wrong).unwrap();
+        let mut errors = 0;
+        let stop = loop {
+            let (t_s, q) = (cell.t_s(), cell.q.clone());
+            cell.guide.push_robot_state(RobotState { t_s, q }).unwrap();
+            cell.step += 1;
+            match cell.guide.command(t_s) {
+                Err(RuntimeError::Control(error)) => {
+                    assert!(error.to_string().contains(why), "{error}");
+                    errors += 1;
+                }
+                Ok(command) => break command,
+                Err(other) => panic!("{why}: {other}"),
+            }
+        };
+        assert_eq!(stop.command.status, ControllerStatus::Stopped, "{why}");
+        assert!(reason(&stop).contains(why), "{}", reason(&stop));
+        assert!(
+            (45..=55).contains(&errors),
+            "{errors} periods until the stop"
+        );
+        // The same start again, for which the arm still stands in the wrong place.
+        cell.guide.restart();
+        cell.step = 0;
+        let (t_s, q) = (0.0, cell.q.clone());
+        cell.guide.push_robot_state(RobotState { t_s, q }).unwrap();
+        assert!(cell.guide.command(0.0).is_err(), "{why}");
+        if from == Isometry3::identity() {
+            cell.guide.approach(&start(0.0, 0.0)).unwrap();
+            let command = cell.guide.command(0.0).unwrap();
+            assert_eq!(command.command.status, ControllerStatus::Approaching);
+        }
+    }
 }
 
 /// The line leaves the part. The arm holds at the next profile and stops 0.5 s later. To the guide that
