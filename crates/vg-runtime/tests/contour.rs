@@ -292,6 +292,7 @@ fn without_a_current_robot_state_the_arm_holds_and_then_stops() {
         "{}",
         reason(&stop)
     );
+    assert_eq!(stop.command.stop_cause, Some(StopCause::RobotStateLost));
 
     // The robot interface goes silent at 1.0 s while the camera shows the edge.
     let mut guide = guide();
@@ -306,6 +307,8 @@ fn without_a_current_robot_state_the_arm_holds_and_then_stops() {
             assert!(reason(&command).contains("robot state stale"));
         }
     }
+    let (_, stop) = until_stop(&mut guide, 1.3, false);
+    assert_eq!(stop.command.stop_cause, Some(StopCause::RobotStateLost));
 }
 
 #[test]

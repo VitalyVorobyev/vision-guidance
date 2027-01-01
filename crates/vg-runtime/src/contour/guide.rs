@@ -241,8 +241,9 @@ fn joints_for<'a>(
     if let Some(why) = clock_fault {
         return Err((clock, why.clone()));
     }
+    let lost = Some(StopCause::RobotStateLost);
     let Some(newest) = joints.newest() else {
-        return Err((None, "no robot state has arrived yet".to_owned()));
+        return Err((lost, "no robot state has arrived yet".to_owned()));
     };
     // The controller judges a control time that is not finite: with it, no comparison holds.
     let age_s = t_now_s - newest.t_s;
@@ -259,7 +260,7 @@ fn joints_for<'a>(
     if age_s > MAX_EXTRAPOLATION_S + TIME_EPS_S {
         let limit_ms = MAX_EXTRAPOLATION_S * 1000.0;
         return Err((
-            None,
+            lost,
             format!("robot state stale ({age_ms:.1} ms > {limit_ms:.1} ms)"),
         ));
     }

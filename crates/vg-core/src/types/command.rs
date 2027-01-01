@@ -42,6 +42,8 @@ pub enum StopCause {
     /// No usable observation for too long: lost, too old, too uncertain, of another camera, or one
     /// that led to no motion that the robot can make.
     ObservationLost,
+    /// No present joint angles of the robot for too long: none came, or the newest are too old.
+    RobotStateLost,
     /// Two sensors disagree, so a calibration must be wrong.
     CalibrationFault,
     /// The target was not found in time.
@@ -58,6 +60,7 @@ impl StopCause {
     pub const fn label(self) -> &'static str {
         match self {
             Self::ObservationLost => "lost observations",
+            Self::RobotStateLost => "lost robot states",
             Self::CalibrationFault => "a calibration fault",
             Self::AcquisitionTimeout => "a target that was not found",
             Self::ClockFault => "a clock fault",

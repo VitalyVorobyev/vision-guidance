@@ -37,6 +37,7 @@ export function runPassed(run: ShownRun): boolean {
 /** The reasons of a stop, as the reports name them. */
 export const STOP_CAUSE_TEXT: Record<StopCause, string> = {
   observation_lost: "lost observations",
+  robot_state_lost: "lost robot states",
   calibration_fault: "a calibration fault",
   acquisition_timeout: "a target that was not found",
   clock_fault: "a clock fault",
