@@ -15,8 +15,8 @@
 //!
 //! The controller coasts on the filter prediction for at most `max_coast_s` without a fused
 //! measurement, then holds; after `max_dropout_s`, which also limits the wait for the first
-//! measurement, it latches `Stopped`. It only receives task
-//! knowledge (`ObjectFollowTask`) and measurements, never the simulated motion.
+//! measurement, it latches `Stopped`. No hold lasts longer than 5 s, whatever that setting says. It only
+//! receives task knowledge (`ObjectFollowTask`) and measurements, never the simulated motion.
 
 use etendue_kinematics::RobotModel;
 use nalgebra::{Isometry3, Point3, Vector3};
@@ -30,11 +30,16 @@ use crate::error::{Result, check_joints};
 use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::pbvs::cartesian_pose_error_frame;
-use crate::safety::{DEFAULT_MAX_STALE_S, Halt, HoldTimer, STALE_EPS, TimeGuard};
+use crate::safety::{DEFAULT_MAX_STALE_S, Halt, HoldTimer, STALE_EPS, SafetyConfig, TimeGuard};
 use crate::se3_filter::{
     Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
     covariance_camera_to_world,
 };
+
+/// Largest distance of the controlled frame from its goal (m). The arms that this is made for reach
+/// little more than a metre, so a goal beyond it comes from a wrong unit, a wrong calibration or a wrong
+/// measurement.
+const MAX_GOAL_DISTANCE_M: f64 = 1.5;
 
 /// Tuning of [`ObjectFollowController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,7 +58,9 @@ pub struct ObjectFollowConfig {
     pub max_coast_s: f64,
     /// Time without a fused measurement after which the controller latches `Stopped` (s). The
     /// first measurement must arrive within the same time, counted from the first step. The time on
-    /// hold, less the time in motion on a current view since, may not pass this limit either.
+    /// hold, less the time in motion on a current view since, may not pass this limit either. That time
+    /// and the wait for the first measurement end after 5 s also if this
+    /// limit is longer.
     pub max_dropout_s: f64,
     /// Factor on the covariance of a measurement from a `Degraded` track (no unit).
     pub degraded_cov_inflation: f64,
@@ -128,7 +135,9 @@ pub struct ObjectFollowController {
     filter: Se3CvFilter,
     resolver: DlsVelocityResolver,
     fov: FovReferenceGovernor,
-    last_seq: Option<u64>,
+    /// Time stamp of the newest observation (s). A result may come more than once with a new number, and
+    /// it must count once.
+    last_exposure_s: Option<f64>,
     /// Whether the filter took the measurement of the newest image.
     newest_is_used: bool,
     goal_symmetry: Option<usize>,
@@ -154,7 +163,7 @@ impl ObjectFollowController {
             fov: FovReferenceGovernor::new(cfg.fov),
             cfg,
             task,
-            last_seq: None,
+            last_exposure_s: None,
             newest_is_used: false,
             goal_symmetry: None,
             acquiring_since_s: None,
@@ -168,16 +177,69 @@ impl ObjectFollowController {
 
     /// Clear the track, the symmetry choice and any latched stop.
     pub fn reset(&mut self) {
-        self.filter.reset();
-        self.last_seq = None;
-        self.newest_is_used = false;
-        self.goal_symmetry = None;
-        self.acquiring_since_s = None;
-        self.search_refusal = None;
+        self.reset_track();
         self.stopped = None;
         self.time.restart();
         self.timer = HoldTimer::new(DEFAULT_MAX_STALE_S);
         self.info = ObjectFollowStepInfo::default();
+    }
+
+    /// Forget the object that was followed, its motion and the choice among its symmetric copies: the next
+    /// observation has nothing to do with those before. The robot holds until the next measurement, and the
+    /// wait for it counts anew. A latched stop, a clock fault and the time on hold stay.
+    pub fn reset_track(&mut self) {
+        self.filter.reset();
+        self.last_exposure_s = None;
+        self.newest_is_used = false;
+        self.goal_symmetry = None;
+        self.acquiring_since_s = None;
+        self.search_refusal = None;
+    }
+
+    /// Judge the time stamp of an observation when it arrives at `t_s`. One that is too far ahead stays
+    /// refused, also if the next step comes so late that its lead is within the limit by then.
+    pub fn note_arrival(&mut self, t_s: f64, obs: &ObservationEnvelope<ObjectPoseObservation>) {
+        self.time.refusal(t_s, obs);
+    }
+
+    /// A step for a robot with `dof` joints whose present angles the caller does not know. `reason`
+    /// says why, and `cause` is its kind, if it has one. The time counts as a hold, so the robot stops
+    /// if it lasts. A latched stop and a fault of the control clock come first, as in [`Self::step`].
+    pub fn hold(
+        &mut self,
+        t_sim: f64,
+        dof: usize,
+        latest: Option<&ObservationEnvelope<ObjectPoseObservation>>,
+        cause: Option<StopCause>,
+        reason: String,
+    ) -> RobotCommand {
+        self.info = ObjectFollowStepInfo::default();
+        if let Some(env) = latest {
+            self.time.refusal(t_sim, env);
+        }
+        let halt = self
+            .halt_before_control(t_sim)
+            .unwrap_or_else(|| Halt::hold(reason));
+        self.judge(t_sim, halt.into_command(dof), latest, cause)
+    }
+
+    /// The latched stop, or the hold or stop of a fault of the control clock.
+    fn halt_before_control(&mut self, t_sim: f64) -> Option<Halt> {
+        if self.stopped.is_some() {
+            return self.stopped.clone();
+        }
+        let max_hold_s = self.max_hold_s();
+        let halt = self.time.advance(t_sim)?.halt(max_hold_s);
+        if halt.status == ControllerStatus::Stopped {
+            self.stopped = Some(halt.clone());
+        }
+        Some(halt)
+    }
+
+    /// Longest time on hold (s). `max_dropout_s` may be longer, so that the robot can go on towards an
+    /// object that it hides itself. That is no reason to stand still for so long and then to move again.
+    const fn max_hold_s(&self) -> f64 {
+        self.cfg.max_dropout_s.min(SafetyConfig::LONGEST_DROPOUT_S)
     }
 
     /// Why the search in the latest image named no pose, or `None` if it did not refuse one. The
@@ -204,10 +266,12 @@ impl ObjectFollowController {
         env: &ObservationEnvelope<ObjectPoseObservation>,
         refused: bool,
     ) -> Option<Se3UpdateOutcome> {
-        if self.last_seq == Some(env.seq) {
+        let stamp_s = env.capture_time_s;
+        // By their bits, so that a stamp that is not a number also counts once.
+        if self.last_exposure_s.map(f64::to_bits) == Some(stamp_s.to_bits()) {
             return None;
         }
-        self.last_seq = Some(env.seq);
+        self.last_exposure_s = Some(stamp_s);
         self.newest_is_used = false;
         if !env.status.is_usable() {
             return None;
@@ -287,7 +351,7 @@ impl ObjectFollowController {
         let result =
             check_joints(model, q).and_then(|()| self.command(t_sim, model, q, assumed, latest));
         let error = match result {
-            Ok(command) => return Ok(self.judge(t_sim, command, latest)),
+            Ok(command) => return Ok(self.judge(t_sim, command, latest, None)),
             Err(error) => error,
         };
         self.info = ObjectFollowStepInfo::default();
@@ -298,25 +362,31 @@ impl ObjectFollowController {
         self.time.advance(t_sim);
         if self.stopped.is_none() {
             let hold = Halt::hold(error.to_string()).into_command(model.dof());
-            self.judge(t_sim, hold, latest);
+            self.judge(t_sim, hold, latest, None);
         }
         Err(error)
     }
 
-    /// Count the time on hold, and make a stop of a hold that has lasted too long.
+    /// Count the time on hold, and make a stop of a hold that has lasted too long. `cause` is the kind of
+    /// the reason of a hold, if it has one; a fault of a clock comes first.
     fn judge(
         &mut self,
         t_sim: f64,
         command: RobotCommand,
         latest: Option<&ObservationEnvelope<ObjectPoseObservation>>,
+        cause: Option<StopCause>,
     ) -> RobotCommand {
         let clock = self.time.has_fault()
             || latest.is_some_and(|env| self.time.refusal(t_sim, env).is_some());
-        let cause = clock.then_some(StopCause::ClockFault);
+        let cause = if clock {
+            Some(StopCause::ClockFault)
+        } else {
+            cause
+        };
         // The age of the newest image too, because a camera can fall silent while the robot coasts.
         let on_view = self.newest_is_used && self.info.coast_s <= DEFAULT_MAX_STALE_S + STALE_EPS;
         let bad_s = self.timer.advance(t_sim, &command, cause, on_view);
-        if command.status != ControllerStatus::Hold || bad_s <= self.cfg.max_dropout_s + STALE_EPS {
+        if command.status != ControllerStatus::Hold || bad_s <= self.max_hold_s() + STALE_EPS {
             return command;
         }
         let (cause, why) = self.timer.last_hold();
@@ -344,14 +414,7 @@ impl ObjectFollowController {
         };
         // Before any return, so that a frame from the future stays refused after a reset.
         let refused = latest.and_then(|env| self.time.refusal(t_sim, env));
-        if let Some(halt) = self.stopped.clone() {
-            return Ok(halt.into_command(dof));
-        }
-        if let Some(fault) = self.time.advance(t_sim) {
-            let halt = fault.halt(self.cfg.max_dropout_s);
-            if halt.status == ControllerStatus::Stopped {
-                self.stopped = Some(halt.clone());
-            }
+        if let Some(halt) = self.halt_before_control(t_sim) {
             return Ok(halt.into_command(dof));
         }
         self.info.update = latest.and_then(|env| self.fuse(t_sim, env, refused.is_some()));
@@ -376,7 +439,7 @@ impl ObjectFollowController {
         let stop_cause = |cause| if clock { StopCause::ClockFault } else { cause };
         let Some(last_update) = self.filter.last_update_s() else {
             let waited = t_sim - *self.acquiring_since_s.get_or_insert(t_sim);
-            if waited > self.cfg.max_dropout_s {
+            if waited > self.max_hold_s() {
                 let reason = because(format!(
                     "object not acquired within {:.0} ms",
                     waited * 1000.0
@@ -419,6 +482,14 @@ impl ObjectFollowController {
             .copied()
             .unwrap_or_else(Isometry3::identity);
         let goal = est.world_se3_object * sym * self.task.object_se3_cam_goal;
+        let distance_m = (goal.translation.vector - cam_now.translation.vector).norm();
+        // In every step, because a restart comes without a check of the settings. Not a number is far.
+        if distance_m.is_nan() || distance_m > MAX_GOAL_DISTANCE_M {
+            let reason = because(format!(
+                "{distance_m:.2} m away from the goal (limit {MAX_GOAL_DISTANCE_M} m)"
+            ));
+            return Ok(Halt::hold(reason).into_command(dof));
+        }
         self.info.goal_world_se3_cam = Some(goal);
 
         let err = cartesian_pose_error_frame(model, q, &tool0_se3_controlled, &goal)?;
@@ -1144,5 +1215,122 @@ mod tests {
             });
             assert_eq!(stopped, stop, "every {period} steps, others {images}");
         }
+    }
+
+    /// An arm at rest over a part, with a view of the part every `period_s` seconds and a command at
+    /// each of them. `seen` gives the shift of the part (m, world x) in view `i`.
+    fn updates_of_views(
+        period_s: f64,
+        n: u32,
+        seen: impl Fn(u32) -> (f64, f64),
+    ) -> Vec<Option<Se3UpdateOutcome>> {
+        let (robot, assumed) = (robot(), assumed());
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
+        let mut ctl = follower();
+        (0..n)
+            .map(|i| {
+                let (stamp_s, shift_m) = seen(i);
+                let shifted = Translation3::new(shift_m, 0.0, 0.0) * cam;
+                let env = wrist_env(u64::from(i), stamp_s, shifted);
+                let t = f64::from(i) * period_s;
+                ctl.step(t, &robot, &q, &assumed, Some(&env)).unwrap();
+                ctl.last_info().update
+            })
+            .collect()
+    }
+
+    /// Ten good views, and then one that puts the part 20 mm aside. It comes five times, each time with
+    /// another number. One view must not move the track, however often it is sent.
+    #[test]
+    fn a_wrong_view_that_comes_again_counts_once() {
+        let updates = updates_of_views(0.033, 15, |i| {
+            let shift_m = if i < 10 { 0.0 } else { 0.02 };
+            (f64::from(i.min(10)) * 0.033, shift_m)
+        });
+        assert!(matches!(
+            updates[10],
+            Some(Se3UpdateOutcome::Rejected { .. })
+        ));
+        assert_eq!(updates[11..], [None; 4], "{updates:?}");
+    }
+
+    /// The part jumps by 100 mm in the views from 1 s on. With 500 views per second the three that the
+    /// filter asks for span 4 ms, and a wrong view looks the same that long. 50 ms are needed.
+    #[test]
+    fn dense_wrong_views_do_not_move_the_track_within_milliseconds() {
+        for period_s in [0.002, 0.005, 0.033, 0.2] {
+            let first = (1.0_f64 / period_s).round() as u32;
+            let updates = updates_of_views(period_s, first + 40, |i| {
+                let shift_m = if i < first { 0.0 } else { 0.1 };
+                (f64::from(i) * period_s, shift_m)
+            });
+            let taken = updates
+                .iter()
+                .position(|u| matches!(u, Some(Se3UpdateOutcome::Reinitialized { .. })))
+                .unwrap() as u32;
+            let (views, span_s) = (taken - first + 1, f64::from(taken - first) * period_s);
+            assert!(views >= 3 && span_s >= 0.05 - 1e-9, "{views} in {span_s} s");
+            assert!(views == 3 || span_s < 0.05 + period_s, "{span_s} s");
+        }
+    }
+
+    /// With 5 views per second the prediction becomes uncertain so fast that the second view 20 mm aside
+    /// counts as a motion of the part. One alone is left out.
+    #[test]
+    fn with_slow_views_the_second_wrong_one_is_taken() {
+        let updates = updates_of_views(0.2, 12, |i| {
+            (f64::from(i) * 0.2, if i < 10 { 0.0 } else { 0.02 })
+        });
+        let last = &updates[10..];
+        assert!(
+            matches!(last[0], Some(Se3UpdateOutcome::Rejected { .. })),
+            "{last:?}"
+        );
+        assert!(
+            matches!(last[1], Some(Se3UpdateOutcome::Accepted { .. })),
+            "{last:?}"
+        );
+    }
+
+    /// With a goal given in millimetres the camera would have to go 250 m away from the part.
+    #[test]
+    fn a_goal_out_of_any_reach_moves_nothing_and_ends_in_a_stop() {
+        let (robot, assumed) = (robot(), assumed());
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam = robot.tcp_pose(&q) * assumed.wrist_camera().unwrap().parent_se3_camera;
+        let mut far = goal();
+        far.translation.vector *= 1000.0;
+        let task = ObjectFollowTask {
+            object_se3_cam_goal: far,
+            symmetry: Vec::new(),
+            fov_points_obj_m: Vec::new(),
+            tool0_se3_controlled: None,
+        };
+        let mut ctl = ObjectFollowController::new(ObjectFollowConfig::default(), task);
+        for i in 0..=101_u32 {
+            let t = f64::from(i) * 0.01;
+            let env = wrist_env(u64::from(i), t, cam);
+            let cmd = ctl.step(t, &robot, &q, &assumed, Some(&env)).unwrap();
+            assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0), "{cmd:?}");
+            assert!(cmd.reason.unwrap().contains("away from the goal"));
+            assert_eq!(cmd.status == ControllerStatus::Stopped, i > 100, "{i}");
+        }
+    }
+
+    /// A fixed camera lets the tool go on while the arm hides the part, here for up to 60 s. That is no
+    /// reason to stand still for so long and then to move again.
+    #[test]
+    fn a_hold_ends_in_a_stop_after_five_seconds_also_with_a_longer_limit() {
+        let (robot, assumed) = (robot(), assumed());
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let mut ctl = follower();
+        (ctl.cfg.max_coast_s, ctl.cfg.max_dropout_s) = (60.0, 60.0);
+        let stopped = (0..1000_u32).find(|&i| {
+            let t = f64::from(i) * 0.01;
+            let cmd = ctl.step(t, &robot, &q, &assumed, None).unwrap();
+            cmd.status == ControllerStatus::Stopped
+        });
+        assert_eq!(stopped, Some(501));
     }
 }
