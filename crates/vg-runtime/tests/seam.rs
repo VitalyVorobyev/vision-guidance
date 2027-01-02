@@ -821,6 +821,38 @@ fn a_start_that_leads_into_the_part_is_refused() {
     }
 }
 
+/// A level camera 350 mm over a tilted panel: while it goes to the side and turns, the tip dips into the
+/// panel. From farther up it does not.
+#[test]
+fn over_a_tilted_panel_the_arm_has_to_come_from_farther_up() {
+    for (up_m, tilt_deg, is_accepted) in [
+        (0.0, 19.0, true),
+        (0.0, 21.0, false),
+        (0.05, 21.0, true),
+        (0.05, 30.0, true),
+    ] {
+        for axis in [Vector3::x_axis(), Vector3::y_axis()] {
+            let tilt = UnitQuaternion::from_axis_angle(&axis, f64::to_radians(tilt_deg));
+            let on_panel = |v: Vector3<f64>| (world_se3_surface() * (tilt * v)).into();
+            let start = SeamStart {
+                normal_world: on_panel(Vector3::z()),
+                tangent_world: on_panel(Vector3::x()),
+                ..start(0.0, 0.0)
+            };
+            let above = Isometry3::translation(0.0, 0.0, -up_m);
+            let mut cell = Cell::new(Surface3dControlConfig::default(), above);
+            let (t_s, q) = (0.0, cell.q.clone());
+            cell.guide.push_robot_state(RobotState { t_s, q }).unwrap();
+            let made = cell.guide.approach(&start);
+            assert_eq!(
+                made.is_ok(),
+                is_accepted,
+                "{tilt_deg} deg, {up_m} m: {made:?}"
+            );
+        }
+    }
+}
+
 /// Without a robot state the guide cannot judge the start yet. It does so before the first motion.
 #[test]
 fn a_start_is_judged_before_the_arm_moves() {
@@ -1477,6 +1509,9 @@ fn a_setting_that_switches_a_guard_off_is_refused() {
         "min_seam_prominence_m",
     );
     is_refused(&made(&|c| c.min_valid_points = 0), "min_valid_points");
+    // At 0 the extraction still refuses a ray along the light sheet. At 90 it refuses every image.
+    is_refused(&made(&|c| c.min_incidence_deg = 90.0), "min_incidence_deg");
+    made(&|c| c.min_incidence_deg = 0.0).unwrap();
 }
 
 /// Nothing tells the guide that the y axis of the sensor points the wrong way. From 0.5 mm beside the

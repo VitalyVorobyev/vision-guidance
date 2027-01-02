@@ -5,7 +5,7 @@
 
 use vg_control::{
     BoundMpcConfig, ContourControlConfig, DlsConfig, EdgeFilterConfig, FovGovernorConfig,
-    GuidanceLawKind, SafetyConfig, Surface3dControlConfig, TargetFilterConfig,
+    GuidanceLawKind, GuidedPoint, SafetyConfig, Surface3dControlConfig, TargetFilterConfig,
 };
 use vg_perception::{LaserSeamTrackerConfig, LocalTrackerConfig, PartPoseConfig, ReacquireConfig};
 
@@ -84,6 +84,14 @@ fn check_dls(dls: &DlsConfig) -> Result<()> {
     positive("max_linear_speed_m_s", dls.max_linear_speed_m_s, f64::MAX)?;
     let turn = dls.max_angular_speed_rad_s;
     positive("max_angular_speed_rad_s", turn, f64::MAX)
+}
+
+/// The height at which the camera is guided. With one that is negative the arm goes into the part.
+pub(crate) fn check_guided_point(point: &GuidedPoint) -> Result<()> {
+    match point {
+        GuidedPoint::Camera { standoff_m } => positive("standoff_m", *standoff_m, f64::MAX),
+        GuidedPoint::Tip { .. } => Ok(()),
+    }
 }
 
 pub(crate) fn check_contour_control(control: &ContourControlConfig) -> Result<()> {
@@ -256,7 +264,12 @@ pub(crate) fn check_seam_tracker(tracker: &LaserSeamTrackerConfig) -> Result<()>
     positive("min_score", tracker.min_score, f64::MAX)?;
     positive("min_width", tracker.min_width, f64::MAX)?;
     positive("max_width", tracker.max_width, f64::MAX)?;
-    positive("min_incidence_deg", tracker.min_incidence_deg, 90.0)?;
+    let incidence_deg = tracker.min_incidence_deg;
+    if !(0.0..90.0).contains(&incidence_deg) {
+        return refuse(format!(
+            "min_incidence_deg is {incidence_deg}, and has to be at least 0 and below 90"
+        ));
+    }
     not_negative("max_grazing_fraction", tracker.max_grazing_fraction, 1.0)?;
     positive("pixel_sigma_px", tracker.pixel_sigma_px, f64::MAX)?;
     positive("normal_ema_alpha", tracker.normal_ema_alpha, 1.0)?;
