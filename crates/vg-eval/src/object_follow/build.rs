@@ -1,41 +1,70 @@
-//! Building the loop mode for one run (its follower, perception state and the G8 static camera
+//! Building the loop mode for one run (its perceiver and guide and the G8 static camera
 //! or G9 scene stage it uses), the object's true motion, and the camera frame rendered at
 //! the true pose.
 
 use std::sync::Arc;
 
 use anyhow::Result;
-use nalgebra::{Isometry3, Vector3};
-use vg_control::{ObjectFollowController, ObjectFollowTask};
+use nalgebra::{Isometry3, Point3, Translation3};
 use vg_core::{CameraProjection, ObjectModel};
+use vg_perception::SupportPlaneHint;
+use vg_runtime::{PartCamera, PartFollowConfig, PartFollowPerceiver, PartGoal};
 use vg_sim::{
     MeshRenderConfig, Motion6Dof, RayCache, Workcell, render_mesh_scene, robot_occluders,
 };
 use vision_metrology::Image;
 
 use crate::object_scene::{PlacedDistractor, SceneLayout, mesh_scene};
+use crate::part_follow_host::PartFollowHost;
 use crate::scenarios::ScenarioConfig;
-use crate::sim_loop::{LoopKernel, ObsChannel, Stage as TimedStage, StepCtx};
+use crate::sim_loop::{ImagesWithoutPose, LoopKernel, Stage as TimedStage, StepCtx};
 use crate::static_camera::{OcclusionScore, StaticCameraError};
 
-use super::setup::start_q_for_model;
+use super::setup::nominal_station;
+use super::static_cam::arm_mask;
 use super::{
-    FollowFrameCounts, FollowOccluder, ObjectFollowMode, ObjectFollowSpec, PerceptionState,
-    SceneState, Stage, StaticState,
+    FollowFrameCounts, FollowOccluder, ObjectFollowMode, ObjectFollowSpec, SceneState, Stage,
+    StaticState,
 };
 
-/// Share of the model footprint the FOV governor keeps in view.
-const FOV_FOOTPRINT_FRACTION: f64 = 0.6;
+/// Task knowledge for the search: the nominal height of the support on the assumed table, and where the
+/// object should be. For a static camera that is its working area, else the nominal station, which is not
+/// where the simulator put the part unless the two were configured alike.
+fn search_area(
+    cell: &Workcell,
+    spec: &ObjectFollowSpec,
+    motion: &Motion6Dof,
+) -> Result<SupportPlaneHint> {
+    let world_se3_table = cell.assumed_calibration().inner().world_se3_table()?;
+    let nominal = nominal_station(spec);
+    let station =
+        world_se3_table * Translation3::new(nominal.x_m, nominal.y_m, motion.base_height_mm * 1e-3);
+    let station = station.translation;
+    let (center, half_mm) = match &spec.static_camera {
+        None => ([station.x, station.y], spec.detect_half_extent_mm),
+        Some(st) => {
+            let [x, y, _] = st.search_center_mm.map(|v| v * 1e-3);
+            let center = world_se3_table * Point3::new(x, y, 0.0);
+            ([center.x, center.y], st.search_half_extent_mm)
+        }
+    };
+    Ok(SupportPlaneHint {
+        world_z_m: station.z,
+        search_center_m: center,
+        search_half_extent_m: [half_mm * 1e-3; 2],
+        axes_yaw_rad: world_se3_table.rotation.euler_angles().2,
+    })
+}
 
 impl<'a> ObjectFollowMode<'a> {
     pub(super) fn new(
         cfg: &'a ScenarioConfig,
         spec: &'a ObjectFollowSpec,
         cell: &Workcell,
+        q0: &[f64],
         motion: Motion6Dof,
         model: Arc<ObjectModel>,
-        layout: Option<SceneLayout>,
-        distractors: Vec<PlacedDistractor>,
+        (layout, distractors): (Option<SceneLayout>, Vec<PlacedDistractor>),
     ) -> Result<Self> {
         let symmetry = model.symmetry_transforms();
         let object_se3_cam_goal = spec.goal.object_se3_cam(&model);
@@ -45,19 +74,6 @@ impl<'a> ObjectFollowMode<'a> {
             threads: spec.render_threads,
             ..MeshRenderConfig::from_render_config(&cfg.render, 0.0)?
         };
-        // Points that must stay in view: the model's central area (60 % of its footprint at
-        // mid height) and its centre. The full footprint corners would keep the governor
-        // retreating from a goal framed tightly around the object.
-        let (lo, hi) = model.bounds();
-        let c = model.center_obj_m().coords;
-        let half = (hi - lo) * 0.5 * FOV_FOOTPRINT_FRACTION;
-        let fov_points_obj_m = vec![
-            Vector3::new(c.x - half.x, c.y - half.y, c.z),
-            Vector3::new(c.x + half.x, c.y - half.y, c.z),
-            Vector3::new(c.x + half.x, c.y + half.y, c.z),
-            Vector3::new(c.x - half.x, c.y + half.y, c.z),
-            c,
-        ];
         let stat = match &spec.static_camera {
             None => None,
             Some(sc) => {
@@ -78,7 +94,6 @@ impl<'a> ObjectFollowMode<'a> {
                     assumed_world_se3_cam: assumed_cal.parent_se3_camera,
                     true_proj: CameraProjection::new(&true_cal)?,
                     true_cal,
-                    assumed_cal,
                     plate: sc.plate(),
                     tracker,
                     mask_margin_rad,
@@ -105,20 +120,29 @@ impl<'a> ObjectFollowMode<'a> {
                 })
             }
         };
-        let task = match &stat {
-            None => ObjectFollowTask {
-                object_se3_cam_goal,
-                symmetry: symmetry.clone(),
-                fov_points_obj_m,
-                tool0_se3_controlled: None,
+        let goal = match &stat {
+            None => PartGoal::Camera {
+                part_se3_camera: object_se3_cam_goal,
             },
-            Some(st) => ObjectFollowTask {
-                object_se3_cam_goal: st.object_se3_tool,
-                symmetry: symmetry.clone(),
-                fov_points_obj_m,
-                tool0_se3_controlled: Some(st.tool0_se3_tool),
+            Some(st) => PartGoal::Tool {
+                flange_se3_tool: st.tool0_se3_tool,
+                part_se3_tool: st.object_se3_tool,
+                arm: arm_mask(cell, &st.spec),
             },
         };
+        let perceiver = PartFollowPerceiver::new(
+            cell.assumed_calibration(),
+            Arc::clone(&model),
+            PartFollowConfig {
+                camera: stat
+                    .as_ref()
+                    .map_or(PartCamera::Wrist, |_| PartCamera::Fixed),
+                search: search_area(cell, spec, &motion)?,
+                tracker: stat.as_ref().map_or(spec.tracker, |st| st.tracker),
+                redetect_after_lost: spec.redetect_after_lost,
+            },
+        )?;
+        let host = PartFollowHost::new(cell, cfg.dt_s, q0, &model, goal, spec.follow, perceiver)?;
         let start_pose = layout
             .as_ref()
             .map_or(spec.initial_object_pose, |l| l.target_start);
@@ -155,16 +179,12 @@ impl<'a> ObjectFollowMode<'a> {
             cache,
             true_eih,
             render_cfg,
-            controller: ObjectFollowController::new(spec.follow, task),
-            channel: ObsChannel::new(),
-            perception: PerceptionState::default(),
-            max_stale_s: spec.follow.max_coast_s,
+            host,
             overlay: None,
             detection_this_step: false,
-            search_blind: false,
             detect_evidence: None,
-            search_refusals: Vec::new(),
-            candidate_outlines: Vec::new(),
+            recovery_event: None,
+            without_pose: ImagesWithoutPose::default(),
             frames: FollowFrameCounts::default(),
             lock_time_s: None,
             est_symmetry: None,
@@ -186,10 +206,6 @@ impl<'a> ObjectFollowMode<'a> {
     ) -> Isometry3<f64> {
         let _ = cfg;
         cell.true_world_se3_table() * self.motion.table_se3_object(&self.start_pose, t)
-    }
-
-    pub(super) fn initial_q(&self, cell: &Workcell, cfg: &ScenarioConfig) -> Result<Vec<f64>> {
-        start_q_for_model(cfg, cell, &self.model)
     }
 
     pub(super) fn render(&self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Image<u8> {

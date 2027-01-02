@@ -14,7 +14,7 @@ use nalgebra::{
 use serde::{Deserialize, Serialize};
 use vg_core::ObjectPoseUpdate;
 
-use crate::safety::future_stamp_reason;
+use crate::safety::{STALE_EPS, future_stamp_reason};
 
 type Mat12 = SMatrix<f64, 12, 12>;
 type Mat6x12 = SMatrix<f64, 6, 12>;
@@ -23,6 +23,11 @@ type Vec12 = SVector<f64, 12>;
 
 /// χ²₆ quantile at 0.999, the default NIS gate.
 pub const CHI2_6_999: f64 = 22.458;
+
+/// Shortest time that rejected measurements must span before the filter starts again from them (s). One
+/// wrong view looks the same in every image of some ten milliseconds, whatever the number of images. Three
+/// images at 30 per second span 67 ms.
+pub const MIN_REINIT_SPAN_S: f64 = 0.05;
 
 /// Tuning of [`Se3CvFilter`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -48,7 +53,8 @@ pub struct Se3FilterConfig {
     /// Consecutive rejected measurements that must agree with each other before the filter
     /// re-initialises from the last of them. They agree when each passes `nis_gate` (squared
     /// Mahalanobis distance, dimensionless) against a constant-velocity track started from the
-    /// first of them.
+    /// first of them. They must also span at least 50 ms, so a dense sequence needs
+    /// more of them.
     pub reinit_after_rejects: u32,
 }
 
@@ -168,8 +174,27 @@ impl Se3Estimate {
 #[derive(Clone, Copy, Debug)]
 struct Candidate {
     track: Se3Estimate,
+    /// Capture time of its first measurement (s).
+    since_s: f64,
     /// Measurements in the track, all in agreement.
     agreeing: u32,
+}
+
+/// Measurements in a row that the track rejected.
+#[derive(Clone, Copy, Debug)]
+struct Rejected {
+    count: u32,
+    /// Capture times of the first and of the last of them (s).
+    since_s: f64,
+    last_s: f64,
+    offset: Offset,
+}
+
+/// How far a measured object is from where the track has it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Offset {
+    pub distance_m: f64,
+    pub angle_rad: f64,
 }
 
 /// A measurement compared with a track predicted to its capture time.
@@ -191,6 +216,7 @@ pub struct Se3CvFilter {
     symmetry: Vec<UnitQuaternion<f64>>,
     state: Option<Se3Estimate>,
     candidate: Option<Candidate>,
+    rejected: Option<Rejected>,
 }
 
 fn so3_exp(w: &Vector3<f64>) -> UnitQuaternion<f64> {
@@ -223,6 +249,7 @@ impl Se3CvFilter {
             symmetry: sym,
             state: None,
             candidate: None,
+            rejected: None,
         }
     }
 
@@ -230,6 +257,7 @@ impl Se3CvFilter {
     pub fn reset(&mut self) {
         self.state = None;
         self.candidate = None;
+        self.rejected = None;
     }
 
     /// Whether a measurement has initialised the filter.
@@ -345,6 +373,7 @@ impl Se3CvFilter {
     fn initialize(&mut self, m: &Se3Measurement) {
         self.state = Some(self.started_from(m));
         self.candidate = None;
+        self.rejected = None;
     }
 
     /// Compare `m` with `track` at the capture time. `None` when the innovation covariance is
@@ -395,26 +424,59 @@ impl Se3CvFilter {
     }
 
     /// Add a rejected measurement to the candidate track, or start a new one from it when the
-    /// two disagree. Returns how many rejected measurements now agree.
-    fn extend_candidate(&mut self, m: &Se3Measurement) -> u32 {
+    /// two disagree. Returns whether enough of them agree for long enough to start again.
+    fn extend_candidate(&mut self, m: &Se3Measurement) -> bool {
         let extended = match &self.candidate {
             // Older than the candidate: it neither supports nor contradicts it.
-            Some(c) if m.capture_time_s < c.track.t_s => return c.agreeing,
+            Some(c) if m.capture_time_s < c.track.t_s => return false,
             Some(c) => self
                 .innovation(&c.track, m)
                 .filter(|inn| inn.nis <= self.cfg.nis_gate)
                 .map(|inn| Candidate {
                     track: self.fused(&inn, m),
+                    since_s: c.since_s,
                     agreeing: c.agreeing + 1,
                 }),
             None => None,
         };
         let candidate = extended.unwrap_or_else(|| Candidate {
             track: self.started_from(m),
+            since_s: m.capture_time_s,
             agreeing: 1,
         });
         self.candidate = Some(candidate);
-        candidate.agreeing
+        let span_s = m.capture_time_s - candidate.since_s;
+        candidate.agreeing >= self.cfg.reinit_after_rejects
+            && span_s >= MIN_REINIT_SPAN_S - STALE_EPS
+    }
+
+    /// Count a rejected measurement. Whether it agrees with the others does not matter here.
+    fn count_rejected(&mut self, t_s: f64, inn: &Innovation) {
+        let before = self.rejected;
+        // An older one says nothing about where the object is now.
+        if before.is_some_and(|r| t_s < r.last_s) {
+            return;
+        }
+        self.rejected = Some(Rejected {
+            count: before.map_or(0, |r| r.count).saturating_add(1),
+            since_s: before.map_or(t_s, |r| r.since_s),
+            last_s: t_s,
+            offset: Offset {
+                distance_m: inn.y.fixed_rows::<3>(0).norm(),
+                angle_rad: inn.y.fixed_rows::<3>(3).norm(),
+            },
+        });
+    }
+
+    /// Where the object was seen last, compared with the track, if the track has rejected so many
+    /// measurements in a row that it cannot be right any more: as many and for as long as a new start
+    /// needs ([`Se3FilterConfig::reinit_after_rejects`]), but they do not agree with each other. An
+    /// accepted measurement and a new start end it.
+    pub(crate) fn contradiction(&self) -> Option<Offset> {
+        let rejected = self.rejected.as_ref()?;
+        let span_s = rejected.last_s - rejected.since_s;
+        (rejected.count >= self.cfg.reinit_after_rejects && span_s >= MIN_REINIT_SPAN_S - STALE_EPS)
+            .then_some(rejected.offset)
     }
 
     /// Fuse one measurement taken at `m.capture_time_s`, with the control clock at `t_now_s`.
@@ -445,7 +507,7 @@ impl Se3CvFilter {
         };
         let nis = inn.nis;
         if nis.is_nan() || nis > self.cfg.nis_gate {
-            if self.extend_candidate(m) >= self.cfg.reinit_after_rejects {
+            if self.extend_candidate(m) {
                 self.initialize(&Se3Measurement {
                     world_se3_object: Isometry3::from_parts(
                         m.world_se3_object.translation,
@@ -455,9 +517,11 @@ impl Se3CvFilter {
                 });
                 return Se3UpdateOutcome::Reinitialized { nis };
             }
+            self.count_rejected(m.capture_time_s, &inn);
             return Se3UpdateOutcome::Rejected { nis };
         }
         self.candidate = None;
+        self.rejected = None;
         self.state = Some(self.fused(&inn, m));
         Se3UpdateOutcome::Accepted { nis }
     }

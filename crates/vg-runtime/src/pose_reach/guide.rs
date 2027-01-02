@@ -16,7 +16,7 @@ use super::update::PoseReachUpdate;
 use crate::error::{Result, RuntimeError};
 use crate::guide_core::{GuideCore, Tick, error_until_stop};
 use crate::robot::{AtTime, GuideCommand, RobotState};
-use crate::settings::check_pose_reach_control;
+use crate::settings::{check_pose_reach_control, check_safety};
 
 /// Number of exposures in succession that have to agree before the goal counts as reached.
 ///
@@ -161,6 +161,7 @@ impl PoseReachGuide {
         assumed.wrist_camera()?;
         check_pose_reach_control(&control)?;
         let (safety, dls) = control.motion();
+        check_safety(safety)?;
         if control.filter.is_some() && !control.law.supports_estimator() {
             return Err(RuntimeError::InvalidSetting(
                 "look-then-move measures once, so it has no use for a filter".to_owned(),
@@ -185,7 +186,7 @@ impl PoseReachGuide {
             return Err(out_of_view(&why));
         }
         Ok(Self {
-            core: GuideCore::new(robot, assumed, safety, dls, command_validity_s)?,
+            core: GuideCore::new(robot, assumed, dls, command_validity_s)?,
             law: build_guidance_law(control.law, &task, &control.laws),
             task,
             goal_pixels,

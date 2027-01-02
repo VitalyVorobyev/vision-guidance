@@ -44,8 +44,8 @@ pub use pbvs::{
 pub use pose_from_pixels::part_pose_from_pixels;
 pub use safety::{Halt, MAX_CAPTURE_LEAD_S, SafetyConfig, SafetyMonitor};
 pub use se3_filter::{
-    CHI2_6_999, Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
-    covariance_camera_to_world,
+    CHI2_6_999, MIN_REINIT_SPAN_S, Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement,
+    Se3UpdateOutcome, covariance_camera_to_world,
 };
 pub use surface3d::{
     LaserGuidancePhase, Surface3dControlConfig, Surface3dController,

@@ -7,15 +7,15 @@ use anyhow::Result;
 use nalgebra::{Isometry3, Point3, Vector3, Vector6};
 use vg_control::{Se3Estimate, Se3UpdateOutcome};
 use vg_core::{
-    CalibrationBridge, CameraCalibration, CameraId, ControllerStatus, NeesScale, ObjectModel,
-    ObjectPoseStep, ObservationStatus, RobotCommand, StepRecord, TaskError,
+    CalibrationBridge, CameraCalibration, ControllerStatus, NeesScale, ObjectModel, ObjectPoseStep,
+    ObservationStatus, RobotCommand, StepRecord, TaskError,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 
 use crate::frame_sink::EihFrameSink;
 use crate::joint_limits::{add_failures, joint_limit_failure};
 use crate::metrics::summarize_scenario;
-use crate::sim_loop::{Capture, LoopKernel, LoopMode, StepCtx, StepExtras};
+use crate::sim_loop::{LoopKernel, LoopMode, StepCtx, StepExtras};
 
 use super::gates::gate_failures;
 use super::static_cam::{joint_error_effect, static_report};
@@ -41,18 +41,28 @@ impl LoopMode for ObjectFollowMode<'_> {
         true
     }
 
+    fn begin_step(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+        self.host.push_robot_state(s.t_sim, &k.q)
+    }
+
     fn capture(
         &mut self,
         k: &mut LoopKernel<'_>,
         s: &StepCtx,
         sink: Option<&mut dyn EihFrameSink>,
     ) -> Result<()> {
-        match self.scene.as_ref().map(|sc| sc.stage) {
-            // The understand stage is busy, or there is nothing left to try: the frame is not
-            // processed and the robot holds.
-            Some(Stage::Understanding(..) | Stage::GaveUp) => return Ok(()),
-            Some(Stage::Survey(attempt)) => return self.survey(k, s, sink, attempt),
-            Some(Stage::Following) | None => {}
+        let stage = self.scene.as_ref().map_or(Stage::Following, |sc| sc.stage);
+        // The understand stage is busy, or there is nothing left to try: the frame is not
+        // processed and the robot holds.
+        if let Stage::Understanding(..) | Stage::GaveUp = stage {
+            return Ok(());
+        }
+        let view = self.host.guide().view_at(s.cap_stamp_s);
+        let Some(view) = (self.without_pose).check(view, &mut self.recovery_event) else {
+            return Ok(());
+        };
+        if let Stage::Survey(attempt) = stage {
+            return self.survey(k, s, &view, sink, attempt);
         }
         self.frames.total += 1;
         if self.lock_time_s.is_some() {
@@ -66,45 +76,22 @@ impl LoopMode for ObjectFollowMode<'_> {
         {
             sink.on_eih_frame(s.step_idx, s.t_sim, &img);
         }
-        let (status, quality, payload) = self.perceive(k, s, &img)?;
-        let capture = match &self.stat {
-            None => Capture::eih(s, status, quality, payload),
-            Some(st) => Capture {
-                camera: CameraId::External,
-                capture_time_s: s.t_sim,
-                stamp_s: s.cap_stamp_s,
-                assumed_world_se3_camera: st.assumed_world_se3_cam,
-                status,
-                quality,
-                payload,
-            },
-        };
-        k.push(&mut self.channel, capture);
+        let update = self.perceive(k, s, &view, &img)?;
+        self.host.send(s.t_sim, &k.cfg.timing, &mut k.rng, update);
         Ok(())
     }
 
     fn deliver(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
-        self.channel.poll(s.t_sim);
-        // The reason of the delivered image, not that of a newer one which is still on its way.
-        let latest = self.channel.latest();
-        let stamp_s = latest.map_or(f64::NEG_INFINITY, |env| env.capture_time_s);
-        self.search_refusals.retain(|(t, _)| *t >= stamp_s);
-        let refusal = self.search_refusals.first().filter(|(t, _)| {
-            *t <= stamp_s && latest.is_some_and(|e| e.status == ObservationStatus::Ambiguous)
-        });
-        self.controller
-            .explain_search(refusal.map(|(_, text)| text.clone()));
+        self.host.deliver(s.t_sim)?;
         // The understand result arrives like any observation; its arrival ends the stage.
         if let Some(sc) = self.scene.as_mut()
-            && let Stage::Understanding(attempt, t_cap) = sc.stage
-            && let Some(env) = self.channel.latest()
-            && (env.capture_time_s - t_cap).abs() < 1e-9
+            && let Stage::Understanding(attempt, stamp_s) = sc.stage
+            && let Some(env) = self.host.guide().newest_observation()
+            && (env.capture_time_s - stamp_s).abs() < 1e-9
         {
             sc.result_arrival_s = Some(s.t_sim);
             if env.payload.is_some() && env.status.is_usable() {
                 sc.stage = Stage::Following;
-                self.perception.locked = true;
-                self.perception.consecutive_lost = 0;
             } else if attempt + 1 < sc.spec.survey_attempts {
                 sc.stage = Stage::Survey(attempt + 1);
             } else {
@@ -115,15 +102,9 @@ impl LoopMode for ObjectFollowMode<'_> {
     }
 
     fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
-        let cmd = self.controller.step(
-            s.t_sim,
-            k.cell.robot(),
-            &k.q,
-            k.cell.assumed_calibration(),
-            self.channel.latest(),
-        )?;
+        let cmd = self.host.command(s.t_sim)?;
         if self.stat.as_ref().is_some_and(|st| !st.spec.guide) {
-            // Measurement only: the filter fused the frame above; the robot stays parked.
+            // Measurement only: the guide took the frame above; the robot stays parked.
             return Ok(vg_control::DlsVelocityResolver::zero_command(
                 k.cell.robot().dof(),
                 ControllerStatus::Hold,
@@ -139,9 +120,8 @@ impl LoopMode for ObjectFollowMode<'_> {
         s: &StepCtx,
         command: &RobotCommand,
     ) -> Result<StepExtras> {
-        let info = *self.controller.last_info();
-        let latest = self.channel.latest();
-        let observation = self.channel.summary(s.t_sim, self.max_stale_s);
+        let info = *self.host.guide().last_step();
+        let observation = self.host.summary(s.t_sim);
 
         // Follow error: the achieved true camera against the nearest symmetric true goal.
         // Follow error, measured at the workpiece: where the true camera sees the object
@@ -255,20 +235,16 @@ impl LoopMode for ObjectFollowMode<'_> {
             self.fov_exit_steps += 1;
         }
 
+        let latest = self.host.guide().newest_observation();
+        let seen = latest.and_then(|env| env.payload.as_ref());
         let mut rec = ObjectPoseStep {
-            track_state: latest
-                .and_then(|e| e.payload.as_ref())
-                .map(|o| o.track_state),
+            track_state: seen.map(|part| part.track_state),
             detection: std::mem::take(&mut self.detection_this_step),
             detect: self.detect_evidence.take(),
             goal_world_se3_cam: info.goal_world_se3_cam,
             coast_s: info.coast_s,
-            inlier_ratio: latest
-                .and_then(|e| e.payload.as_ref())
-                .map(|o| o.inlier_ratio),
-            residual_px: latest
-                .and_then(|e| e.payload.as_ref())
-                .map(|o| o.residual_px),
+            inlier_ratio: seen.map(|part| part.inlier_ratio),
+            residual_px: seen.map(|part| part.residual_px),
             object_in_view: in_view,
             scene: self.scene.as_mut().and_then(|sc| sc.record.take()),
             static_view: self.static_step(k, s, &info, (pos_mm, rot_deg), tool_left, locked),
@@ -303,6 +279,7 @@ impl LoopMode for ObjectFollowMode<'_> {
         Ok(StepExtras {
             nees: scored.as_ref().and_then(nees_of),
             nees_scale: NeesScale::Chi2Dof6,
+            recovery_event: self.recovery_event.take(),
             overlay: self.overlay.take(),
             object_pose: Some(rec),
             ..StepExtras::new(observation, error)

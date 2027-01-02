@@ -31,7 +31,9 @@ use crate::run_files::RunFiles;
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, SeamKind, SeamSpec};
 use crate::seam_host::SeamHost;
 use crate::seam_travel::SeamTravel;
-use crate::sim_loop::{LoopKernel, LoopMode, StepCtx, StepExtras, run_loop, solve_camera_ik};
+use crate::sim_loop::{
+    ImagesWithoutPose, LoopKernel, LoopMode, StepCtx, StepExtras, run_loop, solve_camera_ik,
+};
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
 
@@ -253,8 +255,7 @@ struct LaserMode {
     step_watchdog_residual: Option<f64>,
     step_watchdog_blind: bool,
     step_recovery_event: Option<RecoveryEvent>,
-    /// The last image was left out for want of a pose, and the log says so.
-    no_pose: bool,
+    without_pose: ImagesWithoutPose,
     step_stereo: StereoStepExt,
     commanded_feed_mm_s: Option<f64>,
 }
@@ -335,7 +336,7 @@ impl LaserMode {
             step_watchdog_residual: None,
             step_watchdog_blind: false,
             step_recovery_event: None,
-            no_pose: false,
+            without_pose: ImagesWithoutPose::default(),
             step_stereo: StereoStepExt::default(),
             commanded_feed_mm_s: None,
         };
@@ -629,20 +630,11 @@ impl LoopMode for LaserMode {
         let cell = k.cell;
         let t_sim = s.t_sim;
         // Without a pose for its time stamp an image cannot be used.
-        let pose = match self.host.guide().camera_pose_at(s.cap_stamp_s) {
-            Ok(pose) => pose,
-            Err(why) => {
-                if !self.no_pose && self.step_recovery_event.is_none() {
-                    self.no_pose = true;
-                    self.step_recovery_event = Some(RecoveryEvent {
-                        kind: RecoveryEventKind::ImageWithoutPose,
-                        detail: format!("image left out: {why}"),
-                    });
-                }
-                return Ok(());
-            }
+        let pose = self.host.guide().camera_pose_at(s.cap_stamp_s);
+        let Some(world_se3_camera) = (self.without_pose).check(pose, &mut self.step_recovery_event)
+        else {
+            return Ok(());
         };
-        self.no_pose = false;
         let true_eih = cell.true_calibration().inner().wrist_camera()?;
         let true_laser = cell.true_calibration().inner().laser_plane()?;
         let occluded = cfg
@@ -678,7 +670,7 @@ impl LoopMode for LaserMode {
         }
         let mut update = self.host.perceive(&SeamFrame {
             capture_time_s: s.cap_stamp_s,
-            world_se3_camera: pose.value,
+            world_se3_camera,
             stripe: Stripe::Image(&img),
         })?;
         self.total_grazing_rejected += update.grazing_rejected;

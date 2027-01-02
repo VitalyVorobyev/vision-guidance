@@ -128,6 +128,7 @@ const LATER: &[(&[&str], &[&str])] = &[
         &[WRIST, STATIC],
         &[
             "task.follow.degraded_cov_inflation",
+            "task.follow.filter.reinit_after_rejects",
             "task.gates.forbid_stop",
             "task.gates.max_fov_exit_steps",
             "task.gates.max_lost_frame_frac",
@@ -160,7 +161,6 @@ const LATER: &[(&[&str], &[&str])] = &[
             "object_motion.start_s",
             "object_motion.wobble_freq_hz",
             "object_motion.wobble_pitch_phase_deg",
-            "task.follow.filter.reinit_after_rejects",
             "task.follow.max_coast_s",
             "task.follow.max_dropout_s",
             "task.gates.max_lock_time_s",
@@ -203,6 +203,21 @@ fn step_shift() -> Value {
         "delta_y_mm": 3.0,
         "delta_yaw_deg": 2.0,
     })
+}
+
+/// A conveyor starts at full speed, so that the filter refuses some views and then starts again.
+fn sudden_conveyor(speed_mm_s: f64, nis_gate: f64) -> [(&'static str, Value); 3] {
+    let motion = json!({
+        "type": "rigid6_dof",
+        "start_s": 0.3,
+        "base_height_mm": 70.0,
+        "conveyor_vx_mm_s": speed_mm_s,
+    });
+    [
+        ("object_motion", motion),
+        ("task.follow.filter.nis_gate", json!(nis_gate)),
+        ("task.follow.filter.init_vel_sigma_m_s", json!(0.05)),
+    ]
 }
 
 fn starts() -> Vec<Start> {
@@ -431,6 +446,7 @@ fn starts() -> Vec<Start> {
         ("task.follow.fov.dls.manipulability_threshold", json!(0.5)),
     ];
     add(WRIST, false, dome, &near);
+    add(WRIST, false, dome, &sudden_conveyor(100.0, 3.0));
     let taught = [("task.scene.appearance", json!({}))];
     add(WRIST, false, S::G7ClutterProposals, &taught);
     add(WRIST, false, S::G7ClutterClassical, &[]);
@@ -445,6 +461,13 @@ fn starts() -> Vec<Start> {
         S::G8StaticGuide,
         &[&doubtful[1..], &strict].concat(),
     );
+    // A part that may move is not hidden for more than a second.
+    let seen_often = [
+        ("task.follow.max_coast_s", json!(1.0)),
+        ("task.follow.max_dropout_s", json!(5.0)),
+    ];
+    let sudden = [&sudden_conveyor(60.0, 10.0)[..], &seen_often].concat();
+    add(STATIC, false, S::G8StaticGuide, &sudden);
     // The arm between the camera and the part.
     let hidden = [(
         "task.static_camera.start_q",
@@ -638,8 +661,9 @@ fn own_values(at: &str) -> Vec<Value> {
         // Below the speed of every part.
         "task.contour.delay_filter.max_part_speed_m_s"
         | "task.contour.delay_filter.max_part_turn_rate_rad_s" => vec![json!(1e-6)],
-        "task.follow.filter.reinit_after_rejects" => vec![json!(1)],
-        "task.tracker.min_samples" => vec![json!(500)],
+        "task.follow.filter.reinit_after_rejects" => vec![json!(9)],
+        // As many as `max_samples`, and no image has so many.
+        "task.tracker.min_samples" => vec![json!(400)],
         "task.scene.appearance.check.min_pixels" => vec![json!(1_000_000)],
         _ if at.ends_with("safety.min_hold_s") => vec![json!(0.3)],
         _ if at.ends_with("safety.stale_clear_margin_s") => vec![json!(0.24)],

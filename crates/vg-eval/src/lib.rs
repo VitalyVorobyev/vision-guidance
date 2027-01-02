@@ -18,6 +18,7 @@ mod memory;
 pub mod metrics;
 pub mod object_follow;
 pub mod object_scene;
+mod part_follow_host;
 pub mod pose_reach;
 mod pose_reach_host;
 pub mod regression;

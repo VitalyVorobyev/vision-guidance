@@ -12,7 +12,7 @@ use super::update::SeamUpdate;
 use crate::error::{Result, RuntimeError};
 use crate::guide_core::{GuideCore, error_until_stop};
 use crate::robot::{AtTime, GuideCommand, RobotState};
-use crate::settings::check_seam_control;
+use crate::settings::{check_safety, check_seam_control};
 
 /// Brings a tool along a seam in space, at a stand-off and at a right angle to the surface. It owns what
 /// has to be known between two control steps: the recent robot states, the newest observation, the
@@ -59,6 +59,11 @@ use crate::settings::check_seam_control;
 ///   the same reason, and stops. A restart begins this comparison again, so the arm can go as far again.
 ///   After it the direction follows the seam: a seam that bends by more than 30 degrees goes on after a
 ///   restart too. The sign of the tangents in the observations does not matter.
+/// - **That comparison can also stop the arm at a good seam.** In simulation it did so for a part that
+///   moved across the seam at 20 mm/s (15 mm/s is followed), for a restart inside a bend of 50 mm radius
+///   at one of three places tried (bends of 80 and 120 mm go on), and for 5 mm of noise on the points of
+///   the seam with some of them lost, or a single point that was 20 mm off within the first 14 mm. The arm
+///   does not move wrongly then: it holds, and stops with the reason.
 /// - **Without a start it is the +x axis of the camera,** as the arm stands when it begins. Nothing
 ///   compares it with the seam, so turn the camera before.
 ///
@@ -103,14 +108,9 @@ impl SeamGuide {
     ) -> Result<Self> {
         assumed.wrist_camera()?;
         check_seam_control(&control)?;
+        check_safety(&control.safety)?;
         Ok(Self {
-            core: GuideCore::new(
-                robot,
-                assumed,
-                &control.safety,
-                &control.dls,
-                command_validity_s,
-            )?,
+            core: GuideCore::new(robot, assumed, &control.dls, command_validity_s)?,
             controller: Surface3dController::new(control),
             control,
             way: None,

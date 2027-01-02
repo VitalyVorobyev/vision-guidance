@@ -12,7 +12,7 @@ use vision_metrology::Image;
 
 use super::update::SeamUpdate;
 use crate::error::{Result, RuntimeError};
-use crate::frame::{check_images, check_stamp};
+use crate::frame::{check_images, check_newer, check_stamp};
 use crate::robot::TIME_EPS_S;
 use crate::settings::check_seam_tracker;
 
@@ -381,16 +381,6 @@ fn wrong_sensor() -> RuntimeError {
          was made for"
             .to_owned(),
     )
-}
-
-/// Refuse a time stamp that is not after `last_s`: an exposure counts once, and in its order.
-fn check_newer(capture_time_s: f64, last_s: Option<f64>) -> Result<()> {
-    match last_s.filter(|&last_s| capture_time_s <= last_s) {
-        None => Ok(()),
-        Some(last_s) => Err(RuntimeError::Frame(format!(
-            "its exposure is not newer than the last one ({capture_time_s} s, {last_s} s)"
-        ))),
-    }
 }
 
 /// Refuse points of a profile sensor that cannot be a laser line in front of it.

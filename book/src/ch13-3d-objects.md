@@ -499,12 +499,14 @@ The pose observation reaches the controller like any other (chapters 8 and 9). B
   [chapter 5](ch05-visual-servoing.md).
 - On a missing measurement the controller **coasts** on the prediction for at most
   `max_coast_s` (0.30 s by default), then **holds**, and latches `Stopped` after
-  `max_dropout_s` (1 s). Holds add up as in chapter 10, and only motion while the newest
-  image gave an accepted pose, at most 0.25 s old, takes them away. Coasting does not count, so a
-  part that is seen for less time than the robot holds ends in a stop. Coasting that never reaches
-  a hold does not. After 3 lost frames the perception goes back to detecting,
-  locally. In a cluttered scene this re-detection does not use the appearance check, so a
-  lookalike close by can be taken for the part.
+  `max_dropout_s` (1 s). It also holds when at least three measurements in a row, over
+  at least 50 ms, fail the gate and do not agree on a new place. Holds add up as in
+  chapter 10, and only motion while the newest image gave an accepted pose, at most 0.25
+  s old, takes them away. Coasting does not count, so a part that is seen for less time
+  than the robot holds ends in a stop. Coasting that never reaches a hold does not.
+  After 3 lost frames the perception goes back to detecting, locally. In a cluttered
+  scene this re-detection does not use the appearance check, so a lookalike close by can
+  be taken for the part.
 - The error is scored **at the workpiece**, not at the camera: a camera-position error
   would multiply any rotation error by the 0.32 m stand-off.
 

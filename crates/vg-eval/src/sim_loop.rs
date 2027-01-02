@@ -32,10 +32,10 @@ use nalgebra::Isometry3;
 use vg_core::{
     CalibrationSet, CameraId, CellId, DeterministicRng, ExperimentLog, FidelityTier, FileContent,
     JointLimitsStep, LaserStepExt, NeesScale, ObservationEnvelope, ObservationStatus,
-    ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RobotCommand, RunSummary, StageWallMs,
-    StepRecord, StereoStepExt, TaskError, TimingStepExt,
+    ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RecoveryEventKind, RobotCommand,
+    RunSummary, StageWallMs, StepRecord, StereoStepExt, TaskError, TimingStepExt,
 };
-use vg_runtime::{JointHistory, MAX_EXTRAPOLATION_S, NewestObservation, RobotState, status_at};
+use vg_runtime::{AtTime, JointHistory, MAX_EXTRAPOLATION_S, RobotState, status_at};
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{ActuatorLimits, ActuatorState, ObservationQueue, TimingPerturbations, Workcell};
 use vision_metrology::Image;
@@ -204,6 +204,40 @@ pub(crate) fn base_summary<T>(
     }
 }
 
+/// The images that no guide can use, because the pose of the camera at their time stamp is not known.
+#[derive(Debug, Default)]
+pub(crate) struct ImagesWithoutPose {
+    /// The present gap has been reported.
+    is_reported: bool,
+}
+
+impl ImagesWithoutPose {
+    /// What a guide knows of an exposure, or `None` if the image has to be left out. Every gap is reported
+    /// once, in `event` of a step that has no other event.
+    pub(crate) fn check<T>(
+        &mut self,
+        known: vg_runtime::Result<AtTime<T>>,
+        event: &mut Option<RecoveryEvent>,
+    ) -> Option<T> {
+        match known {
+            Ok(known) => {
+                self.is_reported = false;
+                Some(known.value)
+            }
+            Err(why) => {
+                if !self.is_reported && event.is_none() {
+                    self.is_reported = true;
+                    *event = Some(RecoveryEvent {
+                        kind: RecoveryEventKind::ImageWithoutPose,
+                        detail: format!("image left out: {why}"),
+                    });
+                }
+                None
+            }
+        }
+    }
+}
+
 /// One captured observation on its way into an [`ObsChannel`].
 pub(crate) struct Capture<T> {
     /// Sensor that captured it.
@@ -222,31 +256,9 @@ pub(crate) struct Capture<T> {
     pub payload: Option<T>,
 }
 
-impl<T> Capture<T> {
-    /// An eye-in-hand capture of this step.
-    pub(crate) const fn eih(
-        s: &StepCtx,
-        status: ObservationStatus,
-        quality: f64,
-        payload: Option<T>,
-    ) -> Self {
-        Self {
-            camera: CameraId::EyeInHand,
-            capture_time_s: s.t_sim,
-            stamp_s: s.cap_stamp_s,
-            assumed_world_se3_camera: s.assumed_cam_cap,
-            status,
-            quality,
-            payload,
-        }
-    }
-}
-
-/// A delayed, lossy observation stream of any payload type plus the latest delivered
-/// envelope. Modes own one channel per sensor stream.
+/// A delayed, lossy observation stream of any payload type. Modes own one channel per sensor stream.
 pub(crate) struct ObsChannel<T> {
     queue: ObservationQueue<T>,
-    newest: NewestObservation<T>,
 }
 
 impl<T: Clone> ObsChannel<T> {
@@ -254,7 +266,6 @@ impl<T: Clone> ObsChannel<T> {
     pub(crate) fn new() -> Self {
         Self {
             queue: ObservationQueue::new(),
-            newest: NewestObservation::default(),
         }
     }
 
@@ -281,27 +292,6 @@ impl<T: Clone> ObsChannel<T> {
     /// Hand over the next observation that has arrived by `t_sim` without storing it.
     pub(crate) fn take_ready(&mut self, t_sim: f64) -> Option<ObservationEnvelope<T>> {
         self.queue.poll_ready(t_sim)
-    }
-
-    /// Deliver the next observation that has arrived by `t_sim` into [`Self::latest`].
-    pub(crate) fn poll(&mut self, t_sim: f64) {
-        if let Some(env) = self.queue.poll_ready(t_sim) {
-            self.newest.put(t_sim, env);
-        }
-    }
-
-    /// The latest delivered observation.
-    pub(crate) const fn latest(&self) -> Option<&ObservationEnvelope<T>> {
-        self.newest.latest()
-    }
-
-    /// [`base_summary`] of the latest delivered observation.
-    pub(crate) fn summary(&self, t_sim: f64, max_stale_s: f64) -> ObservationSummary {
-        let mut summary = base_summary(t_sim, self.latest(), max_stale_s);
-        if let Some(status) = self.newest.status(t_sim, max_stale_s) {
-            summary.status = status;
-        }
-        summary
     }
 }
 
@@ -425,11 +415,6 @@ impl<'a> LoopKernel<'a> {
         t_sim + 1e-12 >= self.next_capture_s
     }
 
-    /// Enqueue `cap` on `ch` with the scenario's eye-in-hand timing perturbations.
-    pub(crate) fn push<T: Clone>(&mut self, ch: &mut ObsChannel<T>, cap: Capture<T>) {
-        ch.push_with(&self.cfg.timing, &mut self.rng, cap);
-    }
-
     /// Wall-clock time since the run started (ms), without the time the step sink took.
     #[must_use]
     pub(crate) fn total_wall_ms(&self) -> f64 {
@@ -468,9 +453,8 @@ pub(crate) struct StepCtx {
     pub assumed_cam_now: Isometry3<f64>,
     /// Time stamp the camera puts on an exposure taken now (`t_sim` plus any clock error).
     pub cap_stamp_s: f64,
-    /// Encoder angles looked up for [`Self::cap_stamp_s`].
-    pub cap_q: Vec<f64>,
-    /// Assumed eye-in-hand camera pose at [`Self::cap_q`]. Perception of a capture uses this;
+    /// Assumed eye-in-hand camera pose at the encoder angles of [`Self::cap_stamp_s`]. Perception of a
+    /// capture that has no guide uses this;
     /// [`Self::assumed_cam_now`] is for control, which reads the robot directly.
     pub assumed_cam_cap: Isometry3<f64>,
 }
@@ -786,7 +770,6 @@ pub(crate) fn run_loop<M: LoopMode>(
             true_world_se3_object,
             assumed_cam_now,
             cap_stamp_s,
-            cap_q,
             assumed_cam_cap,
         };
 

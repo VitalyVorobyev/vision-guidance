@@ -24,7 +24,8 @@ use vg_control::{GuidanceConfig, PoseReachTask, estimate_world_se3_object};
 use vg_core::frames::m_to_mm;
 use vg_core::{
     CalibrationBridge, DeterministicRng, FidelityTier, OverlayPolyline2D, OverlaySnapshot2D,
-    Pose2D, RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
+    Pose2D, RecoveryEvent, RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode,
+    StereoStepExt, TaskError,
 };
 use vg_runtime::{
     PartImages, PoseReachControl, PoseReachFrame, PoseReachPerceiver, PoseReachUpdate, WristImages,
@@ -43,7 +44,7 @@ use crate::pose_reach_host::{PoseReachHost, observe_points};
 use crate::run_files::RunFiles;
 use crate::runner::add_tool_miss;
 use crate::scenarios::ScenarioConfig;
-use crate::sim_loop::{LoopKernel, LoopMode, StepCtx, StepExtras, run_loop};
+use crate::sim_loop::{ImagesWithoutPose, LoopKernel, LoopMode, StepCtx, StepExtras, run_loop};
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
 
@@ -158,6 +159,8 @@ struct PoseReachMode<'a, const IMAGE: bool> {
     desired_true_cam: Isometry3<f64>,
     overlay: Option<OverlaySnapshot2D>,
     step_stereo: StereoStepExt,
+    recovery_event: Option<RecoveryEvent>,
+    without_pose: ImagesWithoutPose,
 }
 
 fn stereo_rig_caches(rig: &vg_core::StereoRigCalibration) -> Result<(RayCache, RayCache)> {
@@ -261,6 +264,8 @@ impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
             desired_true_cam: Isometry3::identity(),
             overlay: None,
             step_stereo: StereoStepExt::default(),
+            recovery_event: None,
+            without_pose: ImagesWithoutPose::default(),
         })
     }
 
@@ -411,13 +416,14 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
     ) -> Result<()> {
         self.total_frames += 1;
         // Without a pose for its time stamp an image cannot be used.
-        let Ok(pose) = self.host.guide().camera_pose_at(s.cap_stamp_s) else {
+        let pose = self.host.guide().camera_pose_at(s.cap_stamp_s);
+        let Some(pose) = (self.without_pose).check(pose, &mut self.recovery_event) else {
             return Ok(());
         };
         let mut update = if IMAGE {
-            self.observe_image(k, s, pose.value, sink)?
+            self.observe_image(k, s, pose, sink)?
         } else {
-            observe_points(k, s, pose.value, &self.task.feature_points_m)?
+            observe_points(k, s, pose, &self.task.feature_points_m)?
         };
         self.overlay = update.overlay.take();
         if let Some(overlay) = &mut self.overlay {
@@ -497,6 +503,7 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
         Ok(StepExtras {
             overlay: self.overlay.take(),
             stereo: std::mem::take(&mut self.step_stereo),
+            recovery_event: self.recovery_event.take(),
             ..StepExtras::new(observation, error)
         })
     }

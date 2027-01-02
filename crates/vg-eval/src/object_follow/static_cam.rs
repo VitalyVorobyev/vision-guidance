@@ -1,37 +1,44 @@
-//! The G8 static camera: the predicted-robot mask of a capture, the per-step static-view
+//! The G8 static camera: the shape of the robot for the prediction, the per-step static-view
 //! record, truth-scored occlusion and the truth-side report.
 
 use nalgebra::Isometry3;
 use vg_control::Se3UpdateOutcome;
 use vg_core::StaticViewStep;
-use vg_perception::{ObjectTrackOutcome, OcclusionMask};
+use vg_perception::OcclusionMask;
+use vg_runtime::{ArmMask, HeldBox, LinkCapsule};
+use vg_sim::Workcell;
 
 use crate::sim_loop::{LoopKernel, StepCtx, apply_joint_bias};
 use crate::static_camera::{
-    MaskAtEstimate, StaticColdStart, StaticGuideReport, ToolWithoutJointError, object_frame_error,
-    predicted_occluders, score_occlusion, true_edge_samples, true_occluders,
+    MaskAtEstimate, StaticCameraSpec, StaticColdStart, StaticGuideReport, ToolWithoutJointError,
+    object_frame_error, score_occlusion, true_edge_samples, true_occluders,
 };
 
 use super::{ObjectFollowMode, StaticState};
 
-/// The predicted-robot mask of a static-camera capture (G8): the arm and plate at the
-/// **encoder** joints through the nominal model, in the **assumed** camera frame. `None` when
-/// the scenario turns the prediction off (the ablation).
-pub(super) fn static_mask(
-    st: &StaticState,
-    k: &LoopKernel<'_>,
-    s: &StepCtx,
-) -> Option<OcclusionMask> {
-    st.spec.mask.predict.then(|| OcclusionMask {
-        occluders: predicted_occluders(
-            k.cell,
-            &s.cap_q,
-            st.plate.as_ref(),
-            &st.assumed_world_se3_cam,
-        ),
-        margin_m: st.spec.mask.margin_mm * 1e-3,
-        margin_px: st.spec.mask.margin_px,
-        min_visible_fraction: st.spec.mask.min_visible_fraction,
+/// The shape of the robot by which the guide predicts what it hides from the static camera (G8): the
+/// capsules of the cell file and the held plate. `None` when the scenario turns the prediction off (the
+/// ablation), and for a robot without a shape.
+pub(super) fn arm_mask(cell: &Workcell, spec: &StaticCameraSpec) -> Option<ArmMask> {
+    let capsules = cell.cell().spec().arm_capsules.iter();
+    let capsules: Vec<_> = capsules
+        .map(|c| LinkCapsule {
+            from_link: c.from_link.clone(),
+            to_link: c.to_link.clone(),
+            radius_m: c.radius_m,
+        })
+        .collect();
+    let held = spec.plate().map(|plate| HeldBox {
+        half_extents_m: plate.half_extents_m,
+        flange_se3_box: plate.tool0_se3_plate,
+    });
+    let has_shape = !capsules.is_empty() || held.is_some();
+    (spec.mask.predict && has_shape).then_some(ArmMask {
+        capsules,
+        held,
+        margin_m: spec.mask.margin_mm * 1e-3,
+        margin_px: spec.mask.margin_px,
+        min_visible_fraction: spec.mask.min_visible_fraction,
     })
 }
 
@@ -142,13 +149,13 @@ impl ObjectFollowMode<'_> {
     /// Truth-scored occlusion of this capture (G8 evaluation only; nothing here reaches
     /// perception or control): the true object's samples in the true camera against the robot
     /// at its true joints with no margin, and the predicted `mask` of this capture, as the
-    /// tracker applied it, at the tracker's pose.
+    /// tracker applied it, at the pose `seen` that the tracker gave.
     pub(super) fn score_static_occlusion(
         &mut self,
         k: &LoopKernel<'_>,
         s: &StepCtx,
         mask: Option<&OcclusionMask>,
-        outcome: Option<&ObjectTrackOutcome>,
+        seen: Option<&Isometry3<f64>>,
     ) {
         let Some(st) = self.stat.as_mut() else {
             return;
@@ -156,18 +163,18 @@ impl ObjectFollowMode<'_> {
         let true_cam_se3_obj = st.true_world_se3_cam.inverse() * s.true_world_se3_object;
         let samples = true_edge_samples(&st.true_proj, &self.model, &true_cam_se3_obj, &st.tracker);
         let truth = true_occluders(k.cell, &k.true_q, st.plate.as_ref(), &st.true_world_se3_cam);
-        let at_est = mask.zip(outcome).map(|(m, o)| MaskAtEstimate {
+        let at_est = mask.zip(seen).map(|(m, seen)| MaskAtEstimate {
             occluders: &m.occluders,
             margin_m: m.margin_m,
             margin_rad: st.mask_margin_rad,
-            est_cam_se3_obj: o.camera_se3_object,
+            est_cam_se3_obj: *seen,
         });
         let score = score_occlusion(&samples, &true_cam_se3_obj, &truth, at_est.as_ref());
         if let Some(v) = st.view.as_mut() {
             v.true_hidden_fraction = score.true_hidden_fraction();
         }
         // Only a tracked capture has a mask placement to score.
-        st.capture_score = outcome.is_some().then_some(score);
+        st.capture_score = seen.is_some().then_some(score);
     }
 }
 
