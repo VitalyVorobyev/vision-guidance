@@ -84,6 +84,10 @@ const MAX_OLD_HEADING_RAD: f64 = 0.087;
 
 /// Stateful 3D laser-stripe surface & seam tracker maintaining camera-facing,
 /// sign-continuous surface normals and multi-frame travel tangents.
+///
+/// Until the points of the seam span 14 mm, the tangent is the heading of the camera: its +x axis. It is
+/// smoothed from image to image, but taken anew when the camera has turned by more than 5 degrees from it.
+/// This holds for every run, with and without a start of the seam.
 #[derive(Clone, Debug)]
 pub struct LaserSeamTracker {
     cfg: LaserSeamTrackerConfig,
