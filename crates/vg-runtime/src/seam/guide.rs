@@ -12,7 +12,7 @@ use super::update::SeamUpdate;
 use crate::error::{Result, RuntimeError};
 use crate::guide_core::{GuideCore, error_until_stop};
 use crate::robot::{AtTime, GuideCommand, RobotState};
-use crate::settings::check_seam_control;
+use crate::settings::{check_safety, check_seam_control};
 
 /// Brings a tool along a seam in space, at a stand-off and at a right angle to the surface. It owns what
 /// has to be known between two control steps: the recent robot states, the newest observation, the
@@ -103,14 +103,9 @@ impl SeamGuide {
     ) -> Result<Self> {
         assumed.wrist_camera()?;
         check_seam_control(&control)?;
+        check_safety(&control.safety)?;
         Ok(Self {
-            core: GuideCore::new(
-                robot,
-                assumed,
-                &control.safety,
-                &control.dls,
-                command_validity_s,
-            )?,
+            core: GuideCore::new(robot, assumed, &control.dls, command_validity_s)?,
             controller: Surface3dController::new(control),
             control,
             way: None,

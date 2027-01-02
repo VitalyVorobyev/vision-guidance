@@ -2,7 +2,7 @@
 
 use etendue_kinematics::RobotModel;
 use nalgebra::Isometry3;
-use vg_control::{ControlError, DlsConfig, MAX_CAPTURE_LEAD_S, SafetyConfig};
+use vg_control::{ControlError, DlsConfig, MAX_CAPTURE_LEAD_S};
 use vg_core::{
     AssumedCalibration, ControllerStatus, ObservationEnvelope, ObservationStatus, RobotCommand,
     StopCause,
@@ -110,18 +110,18 @@ pub(crate) fn error_until_stop(
 }
 
 impl<T> GuideCore<T> {
-    /// `safety` and `dls` are those of the controller, which every guide has. They are only checked here.
+    /// `dls` is that of the controller, which every guide has. It is only checked here. The stop rules are
+    /// for [`check_safety`](crate::settings::check_safety), because not every controller has the same ones.
     ///
     /// # Errors
     /// [`RuntimeError::InvalidSetting`] as [`check_motion`] has it.
     pub fn new(
         robot: RobotModel,
         assumed: AssumedCalibration,
-        safety: &SafetyConfig,
         dls: &DlsConfig,
         command_validity_s: f64,
     ) -> Result<Self> {
-        check_motion(safety, dls, command_validity_s)?;
+        check_motion(dls, command_validity_s)?;
         Ok(Self {
             joints: JointHistory::new(robot.dof()),
             robot,
@@ -306,6 +306,11 @@ impl<T> GuideCore<T> {
             return none(StopCause::RobotStateLost, reason);
         }
         Ok(&newest.q)
+    }
+
+    /// The start of the track that the newest observation belongs to; `None` before the first.
+    pub const fn track(&self) -> Option<u64> {
+        self.track
     }
 
     /// The observation that arrived last, whatever its status and age.

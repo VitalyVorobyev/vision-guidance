@@ -17,6 +17,7 @@
 //! | Follow the edge of a flat part | [`ContourPerceiver`] | [`ContourGuide`] |
 //! | Bring the wrist camera to a pose over a part | [`PoseReachPerceiver`] | [`PoseReachGuide`] |
 //! | Follow a seam in space with a laser line | [`SeamPerceiver`] | [`SeamGuide`] |
+//! | Follow a part in space, or bring a tool to a part that a fixed camera sees | [`PartFollowPerceiver`] | [`PartFollowGuide`] |
 //!
 //! All times are seconds on one clock, the one of the robot states. The host maps the clock of the
 //! camera to it.
@@ -179,6 +180,80 @@
 //!
 //! Push every exposure once. The guide does not know where the seam ends: see [`SeamGuide`].
 //!
+//! # Following a part
+//!
+//! [`PartFollowGuide`] keeps the wrist camera at a pose over a moving part, or brings a tool or a held part
+//! to a part that a fixed camera sees ([`PartGoal`]). The fixed camera stands still, but the guide still
+//! has to know where the arm was at the exposure, because the arm can hide the part. So every image needs a
+//! [`PartView`] from the guide, and the loop is the same for both cameras. The model of the part,
+//! [`ObjectModel`](vg_core::ObjectModel), can be read from a file with `ObjectModel::from_json`.
+//!
+//! ```no_run
+//! use std::sync::Arc;
+//!
+//! use etendue_kinematics::RobotModel;
+//! use nalgebra::Isometry3;
+//! use vg_control::ObjectFollowConfig;
+//! use vg_core::{AssumedCalibration, ObjectModel};
+//! use vg_perception::{ObjectTrackerConfig, SupportPlaneHint};
+//! use vg_runtime::{
+//!     GuideCommand, PartCamera, PartFollowConfig, PartFollowFrame, PartFollowGuide,
+//!     PartFollowPerceiver, PartGoal, RobotState,
+//! };
+//! use vision_metrology::Image;
+//!
+//! /// Brings a tool to a part that lies within 50 mm of (0.45 m, 0.10 m) on a table at 0.02 m. The fixed
+//! /// camera is about `distance_mm` away from it and has a focal length of `focal_px`.
+//! fn start(
+//!     robot: RobotModel,
+//!     assumed: AssumedCalibration,
+//!     model: Arc<ObjectModel>,
+//!     (flange_se3_tool, part_se3_tool): (Isometry3<f64>, Isometry3<f64>),
+//!     (focal_px, distance_mm): (f64, f64),
+//! ) -> vg_runtime::Result<(PartFollowPerceiver, PartFollowGuide)> {
+//!     let goal = PartGoal::Tool { flange_se3_tool, part_se3_tool, arm: None };
+//!     let config = PartFollowConfig {
+//!         camera: PartCamera::Fixed,
+//!         search: SupportPlaneHint {
+//!             world_z_m: 0.02,
+//!             search_center_m: [0.45, 0.10],
+//!             search_half_extent_m: [0.05, 0.05],
+//!             axes_yaw_rad: 0.0,
+//!         },
+//!         tracker: ObjectTrackerConfig::default().for_image_scale(focal_px / distance_mm),
+//!         redetect_after_lost: 3,
+//!     };
+//!     let perceiver = PartFollowPerceiver::new(&assumed, Arc::clone(&model), config)?;
+//!     let control = ObjectFollowConfig::default();
+//!     let guide = PartFollowGuide::new(robot, assumed, &model, goal, control, 0.02)?;
+//!     Ok((perceiver, guide))
+//! }
+//!
+//! /// One period of the robot, with an image that was exposed at `stamp_s`. Gives no command when the tool
+//! /// has arrived.
+//! fn period(
+//!     (perceiver, guide): (&mut PartFollowPerceiver, &mut PartFollowGuide),
+//!     state: RobotState,
+//!     image: Option<(f64, &Image<u8>)>,
+//! ) -> vg_runtime::Result<Option<GuideCommand>> {
+//!     let now_s = state.t_s;
+//!     guide.push_robot_state(state)?;
+//!     if let Some((stamp_s, image)) = image {
+//!         let view = guide.view_at(stamp_s)?.value;
+//!         let frame = PartFollowFrame { capture_time_s: stamp_s, view: &view, image };
+//!         guide.push_update(now_s, perceiver.perceive(&frame)?)?;
+//!     }
+//!     let command = guide.command(now_s)?;
+//!     let error = guide.goal_error();
+//!     let has_arrived = error.is_some_and(|e| e.pos_mm < 0.5 && e.rot_deg < 0.2 && e.unseen_s < 0.2);
+//!     Ok((!has_arrived).then_some(command))
+//! }
+//! ```
+//!
+//! This example measures in the thread of the robot, to be short. A search takes much longer than a command
+//! is valid, so give the perceiver a thread of its own as in the first example. A program with a detector
+//! of its own makes the update with [`PartFollowUpdate::measured`] and needs no perceiver.
+//!
 //! # Limits
 //!
 //! A command is a velocity of the joints without limits on position, acceleration and jerk, so the host
@@ -191,6 +266,7 @@ mod error;
 mod frame;
 mod guide_core;
 mod newest;
+mod part_follow;
 mod pose_reach;
 mod robot;
 mod seam;
@@ -204,6 +280,10 @@ pub use contour::{
 pub use error::{Result, RuntimeError};
 pub use frame::WristImages;
 pub use newest::{NewestObservation, status_at};
+pub use part_follow::{
+    ArmMask, ExpectedPart, GoalError, HeldBox, LinkCapsule, PartCamera, PartFollowConfig,
+    PartFollowFrame, PartFollowGuide, PartFollowPerceiver, PartFollowUpdate, PartGoal, PartView,
+};
 pub use pose_reach::{
     PartImages, PoseReachControl, PoseReachFrame, PoseReachGuide, PoseReachPerceiver,
     PoseReachUpdate, Reached,

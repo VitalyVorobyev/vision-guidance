@@ -35,6 +35,16 @@ pub(crate) fn check_stamp(capture_time_s: f64) -> Result<()> {
     }
 }
 
+/// Refuse a time stamp that is not after `last_s`: an exposure counts once, and in its order.
+pub(crate) fn check_newer(capture_time_s: f64, last_s: Option<f64>) -> Result<()> {
+    match last_s.filter(|&last_s| capture_time_s <= last_s) {
+        None => Ok(()),
+        Some(last_s) => Err(RuntimeError::Frame(format!(
+            "its exposure is not newer than the last one ({capture_time_s} s, {last_s} s)"
+        ))),
+    }
+}
+
 /// Refuse images of another size than that of their cameras, and poses that are not finite.
 pub(crate) fn check_images(
     images: &[(&Image<u8>, &CameraCalibration)],

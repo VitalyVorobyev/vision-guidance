@@ -11,7 +11,7 @@ use super::update::{ContourNotice, ContourUpdate};
 use crate::error::Result;
 use crate::guide_core::GuideCore;
 use crate::robot::{AtTime, GuideCommand, RobotState};
-use crate::settings::{check_contour_control, check_guided_point};
+use crate::settings::{check_contour_control, check_guided_point, check_safety};
 
 /// Brings a tool tip or the wrist camera along an edge. It owns what has to be known between two
 /// control steps: the recent robot states, the newest observation, the filter and the stop rules.
@@ -49,14 +49,9 @@ impl ContourGuide {
         }
         check_guided_point(&point)?;
         check_contour_control(&control)?;
+        check_safety(&control.safety)?;
         Ok(Self {
-            core: GuideCore::new(
-                robot,
-                assumed,
-                &control.safety,
-                &control.dls,
-                command_validity_s,
-            )?,
+            core: GuideCore::new(robot, assumed, &control.dls, command_validity_s)?,
             controller: ContourFollowerController::new(control, point),
             max_age_s: control.safety.max_stale_s,
         })
