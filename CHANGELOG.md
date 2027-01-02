@@ -41,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Following a part is more careful with wrong views and wrong goals.** The results of the presets do not change.
   - An exposure that arrives twice counts once. Before, one wrong view that came three times moved the arm to the wrong place.
   - Views that contradict the track start it again only if they span at least 50 ms. Before, three images were enough, which is 4 ms at 500 images per second.
+  - A part that is seen somewhere else than expected, in views that do not agree on a new place, makes the arm hold, and the reason says how far off it is. This is so for a part that moves although the filter settings say that it stands still. Before, the arm went to the old place without a word.
   - A goal that is more than 1.5 m away holds and then stops the arm. Before, the arm set off at its speed limit.
   - A hold becomes a stop after 5 s at most, also if `max_dropout_s` is longer.
 - **Breaking: a run that follows a part refuses settings with which a check does not work,** for example `reinit_after_rejects` below 2, or a `max_coast_s` above 1 s with the wrist camera (60 s with a fixed camera).

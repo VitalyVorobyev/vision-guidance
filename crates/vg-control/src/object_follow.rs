@@ -123,7 +123,8 @@ pub struct ObjectFollowStepInfo {
     pub pos_err_mm: f64,
     /// Remaining camera orientation error (deg).
     pub rot_err_deg: f64,
-    /// Time since the last fused measurement (s).
+    /// Time since the exposure of the last measurement that the filter took (s). Newer ones may have been
+    /// rejected.
     pub coast_s: f64,
 }
 
@@ -426,7 +427,14 @@ impl ObjectFollowController {
             self.goal_symmetry = None;
         }
         // The reason of a hold or stop. A robot that still moves gives none for a refused search.
-        let why = refused.clone().or_else(|| {
+        let elsewhere = self.filter.contradiction().map(|off| {
+            format!(
+                "the part is seen, but {:.0} mm and {:.1} degrees from where it is expected",
+                off.distance_m * 1000.0,
+                off.angle_rad.to_degrees()
+            )
+        });
+        let why = refused.clone().or_else(|| elsewhere.clone()).or_else(|| {
             let refusal = self.search_refusal.as_ref()?;
             Some(format!("ambiguous, {refusal}"))
         });
@@ -460,6 +468,10 @@ impl ObjectFollowController {
             return Ok(Halt::hold("acquiring object".to_owned()).into_command(dof));
         };
         self.info.estimate = Some(est);
+        // To go on would bring the robot to a place that the object has left.
+        if let Some(reason) = elsewhere {
+            return Ok(Halt::hold(refused.unwrap_or(reason)).into_command(dof));
+        }
         if coast > self.cfg.max_coast_s {
             let reason = because("coasting limit reached".to_owned());
             return Ok(Halt::hold(reason).into_command(dof));

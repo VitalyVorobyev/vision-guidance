@@ -31,6 +31,11 @@ use crate::settings::check_part_follow_control;
 /// because the part may have been moved. The longer ago the last good view, the larger the difference that
 /// still fits: at 5 images per second a second view 20 mm aside already counts as a motion of the part.
 ///
+/// If that many views are left out and do not agree with each other, the part is not where the guide has it,
+/// and nothing says where it will be. The arm then holds, and the reason says how far from the expected
+/// place the part is seen. This is so for a part that moves although the filter settings say that it stands
+/// still. A view that fits, or a new start of the track, ends the hold.
+///
 /// Without a measurement the arm goes on with the speed of the part for `max_coast_s` of the control
 /// settings. Then it holds, and after `max_dropout_s` it stops. The same for a measurement that comes too
 /// late, so at 5 images per second and the default of 0.3 s the image and its evaluation may take up to
@@ -74,7 +79,8 @@ pub struct GoalError {
     pub pos_mm: f64,
     /// Turn (deg).
     pub rot_deg: f64,
-    /// Time since the exposure in which the part was seen last (s).
+    /// Time since the exposure of the last view that was used (s). The part may have been seen since, in
+    /// views that did not fit and were left out.
     pub unseen_s: f64,
 }
 
@@ -266,7 +272,8 @@ impl PartFollowGuide {
     /// period before asking for its command.
     ///
     /// A command always comes with a status. It is a hold before the first measurement, when the part was
-    /// not seen for `max_coast_s`, when the goal is more than 1.5 m away, without a robot state that is at
+    /// not seen for `max_coast_s`, when it is seen elsewhere than expected, when the goal is more than
+    /// 1.5 m away, without a robot state that is at
     /// most [`MAX_EXTRAPOLATION_S`](crate::MAX_EXTRAPOLATION_S) old, and after a fault of a clock. A hold
     /// that lasts for `max_dropout_s`, or for 5 s if that is longer, becomes a stop, which stays until
     /// [`Self::restart`].
@@ -290,8 +297,8 @@ impl PartFollowGuide {
         })
     }
 
-    /// How far the arm was from its goal at the last command, and how old the last view of the part was
-    /// then. `None` if that command did not go by a pose of the part, for example in a hold. A host ends
+    /// How far the arm was from its goal at the last command, and the age of the last view that was used
+    /// for it. `None` if that command did not go by a pose of the part, for example in a hold. A host ends
     /// its loop by this when a tool has arrived.
     #[must_use]
     pub fn goal_error(&self) -> Option<GoalError> {

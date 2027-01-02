@@ -8,7 +8,7 @@ use etendue_core::calibration::{
 };
 use etendue_kinematics::RobotModel;
 use nalgebra::{Isometry3, Matrix6, Point3, Rotation3, Translation3, UnitQuaternion, Vector3};
-use vg_control::{ObjectFollowConfig, Se3UpdateOutcome};
+use vg_control::{ObjectFollowConfig, Se3FilterConfig, Se3UpdateOutcome};
 use vg_core::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
     ControllerStatus, ObjectModel, ObjectSymmetry, ObservationStatus, StopCause, WorkpieceAssetId,
@@ -101,6 +101,24 @@ fn control() -> ObjectFollowConfig {
     ObjectFollowConfig::default()
 }
 
+/// For a part that stands still while the arm hides it, as the scenarios with a fixed camera have it.
+fn standing_still() -> ObjectFollowConfig {
+    ObjectFollowConfig {
+        max_coast_s: 60.0,
+        max_dropout_s: 60.0,
+        filter: Se3FilterConfig {
+            accel_psd: 1e-5_f64.powi(2),
+            ang_accel_psd: 1e-4_f64.powi(2),
+            init_vel_sigma_m_s: 2e-4,
+            init_ang_vel_sigma_rad_s: 2e-3,
+            extra_pos_sigma_m: 0.0,
+            extra_rot_sigma_rad: 0.0,
+            ..Se3FilterConfig::default()
+        },
+        ..control()
+    }
+}
+
 const fn watch(part_se3_camera: Isometry3<f64>) -> PartGoal {
     PartGoal::Camera { part_se3_camera }
 }
@@ -184,6 +202,8 @@ struct Cell {
     frame_steps: u32,
     delay_steps: u32,
     speed_m_s: f64,
+    /// At this time (s) the part jumps by so much along x (m).
+    jump: (f64, f64),
     on_the_way: Vec<(u32, PartFollowUpdate)>,
 }
 
@@ -197,6 +217,7 @@ impl Cell {
             frame_steps: 3,
             delay_steps: 3,
             speed_m_s: 0.02,
+            jump: (f64::INFINITY, 0.0),
             on_the_way: Vec::new(),
         }
     }
@@ -206,7 +227,9 @@ impl Cell {
     }
 
     fn part(&self, t_s: f64) -> Isometry3<f64> {
-        shifted(&world_se3_part(), 0.0, self.speed_m_s * t_s)
+        let (at_s, jump_m) = self.jump;
+        let x_m = if t_s >= at_s { jump_m } else { 0.0 };
+        shifted(&world_se3_part(), x_m, self.speed_m_s * t_s)
     }
 
     fn period(&mut self) -> GuideCommand {
@@ -280,6 +303,79 @@ fn a_tool_is_brought_to_a_part_without_a_wrist_camera() {
         (told.pos_mm - error_mm).abs() < 0.05 && told.unseen_s < 0.1,
         "{told:?}"
     );
+}
+
+/// A cell with the fixed camera and the settings for a part that stands still. The result of an image
+/// takes 30 ms.
+fn still_cell(images_per_s: u32) -> Cell {
+    let guide = try_guide(fixed_only(), place(None), standing_still()).unwrap();
+    let mut cell = Cell::new(guide);
+    let dt_s = (1.0 / f64::from(images_per_s)).min(DT_S);
+    (cell.dt_s, cell.speed_m_s) = (dt_s, 0.0);
+    cell.frame_steps = (1.0 / (f64::from(images_per_s) * dt_s)).round() as u32;
+    cell.delay_steps = (0.03 / dt_s).round() as u32;
+    cell
+}
+
+/// The settings say that the part stands still, and it lies on a belt. Every image shows it. The arm must
+/// not move to a place that the part has left: it holds, says why, and stops.
+#[test]
+fn a_part_that_moves_against_the_settings_does_not_leave_the_arm_behind() {
+    let mut left_behind = Vec::new();
+    for (speed_mm_s, images_per_s) in [
+        (20.0, 15),
+        (20.0, 100),
+        (20.0, 500),
+        (60.0, 15),
+        (60.0, 100),
+        (60.0, 500),
+    ] {
+        let case = format!("{speed_mm_s} mm/s, {images_per_s} images/s");
+        let mut cell = still_cell(images_per_s);
+        cell.speed_m_s = speed_mm_s * 1e-3;
+        let (mut worst_mm, mut last) = (0.0_f64, None);
+        for _ in 0..(9.0 / cell.dt_s).round() as u32 {
+            let t_s = cell.t_s();
+            let command = cell.period();
+            if let Some(estimate) = &cell.guide.last_step().estimate
+                && moves(&command)
+            {
+                let (is, by) = (cell.part(t_s), estimate.world_se3_object);
+                let off_m = (is.translation.vector - by.translation.vector).norm();
+                worst_mm = worst_mm.max(off_m * 1e3);
+            }
+            last = Some(command);
+        }
+        let last = last.unwrap();
+        let stopped = last.command.status == ControllerStatus::Stopped;
+        assert_eq!(stopped, !moves(&last), "{case}");
+        assert!(
+            !stopped || reason(&last).contains("the part is seen, but"),
+            "{case}"
+        );
+        // The way of the part in 30 ms and five images, or in 30 ms and 100 ms.
+        let limit_mm = speed_mm_s * (0.03 + (5.0 / f64::from(images_per_s)).max(0.1));
+        if worst_mm > limit_mm {
+            left_behind.push(format!("{case}: {worst_mm:.1} mm"));
+        }
+    }
+    assert!(left_behind.is_empty(), "{left_behind:?}");
+}
+
+/// The part is moved once and then lies still. The arm goes there, and does not stop.
+#[test]
+fn a_part_that_was_moved_once_is_found_again() {
+    for (jump_mm, images_per_s) in [10.0, 50.0]
+        .into_iter()
+        .flat_map(|jump| [15, 100, 500].map(|rate| (jump, rate)))
+    {
+        let mut cell = still_cell(images_per_s);
+        cell.jump = (2.0, jump_mm * 1e-3);
+        cell.run(6.0);
+        let error_mm = cell.error_mm(&flange_se3_tool(), &part_se3_tool());
+        let case = format!("{jump_mm} mm, {images_per_s} images/s");
+        assert!(error_mm < 0.3, "{case}: {error_mm} mm");
+    }
 }
 
 #[test]
@@ -659,6 +755,25 @@ fn an_exposure_from_the_future_never_moves_the_arm() {
 }
 
 /// The states stop, come 200 ms late, or go back in time.
+/// Three views in 100 ms put the part 30 mm to one side, to the other and back. No place follows from
+/// them, so the arm holds and says so. The next view fits again, and the arm goes on.
+#[test]
+fn views_that_contradict_each_other_hold_the_arm_until_one_fits() {
+    let mut guide = tracking();
+    for (i, x_m) in [0.03, -0.03, 0.03, 0.0].into_iter().enumerate() {
+        let t_s = 1.05 + 0.05 * i as f64;
+        guide.push_robot_state(state(t_s)).unwrap();
+        let view = guide.view_at(t_s).unwrap().value;
+        let update = seen(t_s, &view, &shifted(&world_se3_part(), x_m, 0.0));
+        guide.push_update(t_s, update).unwrap();
+        let command = guide.command(t_s).unwrap();
+        let held = command.command.status == ControllerStatus::Hold;
+        assert_eq!(held, i == 2, "view {i}: {command:?}");
+        assert_eq!(reason(&command).contains("seen, but 30 mm"), held);
+        assert_eq!(guide.goal_error().is_none(), held);
+    }
+}
+
 #[test]
 fn without_a_current_robot_state_the_arm_holds_and_then_stops() {
     type Report = fn(f64) -> Option<f64>;
