@@ -56,7 +56,9 @@ use crate::settings::check_seam_control;
 ///   turns while it follows the seam. A seam that runs at more than 30 degrees to the start
 ///   is not locked; the reason of the commands says so. Where the camera comes from the side, the
 ///   direction of the seam shows only after the lock, when 14 mm of it were seen. The arm then holds with
-///   the same reason, and stops.
+///   the same reason, and stops. A restart begins this comparison again, so the arm can go as far again.
+///   After it the direction follows the seam: a seam that bends by more than 30 degrees goes on after a
+///   restart too. The sign of the tangents in the observations does not matter.
 /// - **Without a start it is the +x axis of the camera,** as the arm stands when it begins. Nothing
 ///   compares it with the seam, so turn the camera before.
 ///
@@ -282,7 +284,10 @@ impl SeamGuide {
     ///
     /// The phase stays. An approach moves to the same start again, and a search begins anew where the arm
     /// is. A guide that followed the seam follows the next one that it sees, without a search and a lock:
-    /// if the arm is not over the seam any more, call [`Self::approach`].
+    /// if the arm is not over the seam any more, call [`Self::approach`]. After a start the direction of
+    /// travel stays too, and the seam is compared with it again. Call [`Self::approach`] also if the camera
+    /// was turned far from that direction meanwhile: on the way back it loses the line where the light lies
+    /// along the seam, and the arm stops.
     pub fn restart(&mut self) {
         self.controller.reset_safety();
         self.core.restart();

@@ -213,7 +213,7 @@ fn runs_elsewhere(seam: &Vector3<f64>, travel: &Vector3<f64>) -> Option<String> 
     let turn_rad = seam.dot(travel).abs().min(1.0).acos();
     (turn_rad > MAX_SEAM_TURN_RAD).then(|| {
         format!(
-            "the direction of the seam differs by {:.0} deg from that of the start (limit {:.0} deg)",
+            "the direction of the seam differs by {:.0} deg from the direction of travel (limit {:.0} deg)",
             turn_rad.to_degrees(),
             MAX_SEAM_TURN_RAD.to_degrees()
         )
@@ -254,6 +254,69 @@ const MAX_SEAM_TURN_RAD: f64 = 0.524;
 /// while the arm is at rest.
 const DIRECTION_BASELINE_M: f64 = 0.014;
 
+/// The direction in which the arm is to go along the seam, and what is known of the seam in it.
+#[derive(Clone, Debug)]
+struct Travel {
+    /// Unit vector in the world: the direction of the approach target, and once the seam was found to run
+    /// along it, the one that was measured last. Only a new target sets it anew; no reset clears it.
+    reference: Vector3<f64>,
+    seam: SeamCheck,
+}
+
+/// Comparison of the seam with [`Travel::reference`]. A reset begins it again.
+#[derive(Clone, Debug)]
+enum SeamCheck {
+    /// The camera has not looked along the reference yet, so the tangents say nothing.
+    Turning,
+    /// Not compared yet: the seam was seen over less than [`DIRECTION_BASELINE_M`] from this point on,
+    /// the first one after the reset.
+    Open(Option<Vector3<f64>>),
+    /// The seam is the one that is meant. The point is the one at which its direction was measured last.
+    Passed(Vector3<f64>),
+    /// Why the seam is not the one that is meant.
+    Other(String),
+}
+
+impl Travel {
+    /// `tangent` or its opposite, whichever is on the side of the reference.
+    fn along(&self, tangent: Vector3<f64>) -> Vector3<f64> {
+        if tangent.dot(&self.reference) < 0.0 {
+            -tangent
+        } else {
+            tangent
+        }
+    }
+
+    /// Take a point of the seam that is followed, with the tangent that came with it. The seam can only
+    /// be compared after the lock: a camera that is pulled sideways over a seam that runs at an angle has
+    /// the light on the same point all the time.
+    fn take_point(&mut self, pt: Vector3<f64>, tangent: &Vector3<f64>) {
+        let (from, is_open) = match self.seam {
+            SeamCheck::Open(Some(from)) => (from, true),
+            SeamCheck::Passed(from) => (from, false),
+            SeamCheck::Open(None) | SeamCheck::Turning => {
+                self.seam = SeamCheck::Open(Some(pt));
+                return;
+            }
+            SeamCheck::Other(_) => return,
+        };
+        let chord = pt - from;
+        if chord.norm() < DIRECTION_BASELINE_M {
+            return;
+        }
+        let chord = self.along(chord.normalize());
+        if is_open && let Some(why) = runs_elsewhere(&chord, &self.reference) {
+            self.seam = SeamCheck::Other(why);
+            return;
+        }
+        // A chord across the tangents is a wrong point and not a bend.
+        if runs_elsewhere(&chord, tangent).is_none() {
+            self.reference = chord;
+        }
+        self.seam = SeamCheck::Passed(pt);
+    }
+}
+
 /// 6-DOF closed-loop 3D surface/seam follower with causal lookahead seam buffering,
 /// adaptive feed speed, blind search sweep, and overhead approach state machine.
 #[derive(Clone, Debug)]
@@ -274,14 +337,8 @@ pub struct Surface3dController {
     last_sample_s: Option<f64>,
     last_commanded_speed_m_s: f64,
     history: VecDeque<SeamSample3D>,
-    /// The camera has looked in the direction of the approach target, since the target was set or the
-    /// controller was reset.
-    has_turned: bool,
-    /// The guide locked after an approach, and `history` was too short so far to compare the direction
-    /// of the seam with that of the approach target.
-    direction_is_open: bool,
-    /// Why the seam is not the one that is meant.
-    other_seam: Option<String>,
+    /// Given by the approach target. Without one the tangents of the observations are taken as they are.
+    travel: Option<Travel>,
 }
 
 impl Surface3dController {
@@ -306,9 +363,7 @@ impl Surface3dController {
             last_sample_s: None,
             last_commanded_speed_m_s: 0.0,
             history: VecDeque::with_capacity(120),
-            has_turned: false,
-            direction_is_open: false,
-            other_seam: None,
+            travel: None,
             cfg,
         }
     }
@@ -320,31 +375,40 @@ impl Surface3dController {
         self.search_origin_cam = None;
         self.search_started_s = None;
         self.acquisition_started_s = None;
-        self.has_turned = false;
+        self.travel = Some(Travel {
+            reference: target_cam_pose.rotation * Vector3::x(),
+            seam: SeamCheck::Turning,
+        });
         self.reset_track();
     }
 
     /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state). An
     /// unfinished search restarts from the camera pose of the next step, and its lock count from 0.
-    /// The seam samples from before the stop are dropped, since the part may have moved.
+    /// The seam samples from before the stop are dropped, since the part may have moved. The direction of
+    /// travel stays, and the next seam is compared with it again.
     pub fn reset_safety(&mut self) {
         self.safety.reset();
         self.acquisition_started_s = None;
         self.search_started_s = None;
         self.search_origin_cam = None;
         self.last_commanded_speed_m_s = 0.0;
-        self.has_turned = false;
         self.reset_track();
     }
 
     /// Forget the samples of the seam and the count of the lock: the next observation has nothing to do
-    /// with those before. The phase and the timers go on.
+    /// with those before. The phase, the timers and the direction of travel stay, and the seam is compared
+    /// with that direction again.
     pub fn reset_track(&mut self) {
         self.consecutive_lock_frames = 0;
         self.last_lock_s = None;
         self.last_sample_s = None;
         self.history.clear();
-        self.other_seam = None;
+        if let Some(travel) = &mut self.travel {
+            travel.seam = match self.phase {
+                LaserGuidancePhase::Tracking => SeamCheck::Open(None),
+                _ => SeamCheck::Turning,
+            };
+        }
     }
 
     /// Judge the time stamp of an observation when it arrives at `t_s`. One that is too far ahead stays
@@ -494,7 +558,9 @@ impl Surface3dController {
                 self.safety.clear_loss_timer();
                 self.history.clear();
                 self.last_sample_s = None;
-                self.direction_is_open = self.approach_target.is_some();
+                if let Some(travel) = &mut self.travel {
+                    travel.seam = SeamCheck::Open(None);
+                }
             }
         }
 
@@ -648,48 +714,27 @@ impl Surface3dController {
         assumed_world_se3_cam_now: &Isometry3<f64>,
     ) -> std::result::Result<Vector3<f64>, String> {
         let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
-        let Some(target) = self.approach_target else {
+        let Some(travel) = &mut self.travel else {
             return Ok(obs_t);
         };
-        let to_target = target.rotation * Vector3::x();
-        if !self.has_turned {
+        if matches!(travel.seam, SeamCheck::Turning) {
             // About the normal, because the target may not know the tilt of the surface.
             let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
             let flat = |v: Vector3<f64>| v - obs_n * v.dot(&obs_n);
             let heading = flat(assumed_world_se3_cam_now.rotation * Vector3::x());
-            let left_rad = heading.angle(&flat(to_target));
+            let left_rad = heading.angle(&flat(travel.reference));
             if left_rad > MAX_HEADING_RAD {
                 return Err(format!(
                     "the camera is turned by {:.0} deg from the direction of the start",
                     left_rad.to_degrees()
                 ));
             }
-            self.has_turned = true;
+            travel.seam = SeamCheck::Open(None);
         }
-        match runs_elsewhere(&obs_t, &to_target) {
+        match runs_elsewhere(&obs_t, &travel.reference) {
             Some(why) => Err(why),
-            None if obs_t.dot(&to_target) < 0.0 => Ok(-obs_t),
-            None => Ok(obs_t),
+            None => Ok(travel.along(obs_t)),
         }
-    }
-
-    /// Compare the direction of the seam with that of the approach target, once after the lock, as soon
-    /// as the samples span [`DIRECTION_BASELINE_M`]. It cannot be known before: a camera that is pulled
-    /// sideways over a seam that runs at an angle has the light on the same point all the time.
-    fn check_direction(&mut self) {
-        let (Some(target), true) = (self.approach_target, self.direction_is_open) else {
-            return;
-        };
-        let (Some(first), Some(last)) = (self.history.front(), self.history.back()) else {
-            return;
-        };
-        let chord = last.pt - first.pt;
-        if chord.norm() < DIRECTION_BASELINE_M {
-            return;
-        }
-        self.direction_is_open = false;
-        let travel = target.rotation * Vector3::x();
-        self.other_seam = runs_elsewhere(&chord.normalize(), &travel);
     }
 
     /// Why the seam position in `env` is too uncertain to move by (`max_pos_sigma_mm`).
@@ -763,7 +808,14 @@ impl Surface3dController {
     ) -> Result<RobotCommand> {
         let dof = robot.dof();
         let too_uncertain = latest_obs.and_then(|env| self.too_uncertain(env));
-        let defect = self.other_seam.clone().or(too_uncertain);
+        let other_seam = match &self.travel {
+            Some(Travel {
+                seam: SeamCheck::Other(why),
+                ..
+            }) => Some(why.clone()),
+            _ => None,
+        };
+        let defect = other_seam.or(too_uncertain);
         if let Err(halt) = self.safety.check_with(t_sim, latest_obs, |_| defect) {
             return Ok(halt.into_command(dof));
         }
@@ -774,7 +826,7 @@ impl Surface3dController {
 
         if self.last_sample_s != Some(capture_time_s) {
             self.last_sample_s = Some(capture_time_s);
-            let sample = SeamSample3D {
+            let mut sample = SeamSample3D {
                 pt: Vector3::new(
                     obs.seam_point_world_m[0],
                     obs.seam_point_world_m[1],
@@ -794,11 +846,14 @@ impl Surface3dController {
                 .normalize(),
                 groove_area_mm2: obs.groove_area_mm2,
             };
+            if let Some(travel) = &mut self.travel {
+                travel.take_point(sample.pt, &sample.tangent);
+                sample.tangent = travel.along(sample.tangent);
+            }
             self.history.push_back(sample);
             if self.history.len() > 120 {
                 self.history.pop_front();
             }
-            self.check_direction();
         }
 
         // Control the physical torch point trailing `tool_lookahead_m` behind the laser line.
@@ -1172,6 +1227,46 @@ mod tests {
             assert_ne!(ctrl.phase(), LaserGuidancePhase::Tracking);
             let why = command.reason.unwrap_or_default();
             assert!(why.contains("differs by 45 deg"), "{t} s: {why}");
+        }
+    }
+
+    /// Points every 2 mm along `heading_rad`, which is a function of the way (m), with good tangents.
+    fn along_a_seam(heading_rad: fn(f64) -> f64, way_m: f64) -> Travel {
+        let mut travel = Travel {
+            reference: Vector3::x(),
+            seam: SeamCheck::Open(None),
+        };
+        let mut pt = Vector3::zeros();
+        for i in 0..(way_m / 0.002) as usize {
+            let (sin, cos) = heading_rad(i as f64 * 0.002).sin_cos();
+            let tangent = Vector3::new(cos, sin, 0.0);
+            travel.take_point(pt, &tangent);
+            pt += tangent * 0.002;
+        }
+        travel
+    }
+
+    /// A seam on a circle of 100 mm, and one with a corner of 60 degrees: after 200 mm the direction of
+    /// travel is the present one, but for the bend over the last two chords (0.2 rad at 100 mm).
+    #[test]
+    fn the_direction_of_travel_follows_the_seam() {
+        let corner = |way_m| if way_m < 0.05 { 0.0 } else { 1.047 };
+        for heading_rad in [|way_m| way_m / 0.1, corner] {
+            let travel = along_a_seam(heading_rad, 0.2);
+            let (sin, cos) = heading_rad(0.2).sin_cos();
+            let off_rad = travel.reference.angle(&Vector3::new(cos, sin, 0.0));
+            assert!(off_rad < 0.2, "{off_rad} rad");
+            assert!(matches!(travel.seam, SeamCheck::Passed(_)));
+        }
+    }
+
+    /// One point 20 mm beside the seam.
+    #[test]
+    fn a_wrong_point_does_not_turn_the_direction_of_travel() {
+        let mut travel = along_a_seam(|_| 0.0, 0.05);
+        for y_m in [0.02, 0.0] {
+            travel.take_point(Vector3::new(0.05, y_m, 0.0), &Vector3::x());
+            assert!(travel.reference.angle(&Vector3::x()) < 1e-9);
         }
     }
 
