@@ -835,6 +835,17 @@ fn is_refused<T>(made: &Result<T, RuntimeError>, setting: &str) {
     }
 }
 
+/// The camera would go into the part or away from it.
+#[test]
+fn a_height_that_is_none_is_refused() {
+    for standoff_m in BAD.into_iter().chain([0.0]) {
+        let control = ContourControlConfig::default();
+        let point = GuidedPoint::Camera { standoff_m };
+        let made = ContourGuide::new(robot(), assumed(), point, control, 0.05);
+        is_refused(&made, "standoff_m");
+    }
+}
+
 /// With a limit that is not a number, the arm moves on an old image or never stops.
 #[test]
 fn a_setting_that_switches_a_guard_off_is_refused() {

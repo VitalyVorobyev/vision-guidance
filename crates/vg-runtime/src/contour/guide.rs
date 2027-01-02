@@ -11,7 +11,7 @@ use super::update::{ContourNotice, ContourUpdate};
 use crate::error::Result;
 use crate::guide_core::GuideCore;
 use crate::robot::{AtTime, GuideCommand, RobotState};
-use crate::settings::check_contour_control;
+use crate::settings::{check_contour_control, check_guided_point};
 
 /// Brings a tool tip or the wrist camera along an edge. It owns what has to be known between two
 /// control steps: the recent robot states, the newest observation, the filter and the stop rules.
@@ -31,8 +31,9 @@ impl ContourGuide {
     /// # Errors
     /// [`RuntimeError::MissingRole`] without a wrist camera if `point` is the camera, and
     /// [`RuntimeError::InvalidSetting`] for a validity above 1 s or not above 0, for a time limit that
-    /// [`SafetyConfig::check`](vg_control::SafetyConfig::check) refuses, and for a gain or a limit with
-    /// which a check would not work, such as one that is not a number.
+    /// [`SafetyConfig::check`](vg_control::SafetyConfig::check) refuses, for a stand-off of the
+    /// camera that is not above 0 and finite, and for a gain or a limit with which a check would not work,
+    /// such as one that is not a number.
     ///
     /// [`RuntimeError::MissingRole`]: crate::RuntimeError::MissingRole
     /// [`RuntimeError::InvalidSetting`]: crate::RuntimeError::InvalidSetting
@@ -46,6 +47,7 @@ impl ContourGuide {
         if let GuidedPoint::Camera { .. } = point {
             assumed.wrist_camera()?;
         }
+        check_guided_point(&point)?;
         check_contour_control(&control)?;
         Ok(Self {
             core: GuideCore::new(
