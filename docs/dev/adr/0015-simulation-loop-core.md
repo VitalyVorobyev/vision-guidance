@@ -29,17 +29,17 @@ is quoted with its seed.
      (auxiliary sensors on their own timers), `capture_due` (default: the camera timer),
      `capture`, `deliver`, `control`, `score` (returns `StepExtras`) and `finish`
      (builds the outcome). `run_loop(kernel, mode, sink)` drives it.
-   - `ObsChannel<T>` wraps an `ObservationQueue<T>`, which simulates the delay, and the
-     `vg_runtime::NewestObservation<T>` that it fills, for any payload type. Modes own their
-     channels, so a new mode brings its own observation type. `base_summary` / `lost_summary`
-     build the observation summary; `solve_camera_ik` the start configuration.
+   - `ObsChannel<T>` wraps an `ObservationQueue<T>`, which simulates the delay, for a payload
+     without a guide of `vg-runtime`. What goes to a guide travels in a `Delivery`.
+     `base_summary` / `lost_summary` build the observation summary; `solve_camera_ik` the
+     start configuration.
    - `assemble_step_record(StepCommon, StepExtras)` is the only place a `StepRecord` is
      put together; `build_experiment_log` / `scenario_log` the only place an
      `ExperimentLog` is.
 2. **Modes.** `AnalyticalMode`, `ImageMode` (acquisition, global relocalisation, false-proposal
    injection, stereo and mono tracking, truth scoring as named stages; it keeps its
    Tier-3 relocalisation channel and gate inside its hooks), `LaserMode` and
-   `PoseReachMode`. The modes of contour, pose reach and laser seam are hosts of `vg-runtime`
+   `PoseReachMode`, `ObjectFollowMode`. All modes are hosts of `vg-runtime`
    ([ADR 0023](0023-session-api-without-io.md)): they render, delay and score, and the crate
    measures and commands. The public `run_*` functions and their signatures are unchanged.
 3. **RNG-order contract.** Per step, `run_loop` calls: resolve poses and the true object

@@ -19,6 +19,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `SeamPerceiver` in `vg-runtime` measures the seam in an image of the wrist camera, or in the points of a laser profile sensor. Its documentation says in which frame the points have to be, and that the calibration has no role of its own for such a sensor yet.
   - `SeamGuide` approaches a start that you give, searches, locks and follows. `find_seam` and `find_seam_in_pair` give the start from the images of a fixed camera. `SeamPerceiver::check_overhead` compares the laser line with the image of an overhead camera.
   - The guide does not know where the seam ends. There it holds and stops, as after every loss.
+- **Following a part, and bringing a tool to a part that a fixed camera sees, in your own program without the simulator:**
+  - `PartFollowGuide` in `vg-runtime` keeps the wrist camera at a pose over a moving part, or moves a tool or a held part to its goal at the part (`PartGoal`). With a fixed camera no wrist camera is needed in the calibration.
+  - `PartFollowPerceiver` searches for a part of known shape and tracks its edges. A detector of your own can take its place, or only find the part.
+  - A fixed camera can be told the shape of the arm (`ArmMask`), so that the edges of the arm do not count as edges of the part.
+  - A goal in millimetres, under the part, inverted or outside the image is refused before the arm moves.
 - **The documentation of `timing.dropout_windows` says what it simulates:** the detector finds nothing, and the controller is told so. A camera that goes silent is another case, which the book describes now.
 - **A stop has the new cause `robot_state_lost`** if the joint angles of the robot were missing or too old for too long. Simulated runs have no such stop.
 - **`PerceptionError::is_wrong_setup`** tells a calibration or setting with which a function cannot run from an image in which it found nothing. A simulated run ends with the first and counts the second as a lost frame, in pose reach and in the search in the overhead image.
@@ -33,6 +38,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Following a part is more careful with wrong views and wrong goals.** The results of the presets do not change.
+  - An exposure that arrives twice counts once. Before, one wrong view that came three times moved the arm to the wrong place.
+  - Views that contradict the track start it again only if they span at least 50 ms. Before, three images were enough, which is 4 ms at 500 images per second.
+  - A goal that is more than 1.5 m away holds and then stops the arm. Before, the arm set off at its speed limit.
+  - A hold becomes a stop after 5 s at most, also if `max_dropout_s` is longer.
+- **Breaking: a run that follows a part refuses settings with which a check does not work,** for example `reinit_after_rejects` below 2, or a `max_coast_s` above 1 s with the wrist camera (60 s with a fixed camera).
+- **Every simulated run says when it leaves images out** because the joint angles at their time stamp are not known (`image_without_pose`). Before, only the laser runs did.
 - **Breaking: a calibration holds only the sensors that are there.** In `vg_core::CalibrationSet` every camera, stereo pair, the laser plane and the table is optional, with the names of the cell file:
   - `eye_in_hand` is now `wrist_camera`, `external` is `external_camera`, `stereo_eih` is `wrist_stereo` and `stereo_ext` is `external_stereo`. `world_se3_table` is an `Option`.
   - `CalibrationSet::new` and `with_wrist_camera`, `with_table` and so on build one. Accessors of the same names as the fields return the part or the new error `MissingRole`, for example "the calibration has no external camera".
