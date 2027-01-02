@@ -10,7 +10,7 @@ use vg_control::{
 use vg_core::frames::{cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
     CameraId, ControllerStatus, DeterministicRng, ExperimentLog, ObservationEnvelope,
-    ObservationTimings, RobotCommand, StepRecord, TaskError,
+    ObservationTimings, RecoveryEvent, RobotCommand, StepRecord, TaskError,
 };
 use vg_runtime::{ContourUpdate, PoseReachControl};
 use vg_sim::workcell::ResolvedCellPoses;
@@ -27,7 +27,9 @@ use crate::pose_reach::sample_draw;
 use crate::pose_reach_host::{PoseReachHost, observe_points};
 use crate::run_files::RunFiles;
 use crate::scenarios::{PlanarContourSpec, ScenarioConfig, SeamKind, Task};
-use crate::sim_loop::{LoopKernel, LoopMode, StepCtx, StepExtras, run_loop, solve_camera_ik};
+use crate::sim_loop::{
+    ImagesWithoutPose, LoopKernel, LoopMode, StepCtx, StepExtras, run_loop, solve_camera_ik,
+};
 use crate::tip::{Tip, camera_height_m, guided_point};
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
@@ -425,6 +427,8 @@ struct AnalyticalMode {
     part_jump: PartJump,
     /// The stretches of the line that the tool followed before each jump of the part (m).
     before_jumps: Vec<[f64; 2]>,
+    recovery_event: Option<RecoveryEvent>,
+    without_pose: ImagesWithoutPose,
 }
 
 impl AnalyticalMode {
@@ -496,6 +500,8 @@ impl AnalyticalMode {
             lowest_x_m: f64::INFINITY,
             part_jump: PartJump::default(),
             before_jumps: Vec::new(),
+            recovery_event: None,
+            without_pose: ImagesWithoutPose::default(),
         };
         Ok((mode, q0))
     }
@@ -673,8 +679,9 @@ impl LoopMode for AnalyticalMode {
         let noise_px = k.cfg.timing.pixel_noise_std_px;
         if let Some(host) = &mut self.set_point {
             // Without a pose for its time stamp an image cannot be used.
-            if let Ok(pose) = host.guide().camera_pose_at(s.cap_stamp_s) {
-                let update = observe_points(k, s, pose.value, &self.target_pts)?;
+            let pose = host.guide().camera_pose_at(s.cap_stamp_s);
+            if let Some(pose) = (self.without_pose).check(pose, &mut self.recovery_event) {
+                let update = observe_points(k, s, pose, &self.target_pts)?;
                 host.send(s.t_sim, &k.cfg.timing, &mut k.rng, update);
             }
         } else {
@@ -763,6 +770,7 @@ impl LoopMode for AnalyticalMode {
         Ok(StepExtras {
             nees,
             overlay,
+            recovery_event: self.recovery_event.take(),
             ..StepExtras::new(observation, error)
         })
     }

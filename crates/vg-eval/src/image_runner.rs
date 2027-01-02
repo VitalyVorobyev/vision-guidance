@@ -41,8 +41,8 @@ use crate::scenarios::{
     ControllerMode, ExternalPriorMode, PlanarContourSpec, ScenarioConfig, ShapePreset,
 };
 use crate::sim_loop::{
-    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, camera_period_s, lost_summary,
-    run_loop, solve_camera_ik,
+    Capture, ImagesWithoutPose, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras,
+    camera_period_s, lost_summary, run_loop, solve_camera_ik,
 };
 use crate::tip::{Tip, guided_point};
 use crate::wall_clock::WallClock;
@@ -537,6 +537,7 @@ struct ImageMode {
     cam_vel_world: [f64; 3],
     step_overlay: Option<OverlaySnapshot2D>,
     recovery_event: Option<RecoveryEvent>,
+    without_pose: ImagesWithoutPose,
     step_stereo: StereoStepExt,
 }
 
@@ -700,6 +701,7 @@ impl ImageMode {
             cam_vel_world: [0.0; 3],
             step_overlay: None,
             recovery_event: None,
+            without_pose: ImagesWithoutPose::default(),
             step_stereo: StereoStepExt::default(),
         };
         Ok((mode, q0))
@@ -1176,7 +1178,9 @@ impl LoopMode for ImageMode {
         // A program at a robot knows the time stamp and the robot states, not the exposure. Without a
         // pose at the time of the stamp it cannot use the image.
         let guide = host.guide();
-        let Ok(pose) = guide.camera_pose_at(s.cap_stamp_s) else {
+        let pose = guide.camera_pose_at(s.cap_stamp_s);
+        let Some(world_se3_camera) = (self.without_pose).check(pose, &mut self.recovery_event)
+        else {
             return Ok(());
         };
         let images = match &right {
@@ -1189,7 +1193,7 @@ impl LoopMode for ImageMode {
         };
         let frame = ContourFrame {
             capture_time_s: s.cap_stamp_s,
-            world_se3_camera: pose.value,
+            world_se3_camera,
             images,
         };
         let Some(mut update) = host.perceive(&frame)? else {
