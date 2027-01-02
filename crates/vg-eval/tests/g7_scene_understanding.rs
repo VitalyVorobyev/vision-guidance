@@ -322,3 +322,16 @@ fn learned_showcase_replays_real_model_proposals_for_its_survey_frame() {
     assert_eq!(targets, 2, "{proposals:?}");
     assert!(proposals.iter().all(|p| p.provider == file.provider));
 }
+
+/// The camera clock is 20 ms ahead of the robot clock. The result of the survey still ends the survey, and
+/// the run goes on to the images after it.
+#[test]
+fn a_clock_error_of_the_camera_does_not_keep_the_run_in_the_survey() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7ClutterProposals);
+    cfg.duration_s = 0.8;
+    cfg.timing.clock_offset_s = 0.02;
+    let out =
+        run_object_follow_with(vg_sim::Cell::built_in(), &cfg, RunOptions::default()).expect("run");
+    let frames = &out.report.frames;
+    assert!(frames.tracked > 5, "{frames:?}");
+}

@@ -98,6 +98,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A run with a survey of the scene goes on also if the camera clock is wrong.** With `timing.clock_offset_s` it stayed in the survey until its end, because it compared a time stamp with the true time.
 - **Look-then-move holds and stops when the control clock goes back or gives no finite time.** After its one image it no longer asked the clock, and the arm moved on. No scenario has such a clock.
 - **Pose-based servoing holds when the measured normal contradicts the points of the part,** which means that it is turned by more than 90° from the normal of the estimated pose. It used to follow a mirrored pose. A normal without depths is compared with the pose on the table.
 - **An invalid measured depth gives no part pose.** If one depth was missing, not finite or at most 20 mm, the pose came from the table plane without a word, and the arm followed it.
