@@ -44,7 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - A part that is seen somewhere else than expected, in views that do not agree on a new place, makes the arm hold, and the reason says how far off it is. This is so for a part that moves although the filter settings say that it stands still. Before, the arm went to the old place without a word.
   - A goal that is more than 1.5 m away holds and then stops the arm. Before, the arm set off at its speed limit.
   - A hold becomes a stop after 5 s at most, also if `max_dropout_s` is longer.
-- **Breaking: a run that follows a part refuses settings with which a check does not work,** for example `reinit_after_rejects` below 2, or a `max_coast_s` above 1 s with the wrist camera (60 s with a fixed camera).
+- **Breaking: a run that follows a part refuses settings with which a check does not work,** for example `reinit_after_rejects` below 2, or a `max_coast_s` above 1 s with the wrist camera. With a fixed camera up to 60 s are taken, but only if the filter settings keep the predicted place of a hidden part good to 20 mm (one sigma) for that time.
 - **Every simulated run says when it leaves images out** because the joint angles at their time stamp are not known (`image_without_pose`). Before, only the laser runs did.
 - **Breaking: a calibration holds only the sensors that are there.** In `vg_core::CalibrationSet` every camera, stereo pair, the laser plane and the table is optional, with the names of the cell file:
   - `eye_in_hand` is now `wrist_camera`, `external` is `external_camera`, `stereo_eih` is `wrist_stereo` and `stereo_ext` is `external_stereo`. `world_se3_table` is an `Option`.

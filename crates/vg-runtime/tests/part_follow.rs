@@ -595,17 +595,47 @@ fn a_setting_that_switches_a_guard_off_is_refused() {
         );
     }
     // The arm may hide a part that it goes to, so a fixed camera may take longer.
-    let long = ObjectFollowConfig {
-        max_coast_s: 60.0,
-        max_dropout_s: 60.0,
-        ..control()
-    };
-    try_guide(fixed_only(), place(None), long).unwrap();
+    try_guide(fixed_only(), place(None), standing_still()).unwrap();
     for validity_s in [0.0, 2.0, f64::NAN] {
         let goal = watch(part_se3_camera());
         let made =
             PartFollowGuide::new(robot(), wrist_only(), &model(), goal, control(), validity_s);
         is_refused(made, "valid for");
+    }
+}
+
+/// While the part is hidden the arm goes by the prediction. For more than a second that is good only for a
+/// part of which the filter knows that it stands still: the prediction may be 20 mm off (one sigma).
+#[test]
+fn a_part_that_may_move_cannot_be_hidden_for_long() {
+    type Change = fn(&mut ObjectFollowConfig);
+    let made = |change: Change| {
+        let mut control = standing_still();
+        change(&mut control);
+        try_guide(fixed_only(), place(None), control)
+    };
+    let refused: [Change; 4] = [
+        |c| c.filter = Se3FilterConfig::default(),
+        // 0.05 m/s for 1.01 s.
+        |c| (c.max_coast_s, c.filter) = (1.01, Se3FilterConfig::default()),
+        // 20.4 mm after 60 s.
+        |c| c.filter.init_vel_sigma_m_s = 3.4e-4,
+        // 26.8 mm after 60 s.
+        |c| c.filter.accel_psd = 1e-4_f64.powi(2),
+    ];
+    for change in refused {
+        is_refused(made(change), "max_coast_s");
+    }
+    let taken: [Change; 3] = [
+        |c| (c.max_coast_s, c.filter) = (1.0, Se3FilterConfig::default()),
+        // 19.8 mm after 60 s.
+        |c| {
+            (c.filter.init_vel_sigma_m_s, c.filter.accel_psd) = (3.3e-4, 0.0);
+        },
+        |_| (),
+    ];
+    for change in taken {
+        made(change).unwrap();
     }
 }
 
@@ -725,6 +755,25 @@ fn one_wrong_view_does_not_move_the_arm_aside() {
     }
 }
 
+/// Three views in 100 ms put the part 30 mm to one side, to the other and back. No place follows from
+/// them, so the arm holds and says so. The next view fits again, and the arm goes on.
+#[test]
+fn views_that_contradict_each_other_hold_the_arm_until_one_fits() {
+    let mut guide = tracking();
+    for (i, x_m) in [0.03, -0.03, 0.03, 0.0].into_iter().enumerate() {
+        let t_s = 1.05 + 0.05 * i as f64;
+        guide.push_robot_state(state(t_s)).unwrap();
+        let view = guide.view_at(t_s).unwrap().value;
+        let update = seen(t_s, &view, &shifted(&world_se3_part(), x_m, 0.0));
+        guide.push_update(t_s, update).unwrap();
+        let command = guide.command(t_s).unwrap();
+        let held = command.command.status == ControllerStatus::Hold;
+        assert_eq!(held, i == 2, "view {i}: {command:?}");
+        assert_eq!(reason(&command).contains("seen, but 30 mm"), held);
+        assert_eq!(guide.goal_error().is_none(), held);
+    }
+}
+
 #[test]
 fn an_old_image_does_not_win_over_a_new_one() {
     let mut guide = tracking();
@@ -755,25 +804,6 @@ fn an_exposure_from_the_future_never_moves_the_arm() {
 }
 
 /// The states stop, come 200 ms late, or go back in time.
-/// Three views in 100 ms put the part 30 mm to one side, to the other and back. No place follows from
-/// them, so the arm holds and says so. The next view fits again, and the arm goes on.
-#[test]
-fn views_that_contradict_each_other_hold_the_arm_until_one_fits() {
-    let mut guide = tracking();
-    for (i, x_m) in [0.03, -0.03, 0.03, 0.0].into_iter().enumerate() {
-        let t_s = 1.05 + 0.05 * i as f64;
-        guide.push_robot_state(state(t_s)).unwrap();
-        let view = guide.view_at(t_s).unwrap().value;
-        let update = seen(t_s, &view, &shifted(&world_se3_part(), x_m, 0.0));
-        guide.push_update(t_s, update).unwrap();
-        let command = guide.command(t_s).unwrap();
-        let held = command.command.status == ControllerStatus::Hold;
-        assert_eq!(held, i == 2, "view {i}: {command:?}");
-        assert_eq!(reason(&command).contains("seen, but 30 mm"), held);
-        assert_eq!(guide.goal_error().is_none(), held);
-    }
-}
-
 #[test]
 fn without_a_current_robot_state_the_arm_holds_and_then_stops() {
     type Report = fn(f64) -> Option<f64>;

@@ -9,6 +9,7 @@ use vg_control::{
     GuidanceLawKind, GuidedPoint, ObjectFollowConfig, SafetyConfig, Se3FilterConfig,
     Surface3dControlConfig, TargetFilterConfig,
 };
+use vg_core::frames::m_to_mm;
 use vg_core::{CameraCalibration, CameraProjection};
 use vg_perception::{
     LaserSeamTrackerConfig, LocalTrackerConfig, ObjectTrackerConfig, PartPoseConfig,
@@ -36,6 +37,9 @@ const MIN_LINE_POINTS: usize = 15;
 const MAX_COAST_S: f64 = 1.0;
 /// The same with a fixed camera (s), which the arm can hide the part from until it has arrived.
 const MAX_HIDDEN_S: f64 = 60.0;
+/// How far a part may be from its predicted place (m, one sigma) at the end of a time without a view that
+/// is longer than [`MAX_COAST_S`].
+const MAX_HIDDEN_DRIFT_M: f64 = 0.02;
 /// Farthest ahead that the pose of a part may be predicted for the lag of the robot (s).
 const MAX_LOOKAHEAD_S: f64 = 1.0;
 /// Fewest views that start the track of a part anew. With one, a single wrong view moves the arm.
@@ -372,8 +376,35 @@ pub(crate) fn check_part_follow_control(
         ));
     }
     check_part_filter(&control.filter)?;
+    check_hidden_drift(control)?;
     if control.fov.enabled && !has_fixed_camera {
         check_governor(&control.fov)?;
+    }
+    Ok(())
+}
+
+/// The arm goes by the prediction while it hides the part. For a long time that is good only for a part
+/// that the filter takes as standing still.
+fn check_hidden_drift(control: &ObjectFollowConfig) -> Result<()> {
+    let hidden_s = control.max_coast_s;
+    if hidden_s <= MAX_COAST_S {
+        return Ok(());
+    }
+    let Se3FilterConfig {
+        init_vel_sigma_m_s,
+        accel_psd,
+        ..
+    } = control.filter;
+    let from_speed_m = init_vel_sigma_m_s * hidden_s;
+    let drift_m = (from_speed_m.powi(2) + accel_psd * hidden_s.powi(3) / 3.0).sqrt();
+    if drift_m > MAX_HIDDEN_DRIFT_M {
+        return refuse(format!(
+            "max_coast_s is {hidden_s}, and by init_vel_sigma_m_s and accel_psd of the filter the part may \
+             be {:.0} mm from its predicted place by then (one sigma, at most {:.0} mm). More than \
+             {MAX_COAST_S} s is for a part that stands still",
+            m_to_mm(drift_m),
+            m_to_mm(MAX_HIDDEN_DRIFT_M),
+        ));
     }
     Ok(())
 }

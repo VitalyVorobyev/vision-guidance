@@ -102,7 +102,9 @@ impl PartFollowGuide {
     ///
     /// `max_coast_s` of `control` may be up to 1 s and `max_dropout_s` up to 5 s, and both up to 60 s with a
     /// fixed camera, because the arm can hide a part that it goes to. The tool then moves without a view of
-    /// the part, so take long times only for a part that stands still. A hold becomes a stop after 5 s at
+    /// the part. So more than 1 s is refused unless the filter takes the part as standing still: by
+    /// `init_vel_sigma_m_s` and `accel_psd` its predicted place must be good to 20 mm (one sigma) at the end
+    /// of `max_coast_s`. A hold becomes a stop after 5 s at
     /// most.
     pub fn new(
         robot: RobotModel,

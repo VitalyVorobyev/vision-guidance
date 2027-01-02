@@ -461,7 +461,12 @@ fn starts() -> Vec<Start> {
         S::G8StaticGuide,
         &[&doubtful[1..], &strict].concat(),
     );
-    let sudden = sudden_conveyor(60.0, 10.0);
+    // A part that may move is not hidden for more than a second.
+    let seen_often = [
+        ("task.follow.max_coast_s", json!(1.0)),
+        ("task.follow.max_dropout_s", json!(5.0)),
+    ];
+    let sudden = [&sudden_conveyor(60.0, 10.0)[..], &seen_often].concat();
     add(STATIC, false, S::G8StaticGuide, &sudden);
     // The arm between the camera and the part.
     let hidden = [(
