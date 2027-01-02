@@ -134,7 +134,9 @@ impl SeamGuide {
     /// - whose normal points away from the camera, or from the side to which it looks;
     /// - on the way to which the tip of the tool comes more than 10 mm under the surface. The surface is
     ///   the plane through the start, and the tip is at the stand-off and the look-ahead of the control
-    ///   settings. A tip that is under it from the beginning may come up.
+    ///   settings. A tip that is under it from the beginning may come up. This refuses a level camera at
+    ///   the stand-off of 350 mm over a panel that is tilted by more than about 20 degrees. Raise the arm
+    ///   first: from 50 mm farther up a tilt of 30 degrees is accepted.
     ///
     /// The last three need a robot state. They are judged again at the first command, where the arm may
     /// stand elsewhere, and after a [`Self::restart`]. If the start is wrong then, the arm does not move:
