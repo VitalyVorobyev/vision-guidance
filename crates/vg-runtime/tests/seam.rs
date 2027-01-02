@@ -91,14 +91,19 @@ fn groove(y_m: f64) -> f64 {
 /// along the seam, and otherwise 161 points, 0.5 mm apart, on the
 /// light sheet of the calibration, in the frame of the camera (m).
 fn profile(world_se3_camera: &Isometry3<f64>) -> Vec<[f64; 3]> {
+    profile_of(world_se3_surface(), world_se3_camera)
+}
+
+/// [`profile`] of a seam along the x axis of `world_se3_seam`.
+fn profile_of(world_se3_seam: Isometry3<f64>, world_se3_camera: &Isometry3<f64>) -> Vec<[f64; 3]> {
     let sheet = LaserPlaneCalibration::default();
     let normal = Vector3::from(sheet.normal_cam);
-    let camera_se3_surface = world_se3_camera.inverse() * world_se3_surface();
+    let camera_se3_surface = world_se3_camera.inverse() * world_se3_seam;
     // A sheet along the seam does not cut it.
     if normal.dot(&(camera_se3_surface * Vector3::x())).abs() < 0.3 {
         return Vec::new();
     }
-    let side_m = -(world_se3_surface().inverse() * world_se3_camera)
+    let side_m = -(world_se3_seam.inverse() * world_se3_camera)
         .translation
         .vector
         .y;
@@ -198,6 +203,13 @@ struct Cell {
     perceiver: SeamPerceiver,
     q: Vec<f64>,
     step: u32,
+    /// Period of the control (s), and the number of periods from one profile to the next.
+    dt_s: f64,
+    frame_steps: u32,
+    /// The seam bends to the left with the radius [`BEND_M`].
+    is_bent: bool,
+    /// What a detector of the host makes of the measurement.
+    detector: fn(&mut SeamUpdate),
 }
 
 impl Cell {
@@ -209,11 +221,15 @@ impl Cell {
             perceiver: perceiver(PROFILE),
             q: ik.unwrap().q,
             step: 0,
+            dt_s: DT_S,
+            frame_steps: FRAME_STEPS,
+            is_bent: false,
+            detector: |_| {},
         }
     }
 
     fn t_s(&self) -> f64 {
-        f64::from(self.step) * DT_S
+        f64::from(self.step) * self.dt_s
     }
 
     /// One period. `line` says whether the laser line is on the part.
@@ -221,18 +237,61 @@ impl Cell {
         let t_s = self.t_s();
         let q = self.q.clone();
         self.guide.push_robot_state(RobotState { t_s, q }).unwrap();
-        if self.step.is_multiple_of(FRAME_STEPS) {
+        if self.step.is_multiple_of(self.frame_steps) {
             let pose = self.guide.camera_pose_at(t_s).unwrap().value;
-            let points_m = if line { profile(&pose) } else { Vec::new() };
+            let points_m = match line {
+                true => profile_of(self.world_se3_seam(&pose), &pose),
+                false => Vec::new(),
+            };
             let update = self.perceiver.perceive(&frame(t_s, pose, &points_m));
-            self.guide.push_update(t_s, update.unwrap()).unwrap();
+            let mut update = update.unwrap();
+            if line {
+                (self.detector)(&mut update);
+            }
+            self.guide.push_update(t_s, update).unwrap();
         }
         let command = self.guide.command(t_s).unwrap();
         for (q, v) in self.q.iter_mut().zip(&command.command.joint_vel_rad_s) {
-            *q += v * DT_S;
+            *q += v * self.dt_s;
         }
         self.step += 1;
         command
+    }
+
+    /// Periods for `duration_s` or until the arm stops, and the last command.
+    fn run(&mut self, duration_s: f64) -> GuideCommand {
+        let end_s = self.t_s() + duration_s;
+        loop {
+            let command = self.period(true);
+            if command.command.status == ControllerStatus::Stopped || self.t_s() >= end_s {
+                return command;
+            }
+        }
+    }
+
+    /// The frame on the surface whose x axis is the seam near the camera at `world_se3_camera`.
+    fn world_se3_seam(&self, world_se3_camera: &Isometry3<f64>) -> Isometry3<f64> {
+        let on_surface = world_se3_surface().inverse() * world_se3_camera;
+        let turn = match self.is_bent {
+            true => bend_rad(&on_surface.translation.vector),
+            false => 0.0,
+        };
+        let centre = Translation3::new(0.0, BEND_M, 0.0);
+        let turned = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), turn);
+        world_se3_surface() * centre * turned * centre.inverse()
+    }
+
+    /// Camera on the surface (m).
+    fn place(&self) -> Vector3<f64> {
+        self.surface_se3_camera().translation.vector
+    }
+
+    /// Turn the camera about its axis by hand.
+    fn turn_by_hand(&mut self, turn_deg: f64) {
+        let turn = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), turn_deg.to_radians());
+        let pose = robot().tcp_pose(&self.q) * turn;
+        let ik = robot().ik(&pose, &self.q, &etendue_kinematics::IkOptions::default());
+        self.q = ik.unwrap().q;
     }
 
     /// Camera in the frame of the surface.
@@ -593,6 +652,137 @@ fn a_seam_in_another_direction_than_the_start_is_not_followed() {
     let end = cell.surface_se3_camera().translation.vector;
     let way_mm = (end - locked_at.unwrap()).norm() * 1e3;
     assert!(way_mm < 20.0, "{way_mm:.1} mm after the lock");
+}
+
+/// A cell with the camera over the seam, on the way to a start at 45 degrees to it.
+fn askew(control: Surface3dControlConfig) -> Cell {
+    let turned = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), -45_f64.to_radians());
+    let over = Isometry3::from_parts(Translation3::identity(), turned);
+    let mut cell = Cell::new(control, over);
+    cell.guide.approach(&start(0.0, 45.0)).unwrap();
+    cell
+}
+
+/// The seam stays the wrong one after a restart of the guide and the perceiver, and after one of the
+/// perceiver alone during the hold. Each time the arm goes the 14 mm that it needs to see that.
+#[test]
+fn a_restart_does_not_accept_a_seam_in_another_direction() {
+    for both in [true, false] {
+        let mut cell = askew(Surface3dControlConfig::default());
+        while cell.period(true).command.status != ControllerStatus::Hold {
+            assert!(cell.t_s() < 10.0);
+        }
+        if both {
+            cell.run(1.0);
+            cell.guide.restart();
+            cell.step = 0;
+        }
+        cell.perceiver.restart();
+        let from = cell.place();
+        let stop = cell.run(4.0);
+        let way_mm = (cell.place() - from).norm() * 1e3;
+        assert!(way_mm < 20.0, "{way_mm:.1} mm after the restart, {both}");
+        assert_eq!(stop.command.status, ControllerStatus::Stopped);
+        assert!(
+            reason(&stop).contains("differs by 45 deg"),
+            "{}",
+            reason(&stop)
+        );
+    }
+}
+
+/// Somebody turns the camera during a stop. Turned a little it goes on. Turned far, it has to turn back
+/// over the direction in which the light lies along the seam, sees nothing there, and stops.
+#[test]
+fn a_restart_keeps_the_direction_of_the_start() {
+    for (turn_deg, goes_on) in [(45.0, true), (180.0, false)] {
+        let mut cell = Cell::new(Surface3dControlConfig::default(), Isometry3::identity());
+        cell.guide.approach(&start(0.0, 0.0)).unwrap();
+        cell.run(2.0);
+        assert_eq!(cell.guide.phase(), LaserGuidancePhase::Tracking);
+        cell.turn_by_hand(turn_deg);
+        cell.guide.restart();
+        cell.perceiver.restart();
+        cell.step = 0;
+        let from_m = cell.place().x;
+        let mut back_m = 0.0_f64;
+        let end = loop {
+            let command = cell.period(true);
+            back_m = back_m.max(from_m - cell.place().x);
+            if command.command.status == ControllerStatus::Stopped || cell.t_s() > 4.0 {
+                break command;
+            }
+        };
+        assert!(back_m < 0.001, "{back_m} m against the start");
+        let status = end.command.status;
+        assert_eq!(status.is_following(), goes_on, "{turn_deg}: {status:?}");
+    }
+}
+
+/// Exposures so dense that 120 of them span less than 14 mm.
+#[test]
+fn a_seam_in_another_direction_is_seen_with_dense_exposures_too() {
+    for (dt_s, nominal_speed_m_s) in [(0.002, 0.032), (0.01, 0.005)] {
+        let mut cell = askew(Surface3dControlConfig {
+            nominal_speed_m_s,
+            ..Surface3dControlConfig::default()
+        });
+        (cell.dt_s, cell.frame_steps) = (dt_s, 1);
+        while cell.guide.phase() != LaserGuidancePhase::Tracking {
+            cell.period(true);
+            assert!(cell.t_s() < 10.0);
+        }
+        let from = cell.place();
+        let stop = cell.run(14.0);
+        let way_mm = (cell.place() - from).norm() * 1e3;
+        assert!(way_mm < 20.0, "{way_mm:.1} mm with {dt_s} s");
+        assert_eq!(stop.command.status, ControllerStatus::Stopped);
+    }
+}
+
+/// A detector of the host may give the tangent of the seam with any sign.
+#[test]
+fn the_sign_of_the_tangent_comes_from_the_start() {
+    let mut cell = Cell::new(Surface3dControlConfig::default(), Isometry3::identity());
+    cell.detector = |update| {
+        let tangent = &mut seam(update).tangent_world;
+        *tangent = tangent.map(|v| -v);
+    };
+    cell.guide.approach(&start(0.0, 0.0)).unwrap();
+    cell.run(1.5);
+    assert_eq!(cell.guide.phase(), LaserGuidancePhase::Tracking);
+    let travel_m = cell.place().x;
+    assert!(travel_m > 0.03, "{travel_m} m along the seam");
+    assert!(cell.error_mm() < 0.1, "{} mm", cell.error_mm());
+}
+
+/// Radius of a seam that bends to the left on the surface, from the x axis (m).
+const BEND_M: f64 = 0.15;
+
+/// The place on the bent seam nearest to `p`, as the angle by which the seam has turned there (rad).
+fn bend_rad(p: &Vector3<f64>) -> f64 {
+    p.x.atan2(BEND_M - p.y)
+}
+
+/// A seam that has turned by 50 degrees from its start is still the same one after a stop.
+#[test]
+fn a_bent_seam_goes_on_after_a_restart() {
+    let mut cell = Cell::new(Surface3dControlConfig::default(), Isometry3::identity());
+    cell.is_bent = true;
+    cell.guide.approach(&start(0.0, 0.0)).unwrap();
+    while bend_rad(&cell.place()) < 50_f64.to_radians() {
+        let command = cell.period(true);
+        assert!(cell.t_s() < 10.0, "{}", reason(&command));
+    }
+    while cell.period(false).command.status != ControllerStatus::Stopped {}
+    cell.guide.restart();
+    cell.perceiver.restart();
+    cell.step = 0;
+    let from_rad = bend_rad(&cell.place());
+    let end = cell.run(2.0);
+    assert!(end.command.status.is_following(), "{}", reason(&end));
+    let way_m = (bend_rad(&cell.place()) - from_rad) * BEND_M;
+    assert!(way_m > 0.05, "{way_m} m");
 }
 
 /// Starts that lead the camera or the tool into the part, or out of reach.
