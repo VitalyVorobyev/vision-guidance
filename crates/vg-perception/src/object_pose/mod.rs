@@ -26,7 +26,10 @@
 
 use nalgebra::{Isometry3, Matrix6, Rotation2, Vector2};
 use serde::{Deserialize, Serialize};
-use vg_core::{CameraCalibration, ObjectDetectRefusal, ObjectModel, ObjectTrackState, Occluders};
+use vg_core::{
+    CameraCalibration, ObjectDetectCandidate, ObjectDetectEvidence, ObjectDetectRefusal,
+    ObjectModel, ObjectTrackState, Occluders, OverlayPolyline2D,
+};
 use vision_metrology::Image;
 
 use crate::error::Result;
@@ -309,6 +312,9 @@ impl SupportPlaneHint {
     }
 }
 
+/// Most edges of one pose in [`ObjectDetectOutcome::candidate_outlines`].
+const MAX_CANDIDATE_SEGMENTS: usize = 120;
+
 /// Most hypotheses a detection reports in [`ObjectDetectOutcome::candidates`].
 pub const DETECT_CANDIDATES: usize = 4;
 
@@ -396,6 +402,54 @@ impl ObjectDetectOutcome {
     #[must_use]
     pub fn all_refinements_occluded(&self) -> bool {
         self.refined > 0 && self.occluded_refinements == self.refined
+    }
+
+    /// What the search with the settings `cfg` weighed, for a log. `world_se3_camera` is the assumed pose
+    /// of the camera that it ran with.
+    #[must_use]
+    pub fn evidence(
+        &self,
+        world_se3_camera: &Isometry3<f64>,
+        cfg: &ObjectTrackerConfig,
+    ) -> ObjectDetectEvidence {
+        let candidates = self.candidates.iter();
+        ObjectDetectEvidence {
+            candidates: candidates
+                .map(|c| ObjectDetectCandidate {
+                    est_world_se3_object: world_se3_camera * c.outcome.camera_se3_object,
+                    score: c.outcome.score(),
+                    inlier_ratio: c.outcome.inlier_ratio,
+                    misses: c.misses,
+                })
+                .collect(),
+            choice_log10_odds: self.choice_log10_odds,
+            min_choice_log10_odds: cfg.min_choice_log10_odds,
+            ambiguous: self.ambiguous(),
+            other_place_support: self.other_place_support,
+            refusal: self.refusal,
+            needs_more_in_view: self.needs_more_in_view,
+            in_view_ratio: self.best.as_ref().map(|best| best.in_view_ratio),
+            hypotheses: self.hypotheses,
+        }
+    }
+
+    /// The edges of the poses that the search weighed, for display: `candidate_0` is the best one. Of each
+    /// pose at most 120 edges are given.
+    #[must_use]
+    pub fn candidate_outlines(&self) -> Vec<OverlayPolyline2D> {
+        let ranked = self.candidates.iter().enumerate();
+        ranked
+            .flat_map(|(rank, candidate)| {
+                let segments = &candidate.outcome.overlay.model_segments;
+                let stride = segments.len().div_ceil(MAX_CANDIDATE_SEGMENTS).max(1);
+                let chosen = segments.iter().step_by(stride);
+                chosen.map(move |segment| OverlayPolyline2D {
+                    label: format!("candidate_{rank}"),
+                    points: segment.to_vec(),
+                    closed: false,
+                })
+            })
+            .collect()
     }
 }
 
