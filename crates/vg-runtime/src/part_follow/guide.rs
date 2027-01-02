@@ -42,7 +42,9 @@ use crate::settings::check_part_follow_control;
 /// 0.1 s. One lost image makes the arm hold then.
 ///
 /// With a part that is the same after a turn, the guide takes the turn that is nearest to where the arm
-/// is, and keeps it until [`Self::restart`] or a new start of the track.
+/// is, and keeps it until [`Self::restart`] or a new start of the track. A part that turns fast can have
+/// changed to another of its equal turns when it is seen again after more than a second: nothing in the
+/// image tells them apart.
 ///
 /// # What it does not know
 ///
@@ -99,6 +101,11 @@ impl PartFollowGuide {
     /// - with the camera or the flange under the part, or the tool more than 10 mm under it;
     /// - from which the wrist camera does not see the middle of the part;
     /// - with an arm shape that names a link that the robot does not have, or is no shape.
+    ///
+    /// A wrong pose of the tool in the flange that keeps to these limits is not recognised. Given in the
+    /// wrong direction, as the flange in the tool, it can bring the tip into the part. So compare
+    /// [`Self::tool_pose_at`] with the real tool, for example with the pose that the robot itself shows for
+    /// it, before the first motion.
     ///
     /// `max_coast_s` of `control` may be up to 1 s and `max_dropout_s` up to 5 s, and both up to 60 s with a
     /// fixed camera, because the arm can hide a part that it goes to. The tool then moves without a view of

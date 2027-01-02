@@ -23,7 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `PartFollowGuide` in `vg-runtime` keeps the wrist camera at a pose over a moving part, or moves a tool or a held part to its goal at the part (`PartGoal`). With a fixed camera no wrist camera is needed in the calibration.
   - `PartFollowPerceiver` searches for a part of known shape and tracks its edges. A detector of your own can take its place, or only find the part.
   - A fixed camera can be told the shape of the arm (`ArmMask`), so that the edges of the arm do not count as edges of the part.
-  - A goal in millimetres, under the part, inverted or outside the image is refused before the arm moves.
+  - Refused before the arm moves: a goal or a tool more than 1 m away (such as one in millimetres), a camera or a flange under the part, a tool more than 10 mm under it, and a goal from which the wrist camera does not see the middle of the part. A tool pose in the wrong direction (the flange in the tool) is not recognised. Compare `PartFollowGuide::tool_pose_at` with the real tool before the first motion.
 - **The documentation of `timing.dropout_windows` says what it simulates:** the detector finds nothing, and the controller is told so. A camera that goes silent is another case, which the book describes now.
 - **A stop has the new cause `robot_state_lost`** if the joint angles of the robot were missing or too old for too long. Simulated runs have no such stop.
 - **`PerceptionError::is_wrong_setup`** tells a calibration or setting with which a function cannot run from an image in which it found nothing. A simulated run ends with the first and counts the second as a lost frame, in pose reach and in the search in the overhead image.

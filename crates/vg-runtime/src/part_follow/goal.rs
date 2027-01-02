@@ -40,7 +40,9 @@ pub enum PartGoal {
     /// unseen.
     Tool {
         /// Pose of the tool in the flange, the last link of the robot. For a held part: of that part, as
-        /// the gripper holds it.
+        /// the gripper holds it. The opposite, the flange in the tool, is not recognised as an error. Check
+        /// it with [`PartFollowGuide::tool_pose_at`](crate::PartFollowGuide::tool_pose_at) before the arm
+        /// moves.
         flange_se3_tool: Isometry3<f64>,
         /// Where the tool has to be, in the frame of the part.
         part_se3_tool: Isometry3<f64>,

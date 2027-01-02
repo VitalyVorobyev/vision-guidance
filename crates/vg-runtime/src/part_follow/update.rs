@@ -48,6 +48,12 @@ pub struct ExpectedPart {
 /// A [`PartFollowPerceiver`] makes it. So does a host with a perception of its own: [`Self::measured`] and
 /// [`Self::not_measured`].
 ///
+/// Use one of the two for a part, not both in turn: their updates have different numbers in
+/// [`Self::track`]. At every change the guide forgets its track, and it takes the next view without a check,
+/// whatever that says. A host that only finds the part itself leaves the measurement to the perceiver:
+/// [`PartFollowPerceiver::perceive_from`](crate::PartFollowPerceiver::perceive_from) and
+/// [`PartFollowPerceiver::not_found`](crate::PartFollowPerceiver::not_found).
+///
 /// [`PartFollowGuide::push_update`]: crate::PartFollowGuide::push_update
 /// [`PartFollowPerceiver`]: crate::PartFollowPerceiver
 #[derive(Clone, Debug)]
