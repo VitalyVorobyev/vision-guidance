@@ -2,12 +2,11 @@
 //!
 //! `ObjectFollowMode` runs on the shared loop core (`crate::sim_loop`). Each camera frame
 //! is a Tier B mesh render (`vg_sim::render_mesh_scene`) of the posed workpiece and its carrier
-//! platform at the wrist camera's **true** pose. Perception sees only the image, the nominal
-//! [`ObjectModel`], the assumed calibration and task knowledge (the nominal support height
-//! and search area). It runs cold-start detection until it locks, then frame-to-frame edge
-//! tracking seeded by the follower's own filter prediction. The follower
-//! ([`ObjectFollowController`]) holds the camera at a fixed pose relative to the object.
-//! Truth (the object motion, the true camera) is used for rendering and scoring only.
+//! platform at the wrist camera's **true** pose. Perception and control are those of
+//! [`vg_runtime::PartFollowPerceiver`] and [`vg_runtime::PartFollowGuide`]: they get the image, the
+//! nominal [`ObjectModel`], the assumed calibration, the robot states and task knowledge (the nominal
+//! support height and search area). Truth (the object motion, the true camera) is used for rendering
+//! and scoring only.
 //!
 //! [ADR 0016]: ../../../docs/dev/adr/0016-3d-object-model-tracking-and-following.md
 
@@ -16,11 +15,11 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use nalgebra::{Isometry3, Matrix6, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
-use vg_control::{ObjectFollowConfig, ObjectFollowController};
+use vg_control::ObjectFollowConfig;
 use vg_core::{
     CameraCalibration, CameraProjection, DeterministicRng, FidelityTier, ObjectDetectEvidence,
-    ObjectModel, ObjectPoseObservation, OverlayPolyline2D, OverlaySnapshot2D, Pose2D,
-    StaticViewStep, WorkpieceAssetId, WorkpieceLibrary, WorkpieceRef,
+    ObjectModel, OverlaySnapshot2D, Pose2D, RecoveryEvent, StaticViewStep, WorkpieceAssetId,
+    WorkpieceLibrary, WorkpieceRef,
 };
 use vg_perception::ObjectTrackerConfig;
 use vg_sim::{
@@ -33,15 +32,18 @@ use crate::object_scene::{
     LOOP_SALT, PlacedDistractor, SceneLayout, SceneRunReport, SceneSpec, object_scene_layout,
     placed_distractors,
 };
+use crate::part_follow_host::PartFollowHost;
 use crate::run_files::RunFiles;
 use crate::scenarios::ScenarioConfig;
-use crate::sim_loop::{LoopKernel, ObsChannel, run_loop};
+use crate::sim_loop::{ImagesWithoutPose, LoopKernel, run_loop};
 use crate::static_camera::{
     ObjectFrameError, OcclusionScore, StaticCameraError, StaticCameraSpec, StaticColdStart,
     StaticGuideReport, StaticView, ToolWithoutJointError,
 };
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
+
+use setup::start_q_for_model;
 
 mod build;
 pub(crate) mod gates;
@@ -461,18 +463,12 @@ pub fn run_object_follow_with(
         Some(l) => placed_distractors(cfg, &cell, workpieces, l)?,
         None => Vec::new(),
     };
-    let mode = ObjectFollowMode::new(cfg, spec, &cell, motion, model, layout, distractors)?;
-    let q0 = mode.initial_q(&cell, cfg)?;
+    let q0 = start_q_for_model(cfg, &cell, &model)?;
+    let scene = (layout, distractors);
+    let mode = ObjectFollowMode::new(cfg, spec, &cell, &q0, motion, model, scene)?;
     let rng = DeterministicRng::new(cfg.seed).fork(LOOP_SALT);
     let kernel = LoopKernel::new(cfg, &cell, files, rng, q0, run_clock);
     run_loop(kernel, mode, frame_sink, opts.step_sink)
-}
-
-/// Perception bookkeeping kept by the mode (estimate side).
-#[derive(Clone, Copy, Debug, Default)]
-struct PerceptionState {
-    consecutive_lost: usize,
-    locked: bool,
 }
 
 /// Stage of a run with a survey step (ADR 0017). Runs without a scene start in `Following`.
@@ -480,8 +476,8 @@ struct PerceptionState {
 enum Stage {
     /// The next frame is a survey frame (attempt index).
     Survey(usize),
-    /// The understand stage of attempt `.0` is running on the frame captured at `.1`; frames
-    /// are not processed until its result arrives.
+    /// The understand stage of attempt `.0` is running on the frame with the time stamp `.1` (s);
+    /// frames are not processed until its result arrives.
     Understanding(usize, f64),
     /// No survey attempt left: hold for good.
     GaveUp,
@@ -521,9 +517,8 @@ struct StaticState {
     true_cal: CameraCalibration,
     /// Projection of the true camera (truth-side occlusion scoring only).
     true_proj: CameraProjection,
-    /// Assumed camera pose and calibration: what perception and control use.
+    /// Assumed camera pose: what perception and control use.
     assumed_world_se3_cam: Isometry3<f64>,
-    assumed_cal: CameraCalibration,
     plate: Option<HeldPlateSpec>,
     tracker: ObjectTrackerConfig,
     /// The mask's angular margin (rad): `margin_px` over the assumed camera's focal length, as
@@ -563,21 +558,13 @@ struct ObjectFollowMode<'a> {
     cache: RayCache,
     true_eih: CameraCalibration,
     render_cfg: MeshRenderConfig,
-    controller: ObjectFollowController,
-    channel: ObsChannel<ObjectPoseObservation>,
-    perception: PerceptionState,
-    max_stale_s: f64,
+    host: PartFollowHost,
     // Per-step scratch.
     overlay: Option<OverlaySnapshot2D>,
     detection_this_step: bool,
-    /// G8: this step's (re-)search found the part only behind the predicted robot (every
-    /// refinement occluded, [`ObjectDetectOutcome::all_refinements_occluded`](vg_perception::ObjectDetectOutcome::all_refinements_occluded)).
-    search_blind: bool,
     detect_evidence: Option<ObjectDetectEvidence>,
-    /// Why a search named no pose, with the time stamp of its image. Oldest first; an entry stays
-    /// until a later observation is delivered.
-    search_refusals: Vec<(f64, String)>,
-    candidate_outlines: Vec<OverlayPolyline2D>,
+    recovery_event: Option<RecoveryEvent>,
+    without_pose: ImagesWithoutPose,
     // Accumulators.
     frames: FollowFrameCounts,
     lock_time_s: Option<f64>,

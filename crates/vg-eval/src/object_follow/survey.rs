@@ -3,8 +3,9 @@
 
 use anyhow::Result;
 use nalgebra::Isometry3;
-use vg_core::{ObjectPoseObservation, ObservationStatus, OverlayPolyline2D, OverlaySnapshot2D};
-use vg_perception::track_object_pose;
+use vg_core::{ObjectDetectEvidence, ObservationStatus, OverlayPolyline2D, OverlaySnapshot2D};
+use vg_perception::ObjectDetectOutcome;
+use vg_runtime::{PartFollowFrame, PartView};
 use vg_sim::Workcell;
 
 use crate::frame_sink::EihFrameSink;
@@ -14,9 +15,8 @@ use crate::object_scene::{
     understanding_record,
 };
 use crate::scenarios::ScenarioConfig;
-use crate::sim_loop::{Capture, LoopKernel, Stage as TimedStage, StepCtx};
+use crate::sim_loop::{LoopKernel, Stage as TimedStage, StepCtx};
 
-use super::perceive::overlay_of;
 use super::{ObjectFollowMode, Stage};
 
 impl ObjectFollowMode<'_> {
@@ -26,6 +26,7 @@ impl ObjectFollowMode<'_> {
         &mut self,
         k: &mut LoopKernel<'_>,
         s: &StepCtx,
+        view: &PartView,
         sink: Option<&mut dyn EihFrameSink>,
         attempt: usize,
     ) -> Result<()> {
@@ -61,7 +62,7 @@ impl ObjectFollowMode<'_> {
             &img,
             assumed,
             &self.model,
-            &s.assumed_cam_cap,
+            &view.world_se3_camera,
             &hint,
             &sc.spec,
             proposals.as_deref(),
@@ -71,53 +72,48 @@ impl ObjectFollowMode<'_> {
         )?;
         k.stages.stop(TimedStage::Understand, clock);
         let u = &result.understanding;
-        if let Some(det) = &u.detection {
-            self.record_detection(det, s);
-        }
-        let mut status = match u.outcome {
-            vg_core::UnderstandOutcome::Found => ObservationStatus::Valid,
-            vg_core::UnderstandOutcome::Ambiguous => ObservationStatus::Ambiguous,
-            vg_core::UnderstandOutcome::NotFound => ObservationStatus::Lost,
+        let detection = u.detection.as_ref();
+        self.detect_evidence =
+            detection.map(|det| det.evidence(&view.world_se3_camera, &self.spec.tracker));
+        let frame = PartFollowFrame {
+            capture_time_s: s.cap_stamp_s,
+            view,
+            image: &img,
         };
-        let (mut quality, mut payload) = (0.0, None);
-        let resolution = assumed.wrist_camera()?.resolution;
-        let mut overlay = OverlaySnapshot2D {
-            width: resolution[0],
-            height: resolution[1],
-            polylines: std::mem::take(&mut self.candidate_outlines),
-            points: Vec::new(),
-        };
-        if let Some(chosen) = u.chosen_camera_se3_object() {
+        let mut update = if let Some(chosen) = u.chosen_camera_se3_object() {
             // Refine to a tracked state and covariance, as the cold start does.
             let clock = k.stages.start();
-            let out = track_object_pose(&img, assumed, &self.model, &chosen, &self.spec.tracker)?;
+            let update = self.host.perceive_from(&frame, &chosen)?;
             k.stages.stop(TimedStage::Track, clock);
-            if out.state.is_usable() {
-                quality = out.inlier_ratio;
-                let fit = overlay_of(&out, resolution);
-                overlay.polylines.splice(0..0, fit.polylines);
-                overlay.points = fit.points;
-                payload = Some(ObjectPoseObservation {
-                    object_id: self.model.id.clone(),
-                    camera_se3_object: out.camera_se3_object,
-                    covariance: out.covariance,
-                    inlier_ratio: out.inlier_ratio,
-                    residual_px: out.residual_px,
-                    n_samples: out.n_samples,
-                    symmetry_index: 0,
-                    track_state: out.state,
-                });
-                self.frames.tracked += 1;
-            } else {
-                status = ObservationStatus::Lost;
-                self.frames.lost += 1;
-            }
+            update
         } else {
-            if u.outcome == vg_core::UnderstandOutcome::Ambiguous {
+            let status = if u.outcome == vg_core::UnderstandOutcome::Ambiguous {
                 self.frames.ambiguous += 1;
-            }
+                ObservationStatus::Ambiguous
+            } else {
+                ObservationStatus::Lost
+            };
+            let search = self
+                .detect_evidence
+                .as_ref()
+                .filter(|search| status == ObservationStatus::Ambiguous && search.ambiguous);
+            let why = search.and_then(ObjectDetectEvidence::describe_refusal);
+            self.host.not_found(&frame, status, why)?
+        };
+        if update.observation.status.is_usable() {
+            self.frames.tracked += 1;
+        } else {
             self.frames.lost += 1;
         }
+        let resolution = assumed.wrist_camera()?.resolution;
+        let mut overlay = update.overlay.take().unwrap_or_else(|| OverlaySnapshot2D {
+            width: resolution[0],
+            height: resolution[1],
+            polylines: Vec::new(),
+            points: Vec::new(),
+        });
+        let outlines = detection.map(ObjectDetectOutcome::candidate_outlines);
+        overlay.polylines.extend(outlines.unwrap_or_default());
         for r in &u.proposals {
             let [u0, v0, u1, v1] = r.proposal.box_px;
             overlay.polylines.push(OverlayPolyline2D {
@@ -132,16 +128,12 @@ impl ObjectFollowMode<'_> {
         }
         self.overlay = Some(overlay);
         let timing = understand_timing(&k.cfg.timing, result.modelled_latency_s);
-        self.channel.push_with(
-            &timing,
-            &mut k.rng,
-            Capture::eih(s, status, quality, payload),
-        );
+        self.host.send(s.t_sim, &timing, &mut k.rng, update);
         let record = understanding_record(
             &source,
             attempt,
             s.t_sim,
-            &s.assumed_cam_cap,
+            &view.world_se3_camera,
             &result,
             self.detect_evidence.clone(),
         );
@@ -151,7 +143,7 @@ impl ObjectFollowMode<'_> {
             sc.last_latency_s = record.modelled_latency_s;
             sc.capture_s = s.t_sim;
             sc.record = Some(Box::new(record));
-            sc.stage = Stage::Understanding(attempt, s.t_sim);
+            sc.stage = Stage::Understanding(attempt, s.cap_stamp_s);
             sc.attempts = attempt + 1;
         }
         Ok(())
